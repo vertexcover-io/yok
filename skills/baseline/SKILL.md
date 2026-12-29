@@ -19,6 +19,7 @@ tier: fast
 produces:
   - artifact: baseline
     optional: true
+    internal: true
 protocols: []
 scopes: []
 references:

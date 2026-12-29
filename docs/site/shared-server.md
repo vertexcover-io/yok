@@ -10,7 +10,7 @@ You need a Linux machine, a domain that points at it with ports 80 and 443 open,
 > - Always set `SERVER_DOMAIN`, as below. A server without it has no login.
 > - Only let in people you trust. Anyone who signs in can type to a running agent, and that agent can do whatever the server's user can.
 
-**1. Install yok** on the machine, as the user who will own the runs. Follow [Install](./install.md), sign in to your agent, and connect your [git provider](./git-providers.md). Runs use those logins, except runs from Slack, which use the GitHub login of the person who started them.
+**1. Install yok** on the machine, as the user who will own the runs. Follow [Install](./install.md), sign in to your agent, and connect your [git provider](./git-providers.md). Runs use those logins, except runs from Slack and from the **Home** page, which use the GitHub login of the person who started them. Each person connects theirs on the **Integrations** page. Anyone who signs in can type to any running agent, so a teammate can make your run push with your login. [What a run can touch](./what-a-run-can-touch.md#on-a-shared-server) has the rest.
 
 **2. Create a GitHub OAuth app,** under **Settings → Developer settings → OAuth Apps**. Set its callback URL to `https://yok.example.com/auth/github/callback`.
 
@@ -75,7 +75,7 @@ There is also [a script that sets up a machine and updates it on each release](h
 
 ## Look after it
 
-- **Someone leaves:** remove them from the GitHub organization. That stops their next sign-in, not a session they already have, so also ask them to revoke their tokens on `/settings`.
+- **Someone leaves:** remove them from the GitHub organization. That stops their next sign-in, not a session they already have, so also ask them to revoke their tokens on the **Settings** page.
 - **Update:** run `yok update` on the server, then `systemctl --user restart yok`. Runs keep going.
 - **Every request gets a 403:** `SERVER_DOMAIN` does not match the domain in the Caddyfile.
 - **Nobody can sign in:** set `GITHUB_ORGS` or `SUPER_ADMIN_LOGINS`.

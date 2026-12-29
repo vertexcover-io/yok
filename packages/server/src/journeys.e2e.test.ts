@@ -1,0 +1,2924 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type {
+  Blocker,
+  IPullRequests,
+  JsonValue,
+  NodeRun,
+  PRComment,
+  PRDiscussion,
+  PRStatus,
+  State,
+  WorkflowRun,
+} from "@yok/sdk";
+import { runDirOf } from "@yok/sdk";
+import { appendRunEvent } from "@yok/sdk/internal";
+import type { Locator, Route } from "playwright";
+import { stopDeliveries } from "./delivery.ts";
+import { fakePullRequests, git, gitOrigin, seedUser, writeTree } from "./fake-host.ts";
+import {
+  addTestProject,
+  addTestRun,
+  addTestSession,
+  startTestApp,
+  type TestApp,
+} from "./test-app.ts";
+import { DESIGN, openBrowser, page, waitFor } from "./test-browser.ts";
+import {
+  agentPanel,
+  automationsPage,
+  codeTab,
+  conversation,
+  filePage,
+  homePage,
+  loginPage,
+  notices,
+  runPage,
+  runsPage,
+  sessionsTab,
+  settingsPage,
+} from "./test-pages.ts";
+
+openBrowser();
+
+const JOURNEY_MS = 60_000;
+const since = new Date(Date.now() - 12 * 60_000).toISOString();
+
+const apps: TestApp[] = [];
+const start = async (given: Parameters<typeof startTestApp>[0] = {}): Promise<TestApp> => {
+  const app = await startTestApp(given);
+  apps.push(app);
+  return app;
+};
+afterEach(async () => {
+  stopDeliveries();
+  for (const app of apps.splice(0)) await app.stop();
+});
+
+const blockedOn = (blocker: Blocker): Partial<State> => ({
+  status: "blocked",
+  blockers: [blocker],
+});
+const waitsFor = (file: string): Blocker => ({
+  reason: "approval",
+  node: "planning",
+  since,
+  details: { nodeRunId: "n-planning", file },
+});
+const planning: NodeRun = {
+  nodeRunId: "n-planning",
+  nodeType: "agent",
+  status: "running",
+  startedAt: since,
+  completedAt: null,
+  artifacts: [],
+};
+
+const addWaitingRun = async (app: TestApp): Promise<WorkflowRun> =>
+  addTestRun(app, {
+    name: "retry-bug",
+    project: "shop",
+    cwd: await addTestProject(app, "shop"),
+    live: true,
+    state: { ...blockedOn(waitsFor("artifacts/plan.md")), nodeRuns: { planning } },
+    files: { "artifacts/plan.md": DESIGN },
+  });
+
+// What a page's alert() says, answered at once so the page goes on.
+const collectAlerts = (): string[] => {
+  const said: string[] = [];
+  page.on("dialog", (dialog) => {
+    said.push(dialog.message());
+    void dialog.accept();
+  });
+  return said;
+};
+
+// Waits until the reader stands at PLACE, as runPage.place words it, and fails with where they stand.
+const standsAt = async (place: string): Promise<void> => {
+  const deadline = Date.now() + 8000;
+  while ((await runPage.place()) !== place && Date.now() < deadline) await Bun.sleep(50);
+  expect(await runPage.place()).toBe(place);
+};
+
+// Waits until READ answers a number within SLACK of WANTED twice in a row, since a place can move for
+// a frame while code is drawn, and fails with how far off it stays.
+const comesTo = async (read: () => Promise<number>, wanted: number, slack = 4): Promise<void> => {
+  const readOff = async (): Promise<number> => Math.abs((await read()) - wanted);
+  const deadline = Date.now() + 8000;
+  let off = await readOff();
+  let before = off;
+  do {
+    await Bun.sleep(50);
+    before = off;
+    off = await readOff();
+  } while (Math.max(before, off) > slack && Date.now() < deadline);
+  expect(Math.max(before, off)).toBeLessThanOrEqual(slack);
+};
+
+const waitForAsync = async (check: () => Promise<boolean>): Promise<void> => {
+  const deadline = Date.now() + 8000;
+  while (!(await check()) && Date.now() < deadline) await Bun.sleep(50);
+  expect(await check()).toBe(true);
+};
+
+describe("Home", () => {
+  test(
+    "SC20: Home lists only my waiting run, and everyone's working runs with my paused one",
+    async () => {
+      const app = await start({ gated: true });
+      const me = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      const maya = await seedUser(app.storage, { name: "Maya", github: { id: 2, login: "maya" } });
+      const cwd = await addTestProject(app, "shop");
+      const run = (name: string, user: string, state: Partial<State>) =>
+        addTestRun(app, { name, project: "shop", cwd, live: true, run: { user }, state });
+      const [y, m, d] = [new Date().getFullYear(), new Date().getMonth(), new Date().getDate()];
+      const question = { question: "Keep the filters after a reload?", options: ["Yes", "No"] };
+      await run(
+        "search-filters",
+        me,
+        blockedOn({
+          reason: "question",
+          node: "design",
+          since,
+          details: { questions: [question] },
+        }),
+      );
+      await run("price-rounding", maya, blockedOn(waitsFor("artifacts/plan.md")));
+      await run("onboarding-copy", maya, {});
+      await run(
+        "login-case",
+        me,
+        blockedOn({
+          reason: "usage-limit",
+          node: "qa",
+          since,
+          details: { resumeAt: new Date(y, m, d, 14, 30).toISOString() },
+        }),
+      );
+
+      await app.signIn(me);
+      await homePage.open(app.origin);
+
+      expect(await homePage.needs()).toEqual(["search-filters"]);
+      const waiting = homePage.waiting("search-filters");
+      expect(await waiting.textContent()).toContain("Keep the filters after a reload?");
+      expect(await waiting.locator("a.button").textContent()).toBe("Answer");
+      expect((await homePage.working()).toSorted()).toEqual(["login-case", "onboarding-copy"]);
+      expect(await homePage.live("login-case").textContent()).toContain("Paused, resumes 14:30");
+      expect(await homePage.badge().textContent()).toBe("1");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "on a server with no runs, Home shows four workflow cards and the rest in the menu, and a refused start says why and starts nothing",
+    async () => {
+      const app = await start({
+        checks: [
+          {
+            name: "GH_TOKEN",
+            status: "fail",
+            optional: false,
+            detail: "not set",
+            fix: ["add it to .env"],
+          },
+        ],
+      });
+      const workflow = (name: string, inputs: string) =>
+        `name: ${name}\ninputs: ${inputs}\nnodes:\n  - { id: a, type: exec, runtime: sh, script: "true", input: {} }\n`;
+      const text = "{ type: string, required: true }";
+      await addTestProject(app, "shop", {
+        "orchestrate.config.yaml": "version: 2\nworkflowPath: flows\n",
+        "flows/triage.yaml": workflow("triage", `{ prompt: ${text} }`),
+        "flows/release.yaml": workflow("release", `{ prompt: ${text}, version: ${text} }`),
+      });
+      await homePage.open(app.origin);
+
+      await homePage.workflowCards().first().waitFor();
+      const names = await homePage.workflowCards().locator(".run-name").allTextContents();
+      expect(names).toEqual(["task", "quick", "pr-fix", "regression"]);
+      // release also needs a version, and setup takes no task; the box has a field for neither
+      const offered = await homePage.offeredWorkflows();
+      expect(offered).toEqual([...names, "flows/triage.yaml", "skill"]);
+
+      const quick = homePage.workflowCards().filter({ hasText: "quick" });
+      await quick.click();
+      expect(await quick.getAttribute("aria-pressed")).toBe("true");
+      const choices = { project: "shop", workflow: "quick", asks: true };
+      await homePage.pressStart("Retry a declined card once", choices);
+      const refusal = homePage.startError();
+      await refusal.filter({ hasText: "GH_TOKEN: not set" }).waitFor();
+      expect(await refusal.textContent()).toContain("fix: add it to .env");
+      expect(new URL(page.url()).pathname).toBe("/");
+      expect(await page.locator("#task").inputValue()).toBe("Retry a declined card once");
+      expect(await app.storage.runs.listRuns()).toEqual([]);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a project's two broken workflow files show on Home as one line, and pressing it names each file",
+    async () => {
+      const app = await start();
+      await addTestProject(app, "shop", {
+        "orchestrate.config.yaml": "version: 2\nworkflowPath: flows\n",
+        "flows/old.yaml": "name: [old\n",
+        "flows/older.yaml": "name: [older\n",
+      });
+      await homePage.open(app.origin);
+
+      const problems = homePage.workflowProblems();
+      await problems.waitFor();
+      expect(await problems.innerText()).toBe("2 problems with this project's workflows");
+      await problems.locator("summary").click();
+      const lines = await problems.locator("li").allInnerTexts();
+      expect(lines.map((line) => line.split(" ")[0])).toEqual(["old.yaml", "older.yaml"]);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a person whose GitHub is not connected starts a run, and Home stays open to say it will stop at push",
+    async () => {
+      const app = await start({ gated: true });
+      const me = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      await addTestProject(app, "shop");
+      await app.signIn(me);
+      await homePage.open(app.origin);
+
+      const choices = { project: "shop", workflow: "quick", asks: true };
+      await homePage.pressStart("Retry a declined card once", choices);
+
+      const note = homePage.startNote();
+      await note.filter({ hasText: "GitHub is not connected for Asha Rao" }).waitFor();
+      expect(new URL(page.url()).pathname).toBe("/");
+      const [run] = await app.storage.runs.listRuns();
+      expect(await note.locator("a").getAttribute("href")).toBe(`/runs/${run?.id}`);
+    },
+    JOURNEY_MS,
+  );
+
+  const quick = { project: "shop", workflow: "quick", asks: true };
+
+  test(
+    "a run on a Bitbucket project opens at once, with no word about GitHub, which it never pushes to",
+    async () => {
+      const app = await start({ gated: true });
+      const me = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      await addTestProject(app, "shop", {
+        "orchestrate.config.yaml": "version: 2\ngitHost: bitbucket\n",
+      });
+      await app.signIn(me);
+      await homePage.open(app.origin);
+      const id = await homePage.startRun("Retry a declined card once", quick);
+      expect((await app.storage.runs.findRun(id))?.source).toBe("web");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "Start run opens the run within 10 seconds while GitHub does not answer",
+    async () => {
+      const app = await start({
+        gated: true,
+        githubFetch: (_url, init) =>
+          new Promise((_resolve, reject) => {
+            const signal = init?.signal;
+            signal?.addEventListener("abort", () => reject(signal.reason));
+          }),
+      });
+      const me = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha", token: "gho_asha" },
+      });
+      await addTestProject(app, "shop");
+      await app.signIn(me);
+      await homePage.open(app.origin);
+      await homePage.startRun("Retry a declined card once", quick);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "after another project is picked, Start run waits for that project's workflows",
+    async () => {
+      const app = await start();
+      const own = (name: string) => ({
+        "orchestrate.config.yaml": "version: 2\nworkflowPath: flows\n",
+        [`flows/${name}.yaml`]: `name: ${name}\ninputs: { prompt: { type: string, required: true } }\nnodes:\n  - { id: a, type: exec, runtime: sh, script: "true", input: {} }\n`,
+      });
+      await addTestProject(app, "alpha", own("triage"));
+      await addTestProject(app, "beta", own("digest"));
+      await homePage.open(app.origin);
+      await homePage.pickProject("alpha");
+      await page.locator("#workflow option", { hasText: "triage" }).waitFor({ state: "attached" });
+
+      const { promise: isAnswered, resolve: answer } = Promise.withResolvers<void>();
+      await page.route("**/api/projects/beta/workflows", async (route) => {
+        await isAnswered;
+        await route.continue();
+      });
+      await homePage.pickProject("beta");
+      expect(await homePage.startButton().isDisabled()).toBe(true);
+      answer();
+      await page.locator("#workflow option", { hasText: "digest" }).waitFor({ state: "attached" });
+      expect(await homePage.startButton().isDisabled()).toBe(false);
+      expect(await homePage.offeredWorkflows()).not.toContain("flows/triage.yaml");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "SC16: a person starts a run with questions off, then opens the run that waits for them, comments on its plan and approves it",
+    async () => {
+      const app = await start();
+      await addWaitingRun(app);
+
+      await homePage.open(app.origin);
+      const id = await homePage.startRun("Retry a declined card once", {
+        project: "shop",
+        workflow: "quick",
+        asks: false,
+      });
+      expect(await runPage.fact("Started by").textContent()).toContain("the web");
+      expect(await runPage.fact("Asks questions").textContent()).toBe("No");
+      expect(await runPage.policies()).toContain("interaction: false");
+      expect((await app.storage.runs.findRun(id))?.source).toBe("web");
+
+      await homePage.open(app.origin);
+      expect(await homePage.needs()).toEqual(["retry-bug"]);
+      expect(await homePage.working()).toEqual([id]);
+
+      await runsPage.open(app.origin);
+      await runsPage.row("retry-bug").locator(".state a").click();
+      await filePage.isOpen("plan.md");
+
+      await homePage.open(app.origin);
+      await homePage.openWaiting("retry-bug");
+      expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe(
+        "/runs/r-retry-bug#artifacts/plan.md",
+      );
+      await filePage.isOpen("plan.md");
+      await runPage.openTab("Activity");
+      await runPage.now().getByRole("button", { name: "Review plan.md" }).click();
+      await filePage.isOpen("plan.md");
+      await filePage.select("Start small");
+      await filePage.comment("How small?");
+      // with nothing for the team there is one list, and no tab to pick it by
+      expect(await agentPanel.tab("agent").count()).toBe(0);
+
+      await filePage.approve().click();
+      await filePage.approve().waitFor({ state: "hidden" });
+      await agentPanel.card("Approved").waitFor();
+      await homePage.open(app.origin);
+      expect(await homePage.needs()).toEqual([]);
+      expect(await homePage.working()).toContain("retry-bug");
+    },
+    JOURNEY_MS,
+  );
+});
+
+describe("notices", () => {
+  type Notice = Parameters<typeof import("./page-shared.ts")["notify"]>[0];
+  const notify = (notice: Notice): Promise<void> =>
+    page.evaluate(
+      async ([given, src]) => {
+        const shared: typeof import("./page-shared.ts") = await import(src);
+        shared.notify(given);
+      },
+      [notice, "/assets/shared.js"] as const,
+    );
+
+  test(
+    "any page can say something in its corner: plain words that go by themselves unless the pointer holds them or they ask to be handled, three at most, one for a key, and a link the browser follows",
+    async () => {
+      const app = await start();
+      await page.clock.install();
+      await homePage.open(app.origin);
+      await page.locator("#task").focus();
+
+      await notify({ title: "<b>Saved</b>", body: "To <i>disk</i>" });
+      await notices.notice("<b>Saved</b>").filter({ hasText: "To <i>disk</i>" }).waitFor();
+      await notify({ title: "Held", duration: 1000 });
+      await notify({ title: "Handle me", duration: "until-handled" });
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("task");
+      await notices.notice("Held").hover();
+      await page.clock.runFor(10_000);
+      await notices.isGone("Saved");
+      await notices.notice("Held").waitFor();
+      await page.mouse.move(0, 0);
+      await page.clock.runFor(2000);
+      await notices.isGone("Held");
+      await notices.close("Handle me");
+      await notices.isGone("Handle me");
+
+      for (const title of ["One", "Two", "Three", "Four"]) {
+        await notify({ title, key: title, duration: "until-handled" });
+      }
+      await notices.isGone("One");
+      await notify({ title: "Two again", key: "Two", duration: "until-handled" });
+      const listed = page.locator("#notices", { hasText: /^ThreeFourTwo again$/ });
+      await listed.waitFor();
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      const [stack, menu] = [page.locator("#notices"), page.locator(".side-links")];
+      const box = await stack.boundingBox();
+      expect(box?.width).toBeGreaterThan(350);
+      expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThan((await menu.boundingBox())?.y ?? 0);
+
+      const button = { text: "Open runs", link: "/runs" };
+      await notify({ title: "Look", button, duration: "until-handled" });
+      await notices.link("Look").click();
+      await runsPage.isOpen();
+      await runPage.back();
+      await page.locator("#start").waitFor();
+    },
+    JOURNEY_MS,
+  );
+});
+
+describe("Settings", () => {
+  test(
+    "at 768 pixels wide a token's name stands on one line and its Revoke button inside the box",
+    async () => {
+      const app = await start({ gated: true });
+      const me = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      await app.storage.users.createToken(me, "CLI on asha-mbp", "hash-1");
+      await app.signIn(me);
+      await page.setViewportSize({ width: 768, height: 900 });
+      await settingsPage.open(app.origin);
+
+      const token = settingsPage.token("CLI on asha-mbp");
+      const row = await token.boundingBox();
+      const revoke = await token.getByRole("button").boundingBox();
+      if (row === null || revoke === null) throw new Error("the token's row is not drawn");
+      expect(row.height).toBeLessThan(100);
+      expect(revoke.x + revoke.width).toBeLessThanOrEqual(row.x + row.width);
+    },
+    JOURNEY_MS,
+  );
+});
+
+describe("Runs", () => {
+  test(
+    "SC19: a project picked in the address stays through a reload, All projects takes it out, and an unknown one shows every run",
+    async () => {
+      const app = await start();
+      for (const project of ["shop", "web"]) {
+        const cwd = await addTestProject(app, project);
+        await addTestRun(app, { name: `${project}-one`, project, cwd, live: true });
+        await addTestRun(app, { name: `${project}-two`, project, cwd, live: true });
+      }
+      const every = ["shop-one", "shop-two", "web-one", "web-two"];
+      const shown = async () => (await runsPage.names()).toSorted();
+
+      await runsPage.open(app.origin, "?project=shop");
+      expect(await shown()).toEqual(["shop-one", "shop-two"]);
+      await runsPage.reload();
+      expect(await shown()).toEqual(["shop-one", "shop-two"]);
+      expect(await runsPage.project()).toBe("shop");
+
+      await runsPage.pickProject("");
+      expect(await shown()).toEqual(every);
+      expect(runsPage.projectInAddress()).toBeNull();
+
+      await runsPage.open(app.origin, "?project=nobody");
+      expect(await shown()).toEqual(every);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a press on Started or Duration sorts every page's runs, a second press turns the order round, coming back keeps it, and a phone sorts from a menu",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      // run-1 is the newest and took the least time
+      const names = Array.from({ length: 25 }, (_, n) => `run-${n + 1}`);
+      const now = Date.now();
+      for (const [n, name] of names.entries()) {
+        const createdAt = new Date(now - (n + 1) * 3_600_000).toISOString();
+        const completedAt = new Date(Date.parse(createdAt) + (n + 1) * 60_000).toISOString();
+        const state = { status: "completed", completedAt } as const;
+        await addTestRun(app, {
+          name,
+          project: "shop",
+          cwd,
+          live: false,
+          run: { createdAt },
+          state,
+        });
+      }
+      const oldest = names.toReversed();
+
+      await page.setViewportSize({ width: 1700, height: 900 });
+      await runsPage.open(app.origin);
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await runsPage.turn("Next");
+      await runsPage.sortBy("Started").click();
+      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+      await runsPage.sortBy("Duration").click();
+      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+      await page.keyboard.press("Enter");
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+
+      await runsPage.sortBy("Duration").click();
+      await runsPage.row("run-25").locator(".state").click();
+      await runPage.isOpen();
+      await page.goBack();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+
+      await page.setViewportSize({ width: 390, height: 800 });
+      await page.getByRole("combobox", { name: "Sort" }).selectOption("Newest first");
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "Runs lists 20 at a time, coming back from a run opens the page it was on, and a search looks through every page",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      // run-1 is the newest
+      const names = Array.from({ length: 45 }, (_, n) => `run-${n + 1}`);
+      for (const [n, name] of names.entries()) {
+        const createdAt = new Date(Date.now() - (n + 1) * 60_000).toISOString();
+        await addTestRun(app, { name, project: "shop", cwd, live: false, run: { createdAt } });
+      }
+
+      await runsPage.open(app.origin);
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await runsPage.turn("Next");
+      expect(await runsPage.names()).toEqual(names.slice(20, 40));
+      await runsPage.turn("Next");
+      expect(await runsPage.names()).toEqual(names.slice(40));
+      expect(await runsPage.pager().getByRole("button", { name: "Next" }).isDisabled()).toBe(true);
+
+      await runsPage.row("run-45").locator(".state").click();
+      await runPage.isOpen();
+      await page.goBack();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(names.slice(40));
+
+      await runsPage.search("run-3");
+      expect(await runsPage.names()).toEqual(names.filter((name) => name.includes("run-3")));
+      expect(await runsPage.pager().isVisible()).toBe(false);
+
+      await runsPage.open(app.origin, "?page=9");
+      expect(await runsPage.names()).toEqual(names.slice(40));
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "only the rows of Runs scroll: the filters, column names and Next stay in view, a redraw keeps the place, and another page starts at its top",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      for (let n = 1; n <= 45; n += 1) {
+        const createdAt = new Date(Date.now() - n * 60_000).toISOString();
+        await addTestRun(app, {
+          name: `run-${n}`,
+          project: "shop",
+          cwd,
+          live: false,
+          run: { createdAt },
+        });
+      }
+      const around = ["#search", "#project", "#tabs", ".head", "#next"];
+
+      await page.setViewportSize({ width: 1500, height: 900 });
+      await runsPage.open(app.origin);
+      expect(await runsPage.inView()).toEqual(around);
+      await runsPage.scrollRowsToEnd();
+      expect(await runsPage.inView()).toEqual(around);
+      expect(await runsPage.windowScrolls()).toEqual({ by: 0, at: 0 });
+
+      const place = await runsPage.scrollTop();
+      expect(place).toBeGreaterThan(0);
+      const remove = runsPage.row("run-19").locator('[data-act="delete"]');
+      await remove.focus();
+      await addTestRun(app, { name: "newest", project: "shop", cwd, live: false });
+      await runsPage.row("newest").waitFor();
+      expect(await runsPage.scrollTop()).toBe(place);
+      expect(
+        await page.evaluate(() =>
+          document.activeElement?.closest("[data-run]")?.getAttribute("data-run"),
+        ),
+      ).toBe("r-run-19");
+
+      await runsPage.turn("Next");
+      expect(await runsPage.scrollTop()).toBe(0);
+      expect(await runsPage.inView()).toEqual(around);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect((await runsPage.windowScrolls()).by).toBeGreaterThan(0);
+      expect(await runsPage.inView()).toContain("#next");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a search that finds nothing says so and clears, a press on the row opens the run, and the run says what it came to and shows its whole prompt",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const prompt = `Save cards. ${"Keep every card a person has paid with. ".repeat(30)}The end.`;
+      await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: false,
+        run: { inputs: { prompt }, source: "web" },
+        state: {
+          status: "completed",
+          completedAt: new Date().toISOString(),
+          nodeRuns: {
+            ship: {
+              nodeRunId: "n-ship",
+              nodeType: "agent",
+              status: "completed",
+              startedAt: since,
+              completedAt: since,
+              artifacts: [],
+              summary: "Cards are saved, and 12 tests pass.",
+            },
+          },
+        },
+      });
+
+      await runsPage.open(app.origin);
+      await runsPage.search("zzz");
+      await runsPage.empty().waitFor();
+      await runsPage.empty().getByRole("button").click();
+      const row = runsPage.row("saved-cards");
+      expect(await row.locator(".project, .flow, .pulls, .by, .from").allTextContents()).toEqual([
+        "shop",
+        "task",
+        "–",
+        "You",
+        "Web",
+      ]);
+
+      await row.locator(".state").click();
+      await runPage.isOpen();
+      expect(await runPage.result().textContent()).toContain("Cards are saved, and 12 tests pass.");
+      const shown = () =>
+        page.locator("#runPrompt").evaluate((node) => node.scrollHeight <= node.clientHeight + 1);
+      expect(await shown()).toBe(false);
+      await page.locator("#promptBtn").click();
+      expect(await shown()).toBe(true);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "SC21: Retry and Resume bring stopped runs back in the list, and a refused Retry says why and leaves its run failed",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const workflow =
+        'name: task\nnodes:\n  - { id: two, type: exec, runtime: sh, script: "exit 1", input: {} }\n';
+      const failedStep: NodeRun = {
+        nodeRunId: "n-two",
+        nodeType: "exec",
+        status: "failed",
+        startedAt: since,
+        completedAt: since,
+        artifacts: [],
+        output: { kind: "exit", message: "exit 1" },
+      };
+      const stopped = (name: string, status: "failed" | "cancelled", terminal: string | null) =>
+        addTestRun(app, {
+          name,
+          project: "shop",
+          cwd,
+          live: false,
+          run: { terminal },
+          state: {
+            status,
+            nodeRuns: { two: { ...failedStep, status } },
+          },
+          files: { "workflow.yaml": workflow },
+        });
+      await stopped("refund-emails", "failed", "t-refund-emails");
+      await stopped("dark-mode", "cancelled", "t-dark-mode");
+      // its agent session never opened, so there is none to bring back
+      await stopped("export-csv", "failed", null);
+      const alerts = collectAlerts();
+      const reads = (run: string, words: string) =>
+        runsPage.status(run).filter({ hasText: words }).waitFor();
+
+      await runsPage.open(app.origin);
+      await runsPage.press("refund-emails", "retry");
+      await reads("refund-emails", "Running");
+      await runsPage.press("dark-mode", "resume");
+      await reads("dark-mode", "Running");
+      expect(alerts).toEqual([]);
+
+      await runsPage.press("export-csv", "retry");
+      await waitFor(() => alerts.length === 1);
+      expect(alerts[0]).toContain("never started its agent session");
+      await reads("export-csv", "Failed");
+    },
+    JOURNEY_MS,
+  );
+  test(
+    "coming back from a run opens Runs on the same status, search, page and row, a turned page is no step back, a phone comes back to where its window was, as Home does, and Back never opens a run that was deleted",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      // run-1 is the newest, and the even ones are done
+      for (let n = 1; n <= 45; n++) {
+        const createdAt = new Date(Date.now() - n * 60_000).toISOString();
+        const done = { status: "completed", completedAt: createdAt } as const;
+        await addTestRun(app, {
+          name: `run-${n}`,
+          project: "shop",
+          cwd,
+          live: false,
+          run: { createdAt },
+          state: n % 2 === 0 ? done : {},
+        });
+      }
+      const failed = Array.from({ length: 23 }, (_, n) => `run-${2 * n + 1}`);
+      // older than every other run, and still working, so Home lists them
+      const createdAt = new Date(Date.now() - 7_200_000).toISOString();
+      for (let n = 1; n <= 30; n++) {
+        const name = `live-${n}`;
+        await addTestRun(app, { name, project: "shop", cwd, live: true, run: { createdAt } });
+      }
+
+      await page.setViewportSize({ width: 1400, height: 640 });
+      await homePage.open(app.origin);
+      await runsPage.open(app.origin);
+      await runsPage.filter("failed");
+      await runsPage.search("run-");
+      await runsPage.turn("Next");
+      expect(await runsPage.names()).toEqual(failed.slice(20));
+      await runsPage.turn("Previous");
+      await runsPage.scrollRowsTo(300);
+      // a press brings its row whole into view first
+      await runsPage.row("run-21").scrollIntoViewIfNeeded();
+      const row = await runsPage.scrollTop();
+      expect(row).toBeGreaterThan(40);
+      await runsPage.openRun("run-21");
+      await runPage.back();
+      await runsPage.isOpen();
+      expect(await runsPage.filtered()).toBe("failed");
+      expect(await runsPage.searched()).toBe("run-");
+      expect(await runsPage.names()).toEqual(failed.slice(0, 20));
+      await comesTo(runsPage.scrollTop, row);
+      await runsPage.reload();
+      expect(await runsPage.names()).toEqual(failed.slice(0, 20));
+      await comesTo(runsPage.scrollTop, row);
+
+      await runsPage.turn("Next");
+      await runsPage.openRun("run-45");
+      await runPage.back();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(failed.slice(20));
+      await runPage.back();
+      await homePage.startButton().waitFor();
+      await runPage.forward();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(failed.slice(20));
+
+      const said = collectAlerts();
+      await runsPage.openRun("run-45");
+      await runPage.openTab("Activity");
+      await runPage.remove();
+      expect(said).toHaveLength(1);
+      expect(await runsPage.names()).not.toContain("run-45");
+      await runPage.back();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(failed.slice(20, 22));
+
+      await page.setViewportSize({ width: 390, height: 700 });
+      await runsPage.open(app.origin);
+      await runsPage.scrollWindowTo(900);
+      await runsPage.row("run-12").scrollIntoViewIfNeeded();
+      const at = (await runsPage.windowScrolls()).at;
+      expect(at).toBeGreaterThan(200);
+      await runsPage.openRun("run-12");
+      await runPage.back();
+      await runsPage.isOpen();
+      await comesTo(async () => (await runsPage.windowScrolls()).at, at);
+
+      await homePage.open(app.origin);
+      // a press brings its link into view first, and so does the pointer over it
+      await homePage.live("live-20").locator("a.run-name").hover();
+      const home = await runPage.windowTop();
+      expect(home).toBeGreaterThan(200);
+      await homePage.openRun("live-20");
+      await runPage.back();
+      await homePage.live("live-20").waitFor();
+      await comesTo(runPage.windowTop, home);
+    },
+    2 * JOURNEY_MS,
+  );
+});
+
+describe("signing in", () => {
+  test(
+    "a person sent to sign in comes back to the tab or the file they asked for, not only to its run",
+    async () => {
+      const open = await start();
+      await loginPage.open(open.origin, "?next=%2Fruns%2Fr-saved-cards#artifacts/plan.md");
+      expect(await loginPage.comesBackTo()).toBe("/runs/r-saved-cards#artifacts/plan.md");
+
+      const app = await start({ gated: true });
+      const me = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      const cwd = await addTestProject(app, "shop");
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: false,
+        run: { user: me },
+      });
+      await app.signIn(me);
+      // the page asks for these by itself as it opens, and would leave before the press
+      await page.route("**/pull-requests", (route) => route.abort());
+      await runPage.open(app.origin, run.id);
+      await page.context().clearCookies();
+      await runPage.openTab("Sessions");
+      await page.waitForURL("**/login?*", { waitUntil: "commit" });
+      expect(new URL(page.url()).searchParams.get("next")).toBe(`/runs/${run.id}#sessions`);
+    },
+    JOURNEY_MS,
+  );
+});
+
+describe("Automations", () => {
+  const NIGHTLY = [
+    "name: nightly",
+    "inputs:",
+    "  prompt: { type: string, required: true }",
+    "trigger:",
+    '  cron: "30 1 * * 1-5"',
+    "  timezone: UTC",
+    "  inputs: { prompt: run the slow tests }",
+    "nodes:",
+    '  - { id: a, type: exec, runtime: sh, script: "true", input: {} }',
+    "",
+  ].join("\n");
+
+  test(
+    "SC22: each schedule shows its next run and last result, a run that could not start says why, the picked project stays through a reload, and Run now links the run it started",
+    async () => {
+      const app = await start();
+      const shop = await addTestProject(app, "shop", { "nightly.yaml": NIGHTLY });
+      const web = await addTestProject(app, "web");
+      const schedule = async (project: string, name: string, cwd: string) => {
+        const saved = await app.storage.triggers.save({
+          name,
+          project,
+          workflow: join(cwd, `${name}.yaml`),
+          config: null,
+          cron: "30 1 * * 1-5",
+          timezone: "UTC",
+          nextFireAt: new Date(Date.now() + 5 * 3_600_000).toISOString(),
+        });
+        if (!saved.ok) throw new Error(`${name} was not saved`);
+        return saved.value;
+      };
+      await schedule("shop", "nightly", shop);
+      const digest = await schedule("web", "digest", web);
+      const audit = await schedule("web", "audit", web);
+      await app.storage.triggers.appendFire({
+        triggerId: audit.id,
+        slot: since,
+        status: "failed",
+        reason: "BLOCKED GH_TOKEN",
+        at: since,
+      });
+      const ended = await addTestRun(app, {
+        name: "digest-dec-14",
+        project: "web",
+        cwd: web,
+        live: false,
+        run: { source: "trigger" },
+        state: { status: "completed", completedAt: new Date().toISOString() },
+      });
+      await app.storage.triggers.appendFire({
+        triggerId: digest.id,
+        slot: since,
+        status: "started",
+        runId: ended.id,
+        runName: "digest-dec-14",
+        at: since,
+      });
+
+      await automationsPage.open(app.origin);
+      expect((await automationsPage.names()).toSorted()).toEqual(["audit", "digest", "nightly"]);
+      for (const name of ["audit", "digest", "nightly"]) {
+        expect(await automationsPage.row(name).textContent()).toContain("in 5 h");
+      }
+      expect(await automationsPage.lastRun("digest").textContent()).toContain("Done");
+      expect(await automationsPage.lastRun("nightly").textContent()).toContain("Not run yet");
+      const refused = automationsPage.lastRun("audit");
+      expect(await refused.locator(".mark").textContent()).toBe("Not started");
+      expect(await refused.locator(".reason").textContent()).toBe("BLOCKED GH_TOKEN");
+
+      await automationsPage.pickProject("shop");
+      expect(await automationsPage.names()).toEqual(["nightly"]);
+      await automationsPage.reload();
+      expect(await automationsPage.names()).toEqual(["nightly"]);
+      expect(automationsPage.projectInAddress()).toBe("shop");
+
+      await automationsPage.runNow("nightly");
+      const link = automationsPage.lastRun("nightly").locator("a");
+      await link.waitFor();
+      const [started] = (await app.storage.runs.listRuns()).filter((run) => run.project === "shop");
+      expect(await link.getAttribute("href")).toBe(`/runs/${started?.id}`);
+      expect(started?.source).toBe("trigger");
+
+      // the web project holds no audit.yaml, so its Run now starts nothing and the row says why
+      const alerts = collectAlerts();
+      await automationsPage.pickProject("web");
+      await automationsPage.runNow("audit");
+      await refused.locator(".reason", { hasText: "audit.yaml" }).waitFor();
+      expect(alerts).toEqual([]);
+      // a schedule removed meanwhile is refused
+      await app.storage.triggers.remove(digest.id);
+      await automationsPage.runNow("digest");
+      await waitFor(() => alerts.length === 1);
+      expect(alerts[0]).toContain("digest");
+    },
+    JOURNEY_MS,
+  );
+});
+
+describe("a run's page", () => {
+  const PAGE = "<!doctype html><html><body><p>Sign in to go on</p></body></html>";
+
+  test(
+    "SC13: selected words offer a comment with no switch and still copy, and C opens the box for them or the whole file, whatever its kind, but never while typing",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: true,
+        files: {
+          "artifacts/design.md": DESIGN,
+          "artifacts/data.json": "{}\n",
+          "artifacts/mock.html": PAGE,
+        },
+      });
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      const isBoxOpen = () => filePage.composer().isVisible();
+
+      await runPage.open(app.origin, "r-saved-cards", "#artifacts/design.md");
+      await filePage.isOpen("design.md");
+      expect(await filePage.commentOnFile().isVisible()).toBe(true);
+      await filePage.select("Start small");
+      await page.keyboard.press("ControlOrMeta+c");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Start small");
+      expect(await isBoxOpen()).toBe(false);
+
+      await page.keyboard.press("c");
+      expect(await filePage.quote().textContent()).toBe("Start small");
+      expect(await filePage.words().inputValue()).toBe("");
+      await filePage.closeComposer();
+
+      await filePage.clearSelection();
+      await page.keyboard.press("c");
+      expect(await isBoxOpen()).toBe(true);
+      expect(await filePage.quote().isVisible()).toBe(false);
+      expect(await filePage.composerTitle()).toBe("Comment on design.md");
+      await filePage.closeComposer();
+
+      await agentPanel.box().click();
+      await page.keyboard.type("c");
+      expect(await agentPanel.box().inputValue()).toBe("c");
+      expect(await isBoxOpen()).toBe(false);
+
+      await filePage.open("data.json");
+      await page.keyboard.press("c");
+      expect(await filePage.composerTitle()).toBe("Comment on data.json");
+      await filePage.closeComposer();
+
+      await filePage.open("mock.html");
+      await page.frameLocator("#htmlFrame").getByText("Sign in to go on").click();
+      await filePage.select("Sign in", { inFrame: true });
+      await page.keyboard.press("c");
+      await filePage.composer().waitFor();
+      expect(await filePage.quote().textContent()).toBe("Sign in");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "SC23: the agent panel keeps its words and place on every tab, answers during and after the run, and says why it is off",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      // the terminal's own script comes from a CDN, which this journey does not need
+      await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: true,
+        files: { "artifacts/design.md": DESIGN },
+      });
+      await app.storage.comments.add(
+        run.id,
+        Array.from({ length: 30 }, (_, i) => ({
+          artifactId: null,
+          audience: "agent" as const,
+          kind: "global" as const,
+          text: `Question ${i + 1}`,
+        })),
+        { runState: "running" },
+      );
+      const asked = async (words: string) =>
+        (await app.storage.comments.list(run.id)).find((comment) => comment.text === words);
+
+      await runPage.open(app.origin, run.id);
+      await agentPanel.card("Question 30").waitFor();
+      await agentPanel.box().fill("Half a thought");
+      await agentPanel.scrollTo(180);
+      for (const tab of [
+        "Artifacts",
+        "Sessions",
+        "Code",
+        "Terminal",
+        "Activity",
+        "Overview",
+      ] as const) {
+        await runPage.openTab(tab);
+        expect([tab, await agentPanel.self().isVisible()]).toEqual([tab, true]);
+        expect([tab, await agentPanel.box().inputValue()]).toEqual([tab, "Half a thought"]);
+        // the file and the repository have lists of their own
+        if (tab === "Artifacts" || tab === "Code") continue;
+        expect([tab, await agentPanel.scrollTop()]).toEqual([tab, 180]);
+      }
+
+      await agentPanel.ask("Why a new column?");
+      const during = await asked("Why a new column?");
+      expect(during?.artifactId).toBeNull();
+      await app.storage.comments.reply(run.id, during?.id ?? "", {
+        status: "answered",
+        text: "The gateway does not store the choice.",
+      });
+      await agentPanel
+        .card("Why a new column?")
+        .filter({ hasText: "The gateway does not store the choice." })
+        .waitFor();
+
+      app.alive.delete("t-saved-cards");
+      const named = { id: run.id, cwd, name: "saved-cards" };
+      const finished = { type: "workflow.completed", source: "workflow", payload: {} };
+      const ended = await appendRunEvent(app.storage, named, finished);
+      if (!ended.ok) throw new Error(ended.error);
+      await runPage.status().filter({ hasText: "Done" }).waitFor();
+      await agentPanel.ask("Did it ship?");
+      await agentPanel.card("Did it ship?").filter({ hasText: "Yes." }).waitFor();
+      expect((await asked("Did it ship?"))?.artifactId).toBeNull();
+
+      await addTestRun(app, {
+        name: "nightly",
+        project: "shop",
+        cwd,
+        live: true,
+        run: {
+          policies: {
+            values: { interaction: false, learning: true },
+            sources: { interaction: "cli" },
+          },
+        },
+      });
+      await runPage.open(app.origin, "r-nightly");
+      // this run has no session whose cost is known
+      await runPage.fact("Cost").filter({ hasText: "Not available" }).waitFor();
+      await agentPanel.note().filter({ hasText: "interaction policy is off" }).waitFor();
+      expect(await agentPanel.box().isDisabled()).toBe(true);
+      expect(await agentPanel.send().isDisabled()).toBe(true);
+      expect(await runPage.fact("Asks questions").textContent()).toBe("No");
+    },
+    JOURNEY_MS,
+  );
+
+  const LONG_ANSWER = Array.from({ length: 60 }, (_, i) => `- Reason ${i + 1} to start small`).join(
+    "\n",
+  );
+  const ON_WORDS = { quote: "Start small", before: "", after: " and grow." };
+  // A live run with a document, and a question on its words that the agent answered at length.
+  const addAnsweredRun = async (app: TestApp): Promise<WorkflowRun> => {
+    const run = await addTestRun(app, {
+      name: "saved-cards",
+      project: "shop",
+      cwd: await addTestProject(app, "shop"),
+      live: true,
+      files: { "artifacts/design.md": `${DESIGN}\n${"More words.\n\n".repeat(80)}` },
+    });
+    const { id: artifactId } = await app.storage.artifacts.ensureForPath(
+      run.id,
+      "artifacts/design.md",
+    );
+    const asked = { artifactId, kind: "comment", text: "Why small?", anchor: ON_WORDS } as const;
+    await app.storage.comments.add(run.id, [{ ...asked, audience: "agent" }], {
+      runState: "running",
+    });
+    await answerFirst(app, run, LONG_ANSWER);
+    return run;
+  };
+  const answerFirst = async (app: TestApp, run: WorkflowRun, text: string): Promise<void> => {
+    const [first] = await app.storage.comments.list(run.id);
+    await app.storage.comments.reply(run.id, first?.id ?? "", { status: "answered", text });
+  };
+  const hasFocus = (target: Locator) => target.evaluate((node) => node === document.activeElement);
+
+  test(
+    "the closed comments panel leaves a strip with the count of the open ones, stays closed over a reload, and gets a dot for an agent's or a teammate's new words alone, which opening it clears",
+    async () => {
+      const app = await start({ gated: true });
+      const github = (id: number, login: string) => ({ id, login });
+      const asha = await seedUser(app.storage, { name: "Asha Rao", github: github(1, "asha") });
+      const bo = await seedUser(app.storage, { name: "Bo", github: github(2, "bo") });
+      const run = await addAnsweredRun(app);
+      const say = (userId: string, text: string, audience: "agent" | "team" = "team") =>
+        app.storage.comments.add(run.id, [{ artifactId: null, audience, kind: "global", text }], {
+          userId,
+          runState: "running",
+        });
+      await say(bo, "Looks fine");
+      await app.signIn(asha);
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      await agentPanel.card("Why small?").waitFor();
+      expect(await agentPanel.strip().isVisible()).toBe(false);
+
+      await agentPanel.close().click();
+      expect(await agentPanel.self().isVisible()).toBe(false);
+      expect(await hasFocus(agentPanel.strip())).toBe(true);
+      await runPage.reload();
+      await agentPanel.strip().filter({ hasText: "2" }).waitFor();
+      expect(await agentPanel.self().isVisible()).toBe(false);
+      // the person's own words, once the page has them, are not new
+      await say(asha, "Mine too");
+      await agentPanel.strip().filter({ hasText: "3" }).waitFor();
+      expect([await agentPanel.hasDot(), await agentPanel.news().textContent()]).toEqual([
+        false,
+        "",
+      ]);
+
+      const [asked, note] = await app.storage.comments.list(run.id);
+      for (const arrive of [
+        () => answerFirst(app, run, "And it is cheaper."),
+        () =>
+          app.storage.comments.addUserReply(run.id, note?.id ?? "", "Ship it", {
+            userId: bo,
+            runState: "running",
+          }),
+        () => say(bo, "One more"),
+        () => say(bo, "And for the agent", "agent"),
+      ]) {
+        await arrive();
+        await agentPanel.news().filter({ hasText: /\w/ }).waitFor({ state: "attached" });
+        expect(await agentPanel.hasDot()).toBe(true);
+        await agentPanel.strip().click();
+        expect(await agentPanel.self().isVisible()).toBe(true);
+        await agentPanel.close().click();
+        expect(await agentPanel.hasDot()).toBe(false);
+        expect(await agentPanel.news().textContent()).toBe("");
+      }
+
+      // a mark opens the panel on its comment
+      await page.locator(`mark[data-cid="${asked?.id}"]`).click();
+      await agentPanel.thread("Why small?").waitFor();
+      expect(await agentPanel.strip().isVisible()).toBe(false);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a conversation opens large, takes a follow-up while an answer arrives, says why a post failed, resolves, and goes to its words with Back leading home; Escape, a press outside and Back close it, and a selection dragged out does not",
+    async () => {
+      const app = await start();
+      const run = await addAnsweredRun(app);
+      const thread = async () => (await app.storage.comments.list(run.id))[0];
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await runPage.open(app.origin, run.id);
+      await agentPanel.seeAll().click();
+
+      await conversation.open("Why small?");
+      expect(await conversation.message("Reason 60").count()).toBe(1);
+      expect(await conversation.self().locator(".clip-btn, .fold-line").count()).toBe(0);
+      expect((await conversation.self().boundingBox())?.width).toBeGreaterThan(780);
+      for (let i = 0; i < 12; i++) {
+        await page.keyboard.press("Tab");
+        expect(
+          await page.evaluate(() => document.activeElement?.closest("main") ?? null),
+        ).toBeNull();
+      }
+      await conversation.box().fill("Half a");
+      await conversation.scrollTo(200);
+      await answerFirst(app, run, "It is cheaper too.");
+      await conversation.message("It is cheaper too.").waitFor();
+      expect(await hasFocus(conversation.box())).toBe(true);
+      expect(await conversation.scrollTop()).toBe(200);
+      await page.keyboard.type(" thought");
+      await page.keyboard.press("Escape");
+      await conversation.isGone();
+      expect(await hasFocus(conversation.opener("Why small?"))).toBe(true);
+      const panelBox = agentPanel.card("Why small?").getByRole("textbox");
+      expect(await panelBox.inputValue()).toBe("Half a thought");
+      await panelBox.fill("Half a thought more");
+
+      await conversation.open("Why small?");
+      expect(await conversation.box().inputValue()).toBe("Half a thought more");
+      await page.route("**/reply", (route) => route.fulfill({ status: 502, body: "Not now" }));
+      await conversation.send().click();
+      await conversation.error().filter({ hasText: "Not now" }).waitFor();
+      expect(await conversation.box().inputValue()).toBe("Half a thought more");
+      await page.unroute("**/reply");
+      await conversation.send().click();
+      await conversation.message("Half a thought more").waitFor();
+      await conversation.self().locator(".awaited").waitFor();
+      expect((await thread())?.thread.at(-1)?.text).toBe("Half a thought more");
+      await page.waitForFunction(() =>
+        document.activeElement?.matches("dialog .reply-box :is(input, textarea)"),
+      );
+      expect(await conversation.box().inputValue()).toBe("");
+
+      await conversation.scrollTo(0);
+      const words = await conversation.message("Reason 3").locator("li").nth(2).boundingBox();
+      if (words === null) throw new Error("the answer is not on screen");
+      await page.mouse.move(words.x + 20, words.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(20, words.y + 60, { steps: 5 });
+      await page.mouse.up();
+      expect(await page.evaluate(() => getSelection()?.toString())).not.toBe("");
+      expect(await conversation.self().isVisible()).toBe(true);
+
+      await conversation.resolve().click();
+      await waitForAsync(async () => (await thread())?.resolvedAt !== undefined);
+      await conversation.box().waitFor({ state: "detached" });
+      expect(await conversation.message("Reason 60").count()).toBe(1);
+      await conversation.resolve().click();
+      await conversation.box().waitFor();
+      await page.mouse.click(20, 400);
+      await conversation.isGone();
+
+      await conversation.open("Why small?");
+      await conversation.goTo().click();
+      await conversation.isGone();
+      await standsAt("Artifacts design.md");
+      await conversation.open("Why small?");
+      await runPage.back();
+      await conversation.isGone();
+      await standsAt("Overview");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "on a phone the comments stand in a sheet that a floating button, a mark or a comment just sent opens and Go to text closes, and a conversation fills the screen above the keyboard",
+    async () => {
+      const app = await start();
+      const run = await addAnsweredRun(app);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      const [strip, sheet] = [agentPanel.strip(), agentPanel.self()];
+      await strip.filter({ hasText: "1" }).waitFor();
+      expect(await sheet.isVisible()).toBe(false);
+      const menuTop = async () => (await page.locator(".side-links").boundingBox())?.y ?? 0;
+      const floating = await strip.boundingBox();
+      expect((floating?.y ?? 0) + (floating?.height ?? 0)).toBeLessThan(await menuTop());
+
+      await answerFirst(app, run, "It is cheaper too.");
+      await agentPanel.news().filter({ hasText: /\w/ }).waitFor({ state: "attached" });
+      expect(await agentPanel.hasDot()).toBe(true);
+
+      for (const close of [
+        () => agentPanel.close().click(),
+        () => page.keyboard.press("Escape"),
+        () => page.mouse.click(200, 20),
+      ]) {
+        await strip.click();
+        await sheet.waitFor();
+        expect(await strip.isVisible()).toBe(false);
+        await close();
+        await sheet.waitFor({ state: "hidden" });
+        expect(await hasFocus(strip)).toBe(true);
+        expect(await agentPanel.hasDot()).toBe(false);
+      }
+
+      await page.locator("#docRoot mark").first().click();
+      await agentPanel.card("Why small?").waitFor();
+      await agentPanel.place("Why small?").click();
+      await sheet.waitFor({ state: "hidden" });
+      await filePage.select("Keep one file");
+      await filePage.comment("Which file?");
+      expect(await sheet.isVisible()).toBe(true);
+
+      await conversation.open("Why small?");
+      const size = async () => {
+        const { width = 0, height = 0 } = (await conversation.self().boundingBox()) ?? {};
+        return [width, height].map(Math.round);
+      };
+      expect(await size()).toEqual([390, 844]);
+      await conversation.box().click();
+      // a keyboard leaves the page its size and takes the lower part of what shows of it
+      const showKeyboard = (height: number) =>
+        page.evaluate((shown) => {
+          Object.defineProperty(visualViewport, "height", { configurable: true, value: shown });
+          visualViewport?.dispatchEvent(new Event("resize"));
+        }, height);
+      await showKeyboard(420);
+      const bottomOf = async (box: Locator) => {
+        const at = await box.boundingBox();
+        return (at?.y ?? 0) + (at?.height ?? 0);
+      };
+      expect(await bottomOf(conversation.box())).toBeLessThan(420);
+      await page.keyboard.press("Escape");
+      await conversation.isGone();
+      expect(await sheet.isVisible()).toBe(true);
+      await agentPanel.box().click();
+      expect(await bottomOf(agentPanel.box())).toBeLessThan(420);
+    },
+    JOURNEY_MS,
+  );
+
+  // A live run with two questions nobody has answered: on the run, and on words of its document.
+  const addAskedRun = async (app: TestApp) => {
+    const run = await addTestRun(app, {
+      name: "saved-cards",
+      project: "shop",
+      cwd: await addTestProject(app, "shop"),
+      live: true,
+      files: { "artifacts/design.md": `${DESIGN}\n${"More words.\n\n".repeat(80)}` },
+    });
+    const { id: artifactId } = await app.storage.artifacts.ensureForPath(
+      run.id,
+      "artifacts/design.md",
+    );
+    const ask = async (text: string, isOnFile = false): Promise<string> => {
+      const at = isOnFile
+        ? ({ artifactId, kind: "comment", anchor: ON_WORDS } as const)
+        : ({ artifactId: null, kind: "global" } as const);
+      const draft = { ...at, audience: "agent" as const, text };
+      const [added] = await app.storage.comments.add(run.id, [draft], { runState: "running" });
+      return added?.id ?? "";
+    };
+    const answer = (id: string, text: string, status: "answered" | "declined" = "answered") =>
+      app.storage.comments.reply(run.id, id, { status, text });
+    return { run, ask, answer };
+  };
+
+  test(
+    "an answer the reader cannot see arrive says so with a link to it, one for several that come together, and goes once they get there another way; one they see, one from before the page and the same one again say nothing",
+    async () => {
+      const app = await start();
+      const { run, ask, answer } = await addAskedRun(app);
+      const early = await ask("Asked early");
+      await answer(early, "Answered early.");
+      const onRun = await ask("Why a new column?");
+      const onFile = await ask("Why small?", true);
+      await runPage.open(app.origin, run.id);
+      await agentPanel.card("Why a new column?").waitFor();
+
+      await answer(onRun, "Seen as it came.");
+      await agentPanel.card("Seen as it came.").waitFor();
+      await page.waitForTimeout(1500);
+      await notices.all().waitFor({ state: "detached" });
+
+      await answer(onFile, "I will not.", "declined");
+      await notices.notice("Why small?").filter({ hasText: "design.md" }).waitFor();
+      await notices.link("Why small?").click();
+      await notices.isGone("Why small?");
+      await standsAt("Artifacts design.md");
+      await agentPanel.isInView("I will not.");
+      await waitForAsync(async () => runPage.address() === "#artifacts/design.md");
+      await runPage.back();
+      await standsAt("Overview");
+
+      // together, and reached one by one without the link
+      await answer(onFile, "Or maybe.");
+      const second = await ask("And why now?", true);
+      await answer(second, "It was asked for.");
+      await notices.notice("And why now?").filter({ hasText: "2" }).waitFor();
+      await runPage.openTab("Artifacts");
+      await agentPanel.card("Why small?").scrollIntoViewIfNeeded();
+      await agentPanel.card("And why now?").scrollIntoViewIfNeeded();
+      await notices.isGone("And why now?");
+
+      // a hidden browser tab shows it to nobody
+      const setTab = (state: "hidden" | "visible") =>
+        page.evaluate((now) => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, value: now });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, state);
+      await runPage.openTab("Overview");
+      await setTab("hidden");
+      await answer(onRun, "While you were away.");
+      await notices.notice("Why a new column?").waitFor();
+      await setTab("visible");
+      await notices.isGone("Why a new column?");
+
+      // open large, it is seen there alone
+      await conversation.open("Why a new column?");
+      await answer(onRun, "Read in the dialog.");
+      await conversation.message("Read in the dialog.").waitFor();
+      await answer(early, "One more thing.");
+      await notices.link("Asked early").click();
+      await conversation.isGone();
+      await agentPanel.isInView("One more thing.");
+      await standsAt("Overview");
+      await notices.all().waitFor({ state: "detached" });
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a comment's own address opens its tab, its file and its thread, in its fold when it is settled and in the sheet on a phone, and one that is not there opens the Overview",
+    async () => {
+      const app = await start();
+      const { run, ask, answer } = await addAskedRun(app);
+      const onFile = await ask("Why small?", true);
+      await answer(onFile, "It is cheaper.");
+      const settled = await ask("Settled long ago", true);
+      await answer(settled, "Done.");
+      await app.storage.comments.setResolved(run.id, settled, true);
+
+      await runPage.open(app.origin, run.id, `#comments/${onFile}`);
+      await standsAt("Artifacts design.md");
+      await agentPanel.isInView("It is cheaper.");
+      await waitForAsync(async () => runPage.address() === "#artifacts/design.md");
+
+      await runPage.open(app.origin, "r-saved-cards", "#activity");
+      await page.evaluate((id) => location.assign(`#comments/${id}`), settled);
+      await agentPanel.isInView("Settled long ago");
+      await runPage.back();
+      await standsAt("Activity");
+
+      await page.evaluate(() => location.assign("#comments/c999"));
+      await notices.all().waitFor();
+      await standsAt("Overview");
+      await waitForAsync(async () => runPage.address() === "");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      // another address of the page that is open would not load it anew
+      await page.goto("about:blank");
+      await runPage.open(app.origin, run.id, `#comments/${onFile}`);
+      await agentPanel.self().waitFor();
+      await agentPanel.isInView("It is cheaper.");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "the panel opens on the newest thread and stays at its end as more come, keeps the place of a reader who scrolled away, and a question that waits counts on by itself",
+    async () => {
+      const app = await start();
+      const { run, ask, answer } = await addAskedRun(app);
+      const [first = ""] = [await ask("Question one")];
+      for (let i = 2; i <= 20; i++) await ask(`Question ${i} of many`);
+      await page.setViewportSize({ width: 1400, height: 800 });
+      await runPage.open(app.origin, run.id);
+      await agentPanel.isInView("Question 20 of many");
+      await ask("Question 21 of many");
+      await agentPanel.isInView("Question 21 of many");
+
+      const waited = await agentPanel.waited("Question 21").textContent();
+      await agentPanel
+        .waited("Question 21")
+        .filter({ hasNotText: waited ?? "" })
+        .waitFor();
+
+      await agentPanel.scrollTo(900);
+      const topOf = async (words: string) =>
+        (await agentPanel.card(words).boundingBox())?.y ?? Number.NaN;
+      const before = await topOf("Question 10 of many");
+      await answer(first, LONG_ANSWER);
+      await notices.notice("Question one").waitFor();
+      expect(Math.abs((await topOf("Question 10 of many")) - before)).toBeLessThanOrEqual(2);
+      await ask("Question 22 of many");
+      await agentPanel.card("Question 22 of many").waitFor({ state: "attached" });
+      expect(Math.abs((await topOf("Question 10 of many")) - before)).toBeLessThanOrEqual(2);
+    },
+    JOURNEY_MS,
+  );
+
+  const FAILS = [
+    "name: task",
+    "nodes:",
+    '  - { id: planning, type: exec, runtime: sh, script: "true", input: {} }',
+    "  - { id: compact-after-planning, type: context, action: compact }",
+    "  - id: qa-loop",
+    "    type: loop",
+    '    until: "{{ false }}"',
+    "    maxIterations: 2",
+    "    nodes:",
+    '      - { id: fix, type: exec, runtime: sh, script: "true", input: {} }',
+    '      - { id: qa, type: exec, runtime: sh, script: "false", input: {} }',
+    '  - { id: commit, type: exec, runtime: sh, script: "true", input: {} }',
+    '  - { id: retro, type: exec, runtime: sh, script: "true", input: {}, always: true, allowFailure: true }',
+    "",
+  ].join("\n");
+
+  // Emits the steps of a run of FAILS: qa fails twice, which is the loop's limit, then retro runs.
+  const failInLoop = async (
+    app: TestApp,
+    run: Readonly<{ id: string; cwd: string; name: string }>,
+  ) => {
+    const emit = async (outcome: string, nodeId: string, payload: Record<string, JsonValue>) => {
+      const node = { source: "workflow", nodeId, nodeRunId: `n-${nodeId}` };
+      const event = { ...node, type: `workflow.node.${outcome}`, payload };
+      const added = await appendRunEvent(app.storage, run, event);
+      if (!added.ok) throw new Error(added.error);
+    };
+    const finish = async (id: string, at: Record<string, JsonValue>, done: object = {}) => {
+      await emit("started", id, at);
+      await emit("completed", id, { ...at, attempts: 1, ...done });
+    };
+    const wrote = (path: string) => ({ artifacts: [{ type: "file", name: path, path }] });
+    const inLoop = { nodeType: "exec", parents: ["qa-loop"] };
+    await finish("planning", { nodeType: "exec" }, wrote("artifacts/plan.md"));
+    await finish("compact-after-planning", { nodeType: "context" });
+    await emit("started", "qa-loop", { nodeType: "loop" });
+    await finish("fix", inLoop);
+    await finish("qa", inLoop, { summary: "2 bugs open" });
+    await emit("iterated", "qa-loop", { nodeType: "loop", iteration: 2, output: {} });
+    await finish("fix", inLoop, wrote("artifacts/fixes/qa-2.json"));
+    const error = { kind: "exit", message: "One bug is still open." };
+    await emit("started", "qa", inLoop);
+    await emit("failed", "qa", { ...inLoop, attempts: 1, error });
+    await emit("failed", "qa-loop", { nodeType: "loop", attempts: 1, error });
+    await finish("retro", { nodeType: "exec" }, wrote("artifacts/retro.md"));
+    const failed = { type: "workflow.failed", source: "workflow", payload: {} };
+    const ended = await appendRunEvent(app.storage, run, failed);
+    if (!ended.ok) throw new Error(ended.error);
+  };
+
+  test(
+    "a failed run shows what its sessions cost together, its loop's rounds, its context step on one line, the reason under the step that stopped it, and the way back beside its name",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const run = await addTestRun(app, {
+        name: "refund-emails",
+        project: "shop",
+        cwd,
+        live: false,
+        files: { "workflow.yaml": FAILS, "artifacts/plan.md": DESIGN },
+      });
+      await failInLoop(app, { id: run.id, cwd, name: "refund-emails" });
+
+      await addTestSession(app, "refund-emails", 4.25, [["agent", "The email is wrong."]]);
+      await addTestSession(app, "refund-emails", 1.5, [["agent", "Fixed."]], {
+        sessionId: "s-refund-emails-2",
+      });
+
+      await runPage.open(app.origin, run.id);
+      await runPage.status().filter({ hasText: "Failed at QA loop" }).waitFor();
+      await runPage.fact("Cost").filter({ hasText: "$5.75" }).waitFor();
+      const retry = page.locator("#retryBtn");
+      expect(await retry.textContent()).toBe("Retry from QA loop");
+      expect(await retry.getAttribute("title")).toContain("Steps 1 to 2 are kept.");
+
+      await runPage.openTab("Activity");
+      expect(await page.locator("#stepCount").textContent()).toBe("2/5");
+      const qa = runPage.activityStep("qa-loop.qa");
+      await qa.last().waitFor();
+      expect(await qa.count()).toBe(2);
+      expect(await qa.first().innerText()).toContain("2 bugs open");
+      expect(await qa.last().innerText()).toContain("One bug is still open.");
+      // commit never ran, and the retro ran after the failure
+      expect((await runPage.activityNames()).slice(-2)).toEqual(["retro", "commit"]);
+      expect(await runPage.activityStep("compact-after-planning").count()).toBe(0);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a run blocked on a question says so with the question, its choices and how long it has waited, on every tab, and a comment for the team brings the tabs",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const questions = [{ question: "Keep the filters after a reload?", options: ["Yes", "No"] }];
+      const asks: Blocker = { reason: "question", node: "design", since, details: { questions } };
+      const run = await addTestRun(app, {
+        name: "search-filters",
+        project: "shop",
+        cwd,
+        live: true,
+        state: blockedOn(asks),
+      });
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Sessions");
+      expect(await runPage.status().textContent()).toBe("Blocked: question");
+      const now = runPage.now();
+      expect(await now.locator("p").textContent()).toBe("Keep the filters after a reload?");
+      expect(await now.locator("li").allTextContents()).toEqual(["Yes", "No"]);
+      expect(await now.locator("small").textContent()).toMatch(/^Waiting \d+ min$/);
+      await now.getByRole("button", { name: "Answer in terminal" }).waitFor();
+
+      expect(await agentPanel.tab("team").count()).toBe(0);
+      const note = { artifactId: null, audience: "team", kind: "global", text: "Mine" } as const;
+      await app.storage.comments.add(run.id, [note], { runState: "running" });
+      await agentPanel.tab("team").click();
+      await agentPanel.card("Mine").waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a finished run is Pending review while a pull request of it is open, with what holds each one back beside its link, and Merged once all are in",
+    async () => {
+      const standing = new Map<number, PRStatus>();
+      const check = (state: "passed" | "pending") => ({
+        name: "ci",
+        state,
+        url: null,
+        tookMs: null,
+      });
+      const open = { state: "open", draft: false, merge: "ready" } as const;
+      standing.set(1, { ...open, checks: [check("passed")] });
+      standing.set(2, { ...open, checks: [check("passed"), check("pending")] });
+      const gitHost: IPullRequests = {
+        ...fakePullRequests([]),
+        status: async (url) => {
+          const value = standing.get(Number(url.split("/").at(-1)));
+          return value === undefined ? { ok: false, error: "lost" } : { ok: true, value };
+        },
+      };
+      const app = await start({ gitHost });
+      const { run } = await addTwoRepoRun(app);
+      const urlOf = (number: number) => `https://github.com/shop/repo-${number}/pull/${number}`;
+      await openPullRequest(app, run, ["checkout-api", urlOf(1)]);
+      await openPullRequest(app, run, ["checkout-web", urlOf(2)]);
+      const finished = { type: "workflow.completed", source: "workflow", payload: {} };
+      const named = { id: run.id, cwd: run.cwd, name: "gift-cards" };
+      const ended = await appendRunEvent(app.storage, named, finished);
+      if (!ended.ok) throw new Error(ended.error);
+
+      await runPage.open(app.origin, run.id);
+      await runPage.status().filter({ hasText: "Pending review" }).waitFor();
+      const marks = () => runPage.line().locator(".pull-line .mark").allTextContents();
+      expect((await marks()).toSorted()).toEqual(["1 of 2 checks still running", "Ready to merge"]);
+      const links = runPage.line().locator("a");
+      const hrefs = await links.evaluateAll((all) => all.map((a) => a.getAttribute("href")));
+      expect(hrefs.toSorted()).toEqual([urlOf(1), urlOf(2)]);
+
+      for (const number of [1, 2]) standing.set(number, { ...open, state: "merged", checks: [] });
+      await page.reload();
+      await runPage.status().filter({ hasText: "Merged" }).waitFor();
+      expect(await marks()).toEqual([]);
+    },
+    JOURNEY_MS,
+  );
+
+  const emitOn = async (
+    app: TestApp,
+    { id, cwd, name }: Pick<WorkflowRun, "id" | "cwd" | "name">,
+    type: string,
+    payload: Record<string, JsonValue>,
+    nodeId?: string,
+  ) => {
+    const node = nodeId === undefined ? {} : { nodeId, nodeRunId: `n-${nodeId}` };
+    const event = { type, source: "test", payload, ...node };
+    const added = await appendRunEvent(app.storage, { id, cwd, name: name ?? "" }, event);
+    if (!added.ok) throw new Error(added.error);
+  };
+
+  test(
+    "a finished step is closed to its summary, line by line, and opens to its log, whose file opens",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: false,
+        files: { "artifacts/design.md": DESIGN },
+      });
+      const question = "One table or two?";
+      const asks = { agent: "claude", sessionId: "s-saved-cards", toolUseId: "t1" };
+      const agent = { nodeType: "agent" };
+      const questions = [{ question, header: "Tables", options: ["One", "Two"] }];
+      const summary = "One card per saved payment.\nPassed: 44";
+      const artifacts = [{ type: "design", name: "design", path: "artifacts/design.md" }];
+      const done = { ...agent, attempts: 1, summary, artifacts };
+      await emitOn(app, run, "workflow.node.started", agent, "design");
+      await emitOn(app, run, "agent.question.asked", { ...asks, questions });
+      const answers = [{ question, answer: "One" }];
+      await emitOn(app, run, "agent.question.answered", { ...asks, answers });
+      await emitOn(app, run, "workflow.node.completed", done, "design");
+      await emitOn(app, run, "workflow.completed", {});
+
+      await runPage.open(app.origin, run.id, "#steps");
+      const design = runPage.activityStep("design");
+      await design.waitFor();
+      expect(await design.innerText()).toContain("One card per saved payment.\nPassed: 44");
+      expect(await design.innerText()).toContain("1 question");
+      expect(await design.getByText(question).isVisible()).toBe(false);
+
+      await design.locator("summary").focus();
+      await page.keyboard.press("Enter");
+      await design.getByText(question).waitFor();
+      expect(await design.getByText(summary).filter({ visible: true }).count()).toBe(1);
+      await design.getByRole("button", { name: "design.md" }).click();
+      await filePage.isOpen("design.md");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a live run opens on the step at work and grows as it happens, keeps the box a reader opened, and takes them back down on a press",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const steps = ["design", "implement", "pr"].map(
+        (id) => `  - { id: ${id}, type: exec, runtime: sh, script: "true", input: {} }`,
+      );
+      const workflow = ["name: small", "version: 1", "nodes:", ...steps, ""].join("\n");
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: true,
+        files: { "workflow.yaml": workflow },
+      });
+      const exec = { nodeType: "exec" };
+      await emitOn(app, run, "workflow.node.started", exec, "design");
+      const checks = { agent: "claude", sessionId: "s-saved-cards" };
+      for (let i = 0; i < 30; i += 1) {
+        const file = `artifacts/note-${i}.md`;
+        await emitOn(app, run, "artifact.approval.requested", { path: file }, "design");
+      }
+      await emitOn(app, run, "workflow.node.completed", { ...exec, attempts: 1 }, "design");
+      await emitOn(app, run, "workflow.node.started", exec, "implement");
+
+      await page.setViewportSize({ width: 1280, height: 700 });
+      await runPage.open(app.origin, run.id, "#activity");
+      const design = runPage.activityStep("design");
+      const implement = runPage.activityStep("implement");
+      await implement.waitFor();
+      expect(await runPage.activityNames()).toEqual(["design", "implement", "pr"]);
+      const isOpen = async (box: typeof design) => (await box.getAttribute("open")) !== null;
+      expect([await isOpen(design), await isOpen(implement)]).toEqual([false, true]);
+      expect(await runPage.toLatest().isVisible()).toBe(false);
+
+      await design.locator("summary").click();
+      await runPage.toLatest().waitFor();
+      const scrollTop = () => page.locator("#activityPane").evaluate((pane) => pane.scrollTop);
+      const before = await scrollTop();
+      const limit = { ...checks, error: "rate_limit", message: "Back at 4:10" };
+      await emitOn(app, run, "agent.limit.reached", limit);
+      await implement.getByText("Back at 4:10").waitFor();
+      expect([await scrollTop(), await isOpen(design)]).toEqual([before, true]);
+
+      await runPage.toLatest().click();
+      await runPage.toLatest().waitFor({ state: "hidden" });
+      // the question's box over the tabs takes room from the list, which keeps to the live step
+      const questions = [{ question: "One table or two?", options: ["One", "Two"] }];
+      await emitOn(app, run, "agent.question.asked", { ...checks, questions });
+      await runPage.now().waitFor();
+      await implement.getByText("One table or two?").waitFor();
+      await page.waitForTimeout(300);
+      expect(await runPage.toLatest().isVisible()).toBe(false);
+      await emitOn(app, run, "workflow.node.completed", { ...exec, attempts: 1 }, "implement");
+      await emitOn(app, run, "workflow.node.started", exec, "pr");
+      await runPage.activityStep("pr").waitFor();
+      expect([await isOpen(design), await isOpen(implement)]).toEqual([true, false]);
+      expect(await isOpen(runPage.activityStep("pr"))).toBe(true);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "on a wide window a run's page never scrolls: its head is short, each tab scrolls in its own box, and the ask box stays in view",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: false,
+        state: { status: "completed", completedAt: since },
+        files: { "artifacts/design.md": `# Design\n\n${"A long paragraph.\n\n".repeat(200)}` },
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await runPage.open(app.origin, run.id);
+      for (const tab of ["Overview", "Activity", "Artifacts", "Sessions"] as const) {
+        await runPage.openTab(tab);
+        const { scrolls, head, ask } = await runPage.layout();
+        expect([tab, scrolls]).toEqual([tab, 0]);
+        expect(head).toBeLessThanOrEqual(130);
+        expect(ask).toBeLessThanOrEqual(900);
+      }
+
+      await runPage.openTab("Artifacts");
+      await filePage.isOpen("design.md");
+      await page.locator("#docHost").hover();
+      await page.mouse.wheel(0, 600);
+      await page.waitForFunction(() => (document.querySelector("#docPane")?.scrollTop ?? 0) > 0);
+      expect((await runPage.layout()).head).toBeLessThanOrEqual(130);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect((await runPage.layout()).scrolls).toBeGreaterThan(0);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "scrolling a run's page leaves its name, status and main button over the tabs, and the menu folds to icons on every page until it is opened again",
+    async () => {
+      const app = await start();
+      const run = await addWaitingRun(app);
+      await page.setViewportSize({ width: 1200, height: 500 });
+      await runPage.open(app.origin, run.id, "#artifacts/plan.md");
+      await filePage.isOpen("plan.md");
+      expect(await runPage.mini().isVisible()).toBe(false);
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+      await runPage.mini().waitFor();
+      expect(await runPage.mini().textContent()).toContain("retry-bug");
+      expect(await runPage.mini().textContent()).toContain("Blocked: approve plan.md");
+      expect(await runPage.mini().getByRole("button").textContent()).toBe("Review plan.md");
+      const top = (selector: string) =>
+        page.locator(selector).evaluate((node) => node.getBoundingClientRect().top);
+      expect(await top("#mini")).toBe(0);
+
+      const menuWidth = () => page.locator(".side").evaluate((menu) => menu.clientWidth);
+      const open = await menuWidth();
+      await page.getByRole("button", { name: "Collapse menu" }).click();
+      expect(await menuWidth()).toBeLessThan(80);
+      // only the menu's own words go: who wrote a comment stays
+      await agentPanel.ask("Why small?");
+      expect(
+        await agentPanel.card("Why small?").getByText("You", { exact: true }).isVisible(),
+      ).toBe(true);
+      await runsPage.open(app.origin);
+      expect(await menuWidth()).toBeLessThan(80);
+      await page.getByRole("button", { name: "Expand menu" }).click();
+      expect(await menuWidth()).toBe(open);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a thread's answer comes open, and the keyboard closes and opens it",
+    async () => {
+      const app = await start();
+      const run = await addWaitingRun(app);
+      await runPage.open(app.origin, run.id, "#artifacts/plan.md");
+      await filePage.isOpen("plan.md");
+      await filePage.select("Start small");
+      await filePage.comment("Why small?");
+      const [asked] = await app.storage.comments.list(run.id);
+      await app.storage.comments.reply(run.id, asked?.id ?? "", {
+        status: "answered",
+        text: "It ships sooner.",
+      });
+      const answer = agentPanel.card("Why small?").getByText("It ships sooner.");
+      await answer.waitFor();
+      await agentPanel.thread("Why small?").focus();
+      await page.keyboard.press("Enter");
+      await answer.waitFor({ state: "hidden" });
+      await page.keyboard.press("Enter");
+      await answer.waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "on a phone the ways back from a failed run and the merge button are at least 44 pixels tall",
+    async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const cwd = await addTestProject(app, "mail");
+      const failed = await addTestRun(app, {
+        name: "broke",
+        project: "mail",
+        cwd,
+        live: false,
+        files: { "workflow.yaml": FAILS },
+      });
+      await failInLoop(app, { id: failed.id, cwd, name: "broke" });
+      const heights = (selector: string) =>
+        page
+          .locator(selector)
+          .evaluateAll((all) => all.map((button) => button.getBoundingClientRect().height));
+      await runPage.open(app.origin, failed.id);
+      await page.locator("#retryBtn").waitFor();
+      const back = await heights(".run-actions button:visible");
+      expect(back.length).toBeGreaterThan(1);
+      expect(Math.min(...back)).toBeGreaterThanOrEqual(44);
+
+      const { run, api } = await addTwoRepoRun(app);
+      writeTree(api.path, { "src/a.ts": "export const a = 2;\n" });
+      git(api.path, "commit", "-qam", "Work");
+      git(api.path, "push", "-q", "origin", "cards");
+      github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, ["checkout-api", API_URL]);
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+      await codeTab.mergeButton().waitFor();
+      const merge = await heights(".pr-merge button:visible");
+      expect(merge.length).toBeGreaterThan(1);
+      expect(Math.min(...merge)).toBeGreaterThanOrEqual(44);
+    },
+    JOURNEY_MS,
+  );
+
+  const API_URL = "https://github.com/o/checkout-api/pull/418";
+  const WEB_URL = "https://github.com/o/checkout-web/pull/207";
+  const LONG = Array.from({ length: 120 }, (_, i) => `export const line${i + 1} = ${i + 1};`);
+
+  // A GitHub that holds pull requests, and keeps what is posted to one and which are merged.
+  const fakeGitHub = () => {
+    const posted: (readonly [string, string])[] = [];
+    const merged: (readonly [string, string])[] = [];
+    const heads = new Map<string, string>();
+    const discuss = (url: string): PRDiscussion => ({
+      threads: [],
+      reviews: [],
+      comments: posted
+        .filter(([to]) => to === url)
+        .map(
+          ([, body], i): PRComment => ({
+            id: `IC_${i + 1}`,
+            author: "asha",
+            trusted: true,
+            byYok: false,
+            body,
+            url: `${url}#issuecomment-${i + 1}`,
+            createdAt: since,
+          }),
+        ),
+    });
+    const view = (url: string) => ({
+      repo: url === API_URL ? "o/checkout-api" : "o/checkout-web",
+      number: Number(url.split("/").at(-1)),
+      url,
+      state: merged.some(([done]) => done === url) ? ("merged" as const) : ("open" as const),
+      title: url === API_URL ? "Add the balance" : "Show the balance",
+      body: "",
+      branch: "cards",
+      base: "main",
+      head: heads.get(url) ?? "",
+      draft: false,
+      fromFork: false,
+      author: "asha",
+    });
+    const host: IPullRequests = {
+      ...fakePullRequests([]),
+      view: async (url) => ({ ok: true, value: view(url) }),
+      status: async (url) => {
+        const { state, draft } = view(url);
+        return { ok: true, value: { state, draft, merge: "ready", checks: [] } };
+      },
+      discussion: async (url) => ({ ok: true, value: discuss(url) }),
+      checks: async (url) => ({
+        ok: true,
+        value: [
+          { name: "lint", state: "passed", url: null, tookMs: 22_000 },
+          { name: "tests", state: url === API_URL ? "passed" : "pending", url: null, tookMs: null },
+        ],
+      }),
+      post: async (url, body) => {
+        posted.push([url, body]);
+        const comment = discuss(url).comments.at(-1);
+        return comment === undefined ? { ok: false, error: "lost" } : { ok: true, value: comment };
+      },
+      merge: async (url, method) => {
+        merged.push([url, method]);
+        return { ok: true, value: undefined };
+      },
+    };
+    return { host, posted, merged, heads };
+  };
+
+  // NAME's worktree on branch cards, checked out from its own origin.
+  const addWorktree = (name: string) => {
+    const files = { "src/a.ts": "export const a = 1;\n", "src/b.ts": "export const b = 1;\n" };
+    const { clone } = gitOrigin(name, files, { "unrelated.md": "x\n" });
+    const path = join(clone, ".worktrees", "cards");
+    git(clone, "worktree", "add", "-q", "-b", "cards", path, "origin/main");
+    return { path, git: { branch: "cards", baseBranch: "main", startSha: "main" } };
+  };
+
+  // A step of RUN ends having opened REPO's pull request.
+  const openPullRequest = async (
+    app: TestApp,
+    { id, cwd, name }: WorkflowRun,
+    [repo, url]: readonly [string, string],
+  ): Promise<void> => {
+    const node = { source: "workflow", nodeId: `pr-${repo}`, nodeRunId: `n-pr-${repo}` };
+    const artifacts = [{ type: "pull-request", name: repo, url }];
+    const done = { nodeType: "exec", attempts: 1, artifacts };
+    for (const event of [
+      { ...node, type: "workflow.node.started", payload: { nodeType: "exec" } },
+      { ...node, type: "workflow.node.completed", payload: done },
+    ]) {
+      const added = await appendRunEvent(app.storage, { id, cwd, name: name ?? id }, event);
+      if (!added.ok) throw new Error(added.error);
+    }
+  };
+
+  // A run on two repositories, each in its own worktree, with nothing changed yet.
+  const addTwoRepoRun = async (app: TestApp, files: Readonly<Record<string, string>> = {}) => {
+    const cwd = await addTestProject(app, "shop");
+    const [api, web] = [addWorktree("checkout-api"), addWorktree("checkout-web")];
+    const run = await addTestRun(app, {
+      name: "gift-cards",
+      project: "shop",
+      cwd,
+      live: true,
+      files,
+      state: {
+        workspace: {
+          type: "multi",
+          path: runDirOf(cwd, "gift-cards"),
+          repositories: { "checkout-api": api, "checkout-web": web },
+        },
+      },
+    });
+    return { run, api, web };
+  };
+
+  // a run whose two repositories each have a pull request that adds src/b.ts
+  const openTwoPullRequests = async () => {
+    const github = fakeGitHub();
+    const app = await start({ gitHost: github.host });
+    const { run, api, web } = await addTwoRepoRun(app);
+    for (const [{ path }, repo, url] of [
+      [api, "checkout-api", API_URL],
+      [web, "checkout-web", WEB_URL],
+    ] as const) {
+      writeTree(path, { "src/b.ts": "// b\n" });
+      git(path, "add", ".");
+      git(path, "commit", "-qm", "Work");
+      git(path, "push", "-q", "origin", "cards");
+      github.heads.set(url, git(path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, [repo, url]);
+    }
+    return { app, run };
+  };
+  const slowly = (ms: number) => async (route: Route) => {
+    await Bun.sleep(ms);
+    await route.continue();
+  };
+
+  test(
+    "while the pull request list cannot be read, the Code tab says why, and never that there is no pull request",
+    async () => {
+      const app = await start();
+      const { run, api } = await addTwoRepoRun(app);
+      writeTree(api.path, { "src/a.ts": "export const a = 2;\n" });
+      const why = "gh: not logged in";
+      await page.route("**/pull-requests", (route) => route.fulfill({ status: 502, body: why }));
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+      await codeTab.self().getByText(why).waitFor();
+      // newer changes are read as they come, which redraws the strip
+      const read = page.waitForResponse("**/changes");
+      writeTree(api.path, { "src/a.ts": "export const a = 3;\n" });
+      await read;
+      await codeTab.self().getByText(why).waitFor();
+      expect(await codeTab.self().textContent()).not.toContain("No pull request yet");
+
+      // a connection that drops while the answer is on its way does not stop the reads after it
+      const dropped = page.waitForResponse("**/pull-requests");
+      await page.route("**/pull-requests", (route) => route.fulfill({ status: 200, body: "{" }));
+      writeTree(api.path, { "src/a.ts": "export const a = 4;\n" });
+      await dropped;
+      await page.unroute("**/pull-requests");
+      writeTree(api.path, { "src/a.ts": "export const a = 5;\n" });
+      await codeTab.line("src/a.ts", "a = 5").waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a press on one repository shows its code while GitHub is slow with another's comments",
+    async () => {
+      const { app, run } = await openTwoPullRequests();
+      await runPage.open(app.origin, run.id);
+      await runPage.openRepo("checkout-api");
+      await standsAt("Code checkout-api code");
+      // the threads of the first repository never come
+      await page.route("**/pull-requests/checkout-api/threads*", () => {});
+      await codeTab.refresh();
+      await codeTab.mergeButton().waitFor();
+      await runPage.openTab("Overview");
+      await runPage.openRepo("checkout-web");
+      await standsAt("Code checkout-web code");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "the Code tab is drawn on the file its address names though the run moves on while its changes are first read",
+    async () => {
+      const { app, run } = await openTwoPullRequests();
+      await page.route("**/changes", slowly(1500));
+      const asked = page.waitForRequest("**/changes");
+      await runPage.open(app.origin, run.id, "#code/checkout-web/files/src/b.ts");
+      await asked;
+      await emitOn(app, run, "workflow.node.started", { nodeType: "exec" }, "design");
+      await codeTab.mergeButton().waitFor();
+      await standsAt("Code checkout-web code src/b.ts");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "Back to code that still loads leaves the reader on what they pressed since",
+    async () => {
+      const { app, run } = await openTwoPullRequests();
+      await runPage.open(app.origin, run.id, "#code/checkout-web");
+      await standsAt("Code checkout-web description");
+      await codeTab.openCode();
+      await standsAt("Code checkout-web code");
+      await page.route("**/pull-requests/checkout-web", slowly(1000));
+      await page.route("**/pull-requests/checkout-web/threads*", slowly(2000));
+      await codeTab.refresh();
+      await codeTab.mergeButton().waitFor({ state: "detached" });
+      await runPage.openTab("Overview");
+      await runPage.back();
+      await codeTab.mergeButton().waitFor();
+      const threads = page.waitForResponse("**/pull-requests/checkout-web/threads*");
+      await codeTab.openDescription();
+      await threads;
+      await page.waitForTimeout(300);
+      expect(await runPage.place()).toBe("Code checkout-web description");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "an address to a file opens on it though newer changes come while the tab still reads its pull requests",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const { run, web } = await addTwoRepoRun(app);
+      writeTree(web.path, { "src/a.ts": "export const a = 2;\n", "src/b.ts": "// b\n" });
+      git(web.path, "add", ".");
+      git(web.path, "commit", "-qm", "Work");
+      git(web.path, "push", "-q", "origin", "cards");
+      github.heads.set(WEB_URL, git(web.path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, ["checkout-web", WEB_URL]);
+      let lists = 0;
+      // the page asks once whether the run has code, and the tab asks once it opens
+      await page.route("**/pull-requests", async (route) => {
+        lists += 1;
+        if (lists > 1) {
+          writeTree(web.path, { "src/c.ts": `// ${lists}\n` });
+          await Bun.sleep(1500);
+        }
+        await route.continue();
+      });
+      await runPage.open(app.origin, run.id, "#code/checkout-web/files/src/b.ts");
+      await codeTab.mergeButton().waitFor();
+      await standsAt("Code checkout-web code src/b.ts");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a pull request's status is read again after one answer that broke off",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const { run, api } = await addTwoRepoRun(app);
+      await openPullRequest(app, run, ["checkout-api", API_URL]);
+      github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      const broken = page.waitForResponse("**/status");
+      await page.route("**/status", (route) => route.fulfill({ status: 200, body: "{" }));
+      await runPage.open(app.origin, run.id);
+      await broken;
+      await page.unroute("**/status");
+      const again = page.waitForResponse("**/status", { timeout: 5000 });
+      // what the Code tab sends after a merge
+      await page.evaluate(() => document.dispatchEvent(new Event("yok:merged")));
+      expect((await again).ok()).toBe(true);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a repo git can no longer read keeps the code on screen and says why, and the other repo still shows its own",
+    async () => {
+      const app = await start();
+      const { run, api, web } = await addTwoRepoRun(app);
+      writeTree(api.path, { "src/a.ts": "export const a = 2;\n" });
+      writeTree(web.path, { "src/a.ts": "export const a = 3;\n" });
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+      await codeTab.show("checkout-web");
+      await codeTab.line("src/a.ts", "a = 3").waitFor();
+
+      writeTree(web.path, { "secret.txt": "x\n" });
+      chmodSync(join(web.path, "secret.txt"), 0);
+      const words = "Its changes could not be read";
+      await codeTab.card("checkout-web").filter({ hasText: words }).waitFor();
+      expect(await codeTab.line("src/a.ts", "a = 3").count()).toBe(1);
+      await codeTab.show("checkout-api");
+      await codeTab.line("src/a.ts", "a = 2").waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "pressing a file in the list brings its first line under the top of the code",
+    async () => {
+      const app = await start();
+      const { run, api } = await addTwoRepoRun(app);
+      const numbered = (name: string, count: number) =>
+        Array.from({ length: count }, (_, i) => `export const ${name}${i} = ${i};\n`).join("");
+      writeTree(api.path, {
+        "src/a.ts": numbered("a", 40),
+        "src/b.ts": numbered("b", 30),
+        "src/c.ts": numbered("c", 20),
+        "src/d.ts": numbered("d", 60),
+        "src/e.ts": numbered("e", 60),
+      });
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+      await codeTab.line("src/d.ts", "d0 = 0").waitFor();
+      await codeTab.openFile("src/a.ts");
+      const below = await codeTab.firstLineBelowTop("src/a.ts");
+      expect(below).toBeGreaterThan(0);
+      expect(below).toBeLessThan(150);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a person who scrolls right after pressing a file stays where they scrolled",
+    async () => {
+      const app = await start();
+      const { run, api } = await addTwoRepoRun(app);
+      writeTree(api.path, {
+        "src/a.ts": `${LONG.join("\n")}\n`,
+        "src/b.ts": `${LONG.join("\n")}\n`,
+      });
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+      await codeTab.line("src/a.ts", "line120 = 120").waitFor();
+      await codeTab.pressFile("src/a.ts");
+      await codeTab.wheel(600);
+      await page.waitForTimeout(1000);
+      expect(await codeTab.firstLineBelowTop("src/a.ts")).toBeLessThan(-300);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a Bitbucket pull request is one card with a link, matched to its repo by the host's name for it, and a repo whose worktree is gone says so",
+    async () => {
+      const app = await start({ gitHost: fakePullRequests([], "bitbucket") });
+      const cwd = await addTestProject(app, "shop");
+      const [cards, web] = [addWorktree("gift_cards"), addWorktree("web")];
+      const run = await addTestRun(app, {
+        name: "gift-cards",
+        project: "shop",
+        cwd,
+        live: true,
+        state: {
+          workspace: {
+            type: "multi",
+            path: runDirOf(cwd, "gift-cards"),
+            // the workspace's key is a cleaned name
+            repositories: { "gift-cards": { ...cards, repo: "acme/gift_cards" }, web },
+          },
+        },
+      });
+      const url = "https://bitbucket.org/acme/gift_cards/pull-requests/7";
+      await openPullRequest(app, run, ["gift-cards", url]);
+      rmSync(web.path, { recursive: true });
+
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+      await codeTab.card("gift-cards").filter({ hasText: "on Bitbucket" }).waitFor();
+      expect(await codeTab.cards()).toEqual(["gift-cards#7", "web"]);
+      const link = codeTab.self().getByRole("link", { name: "Open pull request #7" });
+      expect(await link.getAttribute("href")).toBe(url);
+
+      expect(await codeTab.card("web").textContent()).toContain("Its worktree is gone");
+      await codeTab.show("web");
+      const gone = "The worktree of web is gone, so its changes cannot be shown.";
+      await codeTab.self().getByText(gone, { exact: true }).waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "SC17: a person watches the code change with no review controls, sees one repo's pull request beside the other's changes, still gets the agent's answers, then sees two pull requests, comments on the second and merges only that one",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const { run, api, web } = await addTwoRepoRun(app);
+
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+      await codeTab.self().getByText("No changes yet", { exact: true }).waitFor();
+
+      writeTree(api.path, {
+        "src/a.ts": `${LONG.join("\n")}\n`,
+        "src/b.ts": "export const b = 2;\n",
+      });
+      await codeTab.line("src/a.ts", "line120 = 120").waitFor();
+      await codeTab.openFile("src/b.ts");
+      await codeTab.line("src/b.ts", "b = 2").waitFor();
+      expect(await codeTab.reviewControls().count()).toBe(0);
+
+      await codeTab.openFile("src/a.ts");
+      await codeTab.scrollTo(400);
+      await agentPanel.box().fill("Half a thought");
+      const place = await codeTab.scrollTop();
+      expect(place).toBeGreaterThan(0);
+      // a line more, which the file list counts while b.ts is too far down to be drawn
+      writeTree(api.path, { "src/b.ts": "export const b = 3;\nexport const more = 1;\n" });
+      await codeTab.added("src/b.ts", 2).waitFor();
+      expect(await codeTab.openPath()).toBe("src/a.ts");
+      expect(await codeTab.scrollTop()).toBe(place);
+      expect(await agentPanel.box().inputValue()).toBe("Half a thought");
+
+      const reads = "**/runs/r-gift-cards/changes";
+      await page.route(reads, (route) => route.abort());
+      writeTree(api.path, { "src/b.ts": "export const b = 4;\n" });
+      await codeTab.strip().filter({ hasText: "The code could not be read again" }).waitFor();
+      expect(await codeTab.scrollTop()).toBe(place);
+      await page.unroute(reads);
+      writeTree(api.path, { "src/b.ts": "export const b = 3;\n" });
+      await codeTab.strip().filter({ hasNotText: "could not be read" }).waitFor();
+      await codeTab.openFile("src/b.ts");
+      await codeTab.line("src/b.ts", "b = 3").waitFor();
+
+      writeTree(web.path, { "src/a.ts": "export const a = 2;\n" });
+      for (const [{ path }, url] of [
+        [api, API_URL],
+        [web, WEB_URL],
+      ] as const) {
+        git(path, "commit", "-qam", "Work");
+        git(path, "push", "-q", "origin", "cards");
+        github.heads.set(url, git(path, "rev-parse", "HEAD"));
+      }
+      await openPullRequest(app, run, ["checkout-web", WEB_URL]);
+      await codeTab.card("checkout-web").filter({ hasText: "1 of 2 checks passed" }).waitFor();
+      expect(await codeTab.card("checkout-api").textContent()).toContain("No pull request yet");
+      await codeTab.show("checkout-web");
+      await codeTab.mergeButton().waitFor();
+      await codeTab.show("checkout-api");
+      await codeTab.openFile("src/b.ts");
+      await codeTab.line("src/b.ts", "b = 3").waitFor();
+      expect(await codeTab.reviewControls().count()).toBe(0);
+      await agentPanel.ask("Is the balance cached?");
+      await agentPanel.box().fill("Half a thought");
+
+      await openPullRequest(app, run, ["checkout-api", API_URL]);
+      await codeTab.card("checkout-api").filter({ hasText: "2 of 2 checks passed" }).waitFor();
+      expect(await codeTab.cards()).toEqual(["checkout-api#418", "checkout-web#207"]);
+      await codeTab.card("checkout-web").filter({ hasText: "1 of 2 checks passed" }).waitFor();
+      expect(await agentPanel.box().inputValue()).toBe("Half a thought");
+
+      await codeTab.show("checkout-web");
+      await codeTab.mergeButton().filter({ hasText: "Squash and merge #207" }).waitFor();
+      await codeTab.comment("Looks good.");
+      expect(github.posted).toEqual([[WEB_URL, "Looks good."]]);
+
+      await codeTab.merge();
+      await codeTab.card("checkout-web").filter({ hasText: "Merged" }).waitFor();
+      expect(await codeTab.card("checkout-api").textContent()).toContain("Not merged");
+      expect(github.merged).toEqual([[WEB_URL, "squash"]]);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "each tab lists the comments on what it shows and asks about that: the run, a file or the words picked in it, and a repository before it has a pull request; the rest are one press away, and lead back to their place",
+    async () => {
+      const app = await start();
+      const { run } = await addTwoRepoRun(app, { "artifacts/plan.md": DESIGN });
+      await page.setViewportSize({ width: 1400, height: 900 });
+      await runPage.open(app.origin, run.id);
+      const cards = () => page.locator("#threadsPanel .card").count();
+
+      await agentPanel.askPlace().filter({ hasText: "Entire Run" }).waitFor();
+      await agentPanel.ask("Why two repositories?");
+      expect(await agentPanel.seeAll().isVisible()).toBe(false);
+
+      await runPage.openTab("Artifacts");
+      await filePage.open("plan.md");
+      await filePage.reads("Start small");
+      expect(await agentPanel.askPlace().textContent()).toBe("plan.md");
+      expect(await cards()).toBe(0);
+      await agentPanel.ask("Is it all needed?");
+      await filePage.select("Start small");
+      await agentPanel.askQuote().filter({ hasText: "Start small" }).waitFor();
+      // a press in the box takes the selection off the page, and the box keeps its words
+      await agentPanel.box().click();
+      await page.waitForTimeout(400);
+      await agentPanel.ask("How small?");
+      expect(await agentPanel.askQuote().isVisible()).toBe(false);
+      await filePage.select("Keep one file");
+      await agentPanel.askQuote().filter({ hasText: "Keep one file" }).waitFor();
+      await agentPanel.askOfWhole().click();
+      expect(await agentPanel.askPlace().textContent()).toBe("plan.md");
+
+      await runPage.openTab("Code");
+      await codeTab.show("checkout-api");
+      await agentPanel.askPlace().filter({ hasText: "checkout-api:cards" }).waitFor();
+      expect(await cards()).toBe(0);
+      await agentPanel.ask("Is the balance cached?");
+      await codeTab.show("checkout-web");
+      await agentPanel.askPlace().filter({ hasText: "checkout-web:cards" }).waitFor();
+      expect(await cards()).toBe(0);
+
+      const stored = await app.storage.comments.list(run.id);
+      expect(stored.map(({ kind, file, anchor }) => [kind, file, anchor])).toMatchObject([
+        ["global", "", undefined],
+        ["global", "artifacts/plan.md", undefined],
+        ["comment", "artifacts/plan.md", { quote: "Start small" }],
+        ["global", "", { repo: "checkout-api", branch: "cards" }],
+      ]);
+
+      const bar = async () => (await agentPanel.seeAll().textContent())?.replaceAll("\u00a0", " ");
+      expect(await bar()).toBe("4 comments elsewhereOverview 1 · Artifacts 2 · Code 1");
+      await agentPanel.seeAll().click();
+      expect(await cards()).toBe(4);
+      expect(await agentPanel.groups()).toEqual(["Overview", "Artifacts", "Code"]);
+      expect(await bar()).toBe("Hide comments from elsewhere");
+      await agentPanel.seeAll().click();
+      expect(await cards()).toBe(0);
+      await agentPanel.seeAll().click();
+      await agentPanel.place("Is the balance cached?").click();
+      await standsAt("Code checkout-api code");
+      expect(await cards()).toBe(1);
+      await agentPanel.seeAll().click();
+      await agentPanel.place("How small?").click();
+      await standsAt("Artifacts plan.md");
+      expect(await cards()).toBe(2);
+      expect(await bar()).toBe("2 comments elsewhereOverview 1 · Code 1");
+    },
+    JOURNEY_MS,
+  );
+
+  const REVIEWS = [
+    "name: task",
+    "nodes:",
+    '  - { id: planning, type: exec, runtime: sh, script: "true", input: {} }',
+    "  - { id: compact-after-planning, type: context, action: compact }",
+    "  - id: review-loop",
+    "    type: loop",
+    '    until: "{{ false }}"',
+    "    maxIterations: 3",
+    "    nodes:",
+    '      - { id: code-review, type: exec, runtime: sh, script: "true", input: {} }',
+    '      - { id: fix, type: exec, runtime: sh, script: "true", input: {} }',
+    '  - { id: commit, type: exec, runtime: sh, script: "true", input: {} }',
+    "",
+  ].join("\n");
+
+  test(
+    "the Overview follows a run: the step at hand with its loop's round, an agent gone quiet, the step that ended last, and what each repo changed before and after its pull request; a repo leads to its code and Back returns; the code is read only when it changed; and the end brings the result",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const cwd = await addTestProject(app, "shop");
+      const [api, web] = [addWorktree("checkout-api"), addWorktree("checkout-web")];
+      const run = await addTestRun(app, {
+        name: "gift-cards",
+        project: "shop",
+        cwd,
+        live: true,
+        state: {
+          workspace: {
+            type: "multi",
+            path: runDirOf(cwd, "gift-cards"),
+            repositories: { "checkout-api": api, "checkout-web": web },
+          },
+        },
+        files: { "workflow.yaml": REVIEWS },
+      });
+      const emit = async (
+        type: string,
+        nodeId?: string,
+        payload: Record<string, JsonValue> = {},
+      ) => {
+        const node = nodeId === undefined ? {} : { nodeId, nodeRunId: `n-${nodeId}` };
+        const named = { id: run.id, cwd, name: "gift-cards" };
+        const event = { source: "workflow", type: `workflow.${type}`, ...node, payload };
+        const added = await appendRunEvent(app.storage, named, event);
+        if (!added.ok) throw new Error(added.error);
+      };
+      const finish = async (id: string, about: Record<string, JsonValue>, summary?: string) => {
+        await emit("node.started", id, about);
+        const said = summary === undefined ? {} : { summary };
+        await emit("node.completed", id, { ...about, attempts: 1, ...said });
+      };
+      const inLoop = { nodeType: "exec", parents: ["review-loop"] };
+      const has = (at: ReturnType<typeof runPage.atWork>, words: string | RegExp) =>
+        at.filter({ hasText: words }).waitFor();
+
+      await page.clock.install();
+      await runPage.open(app.origin, run.id);
+      await runPage.atWork().waitFor();
+      expect(await runPage.justFinished().isVisible()).toBe(false);
+      expect(await runPage.active().count()).toBe(0);
+      await has(runPage.repo("checkout-api"), "No changes yet");
+
+      await finish("planning", { nodeType: "exec" }, "Cards are kept per person.\nTwo new tables.");
+      await finish("compact-after-planning", { nodeType: "context" });
+      await has(runPage.justFinished(), "Planning");
+      expect(await runPage.justFinished().innerText()).toContain("person.\nTwo new tables.");
+      await emit("node.started", "review-loop", { nodeType: "loop" });
+      await finish("code-review", inLoop);
+      await finish("fix", inLoop, "All 7 problems are fixed.");
+      await emit("node.iterated", "review-loop", { nodeType: "loop", iteration: 2, output: {} });
+      await emit("node.started", "code-review", inLoop);
+      await has(runPage.atWork(), "Code review, round 2");
+      await has(runPage.atWork(), "2 of 4 steps");
+      await has(runPage.justFinished(), /Fix, round 1.*All 7 problems/s);
+
+      await addTestSession(app, "gift-cards", 1, [["agent", "Reviewing."]], { began: 0 });
+      await runPage.active().waitFor();
+      // only the page's own clock moves on
+      await page.clock.fastForward("12:00");
+      await runPage.quiet().waitFor();
+      expect(await runPage.active().count()).toBe(0);
+
+      const reads: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().endsWith("/changes")) reads.push(request.url());
+      });
+      writeTree(api.path, { "src/a.ts": "export const a = 2;\n", "src/c.ts": "one\ntwo\n" });
+      writeTree(web.path, { "src/b.ts": "export const b = 2;\n" });
+      await has(runPage.repo("checkout-api"), /2 files.*\+3.*−1/s);
+      await has(runPage.repo("checkout-web"), /1 file.*\+1.*−1/s);
+      expect(reads).toEqual([]);
+      await runPage.openRepo("checkout-web");
+      await codeTab.line("src/b.ts", "b = 2").waitFor();
+      await standsAt("Code checkout-web code");
+      await runPage.back();
+      await standsAt("Overview");
+      await runPage.openRepo("checkout-api");
+      await codeTab.line("src/a.ts", "a = 2").waitFor();
+      const before = reads.length;
+      await page.waitForTimeout(1500);
+      expect(reads.length).toBe(before);
+      writeTree(api.path, { "src/a.ts": "export const a = 3;\n" });
+      await codeTab.line("src/a.ts", "a = 3").waitFor();
+      await runPage.back();
+      await standsAt("Overview");
+      // read again once it is on screen, and not before
+      const unseen = reads.length;
+      writeTree(web.path, { "src/b.ts": "export const b = 3;\nexport const c = 3;\n" });
+      await has(runPage.repo("checkout-web"), "+2");
+      expect(reads.length).toBe(unseen);
+      await runPage.openRepo("checkout-web");
+      await codeTab.line("src/b.ts", "b = 3").waitFor();
+      await runPage.back();
+
+      git(api.path, "commit", "-qam", "Work");
+      git(api.path, "push", "-q", "origin", "cards");
+      github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, ["checkout-api", API_URL]);
+      const link = runPage.repo("checkout-api").getByRole("link");
+      await link.waitFor();
+      expect(await link.getAttribute("href")).toBe(API_URL);
+      expect(await runPage.repo("checkout-web").getByRole("link").count()).toBe(0);
+
+      await emit("node.completed", "code-review", { ...inLoop, attempts: 1 });
+      await emit("node.completed", "review-loop", { nodeType: "loop", attempts: 1 });
+      await finish("commit", { nodeType: "exec" }, "Gift cards work.");
+      await emit("completed");
+      await has(runPage.result(), "Gift cards work.");
+      expect(await runPage.atWork().isVisible()).toBe(false);
+      // the pull request holds the one file that was committed
+      await runPage.reload();
+      await has(runPage.repo("checkout-api"), /1 file.*\+1.*−1/s);
+      await runPage.repo("checkout-api").locator(".mark").waitFor();
+
+      // nothing reads a finished run's code by itself, and Refresh does
+      await runPage.openRepo("checkout-web");
+      await codeTab.line("src/b.ts", "b = 3").waitFor();
+      writeTree(web.path, { "src/b.ts": "export const b = 4;\n" });
+      await page.waitForTimeout(1500);
+      expect(await codeTab.line("src/b.ts", "b = 4").count()).toBe(0);
+      await codeTab.refresh();
+      await codeTab.line("src/b.ts", "b = 4").waitFor();
+    },
+    2 * JOURNEY_MS,
+  );
+
+  const paragraphs = (words: string, count: number): string[] =>
+    Array.from({ length: count }, (_, i) => `${words} ${i + 1}, long enough to fill a line.\n`);
+  const LONG_DESIGN = [
+    "# Design",
+    "",
+    "Jump to [the approach](#approach), read [the plan](plan.md) or [the code](../src/a.ts).",
+    "",
+    ...paragraphs("Design paragraph", 80),
+    "## Approach",
+    "",
+    ...paragraphs("Approach paragraph", 80),
+  ].join("\n");
+  const LONG_PLAN = ["# Plan", "", ...paragraphs("Plan paragraph", 120)].join("\n");
+
+  // A run that waits for its plan to be approved, with a design a step wrote, a session with a
+  // subagent, and two repositories whose pull requests each change two long files.
+  const addRunToWalk = async (app: TestApp, github: ReturnType<typeof fakeGitHub>) => {
+    const cwd = await addTestProject(app, "shop");
+    const [api, web] = [addWorktree("checkout-api"), addWorktree("checkout-web")];
+    const design = { type: "design", name: "design", path: "artifacts/design.md" };
+    const run = await addTestRun(app, {
+      name: "gift-cards",
+      project: "shop",
+      cwd,
+      live: true,
+      state: {
+        ...blockedOn(waitsFor("artifacts/plan.md")),
+        nodeRuns: { planning },
+        workspace: {
+          type: "multi",
+          path: runDirOf(cwd, "gift-cards"),
+          repositories: { "checkout-api": api, "checkout-web": web },
+        },
+      },
+      files: {
+        "artifacts/design.md": LONG_DESIGN,
+        "artifacts/plan.md": LONG_PLAN,
+        "artifacts/100% done #1.md": "# Odd\n",
+      },
+    });
+    for (const [{ path }, repo, url] of [
+      [api, "checkout-api", API_URL],
+      [web, "checkout-web", WEB_URL],
+    ] as const) {
+      writeTree(path, { "src/a.ts": `${LONG.join("\n")}\n`, "src/b.ts": `${LONG.join("\n")}\n` });
+      git(path, "commit", "-qam", "Work");
+      git(path, "push", "-q", "origin", "cards");
+      github.heads.set(url, git(path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, [repo, url]);
+    }
+    const done = { nodeType: "exec", attempts: 1, artifacts: [design] };
+    await emitOn(app, run, "workflow.node.started", { nodeType: "exec" }, "design");
+    await emitOn(app, run, "workflow.node.completed", done, "design");
+    const said = paragraphs("Message", 40).map(
+      (words, i) => [i % 2 ? "agent" : "user", words] as const,
+    );
+    const explorer = {
+      name: "Explore the code",
+      model: "claude-haiku-5-5",
+      seconds: 90,
+      calls: 30,
+    };
+    await addTestSession(app, "gift-cards", 1.2, said, {
+      subagents: [{ ...explorer, tokens: 1200 }],
+    });
+    return run;
+  };
+
+  test(
+    "Back and Forward walk a run one press at a time through its tabs, files, logs, repositories and code, each where it was scrolled; a press on what is open, a scroll and a search add no step; and Back from the first step leaves for Runs",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+      await addRunToWalk(app, github);
+      await page.setViewportSize({ width: 1400, height: 800 });
+
+      await runsPage.open(app.origin);
+      await runsPage.openRun("gift-cards");
+      await runPage.openTab("Activity");
+      await runPage.openTab("Activity");
+      await runPage.activityStep("design").locator("summary").click();
+      await runPage.chip("design").click();
+      await filePage.reads("Design paragraph 1");
+      await filePage.scrollTo(600);
+      await filePage.open("plan.md");
+      await filePage.reads("Plan paragraph 1");
+      await filePage.scrollTo(300);
+      expect(await filePage.scrollTop()).toBe(300);
+      await runPage.openTab("Sessions");
+      await sessionsTab.log("Explore the code").waitFor();
+      await sessionsTab.search("Message 3");
+      await sessionsTab.search("");
+      await sessionsTab.scrollTo(200);
+      await sessionsTab.open("Explore the code");
+      await runPage.openTab("Code");
+      await codeTab.mergeButton().waitFor();
+      await codeTab.openCode();
+      await codeTab.line("src/a.ts", "line1 = 1").waitFor();
+      await codeTab.openFile("src/b.ts");
+      await codeTab.scrollTo((await codeTab.scrollTop()) + 250);
+      const inCode = await codeTab.firstLineBelowTop("src/b.ts");
+      expect(inCode).toBeLessThan(-150);
+      await codeTab.show("checkout-web");
+      await codeTab.line("src/a.ts", "line1 = 1").waitFor();
+      await runPage.openTab("Overview");
+      await runPage.openTab("Overview");
+      await runPage.needs().click();
+      await standsAt("Artifacts plan.md");
+
+      const back = async (place: string): Promise<void> => {
+        await runPage.back();
+        await standsAt(place);
+      };
+      await back("Overview");
+      await back("Code checkout-web code");
+      await back("Code checkout-api code src/b.ts");
+      await comesTo(() => codeTab.firstLineBelowTop("src/b.ts"), inCode);
+      await back("Code checkout-api code");
+      await back("Code checkout-api description");
+      await back("Sessions Explore the code");
+      await back("Sessions Session 1");
+      await comesTo(sessionsTab.scrollTop, 200);
+      await back("Artifacts plan.md");
+      await comesTo(filePage.scrollTop, 300);
+      await back("Artifacts design.md");
+      await comesTo(filePage.scrollTop, 600);
+      await back("Activity");
+      await back("Overview");
+      await runPage.back();
+      await runsPage.isOpen();
+
+      const forward = async (place: string): Promise<void> => {
+        await runPage.forward();
+        await standsAt(place);
+      };
+      await runPage.forward();
+      await runPage.isOpen();
+      await standsAt("Overview");
+      await forward("Activity");
+      await forward("Artifacts design.md");
+      await comesTo(filePage.scrollTop, 600);
+      await forward("Artifacts plan.md");
+      await comesTo(filePage.scrollTop, 300);
+      await forward("Sessions Session 1");
+      await forward("Sessions Explore the code");
+      await forward("Code checkout-api description");
+      await forward("Code checkout-api code");
+      await forward("Code checkout-api code src/b.ts");
+      await comesTo(() => codeTab.firstLineBelowTop("src/b.ts"), inCode);
+      await forward("Code checkout-web code");
+    },
+    2 * JOURNEY_MS,
+  );
+
+  test(
+    "an address opens its place when it is pasted or reloaded: the terminal, a subagent's log, a file of a repository's code, a file and its section; a name with % and # in it opens its file, a % that encodes nothing still opens the run, and an address written over the open page opens its place as a step",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host, screen: "ready for input" });
+      const run = await addRunToWalk(app, github);
+      await page.setViewportSize({ width: 1400, height: 800 });
+      const paste = async (address: string): Promise<void> => {
+        await page.goto("about:blank");
+        await runPage.open(app.origin, run.id, address);
+      };
+
+      await paste("#terminal");
+      await standsAt("Terminal");
+      await runPage.terminalReads("ready for input");
+      await runPage.reload();
+      await standsAt("Terminal");
+
+      await paste("#sessions/s-gift-cards/s-gift-cards-sub-0");
+      await standsAt("Sessions Explore the code");
+      await runPage.reload();
+      await standsAt("Sessions Explore the code");
+
+      await paste("#code/checkout-web/files/src/b.ts");
+      await standsAt("Code checkout-web code src/b.ts");
+      await comesTo(() => codeTab.firstLineBelowTop("src/b.ts"), 75, 75);
+      await codeTab.rests();
+      await codeTab.scrollTo((await codeTab.scrollTop()) + 250);
+      const inCode = await codeTab.firstLineBelowTop("src/b.ts");
+      // the place is written down a moment after the scroll ends
+      await page.waitForTimeout(400);
+      await runPage.reload();
+      await standsAt("Code checkout-web code src/b.ts");
+      await comesTo(() => codeTab.firstLineBelowTop("src/b.ts"), inCode);
+
+      await paste("#code/checkout-api");
+      await standsAt("Code checkout-api description");
+
+      await paste("#artifacts/design.md#approach");
+      await standsAt("Artifacts design.md");
+      await comesTo(() => filePage.headingBelowTop("Approach"), 80, 80);
+      await filePage.scrollTo(900);
+      expect(await filePage.scrollTop()).toBe(900);
+      await page.waitForTimeout(400);
+      await runPage.reload();
+      await standsAt("Artifacts design.md");
+      await comesTo(filePage.scrollTop, 900);
+
+      await filePage.open("100% done #1.md");
+      await paste(runPage.address());
+      await standsAt("Artifacts 100% done #1.md");
+      await paste("#artifacts/100%.md");
+      await standsAt("Artifacts plan.md");
+
+      await page.evaluate(() => location.assign("#steps"));
+      await standsAt("Activity");
+      await runPage.back();
+      await standsAt("Artifacts plan.md");
+    },
+    2 * JOURNEY_MS,
+  );
+
+  test(
+    "a link in a document goes to its section or its file and Back returns from each, a comment's place, pressed on another tab, goes to its words and Back returns there, Back pressed twice while code still loads ends two steps back, Back after the terminal closed on the Overview it was opened from leaves that Overview, and on a phone Back returns the window to where it was",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+      const run = await addRunToWalk(app, github);
+      await page.setViewportSize({ width: 1400, height: 800 });
+      const back = async (place: string): Promise<void> => {
+        await runPage.back();
+        await standsAt(place);
+      };
+
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      await filePage.reads("Design paragraph 1");
+      await filePage.link("the approach").click();
+      await comesTo(() => filePage.headingBelowTop("Approach"), 80, 80);
+      await back("Artifacts design.md");
+      await comesTo(filePage.scrollTop, 0);
+      expect(runPage.address()).toBe("#artifacts/design.md");
+      await filePage.link("the plan").click();
+      await standsAt("Artifacts plan.md");
+      await back("Artifacts design.md");
+      await filePage.link("the code").click();
+      await page.waitForTimeout(300);
+      expect(new URL(page.url()).pathname).toBe(`/runs/${run.id}`);
+      await standsAt("Artifacts design.md");
+
+      await filePage.select("Design paragraph 40");
+      await filePage.comment("Is this still true?");
+      await runPage.openTab("Activity");
+      await agentPanel.seeAll().click();
+      await agentPanel.place("Is this still true?").click();
+      await standsAt("Artifacts design.md");
+      expect(await filePage.scrollTop()).toBeGreaterThan(300);
+      await back("Activity");
+      await back("Artifacts design.md");
+
+      await runPage.openTab("Sessions");
+      await runPage.openTab("Code");
+      await codeTab.mergeButton().waitFor();
+      await page.route("**/pull-requests/checkout-web", async (route) => {
+        await Bun.sleep(600);
+        await route.continue();
+      });
+      await codeTab.card("checkout-web").click();
+      await runPage.back();
+      await runPage.back();
+      await standsAt("Sessions Session 1");
+      await page.waitForTimeout(1500);
+      expect(await runPage.place()).toBe("Sessions Session 1");
+
+      await runPage.openTab("Activity");
+      await runPage.openTab("Overview");
+      await runPage.openTab("Terminal");
+      app.alive.delete("t-gift-cards");
+      await standsAt("Overview");
+      await back("Activity");
+
+      await page.setViewportSize({ width: 390, height: 800 });
+      await runPage.openTab("Artifacts");
+      await filePage.open("plan.md");
+      await filePage.reads("Plan paragraph 1");
+      await runPage.scrollWindowTo(1500);
+      const at = await runPage.windowTop();
+      expect(at).toBeGreaterThan(1000);
+      await runPage.tapTab("Activity");
+      await back("Artifacts plan.md");
+      await comesTo(runPage.windowTop, at);
+    },
+    2 * JOURNEY_MS,
+  );
+});

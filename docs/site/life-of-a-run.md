@@ -7,7 +7,7 @@ An agent left alone for an hour tends to skip steps, stop early, or say it is do
 | Part | What it does |
 |---|---|
 | **yok command** | What you type. It asks the server to act, and prints the answer. |
-| **yok server** | Starts runs and serves the run's page. It starts by itself when you first need it. |
+| **yok server** | Starts runs and serves yok's pages in your browser. It starts by itself when you first need it. |
 | **Agent** | Claude Code, Codex or Pi, in a terminal of its own. It does the work. |
 | **Engine** | Reads the workflow, picks the next step and checks each result. It is code, not a prompt, so the order of the steps does not depend on the agent remembering it. |
 | **Record** | A database where yok writes down every step, check and question. |
@@ -73,7 +73,7 @@ An agent does not always keep to the loop. These are the ways it leaves it, and 
 | Claude's usage limit | Waits until the limit resets, then restarts Claude in the same conversation. If Claude gives no reset time, yok waits 15 minutes and tries again, up to 20 times in a row. |
 | A temporary error from Claude's servers | Waits 30 seconds and tells Claude to continue. If the error comes back, it waits 1, then 2, then 4 minutes. |
 
-While yok waits, the run is `blocked`, and the dashboard says until when. If the tries run out, the run stays `blocked` and yok tells you, in [your team chat](./team-chat.md) if you have connected it. Then see [Get a run going again](./get-a-run-going-again.md#it-is-blocked).
+While yok waits, the run is `blocked`. In your browser it reads **Paused**, with the time it goes on. If the tries run out, the run stays `blocked` and yok tells you, in [your team chat](./team-chat.md) if you have connected it. Then see [Get a run going again](./get-a-run-going-again.md#it-is-blocked).
 
 > [!NOTE]
 > yok does this for Claude only. With [Codex or Pi](./coding-agents.md), wait until the agent works again, then use `yok attach` or `yok resume`.

@@ -31,6 +31,7 @@ import {
   type CompletionIssue,
   findConsumedArtifacts,
   findDefaultIssues,
+  markArtifacts,
   readOutput,
   SUMMARY_LIMIT,
   SUMMARY_LINES,
@@ -46,6 +47,10 @@ const STAGES = {
   ...DEMO_STAGES,
   drafter: { produces: "[{ artifact: plan }, { artifact: notes, optional: true }]" },
   writer: { produces: "[{ artifact: plan }, { artifact: notes }]" },
+  planner: {
+    produces:
+      "[{ artifact: page }, { artifact: plan, internal: true }, { files: phases/*.md, name: Phases, internal: true }, { files: shots/*, name: Shots }]",
+  },
 };
 
 const RESULT_SCHEMA = `import { z } from ${JSON.stringify(import.meta.resolve("zod"))};
@@ -80,7 +85,7 @@ const runFolder = (...names: readonly string[]): string => {
   return runDir;
 };
 
-const file = (type: string, path = `artifacts/${type}.md`, name = type): ArtifactRef => ({
+const file = (type: string, path = `artifacts/${type}.md`, name = type) => ({
   type,
   name,
   path,
@@ -92,6 +97,39 @@ const missingFile = (runDir: string, name: string): CompletionIssue => ({
   path: join(runDir, `artifacts/${name}.md`),
   reason: "missing",
   message: `artifact ${name}: ${join(runDir, `artifacts/${name}.md`)} does not exist`,
+});
+
+describe("markArtifacts", () => {
+  test("a file its stage calls internal or does not name is marked, a link never is, and a group is added once its folder holds a matching file", async () => {
+    const { stage } = await stageNode("planner");
+    const runDir = runFolder();
+    mkdirSync(join(runDir, "artifacts/phases"));
+    writeFileSync(join(runDir, "artifacts/phases/notes.txt"), "x");
+    const link = { type: "pull-request", name: "app", url: "https://github.com/o/r/pull/1" };
+    const handed = [file("page"), file("plan"), file("extra"), link];
+    const marked: readonly ArtifactRef[] = [
+      file("page"),
+      { ...file("plan"), internal: true },
+      { ...file("extra"), internal: true },
+      link,
+    ];
+    expect(await markArtifacts(runDir, stage, handed)).toEqual(marked);
+
+    writeFileSync(join(runDir, "artifacts/phases/phase-1.md"), "x");
+    mkdirSync(join(runDir, "artifacts/shots"));
+    writeFileSync(join(runDir, "artifacts/shots/a.png"), "x");
+    expect(await markArtifacts(runDir, stage, handed)).toEqual([
+      ...marked,
+      { type: "files", name: "Phases", files: "artifacts/phases/*.md", internal: true },
+      { type: "files", name: "Shots", files: "artifacts/shots/*" },
+    ]);
+  });
+
+  test("a step with no list of its own keeps every file main", async () => {
+    const plain = await compileAgent(PLAIN, "ask");
+    const handed = [file("report")];
+    expect(await markArtifacts(runFolder(), plain.stage, handed)).toEqual([...handed]);
+  });
 });
 
 describe("summaryIssues", () => {

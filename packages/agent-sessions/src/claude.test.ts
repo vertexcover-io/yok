@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { ZodError } from "zod";
 import { readSession } from "./index.ts";
+import { toRows } from "./rows.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures/claude");
 const SESSION_ID = "f147591e-1ac3-448d-9c41-e5b581e62bfa";
@@ -115,6 +116,72 @@ describe("readSession on a Claude log", () => {
     expect(more.rows.entries.map((e) => e.lineNumber)).toEqual([next, next + 1]);
     expect(more.rows.raw).toHaveLength(2);
     expect(more.cursor).not.toBe(first.cursor);
+  });
+
+  test("a picture in a tool's answer is stored in the raw copy of its line alone, with the words beside it kept", async () => {
+    const dir = copyFixture();
+    const first = await readSession(SESSION, undefined, { claudeDir: dir });
+    const data = "iVBOR".repeat(200);
+    const source = { type: "base64", media_type: "image/png", data };
+    const line = {
+      type: "user",
+      uuid: "33333333-3333-4333-8333-333333333333",
+      sessionId: SESSION_ID,
+      timestamp: "2026-11-24T12:00:00.000Z",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t-shot",
+            content: [
+              { type: "text", text: "a shot" },
+              { type: "image", source },
+            ],
+          },
+        ],
+      },
+    };
+    appendFileSync(join(dir, MAIN), `${JSON.stringify(line)}\n`);
+    const { rows } = await readSession(SESSION, first.cursor, { claudeDir: dir });
+
+    expect(rows.toolResults.map((row) => row.result)).toEqual([
+      [
+        { type: "text", text: "a shot" },
+        { type: "image", source: { type: "base64", media_type: "image/png" } },
+      ],
+    ]);
+    expect(JSON.stringify(rows.entries)).not.toContain("iVBOR");
+    // the shapes Codex stores: an MCP server's answer in an object, and a dynamic tool's items
+    const resultOf = (output: unknown) => {
+      const record = {
+        lineUuid: "44444444-4444-4444-8444-444444444444",
+        lineNumber: 1,
+        raw: {},
+        messages: [
+          {
+            sessionId: SESSION_ID,
+            source: "codex",
+            trackId: "main",
+            sourceSchemaVersion: 1,
+            subIndex: 0,
+            msgType: "toolResult",
+            details: { callId: "c1", output, status: "success" },
+          },
+        ],
+      } as const;
+      return toRows(SESSION_ID, [record]).toolResults[0]?.result;
+    };
+    const mcp = { type: "image", data, mimeType: "image/png" };
+    expect(resultOf({ content: [mcp], isError: false })).toEqual({
+      content: [{ type: "image", mimeType: "image/png" }],
+      isError: false,
+    });
+    expect(resultOf([{ type: "inputImage", imageUrl: `data:image/png;base64,${data}` }])).toEqual([
+      { type: "inputImage" },
+    ]);
+    const [raw] = rows.raw.map((row) => zstdDecompressSync(row.data).toString("utf8"));
+    expect(raw).toContain(data);
   });
 
   test("SC2: a file cut shorter than before is read again from its first line with the same entry ids", async () => {

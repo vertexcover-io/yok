@@ -2,25 +2,30 @@
 
 Talk to the agent about its work, right on the document. It works like comments in a shared doc, except that the agent answers.
 
-Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document.
+Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. Its sections stand under its name: press one to go there, or press the name to fold them. Press **«** over the files to hide them and read with more room.
 
-![A run's page: its documents on the left, the open document in the middle, comments on the right](./public/screenshots/run-artifacts.png)
+![A run's page: its documents on the left, the open document in the middle, the agent's panel on the right](./public/screenshots/run-artifacts.png)
 
 ## Comment
 
-1. Turn on **Comment mode**, or press `C`.
-2. Select the words you mean, and write your comment.
-3. Press **Send**. To send several together, press **Add to batch** on each one, then send them all.
+1. Select the words you mean, and press **Comment** or the `C` key. Or point at a paragraph, a list item, a table row or a diagram, and press the **+** beside it.
+2. Write your comment.
+3. Pick who it is for: **Agent** or **Team**.
+4. Press **Send**. Your comment shows in the panel on the right.
 
-The agent replies under your comment and updates the document. Reply to go on, or press **Resolve** when it is settled.
+The agent replies under your comment and updates the document. A comment with replies shows how many it has: press that line to read them, and again to close them. Reply to go on, or press **Resolve** when it is settled. A long message shows its first lines; press **Show more** for the rest.
 
-To comment on all of it, press **Comment on whole file**.
+To read a long answer in comfort, press the two arrows at the top right of its comment. The whole conversation opens large in the middle of the page, and you can reply and resolve there too. Press `Esc` to close it.
+
+A comment on a diagram, a picture or a video is on the whole of it, so name the part you mean.
+
+To comment on the whole document, press **Comment on file**, or `C` with nothing selected.
 
 You can comment at any time, not only when the run waits for you. If the agent is busy, it reads your comment when it is free.
 
 ## Approve
 
-Some steps wait for your OK, such as [design](./skills.md#design) and [planning](./skills.md#planning). Press **Approve**, and the run carries on. If you have comments you have not sent, the button sends them too.
+Some steps wait for your OK, such as [design](./skills.md#design) and [planning](./skills.md#planning). Press **Approve**, and the run carries on. If you ticked boxes in the document and have not sent them, the button sends them too.
 
 You can also type `approve` in the agent's terminal.
 
@@ -29,10 +34,38 @@ You can also type `approve` in the agent's terminal.
 
 ## Ask a question
 
-Press **Ask or comment** at the top, then **Ask agent**, to ask about the whole run, such as "why did you add a new table?".
+Type in the box beside the run and press **Send**, such as "why did you add a new table?". The top of the box says what you are asking about:
+
+| What is open | Your question is about |
+|---|---|
+| **Overview**, **Activity**, **Terminal** or **Sessions** | the entire run |
+| **Artifacts** | the open file, or the words you selected in it |
+| **Code** | the repository and its branch, or the lines of its pull request you selected |
+
+Press **×** to ask about the whole file or repository again. The answer comes back above the box. Until then, the line under your question says how long it has waited.
+
+If the answer comes where you cannot see it, a notice in the corner says **Agent answered**. Press **Open** to go to it. The notice stays until you do, reach the answer another way, or close it with **×**.
 
 You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
 
 ## Talk to your team
 
-The comments panel has two sides. **Agent** is for the run's agent. **Team** is for people, and the agent does not see it. On the **PR** tab, Team shows the pull request's comments on GitHub, and what you write there is posted under your name.
+To leave a note for people, pick **Team** in the comment box. The agent does not see it. The panel then has two sides, **Agent** and **Team**.
+
+## Find a comment again
+
+The panel lists the comments on what you have open, in the order they were begun, so the newest is just above the box. A reply does not move a comment. In a document, the number beside the words is the number on the comment. The bar under them counts the run's comments elsewhere: press it to list those too. Under the writer's name, each one says what it is on. Press that to go there.
+
+Every comment has an address you can share: the run's address with `#comments/ID` after it, such as `#comments/c3`. It opens the comment with what it is on. Comments written on GitHub have none here.
+
+A comment moves to **Outdated** when its words leave the file, or when the first or last line of its code changes. This is GitHub's own rule for code. A comment you resolve moves to **Resolved**. The number on **Agent** and **Team** counts every comment that is not resolved.
+
+## Comment on code
+
+Lines and files take comments once the repository has a pull request on GitHub. Until then, the box asks about the whole repository.
+
+Open **Code** and press the **+** beside a line of code, or press **Comment on file**. To comment on several lines, select them first: drag over the code, or over the line numbers. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.
+
+Every comment on the pull request in GitHub shows on the panel's **Team** side. The code holds only a small mark with the writer's name. Press it to open the comment in the panel, or press what the comment is on, in the panel, to find it in the code.
+
+On the card of a comment on code, **Comment on GitHub** replies to it, and **Ask agent** asks the run's agent about that line instead.

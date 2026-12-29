@@ -22,7 +22,7 @@
   <a href="#run-it-as-a-team">Run it as a team</a>
 </p>
 
-![The yok dashboard: one run is waiting for an answer, two are working, three have finished and one has failed](./docs/site/public/screenshots/dashboard.png)
+![yok's Home page: a box to start a run, the runs that need you, and the runs that are working](./docs/site/public/screenshots/dashboard.png)
 
 yok is a command-line tool, and its workflows are YAML files you can change or write yourself. It does not write code itself: it runs Claude Code, and gives it one step at a time. Your own workflows can also use Codex or Pi.
 
@@ -115,7 +115,7 @@ This one stops once the change is made. Add the stages `git-commit` and `visual-
 
 The harness is the code around the model. The model does the work. The harness decides what comes next, so a long run doesn't lose its way.
 
-![A finished run that fixed two bugs in yok: each step with its time and model, and the documents the run wrote](./docs/site/public/screenshots/run-workflow.png)
+![A run that is working: each step with its time and summary, and the second round of its review loop under way](./docs/site/public/screenshots/run-workflow.png)
 
 - **A stage has a contract:** what it must hand in, and the checks it has to pass.
 - **Every step is on record.** Every start, finish and rejection is in the run's event log.
@@ -124,7 +124,7 @@ The harness is the code around the model. The model does the work. The harness d
 
 **Comment on what the agent writes, and approve it.** It answers and changes the document.
 
-![A document on the run's page, with a comment from a person and the agent's reply](./docs/site/public/screenshots/run-artifacts.png)
+![A plan on the run's page, with a person's comments in the text and in the agent's panel](./docs/site/public/screenshots/run-artifacts.png)
 
 **Get proof that it works.** In `task` and `pr-fix`, the QA stage uses your app like a person would, films it, and says what it could not check.
 

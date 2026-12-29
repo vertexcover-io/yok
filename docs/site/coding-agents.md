@@ -52,11 +52,11 @@ A [schedule](./schedules.md) always uses auto mode, unless its `permissionMode` 
 
 When Claude reaches a usage limit, yok [waits and carries on](./life-of-a-run.md#when-claude-hits-a-limit-or-an-error).
 
-To see what a run cost, open its page, go to **Sessions** and look at **Cost**.
+To see what a run cost, open its page and look at **Cost** on **Overview**. **Sessions** shows the cost of each session.
 
-![The Sessions tab, with the cost, time and tokens of one session](./public/screenshots/run-cost.png)
+![A run's page on its Sessions tab, with the cost of the whole run at the top and of each session below](./public/screenshots/run-cost.png)
 
-This is what Claude Code reports for the session.
+This is what Claude Code reports for each session. Codex reports none, so its runs say **Not available**.
 
 yok has no spending limit; to spend less, use `quick` for small changes, or a cheaper model for the `deep` [tier](./config-file.md#models-and-tiers).
 

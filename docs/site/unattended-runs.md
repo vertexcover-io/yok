@@ -6,7 +6,7 @@ To start a run and walk away for good, turn questions off:
 yok run task --interaction false --no-attach --prompt "…"
 ```
 
-Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#start-a-run-from-a-pull-request-comment), a [schedule](./schedules.md) or a [shared server](./shared-server.md) are like this already.
+Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#start-a-run-from-a-pull-request-comment), a [schedule](./schedules.md) or `yok --remote` on a [shared server](./shared-server.md) are like this already. To start one in your browser, clear **Ask me questions along the way** on **Home**.
 
 ## What changes
 

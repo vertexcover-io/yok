@@ -13,6 +13,7 @@ mode: inline
 allowed-tools: [Bash, Read, Write, Edit, Grep, Glob]
 produces:
   - artifact: skill-fix
+    internal: true
 protocols: []
 scopes: []
 ---

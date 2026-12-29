@@ -22,7 +22,7 @@ Without `SLACK_MEMBER_ID`, messages arrive but nobody is mentioned.
 notifier: { type: slack }
 ```
 
-**4. Check it:** `yok doctor`. The `notifier` row says `slack on`.
+**4. Check it:** `yok doctor`. The `notifier` row says `slack on`. On your own computer, the **Integrations** page in your browser then says Slack is connected.
 
 > [!IMPORTANT]
 > With this on and a key missing, runs refuse to start. Everyone who starts runs needs the keys. To turn it off, set `notifier: { enabled: false }`.

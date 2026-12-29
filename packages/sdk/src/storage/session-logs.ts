@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, ne, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { alias } from "drizzle-orm/sqlite-core";
 import * as z from "zod";
@@ -220,14 +220,6 @@ const listForRunIn = (db: SessionsDb, runId: string) => {
 };
 
 // what the result says the tool did, such as the person's answers to the agent's questions
-const metadataIn = (details: tables.ToolJson | undefined): tables.ToolJson =>
-  details && typeof details === "object" && !Array.isArray(details)
-    ? (details.metadata ?? null)
-    : null;
-
-const inSession = (sessionId: string) =>
-  sql`(select id from session_entries where session_id = ${sessionId})`;
-
 const responsesOf = (db: SessionsDb, sessionId: string) =>
   db
     .select()
@@ -254,7 +246,40 @@ const responsesOf = (db: SessionsDb, sessionId: string) =>
             },
     }));
 
-const readLogIn = (db: SessionsDb, runId: string, sessionId: string) => {
+const toJson = (text: unknown): tables.ToolJson =>
+  typeof text === "string" ? (JSON.parse(text) as JsonValue) : null;
+
+const shortenText = (text: ReturnType<typeof sql>, at: number) =>
+  sql`case when length(${text}) > ${at} then substr(${text}, 1, ${at}) || char(10) || '… (' || (length(${text}) - ${at}) || ' more characters)' else ${text} end`;
+
+const shortenBlocks = (blocks: ReturnType<typeof sql>, maxChars: number) => {
+  const text = sql`json_extract(block.value, '$.text')`;
+  return sql`(
+    select json_group_array(json(case
+      when block.type <> 'object' then json_quote(block.value)
+      when json_extract(block.value, '$.type') in ('image', 'inputImage') then '{"type":"image"}'
+      when json_type(block.value, '$.text') = 'text'
+        then json_set(block.value, '$.text', ${shortenText(text, maxChars)})
+      else block.value end))
+    from json_each(${blocks}) as block)`;
+};
+
+// SQLite shortens the results, so the pictures' data never reaches this process. The page shows an
+// object as its JSON text, so a long one is sent as the start of that.
+const shortenResult = (maxChars: number) => {
+  const result = sql`${tables.toolResults.result}`;
+  const object = sql`(case json_type(${result}, '$.content') when 'array'
+    then json_set(${result}, '$.content', json(${shortenBlocks(sql`json_extract(${result}, '$.content')`, maxChars)}))
+    else ${result} end)`;
+  return sql`case json_type(${result})
+    when 'text' then json_quote(${shortenText(sql`json_extract(${result}, '$')`, maxChars)})
+    when 'array' then ${shortenBlocks(result, maxChars)}
+    when 'object' then case when length(${object}) > ${maxChars}
+      then json_quote(${shortenText(object, maxChars)}) else ${object} end
+    else ${result} end`.mapWith(toJson);
+};
+
+const readLogIn = (db: SessionsDb, runId: string, sessionId: string, maxChars?: number) => {
   const found = db
     .select()
     .from(tables.sessions)
@@ -262,8 +287,15 @@ const readLogIn = (db: SessionsDb, runId: string, sessionId: string) => {
     .get();
   if (found === undefined) return undefined;
   const { cursor: _cursor, ...session } = found;
+  const { details } = tables.sessionEntries;
+  const shownDetails =
+    maxChars === undefined
+      ? details
+      : sql`case ${tables.sessionEntries.msgType} when 'toolResult' then null else ${details} end`.mapWith(
+          toJson,
+        );
   const entries = db
-    .select()
+    .select({ ...getTableColumns(tables.sessionEntries), details: shownDetails })
     .from(tables.sessionEntries)
     .where(eq(tables.sessionEntries.sessionId, sessionId))
     .orderBy(
@@ -280,11 +312,11 @@ const readLogIn = (db: SessionsDb, runId: string, sessionId: string) => {
       toolName: tables.toolCalls.toolName,
       toolInput: tables.toolCalls.toolInput,
       metadata: tables.toolCalls.metadata,
-      result: tables.toolResults.result,
+      result: maxChars === undefined ? tables.toolResults.result : shortenResult(maxChars),
       status: tables.toolResults.status,
       // when the result's line was written, so the viewer can show how long the call took
       resultAt: resultEntries.timestamp,
-      resultDetails: resultEntries.details,
+      resultMetadata: sql`${resultEntries.details} -> '$.metadata'`.mapWith(toJson),
     })
     .from(tables.toolCalls)
     .innerJoin(tables.sessionEntries, eq(tables.sessionEntries.id, tables.toolCalls.entryId))
@@ -293,18 +325,19 @@ const readLogIn = (db: SessionsDb, runId: string, sessionId: string) => {
       tables.toolResults,
       and(
         eq(tables.toolResults.toolId, tables.toolCalls.toolId),
-        sql`${tables.toolResults.entryId} in ${inSession(sessionId)}`,
+        // looked up by its id: a list of the session's entries would be gone through for every call
+        sql`exists (select 1 from session_entries as own where own.id = ${tables.toolResults.entryId} and own.session_id = ${sessionId})`,
       ),
     )
     .leftJoin(resultEntries, eq(resultEntries.id, tables.toolResults.entryId))
     .where(eq(tables.sessionEntries.sessionId, sessionId))
     .all()
-    .map(({ resultDetails, ...call }) => ({
+    .map((call) => ({
       ...call,
       toolInput: call.toolInput ?? null,
       metadata: call.metadata ?? null,
       result: call.result ?? null,
-      resultMetadata: metadataIn(resultDetails),
+      resultMetadata: call.resultMetadata ?? null,
     }));
   return {
     session,
@@ -395,7 +428,7 @@ export const sessionLogStore = (db: SessionsDb, close: () => void): ISessionStor
       .run();
   },
   listForRun: async (runId) => listForRunIn(db, runId),
-  readLog: async (runId, sessionId) => readLogIn(db, runId, sessionId),
+  readLog: async (runId, sessionId, maxChars) => readLogIn(db, runId, sessionId, maxChars),
   search: async (runId, text, limit) => searchIn(db, runId, text, limit),
   // every row under the sessions goes by cascade
   removeForRun: async (runId) => {

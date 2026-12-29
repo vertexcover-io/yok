@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home · yok</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* {{THEME}} */
+
+p { margin: 0; }
+.quiet { color: var(--muted); }
+.meta { font-size: 14px; color: var(--muted); }
+.run-name { font-size: 17px; font-weight: 500; overflow-wrap: anywhere; }
+
+.counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; color: var(--muted); }
+
+.start { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 22px 24px 24px; border: 1px solid var(--border); border-radius: 2px; background: var(--panel); }
+.start > label { font-family: var(--heading); font-size: 24px; line-height: 1.2; }
+.star { position: absolute; top: -14px; right: -14px; width: 28px; height: 28px; fill: var(--fg); }
+.choices { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; }
+.choice { display: flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0; }
+.choice label { color: var(--muted); }
+.choice select { min-width: 0; }
+.ask { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.ask input { width: 18px; height: 18px; margin: 0; accent-color: var(--fg); }
+#startBtn { margin-left: auto; padding: 0 26px; font-size: 16px; }
+.start-error { color: var(--del); white-space: pre-wrap; overflow-wrap: anywhere; }
+.start-note { overflow-wrap: anywhere; }
+.start-note:empty { display: none; }
+.start-note a { text-decoration: underline; text-underline-offset: 3px; }
+.warnings { margin-top: -12px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.warnings summary { width: fit-content; cursor: pointer; }
+.warnings summary:hover { color: var(--fg); }
+.warnings ul { display: flex; flex-direction: column; gap: 12px; margin: 10px 0 0; padding: 0; list-style: none; white-space: pre-wrap; }
+
+.workflows { display: flex; flex-direction: column; gap: 12px; }
+.workflows code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
+.workflow { flex: 1 1 250px; display: flex; flex-direction: column; gap: 8px; padding: 16px 20px 18px; border-right: 0; border-bottom: 0; background: none; text-align: left; }
+.workflow:hover { background: var(--panel); }
+.workflow .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.workflow .meta { white-space: nowrap; }
+.workflow .about { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+.runs ul { list-style: none; margin: 0; padding: 0; }
+.runs li { border-bottom: 1px solid var(--line); }
+.needs { flex: 1.15 1 480px; }
+.working { flex: 1 1 420px; }
+.working ul { margin-bottom: -1px; }
+.runs.is-first .needs { flex: 1 1 420px; }
+.runs .cell-head a { font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.none { max-width: 460px; padding: 22px 20px 26px; color: var(--muted); }
+
+.waiting { display: grid; grid-template-columns: 118px minmax(0, 1fr) auto; column-gap: 16px; align-items: center; padding: 18px 20px; }
+.why { align-self: start; padding-top: 3px; display: flex; flex-direction: column; gap: 3px; font-size: 14px; }
+.why .meta { padding-left: 23px; }
+.what { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; overflow-wrap: anywhere; }
+.waiting .button { min-width: 122px; }
+
+.live { display: flex; flex-direction: column; gap: 7px; padding: 15px 20px; }
+.live > div { display: flex; justify-content: space-between; gap: 2px 16px; }
+.live > .stepbar { gap: 3px; }
+.live .line-name { flex-wrap: wrap; align-items: baseline; }
+.live .line-meta { flex-wrap: wrap; }
+.live .count { color: var(--muted); white-space: nowrap; }
+
+@media (max-width: 760px) {
+  .ask { min-height: 44px; }
+  #startBtn { flex: 1 1 100%; }
+  .waiting { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  .waiting > * { justify-self: start; max-width: 100%; }
+}
+</style>
+</head>
+<body>
+<div class="frame">
+<!-- {{MENU}} -->
+<main class="page">
+  <header class="page-head">
+    <h1>Home</h1>
+    <div class="counts"><span id="conn" role="status" hidden>reconnecting…</span><div class="counts" id="counts"></div></div>
+  </header>
+
+  <form id="start" class="start" autocomplete="off">
+    <svg class="star" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 0c4 27 19 46 50 50-31 4-46 23-50 50-4-27-19-46-50-50C31 46 46 27 50 0z"/></svg>
+    <label for="task">What should yok do?</label>
+    <p class="quiet" id="intro" hidden>yok takes it from here to an open pull request, and checks its own work after every step.</p>
+    <textarea class="field" id="task" rows="3" placeholder="Describe the task, or paste a ticket link" required></textarea>
+    <div class="choices">
+      <div class="choice"><label for="project">Project</label><select class="field" id="project"></select></div>
+      <div class="choice"><label for="workflow">Workflow</label><select class="field" id="workflow"></select></div>
+      <label class="ask"><input type="checkbox" id="interaction" checked>Ask me questions along the way</label>
+      <button type="submit" class="button primary" id="startBtn" disabled>Start run</button>
+    </div>
+    <div class="start-error" id="startError" role="alert" hidden></div>
+    <p class="start-note" id="startNote" role="status"></p>
+  </form>
+  <details class="warnings" id="warnings" hidden><summary></summary><ul></ul></details>
+
+  <section class="workflows" id="workflows" aria-labelledby="workflowsTitle" hidden>
+    <h2 id="workflowsTitle">Pick the workflow that fits</h2>
+    <div class="ruled" id="workflowCards"></div>
+    <p class="quiet">You can also start a run from your terminal with <code>yok run task --prompt "…"</code>, from Slack with <code>@yok run</code>, or with a <code>/yok</code> comment on a pull request.</p>
+  </section>
+
+  <div class="ruled runs" id="runs">
+    <section class="needs" aria-labelledby="needsTitle">
+      <div class="cell-head"><h2 id="needsTitle">Needs you</h2><span class="meta" id="needsCount"></span></div>
+      <div id="needs"><p class="none">Loading runs…</p></div>
+    </section>
+    <section class="working" aria-labelledby="workingTitle">
+      <div class="cell-head"><h2 id="workingTitle">Working now</h2><a href="/runs" id="allRuns" hidden>All runs</a></div>
+      <div id="working"><p class="none">Loading runs…</p></div>
+    </section>
+  </div>
+</main>
+</div>
+
+<script type="module">
+import {
+  BLOCKER_WORDS, cellBar, checkSignedIn, classifyRun, describeBlocker, describePosition, describeSource,
+  describeStatus, describeSteps, FIRST_WORKFLOWS, fetchSignedIn, fetchWhenUp, formatElapsed, isWaitingOnMe, keepScroll, mountFrame,
+  nameStarter, nameStep, orderWaiting, orderWorkflows, orderWorking, readErrorMessage, readRefusal, readTops, replaceIfChanged, showBadge, showTops, statusMark, stepBar,
+} from "/assets/shared.js";
+
+// reading: the picked project's workflows are on their way, and the list shown is another project's
+const view = { runs: null, me: null, projects: null, workflows: [], reading: false, starting: false };
+const $ = (id) => document.getElementById(id);
+
+const el = (tag, props = {}, children = []) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const span = (className, text) => el("span", { className, textContent: text });
+
+// The start box.
+
+const showStartError = (text) => {
+  $("startError").hidden = text === "";
+  $("startError").textContent = text;
+};
+
+const drawStartButton = () => {
+  $("startBtn").disabled = view.starting || view.reading || $("workflow").value === "";
+  $("startBtn").textContent = view.starting ? "Starting…" : "Start run";
+};
+
+// One error can be ten lines long, so the page counts them and lists them on a press.
+const drawWarnings = (warnings) => {
+  const count = warnings.length;
+  $("warnings").hidden = count === 0;
+  $("warnings").open = false;
+  $("warnings").querySelector("summary").textContent = `${count} ${count === 1 ? "problem" : "problems"} with this project's workflows`;
+  $("warnings").querySelector("ul").replaceChildren(...warnings.map((textContent) => el("li", { textContent })));
+};
+
+const pickWorkflow = (workflow) => {
+  $("workflow").value = workflow;
+  drawCards();
+  drawStartButton();
+};
+
+// A description opens with one sentence for a person; what follows helps an agent choose.
+const firstSentence = (text) => /^.*?[.!?](?=\s|$)/s.exec(text)?.[0] ?? text;
+
+const workflowCard = ({ name, workflow, description, steps }) => {
+  const count = `${steps} ${steps === 1 ? "step" : "steps"}`;
+  const card = el("button", { type: "button", className: "workflow" }, [
+    el("span", { className: "top" }, [span("run-name", name), span("meta", count)]),
+    cellBar(Array.from({ length: steps }, () => "todo"), count),
+    span("quiet about", firstSentence(description)),
+  ]);
+  card.setAttribute("aria-pressed", String($("workflow").value === workflow));
+  card.addEventListener("click", () => {
+    pickWorkflow(workflow);
+    $("task").focus();
+  });
+  return card;
+};
+
+// One row to start from; every other workflow is in the menu above.
+const drawCards = () => {
+  const first = view.workflows.filter(({ workflow }) => FIRST_WORKFLOWS.includes(workflow));
+  $("workflowCards").replaceChildren(...first.map(workflowCard));
+};
+
+// The box has one text field, so it offers the workflows that need a prompt and nothing else.
+const showWorkflows = ({ workflows, warnings }) => {
+  const picked = $("workflow").value;
+  view.workflows = orderWorkflows(workflows.filter(({ required }) => required.length === 1 && required[0] === "prompt"));
+  $("workflow").replaceChildren(...view.workflows.map(({ name, workflow, steps }) =>
+    el("option", { value: workflow, textContent: `${name}, ${steps} ${steps === 1 ? "step" : "steps"}` })));
+  drawWarnings(warnings);
+  const kept = view.workflows.some(({ workflow }) => workflow === picked);
+  pickWorkflow(kept ? picked : (view.workflows[0]?.workflow ?? ""));
+};
+
+const loadWorkflows = async () => {
+  const project = $("project").value;
+  view.reading = true;
+  drawStartButton();
+  const res = await fetchWhenUp(`/api/projects/${encodeURIComponent(project)}/workflows`);
+  const list = res.ok ? await res.json() : { workflows: [], warnings: [await readErrorMessage(res)] };
+  // another project may have been picked while this one's list was on its way
+  if ($("project").value !== project) return;
+  view.reading = false;
+  showWorkflows(list);
+  render();
+};
+
+const loadProjects = async () => {
+  const res = await fetchWhenUp("/api/projects");
+  if (!res.ok) return showStartError(await readErrorMessage(res));
+  const { projects } = await res.json();
+  view.projects = projects.filter(({ status }) => status === "ready").map(({ name }) => name);
+  $("project").replaceChildren(...view.projects.map((name) => el("option", { value: name, textContent: name })));
+  render();
+  if (view.projects.length === 0) {
+    $("startNote").textContent = "No projects yet. Add one with yok project add.";
+    return;
+  }
+  await loadWorkflows();
+};
+
+const startRun = async () => {
+  const prompt = $("task").value.trim();
+  if (prompt === "") return $("task").focus();
+  view.starting = true;
+  drawStartButton();
+  showStartError("");
+  $("startNote").replaceChildren();
+  const res = await fetchSignedIn("/api/runs", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-yok-source": "web" },
+    body: JSON.stringify({
+      project: $("project").value,
+      workflow: $("workflow").value,
+      inputs: { prompt },
+      policies: { interaction: $("interaction").checked },
+    }),
+  }).catch(() => null);
+  if (res?.ok) {
+    const { run, note } = await res.json();
+    const href = `/runs/${encodeURIComponent(run.id)}`;
+    if (note === undefined) return location.assign(href);
+    // the person stays here to read it; on the run's page it would be gone
+    $("task").value = "";
+    $("startNote").replaceChildren(`Run started. ${note}. `, el("a", { href, textContent: "Open the run" }));
+  }
+  view.starting = false;
+  drawStartButton();
+  if (!res?.ok) showStartError(await readRefusal(res));
+};
+
+// The lists.
+
+const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
+const fileStem = (path) => path.split("/").at(-1).replace(/\.[^.]+$/, "");
+
+const nameAction = ({ reason, details }) => {
+  if (reason === "approval") return `Review ${fileStem(details.file)}`;
+  return reason === "question" ? "Answer" : "Open run";
+};
+
+const runUrl = ({ id, blocker }) => {
+  const file = blocker?.reason === "approval" ? `#${encodePath(blocker.details.file)}` : "";
+  return `/runs/${encodeURIComponent(id)}${file}`;
+};
+const nameLink = (run) => el("a", { className: "run-name", href: runUrl(run), textContent: run.name ?? run.id });
+const sinceNow = (iso) => formatElapsed(Date.now() - Date.parse(iso));
+
+const waitingRow = (run) => {
+  const { blocker } = run;
+  const step = blocker.node ?? run.current;
+  const place = [
+    ...(step === null ? [] : [nameStep(step, run.round)]),
+    describeSteps(run).toLowerCase(),
+  ].filter((part) => part !== "").join(", ");
+  const why = el("span", { className: "why" }, [statusMark("needs", BLOCKER_WORDS[blocker.reason]), span("meta", sinceNow(blocker.since))]);
+  const what = el("div", { className: "what" }, [
+    nameLink(run),
+    span("", describeBlocker(blocker)),
+    span("meta", [place, run.workflow, run.project].filter((part) => part !== "").join(" · ")),
+  ]);
+  const open = el("a", { className: "button", href: runUrl(run), textContent: nameAction(blocker) });
+  open.setAttribute("aria-label", `${open.textContent}: ${run.name}`);
+  return el("li", { className: "waiting" }, [why, what, open]);
+};
+
+const PAUSES = { "usage-limit": "Usage limit reached", "api-error": "API error" };
+
+const doing = (run, state) => {
+  if (state === "starting") return "Setting up the session";
+  if (state !== "paused") return describePosition(run);
+  const pause = PAUSES[run.blocker.reason];
+  return run.current === null ? pause : `${pause} in ${nameStep(run.current, run.round)}`;
+};
+
+const whoAndHow = (run) => {
+  const source = describeSource(run.source);
+  const parts = [nameStarter(run, view.me) || undefined, source === null ? undefined : `from ${source}`, sinceNow(run.startedAt)];
+  return parts.filter((part) => part !== undefined).join(" · ").replace(/^from/, "From");
+};
+
+const liveRow = (run) => {
+  const state = classifyRun(run);
+  return el("li", { className: "live" }, [
+    el("div", { className: "line-name" }, [nameLink(run), statusMark(state, describeStatus(run))]),
+    el("div", {}, [span("", doing(run, state)), span("count", describeSteps(run))]),
+    stepBar(run),
+    el("div", { className: "line-meta meta" }, [span("", `${run.workflow} · ${run.project}`), span("", whoAndHow(run))]),
+  ]);
+};
+
+const LIVE = new Set(["running", "starting", "paused"]);
+const list = (rows, none) => [rows.length === 0 ? el("p", { className: "none", textContent: none }) : el("ul", {}, rows)];
+
+const projectsLine = () => {
+  if (view.projects === null || view.projects.length === 0) return "No runs yet";
+  const count = view.projects.length;
+  return `No runs yet · ${count} ${count === 1 ? "project" : "projects"} ready: ${view.projects.join(", ")}`;
+};
+
+const counts = (needs, live) => [
+  ...(needs === 0 ? [] : [statusMark("needs", `${needs} ${needs === 1 ? "needs" : "need"} you`)]),
+  ...(live === 0 ? [] : [statusMark("running", `${live} working`)]),
+];
+
+const render = () => {
+  if (view.runs === null) return;
+  const isFirst = view.runs.length === 0;
+  const needs = orderWaiting(view.runs.filter((run) => isWaitingOnMe(run, view.me)));
+  const live = orderWorking(view.runs.filter((run) => LIVE.has(classifyRun(run))));
+  replaceIfChanged($("counts"), isFirst ? [span("", projectsLine())] : counts(needs.length, live.length));
+  $("intro").hidden = !isFirst;
+  $("workflows").hidden = !isFirst || view.workflows.length === 0;
+  $("runs").classList.toggle("is-first", isFirst);
+  $("allRuns").hidden = isFirst;
+  $("needsCount").textContent = needs.length === 0 ? "" : `${needs.length} ${needs.length === 1 ? "run" : "runs"}`;
+  replaceIfChanged($("needs"), list(needs.map(waitingRow),
+    "Nothing is waiting for you."));
+  replaceIfChanged($("working"), list(live.map(liveRow),
+    "No runs are working right now."));
+};
+
+// The stream's first event carries the whole list, so the page paints from it. Answers once it has.
+const streamRuns = () => {
+  const source = new EventSource("/stream");
+  source.addEventListener("runs", (event) => {
+    $("conn").hidden = true;
+    view.runs = JSON.parse(event.data).runs;
+    showBadge(view.runs, view.me);
+    render();
+  });
+  source.addEventListener("error", () => {
+    $("conn").hidden = false;
+    checkSignedIn();
+  });
+  return new Promise((resolve) => source.addEventListener("runs", resolve, { once: true }));
+};
+
+$("project").addEventListener("change", loadWorkflows);
+$("workflow").addEventListener("change", () => pickWorkflow($("workflow").value));
+$("start").addEventListener("submit", (event) => {
+  event.preventDefault();
+  startRun();
+});
+setInterval(render, 15000);
+// read before the page writes a scroll for the first time
+const scroll = history.state?.scroll ?? {};
+keepScroll(() => readTops([]));
+const form = loadProjects();
+view.me = await mountFrame();
+render();
+// the page is as tall as a person who returns left it only once its form and its lists are both in
+await Promise.all([form, streamRuns()]);
+showTops(scroll);
+</script>
+</body>
+</html>

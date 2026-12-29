@@ -66,9 +66,9 @@ import {
 } from "@yok/sdk/internal";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import { compress } from "hono/compress";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
 import { isAgentAlive, readStateOrNull, scheduleDelivery } from "./delivery.ts";
+import { checkGitHubConnected, type GitHubCalls } from "./identity.ts";
 import { forgetFinishedRun, listRunSummaries, ownerMatches } from "./overview.ts";
 import { deleteRun, holdsCheckout, pickProject, refuseBody } from "./projects.ts";
 import {
@@ -81,8 +81,10 @@ import {
   RetryRunBodySchema,
   type RunPick,
   type RunsFilter,
+  SOURCE_HEADER,
   type StartRunBody,
   StartRunBodySchema,
+  StartSourceSchema,
 } from "./protocol.ts";
 // A type import only: server.ts imports app.ts, which imports this file.
 import type { CheckCheckout } from "./server.ts";
@@ -440,21 +442,40 @@ export const startProjectRun = async (
   );
 };
 
+// Only a project on GitHub pushes with its starter's GitHub login.
+const isOnGitHub = async (deps: RunDeps, body: StartRunBody): Promise<boolean> => {
+  const project = await pickProject(deps.storage, deps.home, body.project);
+  if (!project.ok) return false;
+  const { path } = project.value;
+  const file = body.config === undefined ? null : resolve(path, body.config);
+  const loaded = await loadStartConfig(file, path);
+  return loaded.ok && loaded.value.config.gitHost === "github";
+};
+
 const startRun = async (
   c: Context<{ Variables: Vars }>,
-  deps: RunDeps & GitDeps,
+  deps: RunDeps & GitDeps & GitHubCalls,
   body: StartRunBody,
 ) => {
-  const user = c.get("caller")?.userId;
+  const caller = c.get("caller");
+  const user = caller?.userId;
+  // A browser that signed in is on the web whatever its header says, or it would get the server's login.
+  const claimed = StartSourceSchema.safeParse(c.req.header(SOURCE_HEADER)).data ?? "api";
+  const source = caller?.via === "cookie" ? "web" : claimed;
+  // A web run pushes with its starter's GitHub, as a Slack run does.
+  const note =
+    source === "web" && caller !== undefined && (await isOnGitHub(deps, body))
+      ? await checkGitHubConnected(deps, [caller.userId, caller.user])
+      : null;
   const launched = await startProjectRun(body, deps, c.get("log").child({ component: "runs" }), {
-    source: "api",
+    source,
     ...(user === undefined ? {} : { user }),
   });
   if (!launched.ok) {
     const { status, code, message, details } = launched.error;
     return errorResponse(c, status, code, message, details);
   }
-  return c.json(launched.value, 201);
+  return c.json({ ...launched.value, ...(note === null ? {} : { note }) }, 201);
 };
 
 // The doctor on request: the checkout's checks, plus the workflow's when one is named. The
@@ -703,7 +724,7 @@ const relaunchFoundRun = async (
   );
 };
 
-const RUNS_SHOWN = 20;
+const RUNS_A_PAGE = 20;
 
 // Filters run before the cut, so total counts only the runs that match.
 const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: RunsFilter) => {
@@ -718,7 +739,8 @@ const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: R
       (query.status === undefined || query.status.includes(run.status)) &&
       (query.by === undefined || ownerMatches(run.startedBy, query.by)),
   );
-  const runs = query.all === "true" ? matched : matched.slice(0, query.limit ?? RUNS_SHOWN);
+  const { page = 1, limit = RUNS_A_PAGE } = query;
+  const runs = query.all === "true" ? matched : matched.slice((page - 1) * limit, page * limit);
   return c.json({ runs, total: matched.length }, 200);
 };
 
@@ -769,7 +791,7 @@ const stopRun = async (c: Context<{ Variables: Vars }>, deps: RunDeps, id: strin
 };
 
 // Mounted at /runs by app.ts. Chained, so each route's input and output types reach ApiType.
-export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps) =>
+export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps & GitHubCalls) =>
   new Hono<{ Variables: Vars }>()
     .post(
       "/",
@@ -786,7 +808,7 @@ export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps) =>
       return relaunchRun(c, deps, body, { answered: answered ?? false });
     })
     .get("/", queryParams(ListRunsQuerySchema), (c) => listRuns(c, deps, c.req.valid("query")))
-    .get("/view", (c) => c.json({ view: `${deps.publicOrigin}/` }, 200))
+    .get("/view", (c) => c.json({ view: `${deps.publicOrigin}/runs` }, 200))
     .get("/:id/view", async (c) => {
       const id = c.req.param("id");
       if ((await deps.storage.runs.findRun(id)) === undefined) {
@@ -801,8 +823,7 @@ export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps) =>
       }
       return c.json({ sessions: await deps.sessions.listForRun(id) }, 200);
     })
-    // A whole log is a few MB of JSON; gzip makes it a fraction of that.
-    .get("/:id/sessions/:sessionId", compress(), async (c) => {
+    .get("/:id/sessions/:sessionId", async (c) => {
       const { id, sessionId } = c.req.param();
       // a session left behind by a removed run is not served
       if ((await deps.storage.runs.findRun(id)) === undefined) {

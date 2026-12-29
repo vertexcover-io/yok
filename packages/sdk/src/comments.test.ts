@@ -364,9 +364,9 @@ describe("CommentDraftSchema", () => {
       true,
     ],
     [
-      "SC9403 (c): an agent comment on the pull request with code lines",
+      "SC9403 (c): an agent comment on a repository with code lines",
       {
-        place: { pullRequest: "app" },
+        place: { repo: "app" },
         audience: "agent",
         kind: "comment",
         text: "x",
@@ -380,9 +380,9 @@ describe("CommentDraftSchema", () => {
       true,
     ],
     [
-      "SC9403 (e): a team comment on the pull request",
+      "SC9403 (e): a team comment on a repository",
       {
-        place: { pullRequest: "app" },
+        place: { repo: "app" },
         audience: "team",
         kind: "comment",
         text: "x",
@@ -396,9 +396,9 @@ describe("CommentDraftSchema", () => {
       false,
     ],
     [
-      "SC9403 (g): an approve on the pull request",
+      "SC9403 (g): an approve on a repository",
       {
-        place: { pullRequest: "app" },
+        place: { repo: "app" },
         audience: "agent",
         kind: "approve",
         text: "x",
@@ -407,8 +407,35 @@ describe("CommentDraftSchema", () => {
       false,
     ],
     [
-      "SC9403 (h): an agent comment on the pull request with a quote",
-      { place: { pullRequest: "app" }, audience: "agent", kind: "comment", text: "x", anchor },
+      "SC9403 (h): an agent comment on a repository with a quote",
+      { place: { repo: "app" }, audience: "agent", kind: "comment", text: "x", anchor },
+      false,
+    ],
+    [
+      "an agent global on the whole repository",
+      { place: { repo: "app" }, audience: "agent", kind: "global", text: "x" },
+      true,
+    ],
+    [
+      "a comment on one repository with code of another",
+      {
+        place: { repo: "api" },
+        audience: "agent",
+        kind: "comment",
+        text: "x",
+        anchor: lines,
+      },
+      false,
+    ],
+    [
+      "a comment on a repository that names its own branch",
+      {
+        place: { repo: "app" },
+        audience: "agent",
+        kind: "global",
+        text: "x",
+        anchor: { repo: "app", branch: "other" },
+      },
       false,
     ],
     [

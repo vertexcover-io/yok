@@ -22,6 +22,7 @@ consumes:
 produces:
   - artifact: pr-description
     optional: true
+    internal: true
 protocols: []
 scopes: []
 references:

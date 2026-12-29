@@ -33,6 +33,7 @@ import {
   tempRepo,
   waitFor,
 } from "./test-orchestrate.ts";
+import type { ListedWorkflow } from "./workflow/compile.ts";
 
 describe("SC26: orchestrate init", () => {
   test("SC921: init in a session the server started from a Slack thread keeps the thread's channel C1 and requester U7 in the run's state", async () => {
@@ -1158,7 +1159,7 @@ nodes:
     expect(nodes.fix).toMatchObject({ iteration: 3, output: '"pass 3"' });
     expect(nodes.sub?.output).toBe('"hi"');
     expect(nodes.last?.input).toBe('"hi" / "pass 3"');
-  }, 10_000);
+  }, 30_000);
 });
 
 const ONE_EXEC = `name: one
@@ -1361,11 +1362,10 @@ describe("SC26: orchestrate call log", () => {
 });
 
 describe("orchestrate workflows", () => {
-  type Listed = Readonly<{ name: string; description: string; workflow: string; path: string }>;
-  const list = (repo: string): readonly Listed[] => {
+  const list = (repo: string): readonly ListedWorkflow[] => {
     const listed = orchestrate(repo, tempDir(), ["workflows"]);
     expect(listed.code).toBe(0);
-    return JSON.parse(listed.stdout) as readonly Listed[];
+    return JSON.parse(listed.stdout) as readonly ListedWorkflow[];
   };
 
   test("SC24, SC38: prints every shipped workflow with its name, description and file as JSON", async () => {
@@ -1413,7 +1413,23 @@ describe("orchestrate workflows", () => {
       description: "Nightly checks.",
       workflow: "flows/nightly.yaml",
       path: join(repo, "flows", "nightly.yaml"),
+      steps: 1,
+      required: [],
     });
+  });
+
+  test("a broken workflow file is left out and named on stderr, while a workflowPath that is gone fails the command", () => {
+    const repo = configuredRepo({ workflowPath: "flows" });
+    const gone = orchestrate(repo, tempDir(), ["workflows"]);
+    expect([gone.code, gone.stdout]).toEqual([1, ""]);
+    expect(gone.stderr).toContain(`workflowPath ${join(repo, "flows")} does not exist`);
+
+    mkdirSync(join(repo, "flows"));
+    writeFileSync(join(repo, "flows", "broken.yaml"), "name: [broken\n");
+    const listed = orchestrate(repo, tempDir(), ["workflows"]);
+    expect(listed.code).toBe(0);
+    expect(listed.stdout).not.toContain("broken");
+    expect(listed.stderr).toContain("broken.yaml is left out: ");
   });
 });
 

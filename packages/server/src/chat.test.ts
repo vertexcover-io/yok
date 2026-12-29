@@ -463,23 +463,43 @@ describe("asking a finished run's questions", () => {
     ]);
   });
 
-  test("SC9513: a question left delivered by a server that stopped during its call is asked again, once", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9513");
-    const c1 = await ask(storage, run.id, artifactId, "Why?");
+  test.each([
+    ["closed", false],
+    ["still open", true],
+  ])(
+    "SC9513: a question left delivered by a server that stopped during its call is asked again, once, with the run's own agent %s",
+    async (_label, isOpen) => {
+      const { run, home, storage, artifactId } = await seedFinishedRun(`r-9513-${isOpen}`);
+      const c1 = await ask(storage, run.id, artifactId, "Why?");
+      await storage.comments.markDelivered(run.id, [c1]);
+      await logAsked(storage, run, "artifact.comment.delivered", { ids: [c1.id], sessions: [] });
+      const fake = fakeHost(EMPTY_BOX, isOpen);
+      const { deps, asked } = askingDeps(storage, fake.host, home, [
+        answer("s-q", { [c1.id]: ["answered", "Because."] }),
+      ]);
+
+      await deliverEndedRunQuestions(deps);
+      for (let i = 0; i < 100 && asked.length === 0; i++) await Bun.sleep(10);
+      await attemptOnce(run.id, deps);
+
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.prompt).toContain("Why?");
+      expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Because."]]);
+    },
+  );
+
+  test("a question the run's agent got in its last turn is left to it while that agent is open", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-last-turn");
+    const place = { artifactId, audience: "agent", kind: "global" } as const;
+    const [c1] = await storage.comments.add(run.id, [{ ...place, text: "Why?" }], {
+      runState: "running",
+    });
+    if (c1 === undefined) throw new Error("no comment stored");
     await storage.comments.markDelivered(run.id, [c1]);
-    await logAsked(storage, run, "artifact.comment.delivered", { ids: [c1.id], sessions: [] });
-    const fake = fakeHost(EMPTY_BOX, false);
-    const { deps, asked } = askingDeps(storage, fake.host, home, [
-      answer("s-q", { [c1.id]: ["answered", "Because."] }),
-    ]);
-
-    await deliverEndedRunQuestions(deps);
-    for (let i = 0; i < 100 && asked.length === 0; i++) await Bun.sleep(10);
+    const { deps, asked } = askingDeps(storage, fakeHost(EMPTY_BOX, true).host, home, []);
     await attemptOnce(run.id, deps);
-
-    expect(asked).toHaveLength(1);
-    expect(asked[0]?.prompt).toContain("Why?");
-    expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Because."]]);
+    expect(asked).toHaveLength(0);
+    expect(await threadOf(storage, run.id)).toEqual([[c1.id, "delivered", "Why?"]]);
   });
 
   test.each([

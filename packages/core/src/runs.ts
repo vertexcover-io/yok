@@ -84,6 +84,7 @@ import {
   findArtifactFileIssue,
   findConsumedArtifacts,
   findDefaultIssues,
+  markArtifacts,
   readOutput,
   summaryIssues,
 } from "./workflow/done.ts";
@@ -1391,7 +1392,8 @@ const finishStepChecked = async (
     output,
     ...(outcome.summary === undefined ? {} : { summary: outcome.summary }),
   };
-  return storeStepEnd(storage, run, step.value, record, artifacts);
+  const saved = await markArtifacts(runDirOf(run.cwd, run.name), node.stage, artifacts);
+  return storeStepEnd(storage, run, step.value, record, saved);
 };
 
 const storeStepEnd = async (

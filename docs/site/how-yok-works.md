@@ -20,7 +20,7 @@ In every run, **the agent does each step, and yok decides what comes next**. yok
 ## How you get something done
 
 1. **Pick a workflow.** yok ships several, and you can write your own.
-2. **Start a run** with your task in plain words: `yok run quick --prompt "…"`.
+2. **Start a run** with your task in plain words: `yok run quick --prompt "…"`, or on **Home** in your browser.
 3. **Step in when asked.** Bigger workflows ask questions, and show you a design and a plan to approve.
 4. **Leave it alone.** The agent keeps working after you close the window.
 5. **Review the result.** For coding work, that is a pull request. For [other work](./any-repeatable-work.md), it is whatever your workflow makes.
@@ -30,7 +30,7 @@ In every run, **the agent does each step, and yok decides what comes next**. yok
 | | |
 |---|---|
 | **Its own copy of your code** | on a new branch, so your open files stay as they are |
-| **A page in your browser** | to follow it, comment and approve |
+| **A page in your browser** | to follow it, watch the code change, comment, approve and merge |
 | **A terminal** | where you can talk to the agent |
 | **Documents** | the design, the plan and the proof, in `.yok/RUN_NAME/` |
 

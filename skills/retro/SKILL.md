@@ -18,6 +18,7 @@ tier: deep
 produces:
   - artifact: retro
     optional: true
+    internal: true
 protocols: []
 scopes: []
 references:

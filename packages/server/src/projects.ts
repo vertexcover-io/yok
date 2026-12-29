@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { zValidator } from "@hono/zod-validator";
+import { listWorkflows } from "@yok/core";
 import {
   type IGit,
   type ILogger,
@@ -258,6 +259,11 @@ export const projectRoutes = (deps: ProjectDeps) =>
       return c.json({ projects: views }, 200);
     })
     .post("/", jsonBody(AddProjectBodySchema), (c) => addProject(c, deps, c.req.valid("json")))
+    .get("/:name/workflows", async (c) => {
+      const project = await pickProject(deps.storage, deps.home, c.req.param("name"));
+      if (!project.ok) return errorResponse(c, 404, "not-found", project.error);
+      return c.json(await listWorkflows(project.value.path), 200);
+    })
     .delete(
       "/:name",
       zValidator("query", z.strictObject({ force: z.enum(["true", "false"]).optional() })),

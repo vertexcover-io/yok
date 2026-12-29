@@ -25,7 +25,7 @@ import { AgentModeSchema } from "@yok/sdk/internal";
 import { Cron } from "croner";
 import { parse } from "yaml";
 import { z } from "zod";
-import type { ArtifactDeclaration, Stage } from "../stage.ts";
+import type { ArtifactDeclaration, ProducedArtifact, ProducedFiles, Stage } from "../stage.ts";
 
 export const NodeIdSchema = z
   .string()
@@ -405,7 +405,9 @@ export type PlanStage = Readonly<{
   // the SKILL.md mode, which the node's own mode overrides; see pickNodeMode
   mode: Stage["mode"];
   consumes: readonly ArtifactDeclaration[];
-  produces: readonly ArtifactDeclaration[];
+  produces: readonly ProducedArtifact[];
+  // groups of files yok lists as the stage ends, which the agent does not hand in
+  producedFiles: readonly ProducedFiles[];
   variables: Stage["variables"];
   // what the stage's summary at done must cover, when its SKILL.md says
   summary?: string | undefined;
@@ -558,3 +560,16 @@ export const resolveWorkflowInputs = (
     issue === undefined || issue.path.length === 0 ? "inputs" : `inputs.${issue.path.join(".")}`;
   throw new WorkflowError("input", `${where}: ${issue?.message ?? "invalid inputs"}`);
 };
+
+// The dotted path of every step a person counts, in written order. A group or a parallel only
+// orders its steps, so they stand in its place; a loop is one step, whatever its rounds hold.
+export const listStepPaths = (
+  nodes: readonly WorkflowNode[],
+  parents: readonly string[] = [],
+): readonly string[] =>
+  nodes.flatMap((node) => {
+    const path = [...parents, node.id];
+    return node.type === "group" || node.type === "parallel"
+      ? listStepPaths(node.nodes, path)
+      : [path.join(".")];
+  });
