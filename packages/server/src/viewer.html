@@ -106,20 +106,15 @@ html { scroll-padding-top: var(--bar-h); }
 /* whole on one line, and pressing it copies the command that brings the agent back in a terminal */
 .run-id { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .run-id:hover { color: var(--fg); text-decoration: underline; }
-.agent-link { display: none; }
-#widePanelBtn { margin-left: auto; }
-#widePanelBtn[hidden] + #panelBtn { margin-left: auto; }
 
-/* the open tab on the left, the agent on the right; a drag on the panel's edge sets --threads-w inline */
+/* the open tab on the left, the comments on the right; a drag on the panel's edge sets --threads-w inline */
 /* the tab starts from 520px and the panel from 270px; of what is left over, three parts go to the tab */
-.app { --threads-w: max(270px, calc(25% + 67.5px)); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) min(var(--threads-w), 60vw); column-gap: 20px; align-items: start; }
+.app { --threads-w: max(270px, calc(25% + 67.5px)); --work-min: 520px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) min(var(--threads-w), 60vw, max(270px, calc(100% - var(--work-min) - 20px))); column-gap: 20px; align-items: start; }
+/* a readable document, with the files beside it or their strip */
+.app[data-view="artifacts"] { --work-min: 800px; }
+.app[data-view="artifacts"]:has(.files-hidden) { --work-min: 538px; }
 /* the files and the code beside them need the room more */
 .app[data-view="pr"] { --threads-w: max(270px, 25%); }
-/* the agent takes the bigger share, whatever width was dragged */
-.app.wide-panel { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-.app.wide-panel .ask-box textarea { min-height: 150px; }
-.app.no-panel { grid-template-columns: minmax(0, 1fr); }
-.app.no-panel :is(.threads, .threads-grip) { display: none; }
 .app.resizing { cursor: col-resize; user-select: none; }
 .work { container: work / inline-size; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 
@@ -193,7 +188,8 @@ html { scroll-padding-top: var(--bar-h); }
 .term-host { flex: 1; min-height: 0; padding: 14px 16px 16px; box-sizing: content-box; background: #1b1b1b; }
 
 /* artifacts: the files on the left, the open one on the right */
-.artifacts-pane { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+/* where both cannot have their width, the list of files gives way first */
+.artifacts-pane { display: grid; grid-template-columns: minmax(200px, 300px) minmax(min(480px, 100% - 220px), 1fr); gap: 20px; align-items: start; }
 /* hidden, the files are a strip with the button that brings them back */
 .artifacts-pane.files-hidden { grid-template-columns: 44px minmax(0, 1fr); gap: 14px; }
 .files-head { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--line); }
@@ -336,6 +332,28 @@ mark.hl.is-done { background: transparent; }
 /* a short bar in the middle of the edge, so it reads as something to drag */
 .threads-grip::before { content: ""; position: absolute; top: calc(50% - 22px); left: 1px; width: 5px; height: 44px; border-radius: 3px; background: var(--border); }
 :is(.threads-grip:hover, .app.resizing .threads-grip)::before { background: var(--fg); }
+.panel-close, .card-open, .whole-close { place-items: center; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--muted); }
+:is(.panel-close, .card-open, .whole-close):hover { background: var(--panel-2); color: var(--fg); }
+.panel-close { position: absolute; top: 6px; right: 6px; z-index: 4; width: 32px; height: 32px; display: grid; }
+.panel-close .icon { width: 18px; height: 18px; }
+.panel-close .icon:last-child { display: none; }
+.threads-tabs { padding-right: 44px; }
+/* with no tabs the button has a line of its own */
+#threadsPanel:not(:has(.threads-tabs)) { margin-top: 38px; }
+/* what stands in the closed panel's place */
+.panel-open { grid-column: 2; grid-row: 1; width: 38px; display: none; flex-direction: column; align-items: center; gap: 10px; padding: 12px 0 14px; border: 1px solid var(--line); border-radius: 2px; background: none; color: var(--muted); font-weight: 500; }
+.panel-open:hover { border-color: var(--fg); color: var(--fg); }
+.panel-open.has-news { border-color: var(--accent); color: var(--fg); }
+.panel-open .icon { width: 17px; height: 17px; }
+.panel-open .words { writing-mode: vertical-rl; }
+.news-dot { display: none; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.has-news .news-dot { display: block; }
+.sheet-back { display: none; }
+@media (min-width: 861px) {
+  .app.no-panel { grid-template-columns: minmax(0, 1fr) 38px; }
+  .app.no-panel :is(.threads, .threads-grip) { display: none; }
+  .app.no-panel .panel-open { display: flex; }
+}
 #threadsPanel { flex: 0 1 auto; min-height: 0; overflow: auto; }
 #threadsPanel > .send-error { padding: 14px 16px; }
 .threads-tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); background: var(--bg); }
@@ -359,18 +377,28 @@ mark.hl.is-done { background: transparent; }
 .ask-box textarea:disabled { opacity: .5; }
 .ask-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding: 0 10px 10px; }
 #askNote { flex: 1; }
-/* to the run's whole list of comments and back */
-.panel-way { flex: none; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--muted); font-size: 14px; text-align: left; }
-.panel-way:hover { color: var(--fg); background: var(--panel); }
-#seeAll { border-bottom: 0; border-top: 1px solid var(--line); }
-#seeAll::after { content: "›"; float: right; }
+/* shows the run's other comments under those on what the tab shows, and hides them again */
+.panel-way { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 16px; border: 0; border-top: 1px solid var(--line); background: var(--panel); color: var(--fg); font-size: 14px; text-align: left; }
+.panel-way:hover { background: var(--panel-2); }
+.panel-way .words { flex: 1; min-width: 0; font-weight: 500; }
+.panel-way .places { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+.panel-way .icon { flex: none; color: var(--muted); }
+.panel-way::after { content: ""; flex: none; width: 7px; height: 7px; margin: 4px 3px 0; border: solid var(--muted); border-width: 1.5px 0 0 1.5px; transform: rotate(45deg); }
+.panel-way[aria-expanded="true"]::after { margin-top: -4px; transform: rotate(225deg); }
+.panel-group { position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 16px; background: var(--panel); color: var(--muted); font-size: 13px; font-weight: 500; }
+.threads-tabs + .threads-body .panel-group { top: 45px; }
 #askNote { flex: 1 1 120px; font-size: 14px; color: var(--warn); }
 #askNote:empty { display: none; }
 
 /* one comment card, in the panel, in a document and in a pull request */
-.card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 16px 14px; }
+.card { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 16px 14px; }
 .card.thread.focus { box-shadow: inset 2px 0 0 var(--accent); }
 .card-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 0; border: 0; background: none; text-align: left; }
+/* opens the conversation large, where there is more of it than the card shows */
+.card-open { position: absolute; top: 7px; right: 10px; width: 30px; height: 30px; display: none; }
+.card-open .icon { width: 16px; height: 16px; }
+.card:is(.has-replies, :has(.clip-btn:not([hidden]))) > .card-open { display: grid; }
+.card:is(.has-replies, :has(.clip-btn:not([hidden]))) > .card-head { padding-right: 32px; }
 .card-more { display: flex; flex-direction: column; gap: 8px; }
 .chip { align-self: flex-start; font-size: 14px; color: var(--accent); }
 .msg { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
@@ -424,8 +452,9 @@ mark.hl.is-done { background: transparent; }
 .reply-ways { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .reply-ways .button { min-height: 38px; padding: 0 16px; gap: 8px; font-size: 15px; }
 .card-number { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.reply-line input { padding: 0 10px; }
 .reply-box textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); font-size: 15px; resize: vertical; }
-.reply-line input { flex: 1; min-width: 0; min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); }
+.reply-line :is(input, textarea) { flex: 1; min-width: 0; min-height: 32px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); }
 .snippet { margin: 0; padding: 8px 10px; overflow-x: auto; white-space: pre; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; font: 13px/1.5 var(--mono); }
 .quote { margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--mark-line); font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 /* what a comment is on, under who wrote it; its words or code take one line */
@@ -433,6 +462,7 @@ mark.hl.is-done { background: transparent; }
 button.card-context:hover .card-place { text-decoration: underline; text-underline-offset: 3px; }
 :is(.card-context, .ask-anchor) .card-place { overflow-wrap: anywhere; }
 :is(.card-context, .ask-anchor) .quote { padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-anchor .quote.code { font: 12.5px/1.5 var(--mono); white-space: pre; }
 /* where a comment is in the code; its card is in the panel */
 .code-mark { max-width: calc(100% - 32px); display: inline-flex; align-items: center; gap: 7px; margin: 4px 14px 6px 18px; padding: 2px 9px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--info); font-family: var(--ui); font-size: 14px; overflow-wrap: anywhere; }
 .code-mark svg { flex: none; }
@@ -440,6 +470,29 @@ button.card-context:hover .card-place { text-decoration: underline; text-underli
 .code-mark.agent { color: var(--accent); }
 .code-mark.resolved { opacity: .6; }
 .code-mark.focus { box-shadow: 0 0 0 2px var(--accent); }
+/* one conversation, whole and large, over the page */
+.whole { width: min(820px, calc(100vw - 48px)); max-width: none; max-height: 86vh; padding: 0; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); color: var(--fg); overflow: hidden; }
+.whole[open] { display: flex; flex-direction: column; animation: whole-in .16s ease-out; }
+.whole::backdrop { background: rgba(0, 0, 0, .55); }
+@keyframes whole-in { from { opacity: 0; transform: translateY(8px); } }
+.whole-close { position: absolute; top: 12px; right: 12px; z-index: 2; width: 36px; height: 36px; display: grid; background: var(--bg); }
+.whole-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 22px 32px 24px; }
+.whole-body:focus-visible { outline-offset: -2px; }
+.whole-body .card { gap: 12px; padding: 0; }
+.whole-body .card-head { min-height: 22px; padding-right: 40px; }
+.whole-body .card.thread .md { gap: 10px; font-size: 16.5px; line-height: 1.6; }
+.whole-body .card.thread .md code { font-size: 14px; }
+.whole-body .card-context .quote { white-space: normal; }
+/* a wide table scrolls inside the answer, with its words whole */
+.whole-body .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; overflow-wrap: normal; }
+.whole-body .md :is(th, td) { min-width: 90px; padding: 6px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.whole-body .replies { gap: 22px; padding-left: 16px; }
+.whole-foot { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 32px 18px; border-top: 1px solid var(--line); }
+.whole-foot > :empty { display: none; }
+.whole-foot .reply-box { margin: 0; padding: 0; border: 0; gap: 8px; }
+.whole-foot .reply-line { align-items: flex-end; }
+/* the page's own scroll bar goes, and the room it took stays, so nothing behind moves */
+html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0px); }
 .panel-fold > .card { border-top: 1px solid var(--line); }
 .bot-tag { padding: 0 5px; border: 1px solid var(--border); border-radius: 2px; font-size: 12px; }
 .panel-fold > summary { padding: 11px 16px; cursor: pointer; font-size: 14px; color: var(--muted); }
@@ -717,23 +770,38 @@ button.folder:hover { color: var(--fg); }
 
 /* The fixed columns leave the document too little room here, so its files move above it. */
 @media (max-width: 1100px) {
+  .app[data-view="artifacts"]:is(*, :has(.files-hidden)) { --work-min: 480px; }
   .artifacts-pane, .artifacts-pane.files-hidden { grid-template-columns: minmax(0, 1fr); }
   .files-hidden .files-head { padding: 8px 8px 8px 14px; }
   .files-hidden .files-head h2 { display: block; }
   .files { max-height: 440px; }
 }
-/* No room for a panel beside the tab: everything stacks, and the page is what scrolls. */
+/* No room for a panel beside the tab: it is a sheet over the page, and the page is what scrolls. */
 @media (max-width: 860px) {
   .app { display: flex; flex-direction: column; align-items: stretch; row-gap: 20px; }
-  .agent-link { display: inline-flex; }
-  .app.no-panel .threads { display: flex; }
-  .threads-grip, #panelBtn, #widePanelBtn { display: none; }
-  .threads { position: static; max-height: none; scroll-margin-top: 12px; }
-  #threadsPanel { overflow: visible; }
-  .threads-tabs, .doc-head { position: static; }
+  /* the last of the page scrolls clear of the button over it */
+  .page { padding-bottom: 84px; }
+  .threads-grip, .app:not(.has-sheet) .threads, .app.has-sheet .panel-open { display: none; }
+  .panel-open { position: fixed; right: 16px; bottom: calc(var(--menu-h) + 16px); z-index: 8; width: auto; min-height: 44px; display: flex; flex-direction: row; gap: 8px; padding: 0 16px; border-color: var(--border); border-radius: 22px; background: var(--panel); color: var(--fg); box-shadow: var(--shadow); }
+  .panel-open .words { writing-mode: horizontal-tb; }
+  .has-sheet .sheet-back { position: fixed; inset: 0; z-index: 24; display: block; background: rgba(0, 0, 0, .55); }
+  /* --view-top and --view-h: what shows of the window over the on-screen keyboard */
+  .threads { position: fixed; top: calc(var(--view-top, 0px) + var(--view-h, 100dvh) * .09); right: 0; left: 0; z-index: 25; height: calc(var(--view-h, 100dvh) * .91); max-height: none; border-width: 1px 0 0; background: var(--bg); animation: sheet-in .2s ease-out; }
+  .ask-box { margin-top: auto; }
+  .panel-close { top: 0; right: 0; width: 44px; height: 44px; }
+  .panel-close .icon:first-child { display: none; }
+  .panel-close .icon:last-child { display: block; }
+  .card-open { top: 0; right: 4px; width: 44px; height: 44px; }
+  html:has(.has-sheet) { overflow: hidden; }
+  .whole { top: var(--view-top, 0px); bottom: auto; width: 100vw; height: var(--view-h, 100dvh); max-height: none; margin: 0; border: 0; border-radius: 0; }
+  .whole-close { top: 4px; right: 4px; width: 44px; height: 44px; }
+  .whole-body { padding: 16px 18px 20px; }
+  .whole-foot { padding: 12px 18px 14px; }
+  .doc-head { position: static; }
   .files, .doc-pane, .sessions-pane, .ses-rail, .pr-files, .pr-body { max-height: none; }
   .terminal-pane { height: max(420px, calc(100vh - 230px)); }
 }
+@keyframes sheet-in { from { transform: translateY(60px); opacity: 0; } }
 @media (max-width: 760px) {
   .tabs { flex-wrap: nowrap; gap: 0 22px; overflow-x: auto; }
   .tab { flex: none; }
@@ -804,7 +872,7 @@ button.folder:hover { color: var(--fg); }
   .run-bar .tabs { gap: 0 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .button[aria-busy="true"]::before, .dots i { animation: none; }
+  .button[aria-busy="true"]::before, .dots i, .threads, .whole[open] { animation: none; }
 }
 </style>
 </head>
@@ -839,9 +907,6 @@ button.folder:hover { color: var(--fg); }
       <button class="tab" type="button" id="tabArtifacts">Artifacts<small id="fileCount"></small></button>
       <button class="tab" type="button" id="tabSessions">Sessions<small id="sessionCount"></small></button>
       <button class="tab" type="button" id="tabPr" hidden>Code</button>
-      <button class="tab agent-link" type="button" id="agentLink">Agent</button>
-      <button class="tab" type="button" id="widePanelBtn" aria-controls="agentPanel" aria-pressed="false">Expand agent</button>
-      <button class="tab" type="button" id="panelBtn" aria-controls="agentPanel" aria-expanded="true">Hide agent</button>
     </nav>
   </div>
 
@@ -931,11 +996,14 @@ button.folder:hover { color: var(--fg); }
       <section class="pr-pane" id="prPane" aria-label="Code" hidden></section>
     </div>
 
-    <hr class="threads-grip" id="threadsGrip" aria-orientation="vertical" aria-label="Resize the agent panel" title="Drag to resize · double-click to reset">
-    <aside class="threads" id="agentPanel" aria-label="Agent">
-      <button class="panel-way" type="button" id="seeHere" hidden></button>
+    <hr class="threads-grip" id="threadsGrip" aria-orientation="vertical" aria-label="Resize the comments" title="Drag to resize · double-click to reset">
+    <button class="panel-open" type="button" id="panelOpen" aria-controls="agentPanel" aria-expanded="false" aria-describedby="panelNews"><span class="words">Comments <span id="panelCount"></span></span><i class="news-dot"></i></button>
+    <span class="visually-hidden" id="panelNews" role="status"></span>
+    <div class="sheet-back" id="sheetBack"></div>
+    <aside class="threads" id="agentPanel" aria-label="Comments">
+      <button class="panel-close" type="button" id="panelClose" title="Close" aria-label="Close the comments"></button>
       <div id="threadsPanel"></div>
-      <button class="panel-way" type="button" id="seeAll" hidden></button>
+      <button class="panel-way" type="button" id="seeAll" aria-controls="threadsPanel" hidden></button>
       <form class="ask-box" id="askBox">
         <label class="visually-hidden" for="askText">Ask the agent</label>
         <div class="ask-field">
@@ -985,6 +1053,8 @@ const box = (className, ...children) => {
 for (const [id, name] of [["stopBtn", "stop"], ["deleteBtn", "delete"], ["retryBtn", "retry"], ["resumeBtn", "resume"], ["askSend", "ask"], ["termTitle", "terminal"]]) {
   $(`#${id}`).prepend(lineIcon(name));
 }
+$("#panelOpen").prepend(lineIcon("comment"));
+$("#panelClose").append(lineIcon("shut"), lineIcon("close"));
 const short = (text, n) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
 let runName = null;
@@ -995,6 +1065,8 @@ let current = null;
 let currentSection = "";
 let currentReply = null;
 let comments = [];
+// whether they were read at all
+let hasComments = false;
 let delivery = null;
 // the signed-in viewer's user id, or null; and each author's display name by user id
 let you = null;
@@ -1843,6 +1915,7 @@ async function goToHostThread(team, id) {
 
 // Brings a comment just sent to the front of the panel, on the side it went to.
 async function showSent(audience, id) {
+  cards?.closeWhole();
   showPanel(true);
   threadsTab = audience;
   focusId = id;
@@ -1852,7 +1925,8 @@ async function showSent(audience, id) {
 }
 
 // A press on what a comment is on: that place opens, with the comment's card in sight.
-async function openPlace({ id }) {
+async function openPlace({ id, goLabel }) {
+  if (isPhone() && goLabel !== null) showPanel(false);
   const from = allFrom ?? "";
   cards.openCard(id);
   const before = readPlace().key;
@@ -1868,7 +1942,6 @@ async function openPlace({ id }) {
 function bringToFront(id) {
   const panel = $("#threadsPanel");
   const card = panel.querySelector(`.card[data-cid="${id}"]`);
-  // the panel alone scrolls: on a phone it stands under the file, which stays where it is
   if (card) panel.scrollTop += card.getBoundingClientRect().top - panel.getBoundingClientRect().top - 60;
 }
 
@@ -2042,14 +2115,18 @@ const namePullRequest = (url) => {
   return teams.length > 1 ? `Pull request #${number} · ${repo}` : `Pull request #${number}`;
 };
 
+// in the order the tabs stand in
+const COMMENTED_TABS = ["Overview", "Artifacts", "Code"];
+const tabOf = (c) => (isOnRun(c) ? "Overview" : isOnRepo(c) ? "Code" : "Artifacts");
+
 // Every comment of a tab. An unsent one stands wherever the reader is, or it would be forgotten.
 function listPanelItems(tab) {
   // a file's approval stands on the file and on its step; a card says no more until it has an answer
   const isApprovalOnly = (c) => c.kind === "approve" && c.thread.length < 2 && !isOnScreen(c);
   const own = [...comments, ...drafts].filter((c) => tabFor(c) === tab && !isApprovalOnly(c)).sort(byPlace);
-  const items = own.map((c) => (c.draft ? { thread: draftOf(c), isHere: true } : { thread: threadOf(c), isHere: isOnScreen(c) }));
-  const hosted = tab === "agent" ? [] : teams.flatMap(({ url, threads }) => threads.map((thread) => ({ thread, isHere: isOnScreen({ file: url }) })));
-  return [...items, ...hosted];
+  const items = own.map((c) => ({ on: tabOf(c), ...(c.draft ? { thread: draftOf(c), isHere: true } : { thread: threadOf(c), isHere: isOnScreen(c) }) }));
+  const hosted = tab === "agent" ? [] : teams.flatMap(({ url, threads }) => threads.map((thread) => ({ thread, on: "Code", isHere: isOnScreen({ file: url }) })));
+  return [...items, ...hosted].sort((a, b) => COMMENTED_TABS.indexOf(a.on) - COMMENTED_TABS.indexOf(b.on));
 }
 
 const arrangeItems = (items, isAll) => cards.arrangePanel(items, {
@@ -2062,13 +2139,24 @@ const arrangeItems = (items, isAll) => cards.arrangePanel(items, {
   },
 });
 
-for (const [id, isAll] of [["#seeAll", true], ["#seeHere", false]]) {
-  $(id).addEventListener("click", () => {
-    allFrom = isAll ? readPlace().key : null;
-    focusId = null;
-    renderThreads();
-    $("#threadsPanel").scrollTop = 0;
-  });
+$("#seeAll").addEventListener("click", () => {
+  allFrom = allFrom === null ? readPlace().key : null;
+  focusId = null;
+  renderThreads();
+  const panel = $("#threadsPanel");
+  const [first] = panel.querySelectorAll(".panel-group");
+  panel.scrollTop = first === undefined ? 0 : first.offsetTop - panel.offsetTop - (panel.querySelector(".threads-tabs")?.offsetHeight ?? 0);
+});
+
+// The bar under the list: how many of the run's comments stand elsewhere, and on which tabs.
+function renderElsewhere(others, isAll) {
+  const bar = $("#seeAll");
+  bar.hidden = others.length === 0;
+  bar.setAttribute("aria-expanded", String(isAll));
+  const counts = [...Map.groupBy(others, ({ on }) => on)].map(([on, some]) => `${on}\u00a0${some.length}`);
+  const words = el("span", "words", isAll ? "Hide comments from elsewhere" : `${plural(others.length, "comment")} elsewhere`);
+  if (!isAll) words.append(el("span", "places", counts.join(" · ")));
+  bar.replaceChildren(lineIcon("comment"), words);
 }
 
 function syncSendButtons() {
@@ -2094,15 +2182,16 @@ function renderThreads() {
   drawnList = list;
   const items = { agent: listPanelItems("agent"), team: listPanelItems("team") };
   const sections = { agent: arrangeItems(items.agent, isAll), team: arrangeItems(items.team, isAll) };
-  $("#seeHere").hidden = !isAll;
-  $("#seeHere").textContent = `‹ Back to ${place.label}`;
-  $("#seeAll").hidden = isAll || items[tab].every(({ isHere }) => isHere);
-  $("#seeAll").textContent = items[tab].length === 1 ? "See the run's 1 comment" : `See all ${items[tab].length} comments`;
+  renderElsewhere(items[tab].filter(({ isHere }) => !isHere), isAll);
+  const known = Object.values(items).flat().map(({ thread }) => thread);
+  const open = cards.countOpen(known, "agent") + cards.countOpen(known, "team");
+  $("#panelCount").textContent = open === 0 ? "" : String(open);
+  renderNews();
   cards.drawPanel(panel, {
     tab,
     hasTabs: hasTeam,
     sections,
-    known: Object.values(items).flat().map(({ thread }) => thread),
+    known,
     draw: (thread) => {
       const draft = drafts.find((d) => d.id === thread.id);
       return draft === undefined ? null : draftCard(draft);
@@ -2189,6 +2278,7 @@ async function refreshComments() {
 
 function applyComments(body) {
   comments = body.comments;
+  hasComments = true;
   delivery = body.delivery;
   askRefusal = body.askRefusal;
   you = body.you;
@@ -2337,7 +2427,8 @@ $("#docHost").addEventListener("change", (e) => {
   if (draft) drafts = drafts.filter((d) => d !== draft);
   else {
     const text = box.checked ? "Tick this" : "Untick this";
-    showPanel(true);
+    // on a phone it would cover the list being ticked; the count on its button grows
+    if (!isPhone()) showPanel(true);
     drafts.push({ id: `d${nextDraft++}`, draft: true, task: box.checked, file: current, kind: "comment", text, anchor, thread: [] });
   }
   refresh();
@@ -2483,8 +2574,12 @@ const isInTextField = (doc) => {
   const a = doc.activeElement;
   return a !== null && (["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName) || a.isContentEditable);
 };
+const isConversationOpen = () => document.querySelector("dialog.whole") !== null;
 document.addEventListener("keydown", (e) => {
+  // its own Escape closes it alone
+  if (isConversationOpen()) return;
   if (e.key === "Escape") {
+    if (isSheetOpen()) showPanel(false);
     cards?.closeComposer();
     hideSelbar();
     return;
@@ -2561,6 +2656,7 @@ function renderAskAnchor() {
   $("#askPlace").textContent = label;
   $("#askQuote").textContent = quote ?? "";
   $("#askQuote").hidden = quote === null;
+  $("#askQuote").classList.toggle("code", pickedAsk?.path !== undefined);
   $("#askDrop").hidden = pickedAsk === null;
 }
 
@@ -2595,8 +2691,8 @@ function pickCode(picked) {
     return true;
   }
   if (!isAskBeside()) return false;
-  setPicked(picked);
-  $("#askText").focus({ preventScroll: true });
+  setPicked({ ...picked, isWords: false });
+  if (!picked.isWords) $("#askText").focus({ preventScroll: true });
   return true;
 }
 
@@ -2633,7 +2729,6 @@ $("#askText").addEventListener("keydown", (e) => {
   e.preventDefault();
   $("#askBox").requestSubmit();
 });
-$("#agentLink").addEventListener("click", () => $("#agentPanel").scrollIntoView({ behavior: "smooth" }));
 
 /* ---------- live stream ---------- */
 
@@ -3122,6 +3217,8 @@ async function openCode() {
 
 // After Back or Forward, or an address written over this one.
 async function openAddress() {
+  cards?.closeWhole();
+  if (isPhone()) showPanel(false);
   turns += 1;
   leaving = null;
   asked = parseRunAddress(location.hash);
@@ -4776,49 +4873,96 @@ const OPEN_TAB = {
 for (const [id, open] of Object.entries(OPEN_TAB)) $(`#${id}`).addEventListener("click", () => step(open));
 $("#reattachBtn").addEventListener("click", () => attach());
 
-/* ---------- agent panel: shown or not, and its width ---------- */
+/* ---------- the comments panel: open or closed, what came meanwhile, and its width ---------- */
 
 const PANEL_KEY = "yok-viewer:panel";
+const isPhone = () => matchMedia("(max-width: 860px)").matches;
+const isSheetOpen = () => $(".app").classList.contains("has-sheet");
+const isPanelOpen = () => (isPhone() ? isSheetOpen() : !$(".app").classList.contains("no-panel"));
 
+// Beside the page the panel is open or closed; on a phone it is a sheet over the page, closed until
+// it is asked for, and what is under it takes no press and no focus.
 function showPanel(isShown) {
-  $(".app").classList.toggle("no-panel", !isShown);
-  $("#panelBtn").textContent = isShown ? "Hide agent" : "Show agent";
-  $("#panelBtn").setAttribute("aria-expanded", String(isShown));
-  $("#widePanelBtn").hidden = !isShown;
+  if (isPhone()) showSheet(isShown);
+  else $(".app").classList.toggle("no-panel", !isShown);
+  renderNews();
 }
 
-const WIDE_KEY = "yok-viewer:panel-wide";
-
-function widenPanel(isWide) {
-  $(".app").classList.toggle("wide-panel", isWide);
-  $("#widePanelBtn").textContent = isWide ? "Shrink agent" : "Expand agent";
-  $("#widePanelBtn").setAttribute("aria-pressed", String(isWide));
-  try {
-    localStorage.setItem(WIDE_KEY, String(isWide));
-  } catch {}
+function showSheet(isShown) {
+  if (isShown === isSheetOpen()) return;
+  $(".app").classList.toggle("has-sheet", isShown);
+  for (const under of document.querySelectorAll(".side, .run-head, .run-bar, .work")) under.inert = isShown;
+  const panel = $("#agentPanel");
+  if (isShown) panel.setAttribute("role", "dialog");
+  else panel.removeAttribute("role");
+  $(isShown ? "#panelClose" : "#panelOpen").focus({ preventScroll: true });
 }
-$("#widePanelBtn").addEventListener("click", () => widenPanel(!$(".app").classList.contains("wide-panel")));
-try {
-  widenPanel(localStorage.getItem(WIDE_KEY) === "true");
-} catch {}
+matchMedia("(max-width: 860px)").addEventListener("change", () => {
+  showSheet(false);
+  renderNews();
+});
 
-$("#panelBtn").addEventListener("click", () => {
-  const isShown = $(".app").classList.contains("no-panel");
+function pressPanel(isShown) {
   showPanel(isShown);
+  $(isShown ? "#panelClose" : "#panelOpen").focus({ preventScroll: true });
+  if (isPhone()) return;
   try {
     localStorage.setItem(PANEL_KEY, isShown ? "shown" : "hidden");
   } catch {}
-});
+}
+$("#panelOpen").addEventListener("click", () => pressPanel(true));
+$("#panelClose").addEventListener("click", () => pressPanel(false));
+$("#sheetBack").addEventListener("click", () => showPanel(false));
+
+// A keyboard on the screen takes no room from the window, only from what shows of it.
+function followKeyboard() {
+  const { height, offsetTop, scale } = visualViewport;
+  const style = document.documentElement.style;
+  if (scale > 1) return;
+  style.setProperty("--view-h", `${height}px`);
+  style.setProperty("--view-top", `${offsetTop}px`);
+  const typing = document.activeElement;
+  if (typing.matches(":is(dialog, .has-sheet .threads) :is(input, textarea)")) typing.scrollIntoView({ block: "nearest" });
+}
+for (const name of ["resize", "scroll"]) visualViewport.addEventListener(name, followKeyboard);
+
+// Words of others the reader had a chance to see, and the sources read so far: the first reading of
+// one brings what was there before the page.
+const heard = new Set();
+const readOnce = new Set();
+
+// By where they came from: the run's comments, and each pull request on GitHub.
+function listOthersWords() {
+  const login = $("#personLogin").textContent;
+  const isOthers = ({ by, userId }) => by === "agent" || (userId !== undefined && userId !== you);
+  const own = comments.flatMap(({ id, kind, thread }) =>
+    thread.filter((entry) => isOthers(entry) && !(kind === "approve" && entry.by !== "agent")).map(({ at }) => `${id} ${at}`));
+  const hosted = teams.filter(({ error }) => error === null).map(({ repo, threads }) => [repo,
+    threads.flatMap(({ id, messages }) => messages.filter(({ author }) => author !== login).map(({ at }) => `${id} ${at}`))]);
+  return [...(hasComments ? [["run", own]] : []), ...hosted];
+}
+
+function renderNews() {
+  const sources = listOthersWords();
+  for (const [source, words] of sources) {
+    if (readOnce.has(source) && !isPanelOpen()) continue;
+    readOnce.add(source);
+    for (const word of words) heard.add(word);
+  }
+  const isNew = sources.some(([, words]) => words.some((word) => !heard.has(word)));
+  $("#panelOpen").classList.toggle("has-news", isNew);
+  const said = isNew ? "New answer" : "";
+  if ($("#panelNews").textContent !== said) $("#panelNews").textContent = said;
+}
+
 try {
-  showPanel(localStorage.getItem(PANEL_KEY) !== "hidden");
+  $(".app").classList.toggle("no-panel", localStorage.getItem(PANEL_KEY) === "hidden");
 } catch {}
 
 {
   const WIDTH_KEY = "yok-viewer:comments-width";
   const grip = $("#threadsGrip");
   const app = $(".app");
-  // 280px at least and 60% of the window at most; the grid caps it at 60% again when the window shrinks
-  const clampWidth = (px) => Math.round(Math.min(Math.max(px, 280), innerWidth * 0.6));
   // null puts back the layout's own share
   const applyWidth = (px) => {
     if (px === null) app.style.removeProperty("--threads-w");
@@ -4832,7 +4976,7 @@ try {
   };
   try {
     const saved = Number(localStorage.getItem(WIDTH_KEY));
-    // no 60% cap here: the grid applies it, so a window widened later gets the saved width back
+    // the grid caps it by the room there is, so a window widened later gets the saved width back
     if (saved > 0) applyWidth(Math.max(saved, 280));
   } catch {}
 
@@ -4842,9 +4986,9 @@ try {
   });
   grip.addEventListener("pointermove", (e) => {
     if (!grip.hasPointerCapture(e.pointerId)) return;
-    // a dragged width is the person's own, and takes over from the wide one
-    widenPanel(false);
-    applyWidth(clampWidth(app.getBoundingClientRect().right - e.clientX));
+    applyWidth(Math.max(Math.round(app.getBoundingClientRect().right - e.clientX), 280));
+    // no wider than the grid gives it here, or another tab would open with more than was seen
+    applyWidth(Math.round($("#agentPanel").getBoundingClientRect().width));
   });
   grip.addEventListener("pointerup", (e) => {
     grip.releasePointerCapture(e.pointerId);
@@ -4853,7 +4997,6 @@ try {
     writeWidth(Number.parseInt(app.style.getPropertyValue("--threads-w"), 10) || null);
   });
   grip.addEventListener("dblclick", () => {
-    widenPanel(false);
     applyWidth(null);
     writeWidth(null);
   });

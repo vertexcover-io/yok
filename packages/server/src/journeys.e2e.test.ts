@@ -14,7 +14,7 @@ import type {
 } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import { appendRunEvent } from "@yok/sdk/internal";
-import type { Route } from "playwright";
+import type { Locator, Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
 import { fakePullRequests, git, gitOrigin, seedUser, writeTree } from "./fake-host.ts";
 import {
@@ -29,6 +29,7 @@ import {
   agentPanel,
   automationsPage,
   codeTab,
+  conversation,
   filePage,
   homePage,
   loginPage,
@@ -105,6 +106,12 @@ const comesTo = async (read: () => Promise<number>, wanted: number, slack = 4): 
   const deadline = Date.now() + 8000;
   while (Math.abs((await read()) - wanted) > slack && Date.now() < deadline) await Bun.sleep(50);
   expect(Math.abs((await read()) - wanted)).toBeLessThanOrEqual(slack);
+};
+
+const waitForAsync = async (check: () => Promise<boolean>): Promise<void> => {
+  const deadline = Date.now() + 8000;
+  while (!(await check()) && Date.now() < deadline) await Bun.sleep(50);
+  expect(await check()).toBe(true);
 };
 
 describe("Home", () => {
@@ -957,7 +964,7 @@ describe("a run's page", () => {
   );
 
   test(
-    "SC23: the agent panel keeps its words and place on every tab, answers during and after the run, says why it is off, and sits under the tab on a phone",
+    "SC23: the agent panel keeps its words and place on every tab, answers during and after the run, and says why it is off",
     async () => {
       const app = await start();
       const cwd = await addTestProject(app, "shop");
@@ -1044,37 +1051,247 @@ describe("a run's page", () => {
       expect(await agentPanel.box().isDisabled()).toBe(true);
       expect(await agentPanel.send().isDisabled()).toBe(true);
       expect(await runPage.fact("Asks questions").textContent()).toBe("No");
+    },
+    JOURNEY_MS,
+  );
 
-      await agentPanel.toggle().click();
+  const LONG_ANSWER = Array.from({ length: 60 }, (_, i) => `- Reason ${i + 1} to start small`).join(
+    "\n",
+  );
+  const ON_WORDS = { quote: "Start small", before: "", after: " and grow." };
+  // A live run with a document, and a question on its words that the agent answered at length.
+  const addAnsweredRun = async (app: TestApp): Promise<WorkflowRun> => {
+    const run = await addTestRun(app, {
+      name: "saved-cards",
+      project: "shop",
+      cwd: await addTestProject(app, "shop"),
+      live: true,
+      files: { "artifacts/design.md": `${DESIGN}\n${"More words.\n\n".repeat(80)}` },
+    });
+    const { id: artifactId } = await app.storage.artifacts.ensureForPath(
+      run.id,
+      "artifacts/design.md",
+    );
+    const asked = { artifactId, kind: "comment", text: "Why small?", anchor: ON_WORDS } as const;
+    await app.storage.comments.add(run.id, [{ ...asked, audience: "agent" }], {
+      runState: "running",
+    });
+    await answerFirst(app, run, LONG_ANSWER);
+    return run;
+  };
+  const answerFirst = async (app: TestApp, run: WorkflowRun, text: string): Promise<void> => {
+    const [first] = await app.storage.comments.list(run.id);
+    await app.storage.comments.reply(run.id, first?.id ?? "", { status: "answered", text });
+  };
+  const hasFocus = (target: Locator) => target.evaluate((node) => node === document.activeElement);
+
+  test(
+    "the closed comments panel leaves a strip with the count of the open ones, stays closed over a reload, and gets a dot for an agent's or a teammate's new words alone, which opening it clears",
+    async () => {
+      const app = await start({ gated: true });
+      const github = (id: number, login: string) => ({ id, login });
+      const asha = await seedUser(app.storage, { name: "Asha Rao", github: github(1, "asha") });
+      const bo = await seedUser(app.storage, { name: "Bo", github: github(2, "bo") });
+      const run = await addAnsweredRun(app);
+      const say = (userId: string, text: string, audience: "agent" | "team" = "team") =>
+        app.storage.comments.add(run.id, [{ artifactId: null, audience, kind: "global", text }], {
+          userId,
+          runState: "running",
+        });
+      await say(bo, "Looks fine");
+      await app.signIn(asha);
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      await agentPanel.card("Why small?").waitFor();
+      expect(await agentPanel.strip().isVisible()).toBe(false);
+
+      await agentPanel.close().click();
       expect(await agentPanel.self().isVisible()).toBe(false);
-      await runPage.open(app.origin, "r-nightly");
+      expect(await hasFocus(agentPanel.strip())).toBe(true);
+      await runPage.reload();
+      await agentPanel.strip().filter({ hasText: "2" }).waitFor();
       expect(await agentPanel.self().isVisible()).toBe(false);
-      await agentPanel.toggle().click();
-      expect(await agentPanel.self().isVisible()).toBe(true);
+      // the person's own words, once the page has them, are not new
+      await say(asha, "Mine too");
+      await agentPanel.strip().filter({ hasText: "3" }).waitFor();
+      expect([await agentPanel.hasDot(), await agentPanel.news().textContent()]).toEqual([
+        false,
+        "",
+      ]);
 
-      const panelWidth = () => agentPanel.self().evaluate((panel) => panel.clientWidth);
-      const usual = await panelWidth();
-      await page.getByRole("button", { name: "Expand agent" }).click();
-      expect(await panelWidth()).toBeGreaterThan(usual * 1.5);
-      await runPage.open(app.origin, "r-nightly");
-      expect(await panelWidth()).toBeGreaterThan(usual * 1.5);
-      await page.getByRole("button", { name: "Shrink agent" }).click();
-      expect(await panelWidth()).toBe(usual);
+      const [asked, note] = await app.storage.comments.list(run.id);
+      for (const arrive of [
+        () => answerFirst(app, run, "And it is cheaper."),
+        () =>
+          app.storage.comments.addUserReply(run.id, note?.id ?? "", "Ship it", {
+            userId: bo,
+            runState: "running",
+          }),
+        () => say(bo, "One more"),
+        () => say(bo, "And for the agent", "agent"),
+      ]) {
+        await arrive();
+        await agentPanel.news().filter({ hasText: /\w/ }).waitFor({ state: "attached" });
+        expect(await agentPanel.hasDot()).toBe(true);
+        await agentPanel.strip().click();
+        expect(await agentPanel.self().isVisible()).toBe(true);
+        await agentPanel.close().click();
+        expect(await agentPanel.hasDot()).toBe(false);
+        expect(await agentPanel.news().textContent()).toBe("");
+      }
 
-      await page.setViewportSize({ width: 390, height: 844 });
+      // a mark opens the panel on its comment
+      await page.locator(`mark[data-cid="${asked?.id}"]`).click();
+      await agentPanel.thread("Why small?").waitFor();
+      expect(await agentPanel.strip().isVisible()).toBe(false);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a conversation opens large, takes a follow-up while an answer arrives, says why a post failed, resolves, and goes to its words with Back leading home; Escape, a press outside and Back close it, and a selection dragged out does not",
+    async () => {
+      const app = await start();
+      const run = await addAnsweredRun(app);
+      const thread = async () => (await app.storage.comments.list(run.id))[0];
+      await page.setViewportSize({ width: 1280, height: 800 });
       await runPage.open(app.origin, run.id);
-      const box = async (selector: string) => {
-        const at = await page.locator(selector).boundingBox();
-        if (at === null) throw new Error(`${selector} is not on the page`);
-        return at;
+      await agentPanel.seeAll().click();
+
+      await conversation.open("Why small?");
+      expect(await conversation.message("Reason 60").count()).toBe(1);
+      expect(await conversation.self().locator(".clip-btn, .fold-line").count()).toBe(0);
+      expect((await conversation.self().boundingBox())?.width).toBeGreaterThan(780);
+      for (let i = 0; i < 12; i++) {
+        await page.keyboard.press("Tab");
+        expect(
+          await page.evaluate(() => document.activeElement?.closest("main") ?? null),
+        ).toBeNull();
+      }
+      await conversation.box().fill("Half a");
+      await conversation.scrollTo(200);
+      await answerFirst(app, run, "It is cheaper too.");
+      await conversation.message("It is cheaper too.").waitFor();
+      expect(await hasFocus(conversation.box())).toBe(true);
+      expect(await conversation.scrollTop()).toBe(200);
+      await page.keyboard.type(" thought");
+      await page.keyboard.press("Escape");
+      await conversation.isGone();
+      expect(await hasFocus(conversation.opener("Why small?"))).toBe(true);
+      const panelBox = agentPanel.card("Why small?").getByRole("textbox");
+      expect(await panelBox.inputValue()).toBe("Half a thought");
+      await panelBox.fill("Half a thought more");
+
+      await conversation.open("Why small?");
+      expect(await conversation.box().inputValue()).toBe("Half a thought more");
+      await page.route("**/reply", (route) => route.fulfill({ status: 502, body: "Not now" }));
+      await conversation.send().click();
+      await conversation.error().filter({ hasText: "Not now" }).waitFor();
+      expect(await conversation.box().inputValue()).toBe("Half a thought more");
+      await page.unroute("**/reply");
+      await conversation.send().click();
+      await conversation.message("Half a thought more").waitFor();
+      await conversation.self().locator(".awaited").waitFor();
+      expect((await thread())?.thread.at(-1)?.text).toBe("Half a thought more");
+      await page.waitForFunction(() =>
+        document.activeElement?.matches("dialog .reply-box :is(input, textarea)"),
+      );
+      expect(await conversation.box().inputValue()).toBe("");
+
+      await conversation.scrollTo(0);
+      const words = await conversation.message("Reason 3").locator("li").nth(2).boundingBox();
+      if (words === null) throw new Error("the answer is not on screen");
+      await page.mouse.move(words.x + 20, words.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(20, words.y + 60, { steps: 5 });
+      await page.mouse.up();
+      expect(await page.evaluate(() => getSelection()?.toString())).not.toBe("");
+      expect(await conversation.self().isVisible()).toBe(true);
+
+      await conversation.resolve().click();
+      await waitForAsync(async () => (await thread())?.resolvedAt !== undefined);
+      await conversation.box().waitFor({ state: "detached" });
+      expect(await conversation.message("Reason 60").count()).toBe(1);
+      await conversation.resolve().click();
+      await conversation.box().waitFor();
+      await page.mouse.click(20, 400);
+      await conversation.isGone();
+
+      await conversation.open("Why small?");
+      await conversation.goTo().click();
+      await conversation.isGone();
+      await standsAt("Artifacts design.md");
+      await conversation.open("Why small?");
+      await runPage.back();
+      await conversation.isGone();
+      await standsAt("Overview");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "on a phone the comments stand in a sheet that a floating button, a mark or a comment just sent opens and Go to text closes, and a conversation fills the screen above the keyboard",
+    async () => {
+      const app = await start();
+      const run = await addAnsweredRun(app);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      const [strip, sheet] = [agentPanel.strip(), agentPanel.self()];
+      await strip.filter({ hasText: "1" }).waitFor();
+      expect(await sheet.isVisible()).toBe(false);
+      const menuTop = async () => (await page.locator(".side-links").boundingBox())?.y ?? 0;
+      const floating = await strip.boundingBox();
+      expect((floating?.y ?? 0) + (floating?.height ?? 0)).toBeLessThan(await menuTop());
+
+      await answerFirst(app, run, "It is cheaper too.");
+      await agentPanel.news().filter({ hasText: /\w/ }).waitFor({ state: "attached" });
+      expect(await agentPanel.hasDot()).toBe(true);
+
+      for (const close of [
+        () => agentPanel.close().click(),
+        () => page.keyboard.press("Escape"),
+        () => page.mouse.click(200, 20),
+      ]) {
+        await strip.click();
+        await sheet.waitFor();
+        expect(await strip.isVisible()).toBe(false);
+        await close();
+        await sheet.waitFor({ state: "hidden" });
+        expect(await hasFocus(strip)).toBe(true);
+        expect(await agentPanel.hasDot()).toBe(false);
+      }
+
+      await page.locator("#docRoot mark").first().click();
+      await agentPanel.card("Why small?").waitFor();
+      await agentPanel.place("Why small?").click();
+      await sheet.waitFor({ state: "hidden" });
+      await filePage.select("Keep one file");
+      await filePage.comment("Which file?");
+      expect(await sheet.isVisible()).toBe(true);
+
+      await conversation.open("Why small?");
+      const size = async () => {
+        const { width = 0, height = 0 } = (await conversation.self().boundingBox()) ?? {};
+        return [width, height];
       };
-      const [pane, panel] = [await box("#overviewPane"), await box("#agentPanel")];
-      expect(panel.y).toBeGreaterThanOrEqual(pane.y + pane.height);
-      await page.locator("#agentLink").click();
-      await page.waitForFunction(() => {
-        const top = document.querySelector("#agentPanel")?.getBoundingClientRect().top ?? -1;
-        return top >= 0 && top < 120;
-      });
+      expect(await size()).toEqual([390, 844]);
+      await conversation.box().click();
+      // a keyboard leaves the page its size and takes the lower part of what shows of it
+      const showKeyboard = (height: number) =>
+        page.evaluate((shown) => {
+          Object.defineProperty(visualViewport, "height", { configurable: true, value: shown });
+          visualViewport?.dispatchEvent(new Event("resize"));
+        }, height);
+      await showKeyboard(420);
+      const bottomOf = async (box: Locator) => {
+        const at = await box.boundingBox();
+        return (at?.y ?? 0) + (at?.height ?? 0);
+      };
+      expect(await bottomOf(conversation.box())).toBeLessThan(420);
+      await page.keyboard.press("Escape");
+      await conversation.isGone();
+      expect(await sheet.isVisible()).toBe(true);
+      await agentPanel.box().click();
+      expect(await bottomOf(agentPanel.box())).toBeLessThan(420);
     },
     JOURNEY_MS,
   );
@@ -2018,9 +2235,13 @@ describe("a run's page", () => {
         ["global", "", { repo: "checkout-api", branch: "cards" }],
       ]);
 
+      const bar = async () => (await agentPanel.seeAll().textContent())?.replaceAll("\u00a0", " ");
+      expect(await bar()).toBe("4 comments elsewhereOverview 1 · Artifacts 2 · Code 1");
       await agentPanel.seeAll().click();
       expect(await cards()).toBe(4);
-      await agentPanel.seeHere().click();
+      expect(await agentPanel.groups()).toEqual(["Overview", "Artifacts", "Code"]);
+      expect(await bar()).toBe("Hide comments from elsewhere");
+      await agentPanel.seeAll().click();
       expect(await cards()).toBe(0);
       await agentPanel.seeAll().click();
       await agentPanel.place("Is the balance cached?").click();
@@ -2030,6 +2251,7 @@ describe("a run's page", () => {
       await agentPanel.place("How small?").click();
       await standsAt("Artifacts plan.md");
       expect(await cards()).toBe(2);
+      expect(await bar()).toBe("2 comments elsewhereOverview 1 · Code 1");
     },
     JOURNEY_MS,
   );

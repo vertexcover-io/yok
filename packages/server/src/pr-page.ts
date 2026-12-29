@@ -631,6 +631,7 @@ const drawPullRequestFile = (
     renderCustomHeader: (diff) => fileHeader(tab, diff, commentOnFileButton(tab, name)),
     renderAnnotation: (annotation) => annotation.metadata.node,
   });
+  pickSelectedText(tab, name, box);
   diffs.append(fileSlot, box);
   tab.threads.redrawFile.set(name, () => redraw(tab, name));
 };
@@ -755,12 +756,27 @@ const commentOnLines = (tab: Tab, path: string, range: SelectedLineRange | null)
   if (range !== null) commentOnCode(tab, readRange(path, range));
 };
 
+const QUOTED_LINES = 4;
+
+// The picked code as the box shows it: without the indent its lines share, and cut when long.
+const quoteCode = (snippet: string): string | null => {
+  const lines = snippet.trimEnd().split("\n");
+  const indents = lines.filter((line) => line.trim() !== "").map((line) => line.search(/\S/));
+  if (indents.length === 0) return null;
+  const shown = lines.map((line) => line.slice(Math.min(...indents)));
+  if (shown.length <= QUOTED_LINES) return shown.join("\n");
+  const kept = shown.slice(0, QUOTED_LINES - 1);
+  return [...kept, `… ${shown.length - kept.length} more lines`].join("\n");
+};
+
 // Picked lines are what the panel's box asks about next. Where that box takes no question, the
-// comment box opens, which can also write to the team.
+// comment box opens, which can also write to the team; not for selected words, which a person may
+// only want to copy.
 const askOnLines = async (
   tab: Tab,
   path: string,
   range: SelectedLineRange | null,
+  isWords = false,
 ): Promise<void> => {
   if (range === null) {
     pickForAgent(null);
@@ -768,15 +784,47 @@ const askOnLines = async (
   }
   const place = readRange(path, range);
   const lines = place.startLine === null ? place.line : `${place.startLine}-${place.line}`;
-  const [first = ""] = (await readSnippet(tab, place)).split("\n");
   const picked = {
     path,
     label: `${path.split("/").at(-1)}:${lines}`,
-    quote: first.trim() || null,
+    quote: quoteCode(await readSnippet(tab, place)),
+    isWords,
     post: (text: string) => askAgent(tab, place, text),
     drop: () => tab.files.get(path)?.instance.setSelectedLines(null, { notify: false }),
   };
-  if (!pickForAgent(picked)) commentOnCode(tab, place);
+  if (!pickForAgent(picked) && !isWords) commentOnCode(tab, place);
+};
+
+type LineEnd = Readonly<{ line: number; side: "additions" | "deletions" }>;
+
+const lineUnder = (event: PointerEvent, attribute: string): LineEnd | null => {
+  const row = event
+    .composedPath()
+    .find(
+      (node): node is HTMLElement => node instanceof HTMLElement && node.hasAttribute(attribute),
+    );
+  if (row === undefined) return null;
+  const isOld =
+    row.dataset.lineType === "change-deletion" || row.closest("code[data-deletions]") !== null;
+  return { line: Number(row.getAttribute(attribute)), side: isOld ? "deletions" : "additions" };
+};
+
+// @pierre/diffs picks lines only from their numbers. Selecting the code's own text picks the lines
+// it passes too, and leaves the text selected.
+const pickSelectedText = (tab: Tab, path: string, box: HTMLElement): void => {
+  let from: LineEnd | null = null;
+  box.addEventListener("pointerdown", (event) => {
+    from = event.button === 0 ? lineUnder(event, "data-line") : null;
+  });
+  box.addEventListener("pointerup", (event) => {
+    const start = from;
+    const end = lineUnder(event, "data-line") ?? lineUnder(event, "data-column-number");
+    from = null;
+    if (start === null || end === null || String(getSelection()).trim() === "") return;
+    const range = { start: start.line, side: start.side, end: end.line, endSide: end.side };
+    tab.files.get(path)?.instance.setSelectedLines(range, { notify: false });
+    void askOnLines(tab, path, range, true);
+  });
 };
 
 const commentOnFileButton = (tab: Tab, path: string): HTMLButtonElement => {

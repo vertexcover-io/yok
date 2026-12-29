@@ -208,7 +208,11 @@ describe("arranging the panel", () => {
   const item = (
     id: string,
     { isHere = true, ...thread }: Partial<CardThread> & Readonly<{ isHere?: boolean }> = {},
-  ): PanelItem => ({ thread: { ...fromYokComment(c1, place()), id, ...thread }, isHere });
+  ): PanelItem => ({
+    thread: { ...fromYokComment(c1, place()), id, ...thread },
+    isHere,
+    on: "Code",
+  });
   const items = [
     item("open"),
     item("done", { resolved: true }),
@@ -241,11 +245,12 @@ describe("arranging the panel", () => {
     ]);
   });
 
-  test("the whole list adds the comments made elsewhere", () => {
+  test("the comments made elsewhere stand under the others, by the tab they are on, settled ones last", () => {
     expect(read(arrange({ isAll: true }))).toEqual([
-      [null, "list", ["open", "other"]],
+      [null, "list", ["open"]],
       ["Outdated", "folded", ["gone"]],
-      ["Resolved", "folded", ["done", "gone and done", "other done"]],
+      ["Resolved", "folded", ["done", "gone and done"]],
+      ["Code", "list", ["other", "other done"]],
     ]);
   });
 
@@ -658,5 +663,35 @@ describe("a card drawn in a browser", () => {
       }
       await cardOn(page, "t").card.locator(".card-head").click();
       expect(await page.title()).toBe("[bare][done]");
+    }));
+
+  test("a GitHub thread and a resolved one open large with every reply, share the words typed on the card, and close once the comment is gone", () =>
+    onPage(async (page) => {
+      const [first] = githubThread("t").messages;
+      if (first === undefined) throw new Error("the thread has no message");
+      const github = { ...githubThread("t"), messages: [first, first, first] };
+      const done = { ...agentThread("done", 2), resolved: true };
+      const threads = [github, done];
+      const whole = page.locator("dialog");
+      await drawPanel(page, { team: threads }, "team");
+
+      await cardOn(page, "done").card.locator(".card-open").click();
+      expect(await whole.locator(".msg").count()).toBe(3);
+      expect(await whole.getByRole("textbox").count()).toBe(0);
+      await page.keyboard.press("Escape");
+      await whole.waitFor({ state: "detached" });
+
+      const { card, line, reply, box } = cardOn(page, "t");
+      await line.click();
+      await reply.click();
+      await box.fill("From the card");
+      await card.locator(".card-open").click();
+      expect(await whole.locator(".msg").count()).toBe(3);
+      const large = whole.getByRole("textbox");
+      expect(await large.inputValue()).toBe("From the card");
+      await large.fill("From the dialog");
+      expect(await box.inputValue()).toBe("From the dialog");
+      await drawPanel(page, { team: [done] }, "team");
+      await whole.waitFor({ state: "detached" });
     }));
 });

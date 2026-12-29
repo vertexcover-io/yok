@@ -529,7 +529,11 @@ describe("the compiled yok binary", () => {
       const added = '[data-line][data-line-type="change-addition"]';
       const token = 'span[style*="--diffs-token"]';
       await box("src/app.ts").locator(added).first().waitFor();
-      expect(await box("src/app.ts").locator(`${added} ${token}`).count()).toBeGreaterThan(0);
+      await box("src/app.ts").locator(`${added} ${token}`).first().waitFor();
+      // with no worker the page would colour the code itself, and stand still meanwhile
+      expect(page.workers().map((worker) => new URL(worker.url()).pathname)).toContain(
+        "/assets/highlight-worker.js",
+      );
       await box("lib/tool.rb").locator(added).first().waitFor();
       expect(await box("lib/tool.rb").locator(`[data-line] ${token}`).count()).toBe(0);
       // the run page's own web fonts come from Google; nothing else leaves the binary's origin

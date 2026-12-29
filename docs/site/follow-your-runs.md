@@ -66,7 +66,7 @@ Below that are its tabs:
 | **Sessions** | everything the agent said and did, each agent in a colour of its own, and what each session cost. A subagent's report stands where it came back. Tick **Tool calls and system lines** to see those too, or search for a word in all of it. **Shorten all** leaves the first lines of each message. |
 | **Code** | the code. [See below](#watch-the-code). |
 
-The agent's panel stands beside every tab: your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). Press **Expand agent** to read a long answer, or **Hide agent** for more room; the page remembers both.
+The comments panel stands beside every tab: your comments and the agent's answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). Press **»** at its top for more room. A strip stays at the right edge, with the number of open comments and a dot when a new answer comes. Press it to open the panel again. Drag the panel's edge to change its width, and double-click the edge to reset it. On a phone, press the **Comments** button at the bottom.
 
 ### Watch the code
 

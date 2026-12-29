@@ -5322,7 +5322,6 @@ describe("GET /runs/:id/sessions", () => {
       await server.stop(true);
     }
   });
-
 });
 
 describe("yok rm and sessions", () => {

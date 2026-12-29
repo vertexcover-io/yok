@@ -1705,6 +1705,45 @@ describe("posting on the PR tab in a browser", () => {
     expect(new Set(reads.flatMap((call) => call.tokens))).toEqual(new Set([SERVER_GH]));
   }, 30000);
 
+  test("a drag over the code itself picks every line it passes, up or down, shows them in the ask box, and leaves the words selected to copy", async () => {
+    seedGitHub();
+    await openTab();
+    await lineNumber(20).waitFor();
+    await bringIntoView(lineNumber(20));
+    const code = (line: number) => aTs().locator(`code[data-additions] [data-line="${line}"]`);
+    // the colours draw the lines anew, which would end a selection under way
+    await code(19).locator('span[style*="--diffs-token"]').first().waitFor();
+    const dragCode = async (from: number, to: number): Promise<void> => {
+      const start = await code(from).boundingBox();
+      const end = await code(to).boundingBox();
+      if (start === null || end === null) throw new Error("the lines are not on screen");
+      // on the first row of a line that wraps: between two rows there is no word to start from
+      await page.mouse.move(start.x + 40, start.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(end.x + 90, end.y + 10, { steps: 5 });
+      await page.mouse.up();
+    };
+    const asked = page.locator("#askQuote");
+
+    await dragCode(18, 20);
+    await page.locator("#askPlace", { hasText: "a.ts:18-20" }).waitFor();
+    for (const name of ["line18", "line19", "line20"])
+      await asked.filter({ hasText: name }).waitFor();
+    await aTs().locator('[data-line="19"][data-selected-line]').first().waitFor();
+    expect(await evaluate("String(getSelection())")).toContain("line19");
+
+    await page.locator("#askDrop").click();
+    // a press on words still selected would drag those
+    await evaluate("getSelection().removeAllRanges()");
+    await dragCode(20, 19);
+    await page.locator("#askPlace", { hasText: "a.ts:19-20" }).waitFor();
+
+    // a press with no drag picks nothing new
+    await code(18).click();
+    await page.waitForTimeout(300);
+    await page.locator("#askPlace", { hasText: "a.ts:19-20" }).waitFor();
+  }, 30000);
+
   test("SC9312: a refused post stays in the composer with GitHub's error, and sending again posts the file thread and marks its file", async () => {
     seedGitHub();
     await openTab();

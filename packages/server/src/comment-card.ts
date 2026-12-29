@@ -522,9 +522,11 @@ export type PanelItem = Readonly<{
   thread: CardThread;
   // on what the tab on screen shows: the run, a file or a repository
   isHere: boolean;
+  // the tab of the run that shows what it is on
+  on: string;
 }>;
 export type PanelState = Readonly<{
-  // every comment of the run, in place of those on what the tab on screen shows
+  // the run's other comments too, under those on what the tab on screen shows
   isAll: boolean;
   // the folds a person opened or closed
   folds: ReadonlyMap<string, boolean>;
@@ -532,13 +534,15 @@ export type PanelState = Readonly<{
   toggled: (label: string, open: boolean) => void;
 }>;
 
-// One tab's list: the comments on what is on screen, or all of the run's. A comment leaves the open
-// list for Resolved or Outdated.
+// One tab's list: the comments on what is on screen, where one leaves the open list for Resolved or
+// Outdated, then the run's others under the tab each is on, the settled ones last.
 export const arrangePanel = (
   items: readonly PanelItem[],
   { isAll, folds, focused, toggled }: PanelState,
 ): readonly PanelSection[] => {
-  const threads = items.filter(({ isHere }) => isAll || isHere).map(({ thread }) => thread);
+  const threads = items.filter(({ isHere }) => isHere).map(({ thread }) => thread);
+  const isSettled = ({ resolved, outdated }: CardThread): boolean => resolved || outdated;
+  const others = Map.groupBy(isAll ? items.filter(({ isHere }) => !isHere) : [], ({ on }) => on);
   const fold = (label: string, some: readonly CardThread[]): PanelSection => ({
     label,
     threads: some,
@@ -550,7 +554,7 @@ export const arrangePanel = (
   return [
     {
       label: null,
-      threads: threads.filter(({ resolved, outdated }) => !resolved && !outdated),
+      threads: threads.filter((thread) => !isSettled(thread)),
       fold: null,
     },
     fold(
@@ -561,6 +565,13 @@ export const arrangePanel = (
       "Resolved",
       threads.filter(({ resolved }) => resolved),
     ),
+    ...[...others].map(([label, some]) => ({
+      label,
+      threads: some
+        .map(({ thread }) => thread)
+        .toSorted((a, b) => Number(isSettled(a)) - Number(isSettled(b))),
+      fold: null,
+    })),
   ].filter((section) => section.threads.length > 0);
 };
 
@@ -613,19 +624,15 @@ const drawByline = (m: CardMessage, about: Pick<CardThread, "status" | "number">
   return el("span", "byline", ...parts);
 };
 
-// The card's first line, which does what a press on the card does.
-const drawHead = (thread: CardThread): HTMLButtonElement => {
+// The card's first line.
+const listHeadParts = (thread: CardThread): readonly HTMLElement[] => {
   const [first] = thread.messages;
   const { key, label } = describeHead(thread);
   const status = el("span", `status s-${key}`, key === "had" ? statusMark("done", label) : label);
-  const head = el(
-    "button",
-    "card-head",
+  return [
     ...(first === undefined ? [] : [drawByline(first, thread)]),
     ...(label === "" ? [] : [status]),
-  );
-  head.type = "button";
-  return head;
+  ];
 };
 
 // What the comment is on, under who wrote it: its place, and the words or the code there. A press
@@ -703,12 +710,16 @@ const drawWords = (key: string, m: CardMessage): readonly HTMLElement[] => {
   return [clip, button];
 };
 
-const drawReply = (m: CardMessage, at: number, thread: CardThread): HTMLElement =>
+const drawReply = (
+  m: CardMessage,
+  thread: CardThread,
+  words: readonly HTMLElement[],
+): HTMLElement =>
   el(
     "div",
     `msg ${m.agent ? "agent" : "user"}`,
     el("span", "byline", ...drawWho(m), ...describeTime(m.at, thread)),
-    ...drawWords(messageKey(thread.id, at), m),
+    ...words,
   );
 
 // The place of a reply that is on its way.
@@ -732,17 +743,26 @@ const submitButton = (...children: readonly (Node | string)[]): HTMLButtonElemen
   return button;
 };
 
+// A conversation open large has a reply box beside its card's: both show the same state.
+const SYNC = "sync";
+const syncBoxes = (id: string): void => {
+  for (const box of document.querySelectorAll<HTMLElement>(".reply-box")) {
+    if (box.dataset.for === id) box.dispatchEvent(new Event(SYNC));
+  }
+};
+
 const drawReplyBox = (
   thread: CardThread,
   reply: CardReply,
   actions: CardActions,
+  isLarge = false,
 ): HTMLFormElement => {
   const { ask } = reply;
-  const input = ask === undefined ? el("input") : Object.assign(el("textarea"), { rows: 2 });
-  input.id = `reply-${thread.id}`;
+  // a one-line box would run typed lines together
+  const isOneLine = ask === undefined && !isLarge && !(typed.get(thread.id) ?? "").includes("\n");
+  const input = isOneLine ? el("input") : Object.assign(el("textarea"), { rows: 2 });
   input.placeholder = reply.placeholder;
   input.setAttribute("aria-label", `Reply to ${thread.id}`);
-  input.value = typed.get(thread.id) ?? "";
   input.title = reply.refusal ?? "";
   input.onfocus = () => {
     focusedReply = thread.id;
@@ -757,23 +777,26 @@ const drawReplyBox = (
       : submitButton(lineIcon("comment"), "Comment on GitHub");
   const askAgent = submitButton(lineIcon("terminal"), "Ask agent");
   askAgent.title = ask?.refusal ?? "";
+  const error = errorLine();
   // shuts the box while a post is out; the button that sent it says so
-  const showPosting = (): void => {
+  const showState = (): void => {
     const out = posting.get(thread.id);
+    const words = typed.get(thread.id) ?? "";
+    // the same value set again would move the caret
+    if (input.value !== words) input.value = words;
+    error.textContent = sendErrors.get(thread.id) ?? "";
     markBusy(send, out === "reply" ? "Sending…" : null);
     markBusy(askAgent, out === "ask" ? "Asking…" : null);
     input.disabled = reply.refusal !== null || out !== undefined;
     send.disabled = input.disabled;
     askAgent.disabled = input.disabled || (ask?.refusal ?? null) !== null;
   };
-  showPosting();
-  const error = errorLine();
-  error.textContent = sendErrors.get(thread.id) ?? "";
+  showState();
   // an edited reply is not the one the host refused, so its error goes
   input.oninput = () => {
     typed.set(thread.id, input.value);
     sendErrors.delete(thread.id);
-    error.textContent = "";
+    syncBoxes(thread.id);
   };
   const why = (ask?.refusal ?? null) === null ? [] : [el("span", "hint", ask?.refusal ?? "")];
   const line =
@@ -781,9 +804,12 @@ const drawReplyBox = (
       ? [el("div", "reply-line", input, send)]
       : [input, el("div", "reply-ways", send, askAgent, ...why)];
   const form = el("form", "reply-box", ...line, error);
+  form.dataset.for = thread.id;
+  form.addEventListener(SYNC, showState);
+  if (!isOneLine && ask === undefined) send.title = "⌘↵";
   // Enter alone makes a new line in the bigger box
   input.onkeydown = (event) => {
-    if (ask === undefined || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    if (isOneLine || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
     form.requestSubmit(send);
   };
@@ -794,25 +820,25 @@ const drawReplyBox = (
     const isAsked = ask !== undefined && event.submitter === askAgent;
     posting.set(thread.id, isAsked ? "ask" : "reply");
     sendErrors.delete(thread.id);
-    showPosting();
+    syncBoxes(thread.id);
     const failed = isAsked
       ? await ask.post(text)
       : await sendPost(reply.url, { [reply.field]: text });
     posting.delete(thread.id);
     if (failed !== null) {
-      showPosting();
       sendErrors.set(thread.id, failed);
-      error.textContent = failed;
       // a redraw during the post left this box off the page; draw the card again to show why
       if (!form.isConnected) await actions.changed(thread);
-      return;
+    } else {
+      typed.delete(thread.id);
+      // busy until the redraw that reads the thread back puts the reply on the card
+      await actions.changed(thread);
     }
-    typed.delete(thread.id);
-    // busy until the redraw that reads the thread back puts the reply on the card
-    await actions.changed(thread);
-    if (!form.isConnected) return;
-    input.value = "";
-    showPosting();
+    syncBoxes(thread.id);
+    if (whole === null || !whole.dialog.contains(form)) return;
+    // a box shut for its post has lost the keyboard
+    if (!whole.dialog.contains(document.activeElement)) input.focus();
+    if (failed === null) whole.body.scrollTo(0, whole.body.scrollHeight);
   };
   return form;
 };
@@ -831,19 +857,25 @@ const drawResolve = (
     if (failed !== null) {
       markBusy(button, null);
       error.textContent = failed;
+      button.focus();
       return;
     }
     await actions.changed(thread);
     if (button.isConnected) markBusy(button, null);
+    // a button shut for its post has lost the keyboard
+    if (whole?.dialog.contains(document.activeElement) === false) {
+      whole.ways.querySelector("button")?.focus();
+    }
   };
   return button;
 };
 
-// openReply: opens the reply box, or null where there is none to open.
+// openReply: opens the reply box, or null where there is none to open. more: what stands after them.
 const drawFoot = (
   thread: CardThread,
   actions: CardActions,
   openReply: (() => void) | null,
+  more: readonly HTMLElement[] = [],
 ): readonly HTMLElement[] => {
   const error = errorLine();
   const reply = el("button", "button btn", "Reply");
@@ -852,6 +884,7 @@ const drawFoot = (
   const buttons = [
     ...(openReply === null ? [] : [reply]),
     ...(thread.resolveUrl === null ? [] : [drawResolve(thread, thread.resolveUrl, actions, error)]),
+    ...more,
   ];
   return buttons.length === 0 ? [] : [el("div", "card-foot", ...buttons, error)];
 };
@@ -871,6 +904,163 @@ const describeFold = (
   ];
 };
 
+// What the thread is on and its first message, under the first line.
+const drawSubject = (
+  thread: CardThread,
+  actions: CardActions,
+  words: readonly HTMLElement[],
+): readonly HTMLElement[] => [
+  ...drawContext(thread, actions),
+  ...(thread.chip === null ? [] : [el("span", "chip", thread.chip)]),
+  ...(thread.snippet === null ? [] : [el("pre", "snippet", thread.snippet)]),
+  ...(words.length === 0 ? [] : [el("div", "msg user", ...words)]),
+];
+
+// ---- one conversation open large over the page
+
+type Whole = Readonly<{
+  id: string;
+  dialog: HTMLDialogElement;
+  body: HTMLElement;
+  box: HTMLElement;
+  ways: HTMLElement;
+  // the thread and its reply box as last drawn, so that a redraw with nothing new touches neither,
+  // and what asks the agent now: a box left alone outlives the diff it was drawn over
+  drawn: { thread: string; reply: string; ask: CardAsk["post"] | undefined };
+}>;
+let whole: Whole | null = null;
+export const closeWhole = (): void => whole?.dialog.close();
+
+const iconButton = (name: Parameters<typeof lineIcon>[0], className: string, label: string) => {
+  const button = Object.assign(el("button", className, lineIcon(name)), {
+    type: "button" as const,
+    title: label,
+  });
+  button.setAttribute("aria-label", label);
+  return button;
+};
+
+const listAlike = (within: Element, node: Element): readonly HTMLElement[] =>
+  [...within.querySelectorAll<HTMLElement>(node.localName)].filter(
+    ({ className }) => className === node.className,
+  );
+
+// Puts NODES in place of what WITHIN holds; a control that had the keyboard has it on the new one.
+const replaceKeepingFocus = (within: HTMLElement, nodes: readonly HTMLElement[]): void => {
+  const held = document.activeElement;
+  const at =
+    held !== null && within.contains(held)
+      ? listAlike(within, held).findIndex((node) => node === held)
+      : -1;
+  within.replaceChildren(...nodes);
+  if (held !== null && at >= 0) listAlike(within, held)[at]?.focus({ preventScroll: true });
+};
+
+const drawWhole = ({ body, box, ways, drawn }: Whole, thread: CardThread, given: CardActions) => {
+  drawn.ask = thread.reply?.ask?.post;
+  const now = JSON.stringify(thread);
+  if (now === drawn.thread) return;
+  drawn.thread = now;
+  const actions: CardActions = {
+    ...given,
+    go: (to) => {
+      closeWhole();
+      return given.go(to);
+    },
+  };
+  const [first, ...replies] = thread.messages;
+  const awaited = thread.resolved ? null : (thread.awaited ?? null);
+  const messages = [
+    ...replies.map((m) => drawReply(m, thread, [drawBody(m)])),
+    ...(awaited === null ? [] : [drawAwaited(awaited)]),
+  ];
+  const top = body.scrollTop;
+  replaceKeepingFocus(body, [
+    el(
+      "div",
+      `card thread ${thread.audience}`,
+      el("div", "card-head", ...listHeadParts(thread)),
+      ...drawSubject(thread, actions, first === undefined ? [] : [drawBody(first)]),
+      ...(messages.length === 0 ? [] : [el("div", "replies", ...messages)]),
+    ),
+  ]);
+  body.scrollTop = top;
+
+  const reply = thread.resolved ? null : thread.reply;
+  const nextReply = JSON.stringify(reply);
+  // a box that asks the same is left alone, with its caret and its size
+  if (nextReply !== drawn.reply) {
+    drawn.reply = nextReply;
+    const { ask } = reply ?? {};
+    const live = ask && { ask: { ...ask, post: (text: string) => (drawn.ask ?? ask.post)(text) } };
+    box.replaceChildren(
+      ...(reply === null ? [] : [drawReplyBox(thread, { ...reply, ...live }, actions, true)]),
+    );
+  }
+  const go = el("button", "button btn go", thread.goLabel ?? "");
+  go.type = "button";
+  go.onclick = () => actions.go(thread);
+  replaceKeepingFocus(ways, drawFoot(thread, actions, null, thread.goLabel === null ? [] : [go]));
+};
+
+// The card's own button, or what stands for it while a fold hides the card or the card is gone.
+const findOpener = (id: string): HTMLElement | null => {
+  const card = [...document.querySelectorAll<HTMLElement>(".card")].find(
+    ({ dataset }) => dataset.cid === id,
+  );
+  const fold = card?.closest("details:not([open])")?.querySelector("summary") ?? null;
+  return (
+    fold ??
+    card?.querySelector<HTMLElement>(".card-open") ??
+    document.querySelector<HTMLElement>("#panelClose")
+  );
+};
+
+const openWhole = (thread: CardThread, actions: CardActions): void => {
+  const { id } = thread;
+  const close = iconButton("close", "whole-close", "Close");
+  const body = el("div", "whole-body");
+  body.tabIndex = 0;
+  const [box, ways] = [el("div"), el("div")];
+  const dialog = el("dialog", "whole", close, body, el("div", "whole-foot", box, ways));
+  dialog.setAttribute("aria-label", "Conversation");
+  whole = { id, dialog, body, box, ways, drawn: { thread: "", reply: "", ask: undefined } };
+  close.onclick = closeWhole;
+  // the end of a selection dragged out of the dialog is a click on the dialog too
+  let isPressOutside = false;
+  dialog.onpointerdown = ({ target }) => {
+    isPressOutside = target === dialog;
+  };
+  dialog.onclick = ({ target }) => {
+    if (isPressOutside && target === dialog) closeWhole();
+  };
+  dialog.onclose = () => {
+    whole = null;
+    dialog.remove();
+    focusedReply = null;
+    for (const card of document.querySelectorAll<HTMLElement>(".card")) {
+      // words typed here open the card's own box
+      if (card.dataset.cid === id) card.dispatchEvent(new Event(SYNC));
+    }
+    findOpener(id)?.focus({ preventScroll: true });
+  };
+  document.body.append(dialog);
+  drawWhole(whole, thread, actions);
+  const page = document.documentElement;
+  page.style.setProperty("--scroll-bar-w", `${innerWidth - page.clientWidth}px`);
+  dialog.showModal();
+  body.focus();
+};
+
+// Brings the conversation open large up to date, and closes it once the panel has it no more.
+const syncWhole = (known: readonly CardThread[], actions: CardActions): void => {
+  if (whole === null) return;
+  const { id } = whole;
+  const thread = known.find((other) => other.id === id);
+  if (thread === undefined) closeWhole();
+  else drawWhole(whole, thread, actions);
+};
+
 // A thread with replies is closed to its first message until it is opened. A resolved one has its
 // first message alone.
 export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement => {
@@ -880,7 +1070,8 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
   const awaited = thread.resolved ? null : (thread.awaited ?? null);
   const reply = thread.resolved ? null : thread.reply;
   const canFold = replies.length > 0;
-  const head = drawHead(thread);
+  const head = el("button", "card-head", ...listHeadParts(thread));
+  head.type = "button";
   const line = el("button", "fold-line byline");
   line.type = "button";
   const rest = el("div", "card-more");
@@ -888,13 +1079,16 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     "div",
     `card thread ${thread.audience} panel`,
     head,
-    ...drawContext(thread, actions),
-    ...(thread.chip === null ? [] : [el("span", "chip", thread.chip)]),
-    ...(thread.snippet === null ? [] : [el("pre", "snippet", thread.snippet)]),
-    ...(first === undefined ? [] : [el("div", "msg user", ...drawWords(messageKey(id, 0), first))]),
+    ...drawSubject(thread, actions, first === undefined ? [] : drawWords(messageKey(id, 0), first)),
     ...(canFold ? [line] : []),
     rest,
   );
+  if (thread.status.key !== "draft") {
+    // the page's CSS shows it on a card with replies or a long message
+    const open = iconButton("large", "card-open", "Open large");
+    open.onclick = () => openWhole(thread, actions);
+    head.after(open);
+  }
   const openReply = (): void => {
     opened.add(id);
     replying.add(id);
@@ -903,7 +1097,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
   };
   const drawRest = (): readonly HTMLElement[] => {
     const messages = [
-      ...replies.map((message, at) => drawReply(message, at + 1, thread)),
+      ...replies.map((m, at) => drawReply(m, thread, drawWords(messageKey(id, at + 1), m))),
       ...(awaited === null ? [] : [drawAwaited(awaited)]),
     ];
     const hasBox = reply !== null && (replying.has(id) || hasUnsent(id));
@@ -938,8 +1132,10 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     if (!opened.delete(id)) opened.add(id);
     showRest();
   });
+  card.addEventListener(SYNC, showRest);
   showRest();
   card.classList.toggle("resolved", thread.resolved);
+  card.classList.toggle("has-replies", others.length > 0);
   card.dataset.cid = id;
   return card;
 };
@@ -951,8 +1147,11 @@ export const showCard = (card: HTMLElement): void => {
   setTimeout(() => card.classList.remove("focus"), RING_MS);
 };
 
+export const countOpen = (known: readonly CardThread[], tab: Audience): number =>
+  known.filter(({ audience, resolved }) => audience === tab && !resolved).length;
+
 const drawTab = (view: PanelView, tab: Audience, label: string): HTMLButtonElement => {
-  const count = view.known.filter(({ audience, resolved }) => audience === tab && !resolved).length;
+  const count = countOpen(view.known, tab);
   const button = el("button", "", `${label} `, el("span", "count", String(count)));
   button.type = "button";
   button.dataset.tab = tab;
@@ -969,7 +1168,9 @@ const drawSection = (view: PanelView, section: PanelSection): readonly HTMLEleme
     card.classList.toggle("focus", thread.id === view.focused);
     return card;
   });
-  if (section.fold === null) return cards;
+  if (section.fold === null) {
+    return section.label === null ? cards : [el("h3", "panel-group", section.label), ...cards];
+  }
   const { open, toggled } = section.fold;
   const details = el(
     "details",
@@ -994,15 +1195,11 @@ const drawSection = (view: PanelView, section: PanelSection): readonly HTMLEleme
 const refocus = (target: HTMLElement, held: Element | null): void => {
   const card = held?.closest<HTMLElement>(".card");
   if (!held || !card || !held.matches("button, a")) return;
-  const alike = (on: Element | undefined): readonly HTMLElement[] =>
-    [...(on?.querySelectorAll<HTMLElement>(held.localName) ?? [])].filter(
-      ({ className }) => className === held.className,
-    );
-  const at = alike(card).findIndex((node) => node === held);
+  const at = listAlike(card, held).findIndex((node) => node === held);
   const redrawn = [...target.querySelectorAll<HTMLElement>(".card")].find(
     ({ dataset }) => dataset.cid === card.dataset.cid,
   );
-  alike(redrawn)[at]?.focus({ preventScroll: true });
+  if (redrawn !== undefined) listAlike(redrawn, held)[at]?.focus({ preventScroll: true });
 };
 
 // The side panel: the Agent and Team tabs when both have a use, then the open one's cards. With no
@@ -1017,7 +1214,8 @@ export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   tabs.setAttribute("role", "tablist");
   const sections = view.sections[view.tab].filter((section) => section.threads.length > 0);
   const after = view.after[view.tab];
-  const held = document.activeElement;
+  const active = document.activeElement;
+  const held = target.contains(active) ? active : null;
   view.known.forEach(noteWait);
   const cards = [...sections.flatMap((section) => drawSection(view, section)), ...after];
   target.replaceChildren(
@@ -1027,4 +1225,5 @@ export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   // now, so what scrolls to a card next finds it where it will stand
   fitMessages(target);
   refocus(target, held);
+  syncWhole(view.known, view.actions);
 };

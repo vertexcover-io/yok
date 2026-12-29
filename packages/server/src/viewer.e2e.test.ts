@@ -846,11 +846,9 @@ describe("viewer in a browser", () => {
     await until("!document.querySelector('#activityPane').hidden");
   }, 30000);
 
-  test("SC9004: dragging the comments panel's edge widens it within 280px and 60% of the window, the width survives a reload in a narrower window, and a double-click resets it", async () => {
-    const width = (selector: string): string =>
-      `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`;
-    const untilWide = (px: number): Promise<void> =>
-      until(`Math.abs(${width(".threads")} - ${px}) <= 2`);
+  test("SC9004: dragging the comments panel's edge widens it until the page beside it is down to a readable width, which a width stored earlier and a narrower window leave it too; the width survives a reload and a double-click resets it", async () => {
+    const width = async (selector: string): Promise<number> =>
+      (await page.locator(selector).boundingBox({ timeout: 5000 }))?.width ?? 0;
     const grip = async (): Promise<Readonly<{ x: number; y: number }>> => {
       const box = await page.locator("#threadsGrip").boundingBox({ timeout: 5000 });
       if (box === null) throw new Error("#threadsGrip is not displayed");
@@ -863,54 +861,54 @@ describe("viewer in a browser", () => {
       await page.mouse.move(x, from.y, { steps: 5 });
       await page.mouse.up();
     };
-    const dblclickGrip = async (): Promise<void> => {
-      const at = await grip();
-      await page.mouse.dblclick(at.x, at.y);
+    const openDesign = async (): Promise<void> => {
+      await page.goto(`${url}#artifacts/design.md`);
+      await page.reload();
+      await page.locator("#docRoot").waitFor();
     };
-    const docShown = "!!document.querySelector('#docRoot')";
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${url}#artifacts/design.md`);
-    await until(docShown);
-    await untilWide(317);
-    const docBefore = Number(await evaluate(width(".doc-pane")));
+    const [DOC, OTHER] = [480, 520];
+    await page.setViewportSize({ width: 1500, height: 800 });
+    await openDesign();
+    const usual = await width(".threads");
+    expect(await width(".doc-pane")).toBeGreaterThan(DOC);
 
-    // O16
-    await dragTo((await grip()).x - 200);
-    await untilWide(517);
-    expect(Number(await evaluate(width(".doc-pane")))).toBeCloseTo(docBefore - 200, 0);
-    // O17
-    await page.reload();
-    await until(docShown);
-    await untilWide(517);
-    // O18
-    await dblclickGrip();
-    await untilWide(317);
-    await page.reload();
-    await until(docShown);
-    await untilWide(317);
-    // O19
+    await dragTo((await grip()).x + 60);
+    expect(await width(".threads")).toBeCloseTo(usual - 60, 0);
+    await openDesign();
+    expect(await width(".threads")).toBeCloseTo(usual - 60, 0);
     await dragTo(0);
-    await untilWide(768);
-    await page.setViewportSize({ width: 1000, height: 800 });
-    await page.reload();
-    await until(docShown);
-    await untilWide(600);
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    // folded files leave the panel more room
+    await page.locator("#filesBtn").click();
+    await dragTo(0);
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    await page.locator("#filesBtn").click();
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    await page.click("#tabOverview");
+    await dragTo(0);
+    expect(await width(".work")).toBeCloseTo(OTHER, 0);
+
+    await evaluate("localStorage.setItem('yok-viewer:comments-width', '1100')");
+    await openDesign();
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    await page.setViewportSize({ width: 1100, height: 800 });
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await untilWide(768);
-    await dragTo(1280);
-    await untilWide(280);
-    // O20
-    await dblclickGrip();
-    await page.setViewportSize({ width: 1000, height: 800 });
-    await untilWide(270);
-    // O21
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    await page.click("#tabOverview");
+    expect(await width(".work")).toBeCloseTo(OTHER, 0);
+
+    await page.setViewportSize({ width: 1500, height: 800 });
+    await page.click("#tabArtifacts");
+    await dragTo(1500);
+    expect(await width(".threads")).toBeCloseTo(280, 0);
+    const at = await grip();
+    await page.mouse.dblclick(at.x, at.y);
+    expect(await width(".threads")).toBeCloseTo(usual, 0);
+    await openDesign();
+    expect(await width(".threads")).toBeCloseTo(usual, 0);
     await page.setViewportSize({ width: 800, height: 800 });
-    await until("getComputedStyle(document.querySelector('#threadsGrip')).display === 'none'");
-    expect(
-      await evaluate(
-        "document.querySelector('.threads').getBoundingClientRect().top >= document.querySelector('.doc-pane').getBoundingClientRect().bottom",
-      ),
-    ).toBe(true);
+    await page.locator("#threadsGrip").waitFor({ state: "hidden" });
   }, 30000);
 
   const wholeRunCard = (text: string): string =>

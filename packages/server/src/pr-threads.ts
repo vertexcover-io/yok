@@ -116,7 +116,7 @@ export type PanelLink = Readonly<{
   // when that box takes no question now, or is not on screen
   pick: (picked: PickedCode | null) => boolean;
 }>;
-// Code picked for a question: its file, what the box calls it, its first line, and what sends the question.
+// Code picked for a question: its file, what the box calls it, the code itself, and what sends the question.
 export type PickedCode = Readonly<{
   path: string;
   label: string;
@@ -124,6 +124,8 @@ export type PickedCode = Readonly<{
   post: (text: string) => Promise<Posted>;
   // takes the mark off the picked lines
   drop: () => void;
+  // picked by selecting its text, which the box taking the cursor would end
+  isWords: boolean;
 }>;
 let panel: PanelLink | null = null;
 export const linkPanel = (link: PanelLink): void => {

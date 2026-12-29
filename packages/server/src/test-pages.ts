@@ -329,14 +329,18 @@ export const sessionsTab = {
 // The panel beside every tab of a run.
 export const agentPanel = {
   self: () => page.locator("#agentPanel"),
-  // the button that hides the panel, or shows it again
-  toggle: () => page.locator("#panelBtn"),
+  close: () => page.locator("#panelClose"),
+  // what stands in its place while it is closed: a strip, or on a phone a round button
+  strip: () => page.locator("#panelOpen"),
+  // what the strip's dot says to a screen reader; empty with nothing new
+  news: () => page.locator("#panelNews"),
+  hasDot: () => page.locator("#panelOpen .news-dot").isVisible(),
   card: (words: string) => page.locator("#threadsPanel .card", { hasText: words }),
   // what a comment is on, under its writer's name; a press goes there
   place: (words: string) => agentPanel.card(words).locator(".card-context"),
-  // to every comment of the run, and back to those on what the tab shows
+  // shows the run's other comments under those on what the tab shows, and hides them again
   seeAll: () => page.locator("#seeAll"),
-  seeHere: () => page.locator("#seeHere"),
+  groups: () => page.locator("#threadsPanel .panel-group").allTextContents(),
   // what the next question is on, and the words or code of it
   askPlace: () => page.locator("#askPlace"),
   askQuote: () => page.locator("#askQuote"),
@@ -356,6 +360,34 @@ export const agentPanel = {
   scrollTo: (top: number) =>
     page.locator("#threadsPanel").evaluate((panel, y) => panel.scrollTo(0, y), top),
   scrollTop: () => page.locator("#threadsPanel").evaluate((panel) => panel.scrollTop),
+};
+
+// One comment with all its replies, open large over the page.
+export const conversation = {
+  self: () => page.locator("dialog.whole"),
+  opener: (words: string) => agentPanel.card(words).locator(".card-open"),
+  open: async (words: string): Promise<void> => {
+    await conversation.opener(words).click();
+    await conversation.self().waitFor();
+  },
+  isGone: () => conversation.self().waitFor({ state: "detached" }),
+  close: () => conversation.self().locator(".whole-close"),
+  message: (words: string) => conversation.self().locator(".msg", { hasText: words }),
+  box: () => conversation.self().getByRole("textbox"),
+  send: () => conversation.self().locator(".reply-box button").first(),
+  error: () => conversation.self().locator(".reply-box .send-error"),
+  resolve: () => conversation.self().locator(".card-foot button").first(),
+  goTo: () => conversation.self().locator(".card-foot .go"),
+  scrollTo: (top: number) =>
+    conversation
+      .self()
+      .locator(".whole-body")
+      .evaluate((body, y) => body.scrollTo(0, y), top),
+  scrollTop: () =>
+    conversation
+      .self()
+      .locator(".whole-body")
+      .evaluate((body) => body.scrollTop),
 };
 
 // The open file on the Artifacts tab, and the boxes to comment on it.

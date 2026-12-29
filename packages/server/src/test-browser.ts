@@ -81,10 +81,10 @@ export const waitFor = async (check: () => boolean, ms = 10_000): Promise<void> 
   }
 };
 
-// Scrolls to a line of a diff and waits until it is drawn: a file off screen skips its drawing, so the
-// mouse would find nothing there until the next frames.
+// Scrolls to a line of a diff and waits until it is drawn. In one step: the line is put in anew as its
+// colours arrive, and scrollIntoViewIfNeeded() fails when that happens while it waits.
 export const bringIntoView = async (line: Locator): Promise<void> => {
-  await line.scrollIntoViewIfNeeded();
+  await line.evaluate((node) => node.scrollIntoView({ block: "center" }));
   await page.evaluate(
     () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))),
   );

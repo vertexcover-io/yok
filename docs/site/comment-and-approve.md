@@ -15,6 +15,8 @@ Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. 
 
 The agent replies under your comment and updates the document. A comment with replies shows how many it has: press that line to read them, and again to close them. Reply to go on, or press **Resolve** when it is settled. A long message shows its first lines; press **Show more** for the rest.
 
+To read a long answer in comfort, press the two arrows at the top right of its comment. The whole conversation opens large in the middle of the page, and you can reply and resolve there too. Press `Esc` to close it.
+
 A comment on a diagram, a picture or a video is on the whole of it, so name the part you mean.
 
 To comment on the whole document, press **Comment on file**, or `C` with nothing selected.
@@ -50,7 +52,7 @@ To leave a note for people, pick **Team** in the comment box. The agent does not
 
 ## Find a comment again
 
-The panel lists the comments on what you have open. **See all** under them lists every comment of the run. Under the writer's name, each one says what it is on. Press that to go there.
+The panel lists the comments on what you have open. The bar under them counts the run's comments elsewhere: press it to list those too. Under the writer's name, each one says what it is on. Press that to go there.
 
 A comment moves to **Outdated** when its words leave the file, or when the first or last line of its code changes. This is GitHub's own rule for code. A comment you resolve moves to **Resolved**. The number on **Agent** and **Team** counts every comment that is not resolved.
 

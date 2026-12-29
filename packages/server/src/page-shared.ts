@@ -1047,13 +1047,16 @@ export const listTreeFiles = <T>({ folders, files }: FileTree<T>): readonly T[] 
 const ICONS = {
   arrow: '<path d="M6 9l6 6 6-6"/>',
   ask: '<path d="M4 12l16-8-6 16-3-7z"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
   comment: '<path d="M4 5h16v11H9l-5 4z"/>',
   delete: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
   folder: '<path d="M3 6.5h6l2 2.5h10V19H3z"/>',
+  large: '<path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/>',
   pull: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M6 8.2v7.6M18 15.8V10a3 3 0 0 0-3-3h-3"/>',
   resume: '<path d="M8 5.5l10 6.5-10 6.5z"/>',
   retry: '<path d="M4.5 12a7.5 7.5 0 1 0 2.6-5.7M4.5 4v4.5H9"/>',
   round: '<path d="M17 4l3 3-3 3M20 7H8a4 4 0 0 0-4 4M7 20l-3-3 3-3M4 17h12a4 4 0 0 0 4-4"/>',
+  shut: '<path d="M5 6l6 6-6 6M12 6l6 6-6 6"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11"/>',
   terminal: '<path d="M4 6l6 6-6 6M12 18h8"/>',
 } as const;
