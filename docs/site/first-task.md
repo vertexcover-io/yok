@@ -32,7 +32,7 @@ yok prints the run's id, a command to attach to it, and the address of its page.
 
 The agent's terminal closes now, and the run says `Waiting for merge`. If a check fails, the branch conflicts or someone comments, the agent [comes back and works on it](./life-of-a-run.md#while-it-waits-for-the-merge). On Bitbucket, the run ends here.
 
-Merging is up to you: no workflow yok ships does it. Merge on GitHub or Bitbucket, or from the **PR** tab of the run's page (GitHub only). The merge ends the run.
+Merging is up to you: no workflow yok ships does it. Merge on GitHub or Bitbucket, or from the **Code** tab of the run's page (GitHub only). The merge ends the run.
 
 ## Now the full pipeline
 

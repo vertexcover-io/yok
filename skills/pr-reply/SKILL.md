@@ -6,7 +6,14 @@ description: >
   failed. Fixes the pull request's title or description where the run made them wrong. Runs as the
   last stage of the pr-fix workflow, after a failed run too, and as the last step of a merge
   loop's round.
-summary: Say how many comments were answered, and what the summary says of the pull request, or that nothing needed saying.
+summary: |-
+  Say how many comments were answered, then what the summary told the reviewers: ready, not
+  verified, findings left or failed. Then what they should look at next. When nothing needed
+  saying, say that.
+  For example:
+    Told the reviewers that checkout-web #204 is ready
+    Answered: 2 comments, both about empty coupon lists
+    Next: approve and merge
 mode: inline
 allowed-tools: [Bash, Read, Write]
 tier: fast

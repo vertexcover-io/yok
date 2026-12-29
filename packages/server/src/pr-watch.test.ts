@@ -102,6 +102,7 @@ const check = (name: string, state: PRCheck["state"], fields: Partial<Check> = {
   name,
   state,
   url: `https://ci.test/${name}/1`,
+  tookMs: null,
   at: state === "pending" ? null : timeAt(-1),
   ...fields,
 });
@@ -288,6 +289,8 @@ const request = (deps: TriggerDeps, method: "GET" | "POST", path: string, body?:
     sessions: memorySessionStore(),
     stopping: new AbortController().signal,
     openInEditor: () => ({ ok: true as const, value: null }),
+    gitExec: async () => ({ code: 1, stdout: "", stderr: "no git here" }),
+    gated: false,
   };
   return new Hono<{ Variables: Vars }>()
     .use(async (c, next) => {

@@ -64,7 +64,7 @@ The input is `{ "workspace": WORKSPACE, "task": TASK }`.
 | `allowed-tools` | the tools it needs. Required. |
 | `protocols`, `scopes` | required, but not used yet. Write `[]`. |
 | `tier` | the kind of model it needs, `fast` or `deep` |
-| `produces`, `consumes` | the [documents](./what-counts-as-done.md#what-a-step-hands-in) it makes and needs |
+| `produces`, `consumes` | the [documents](./what-counts-as-done.md#what-a-step-hands-in) it makes and needs, and which ones the page keeps under **Internal files** |
 | `verifiers` | [checks](./what-counts-as-done.md#verifiers) on its result |
 | `variables` | settings a workflow can pass in |
 | `references` | extra files the agent opens only when needed |
@@ -75,5 +75,13 @@ The input is `{ "workspace": WORKSPACE, "task": TASK }`.
 - **Number the steps,** and say what each one makes.
 - **Say what the input is,** and exactly what to reply at the end.
 - **Say what not to do,** where a careful person might still go wrong.
+
+In a long stage, have the agent say how far it is:
+
+```sh
+yok orchestrate progress NODE_RUN_ID "Read 40 of 120 files" --run RUN_NAME
+```
+
+`NODE_RUN_ID` is the id in the step's `done` command. The text is one line, up to 200 characters, in plain words with no `"`, `$` or backtick, and goes in the run's [event log](./run-record.md). Ask for a few lines a person waiting would care about, not one per command. If the command fails, the step goes on.
 
 To make a stage wait for a person's approval, copy [the three approval steps](./any-repeatable-work.md#ask-for-approval-in-any-stage) from the weekly update's stage.

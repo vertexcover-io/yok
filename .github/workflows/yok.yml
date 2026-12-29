@@ -120,7 +120,7 @@ jobs:
               policies: {interaction: false}}')
           reply=$(mktemp)
           status=$(curl -sS -o "$reply" -w '%{http_code}' -H "Authorization: Bearer $YOK_TOKEN" \
-            -H 'Content-Type: application/json' --data "$body" "${YOK_SERVER_URL%/}/api/runs")
+            -H 'Content-Type: application/json' -H 'x-yok-source: pr-comment' --data "$body" "${YOK_SERVER_URL%/}/api/runs")
           # 201 is a new run; 200 is the run that already has the pull request, given this too.
           if [ "$status" = 201 ] || [ "$status" = 200 ]; then
             view=$(jq -r .view "$reply")

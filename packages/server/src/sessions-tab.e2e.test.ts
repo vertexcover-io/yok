@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeSessionReaders, readSession } from "@yok/agent-sessions";
 import type { WorkflowRun } from "@yok/sdk";
-import { createGit, noopLogger } from "@yok/sdk";
+import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
 import {
   type ISessionStore,
   memorySessionStore,
@@ -140,7 +140,9 @@ describe("sessions tab in a browser", () => {
     const storage = memoryStorage();
     const sessions = memorySessionStore();
     const cwd = tempDir();
-    await seedRun(storage, runOf("r1", cwd));
+    await seedRun(storage, runOf("r1", cwd), seedState(join(cwd, ".yok", "r1"), {}), [
+      "artifacts/design.md",
+    ]);
     await seedRun(storage, runOf("r0", cwd));
     // still starting: live, with no session linked yet
     await seedRun(storage, { ...runOf("r2", cwd), name: null });
@@ -175,8 +177,8 @@ describe("sessions tab in a browser", () => {
       },
     });
     const app = new Hono()
-      .use("/api/*", async (c, next) => {
-        requests.push(c.req.path);
+      .use("*", async (c, next) => {
+        if (/^\/api\/|\/sessions\//.test(c.req.path)) requests.push(c.req.path);
         if (failList.on && c.req.path.includes("/sessions/")) return c.text("boom", 500);
         await next();
       })
@@ -184,9 +186,11 @@ describe("sessions tab in a browser", () => {
       .route(
         "/",
         viewerRoutes({
+          gitExec: execWithTimeout(60_000),
           providerFor: () => claudeOver(host),
           host,
           home: QUESTION_HOME,
+          gated: false,
           log: noopLogger,
           now: () => new Date(),
           storage,
@@ -229,20 +233,26 @@ describe("sessions tab in a browser", () => {
   };
   const waitPanel = (needle: string, ms = 5000): Promise<void> =>
     until(`document.querySelector("#sesPanel").innerText.includes(${JSON.stringify(needle)})`, ms);
+  // Tool calls are hidden until the person asks for them.
+  const showTools = async (): Promise<void> => {
+    await page.locator("#sesPanel .ses-rec").first().waitFor();
+    await page.check("#sesToolsT");
+  };
   const pills = `[...document.querySelectorAll("details.ses-fold > summary")].map((s) => s.innerText)`;
 
   test("SC19: the rail lists both sessions with the subagent nested, Session 1 reads as records and one-line pills, Session 2 handles every odd entry", async () => {
     const env = await start(standard);
     await openTab(env);
-    await until("document.querySelector('#sesRailLabel').innerText === 'SESSIONS · 2'");
+    await until("document.querySelector('#sesRailLabel').innerText === '2 sessions, 1 subagent'");
 
     const rail = await text("#sesAgents");
-    expect(rail).toContain("SUBAGENTS · 1");
+    expect(await count("#sesAgents .ses-sub")).toBe(1);
     expect(rail).toContain("Plan test matrix: server-run");
     expect(await text(card(SECOND))).toContain("Started fresh after Session 1");
     expect(await text(card(FIXTURE_ID))).not.toContain("Started fresh");
 
     // O34 and O37
+    await showTools();
     await waitPanel("I want you to run");
     expect(await text("#sesPanel")).toContain("Tests pass: 119");
     const folded = (await evaluate(pills)) as string[];
@@ -265,20 +275,10 @@ describe("sessions tab in a browser", () => {
 
     // O41 and O83
     const facts = await text("dl.ses-facts");
-    for (const label of [
-      "STARTED",
-      "DURATION",
-      "COST",
-      "TOKENS IN",
-      "TOKENS OUT",
-      "TOOL CALLS",
-      "MESSAGES",
-      "SUBAGENTS",
-    ]) {
+    for (const label of ["Time", "Cost", "Tool calls", "Messages", "Subagents"]) {
       expect(facts).toContain(label);
     }
     expect(facts).toContain("$1.25");
-    expect(facts).toContain("1 failed");
     expect(await text(".ses-h1")).toContain("Session 1 · Fixture session");
     await page.click("#sesUsageBtn");
     expect(await text(".ses-usage")).toContain("Input, read from cache");
@@ -286,7 +286,8 @@ describe("sessions tab in a browser", () => {
 
     // O81, O82 and O41 for Session 2
     await goTo(SECOND);
-    expect(await text("dl.ses-facts")).not.toContain("COST");
+    await showTools();
+    expect(await text("dl.ses-facts")).not.toContain("Cost");
     const second = (await evaluate(pills)) as string[];
     expect(second.some((p) => p.includes("A stop hook sent the agent back to work"))).toBe(true);
     expect(second.filter((p) => p.includes("Thinking"))).toHaveLength(1);
@@ -311,6 +312,7 @@ describe("sessions tab in a browser", () => {
       logged(sessions, SECOND, [say("s9-md", "agent", markdown)]),
     );
     await openTab(env);
+    await showTools();
     await waitPanel("See docs");
 
     // O8
@@ -423,6 +425,7 @@ describe("sessions tab in a browser", () => {
       await sessions.end(THIRD);
     });
     await openTab(env);
+    await showTools();
     await waitPanel("ran a command");
 
     const shown = (await evaluate(
@@ -455,21 +458,34 @@ describe("sessions tab in a browser", () => {
     ).toBe(0);
   }, 30000);
 
-  test("SC20: tool calls hide until asked for, the subagent card always shows, and failures jump to their call", async () => {
+  test("SC20: tool calls are hidden until switched on, which a reload keeps, the subagent card always shows, and failures jump to their call", async () => {
     const env = await start(standard);
     await openTab(env);
     await waitPanel("I want you to run");
 
     expect(await count("details.ses-tool")).toBe(0);
     expect(await count(".ses-annex")).toBe(1);
-    await page.check("#sesToolsT");
+    await showTools();
     expect(await count("details.ses-tool")).toBe(3);
+    expect(await text("#sesShown")).toBe("");
+    await page.reload();
+    await openTab(env);
+    await waitPanel("I want you to run");
+    expect(await count("details.ses-tool")).toBe(3);
+    // the person's words and the agent's are told apart by colour
+    const edge = (who: string) =>
+      page
+        .locator(`#sesPanel .ses-rec.${who}`)
+        .first()
+        .evaluate((row) => getComputedStyle(row).borderLeftColor);
+    expect(await edge("person")).not.toBe(await edge("agent"));
     await page.click(".ses-abtn");
     await until(
       "document.querySelector('.ses-h1').innerText.includes('Plan test matrix: server-run')",
     );
 
     await goTo(FIXTURE_ID);
+    await showTools();
     expect(await text('[data-tab="tools"]')).toContain("4");
     expect(await text('[data-tab="failures"]')).toContain("1");
     await page.click('[data-tab="failures"]');
@@ -482,8 +498,8 @@ describe("sessions tab in a browser", () => {
 
     // O84
     await goTo(SECOND);
-    await page.check("#sesToolsT");
-    expect(await text(".ses-st.pending")).toBe("pending");
+    await showTools();
+    expect(await text("details.ses-tool.pending summary")).toContain("running");
     expect(
       await evaluate(
         `document.querySelector("details.ses-tool").textContent.includes("No result yet")`,
@@ -657,7 +673,9 @@ describe("sessions tab in a browser", () => {
       );
     });
     await openTab(env);
+    await showTools();
     await waitPanel("Open the PR now?");
+    await page.uncheck("#sesToolsT");
 
     expect(await count("details.ses-tool")).toBe(0);
     expect(await count(".ses-ask")).toBe(6);
@@ -761,6 +779,7 @@ describe("sessions tab in a browser", () => {
       await closeSessionReaders();
       delete process.env.FAKE_CODEX_HISTORY;
       await openTab(env);
+      await showTools();
       await waitPanel("run the checks");
       // the subagent card's pill reads on one line, not squeezed to a column of letters
       expect(
@@ -779,13 +798,12 @@ describe("sessions tab in a browser", () => {
       expect(folded.some((p) => p.includes("Context · environment"))).toBe(true);
       expect(await text("#sesPanel")).not.toContain("Person\n<environment_context>");
       expect(folded.filter((p) => p.includes("Thinking"))).toHaveLength(1);
-      expect(await text("dl.ses-facts")).not.toContain("COST");
+      expect(await text("dl.ses-facts")).not.toContain("Cost");
       expect(await count(".ses-divider")).toBe(1);
       expect(await count(".ses-annex")).toBe(1);
 
-      await page.check("#sesToolsT");
       const summaries = (await evaluate(
-        `[...document.querySelectorAll("details.ses-tool .ses-tsum")].map((s) => s.innerText)`,
+        `[...document.querySelectorAll("details.ses-tool .ses-cmd")].map((s) => s.innerText)`,
       )) as string[];
       expect(summaries).toContain("ls -la");
       expect(summaries).toContain("a.txt");
@@ -796,20 +814,247 @@ describe("sessions tab in a browser", () => {
     30000,
   );
 
-  test("SC21: a log keeps its search, tab and scroll; nothing matching says so; long logs page by 150; a message is searched past 12,000 characters", async () => {
+  test("what a subagent reported stands in the main log where it came back, on its card when the agent waited for it, and at the end of its own log, with tool calls hidden", async () => {
+    const report = [
+      "**Built** the setting.",
+      ...Array.from({ length: 30 }, (_, i) => `- point ${i}`),
+    ].join("\n");
+    const callOf = (
+      id: string,
+      over: Partial<EntryInput>,
+      name: string,
+      input: Readonly<Record<string, string>>,
+    ) =>
+      entry(id, {
+        msgType: "toolCall",
+        content: null,
+        details: { callId: `c-${id}`, name, input },
+        ...over,
+      });
+    const launch = (id: string) => callOf(id, {}, "Agent", { prompt: `Do ${id}` });
+    const handBack = (agentId: string, message: string) =>
+      callOf(`hand-${agentId}`, { agentId }, "SubagentHandback", { message });
+    const harness = (id: string, subType: string, value: string): EntryInput =>
+      entry(id, { role: "harness", subType, content: { type: "text", value } });
+    const stored = (agentId: string, launchId: string, description: string) => ({
+      agentId,
+      agentType: "general-purpose",
+      description,
+      spawnToolUseId: `c-${launchId}`,
+    });
+    const note = "<tool-use-id>c-go1</tool-use-id>\n<status>completed</status>";
+    const env = await start((sessions) =>
+      logged(
+        sessions,
+        SECOND,
+        [
+          launch("go1"),
+          launch("go2"),
+          { ...say("a1-said", "agent", "Working"), agentId: "a1" },
+          handBack("a1", report),
+          handBack("a2", "Waited **answer**"),
+          harness(
+            "peer1",
+            "peer",
+            `Another Claude session sent a message:\n<agent-message from="a1">\n[Subagent hand-back] The report follows:\n  ${report}`,
+          ),
+          harness(
+            "done1",
+            "taskNotification",
+            `<task-notification>\n${note}\n<summary>Agent "Build it" finished</summary>`,
+          ),
+          say("after", "agent", "Thanks"),
+        ],
+        { subagents: [stored("a1", "go1", "Build it"), stored("a2", "go2", "Look it up")] },
+      ),
+    );
+    await openTab(env);
+    const row = page.locator(".ses-rec.report");
+    await row.waitFor();
+    expect(await row.count()).toBe(1);
+    expect(await row.locator(".ses-actor").innerText()).toContain("Build it");
+    expect(await row.locator("strong").innerText()).toBe("Built");
+    // it stands in for the framed copy and the notice that the agent finished
+    expect(await text("#sesPanel")).not.toContain("Subagent report");
+    expect(await text("#sesPanel")).not.toContain("Background task finished");
+    const height = () => row.evaluate((node) => node.clientHeight);
+    const folded = await height();
+    await row.getByRole("button", { name: "Show more" }).click();
+    expect(await height()).toBeGreaterThan(folded * 2);
+
+    const cards = page.locator(".ses-annex");
+    expect(await cards.nth(0).innerText()).not.toContain("Built the setting.");
+    await cards.nth(0).getByRole("button", { name: "Go to report" }).click();
+    expect(await cards.nth(1).locator(".ses-clip strong").innerText()).toBe("answer");
+
+    await row.getByRole("button", { name: "View logs" }).click();
+    await until("document.querySelector('.ses-h1').innerText.includes('Build it')");
+    const last = page.locator("#sesPanel .ses-rec").last();
+    expect(await last.innerText()).toContain("Reported to Session 1");
+    expect(await last.innerText()).toContain("point 29");
+  }, 30000);
+
+  test("a message of a few lines shows whole and can be shortened, a very long one starts shortened, a short one has nothing to press, and one button does all of them", async () => {
+    const lines = (count: number) =>
+      Array.from({ length: count }, (_, i) => `- line ${i}`).join("\n");
+    const env = await start((sessions) =>
+      logged(sessions, SECOND, [
+        say("brief", "agent", "Done."),
+        say("medium", "agent", lines(10)),
+        say("huge", "user", lines(200)),
+      ]),
+    );
+    await openTab(env);
+    const row = (id: string) => page.locator(`#ses-${id}`);
+    const button = (id: string) => row(id).locator(".ses-more-less");
+    const height = (id: string) => row(id).evaluate((node) => node.clientHeight);
+    await row("huge").waitFor();
+    expect(await button("brief").isVisible()).toBe(false);
+    expect(await button("medium").textContent()).toBe("Show less");
+    expect(await button("huge").textContent()).toBe("Show more");
+
+    const whole = await height("medium");
+    await button("medium").click();
+    expect(await height("medium")).toBeLessThan(whole);
+    await button("huge").click();
+    expect(await height("huge")).toBeGreaterThan(2000);
+
+    // each choice stays as new messages arrive
+    await env.sessions.save(SECOND, rowsOf([say("newer", "agent", "More.")]), "cursor-3");
+    await waitPanel("More.");
+    expect(await button("medium").textContent()).toBe("Show more");
+    expect(await height("huge")).toBeGreaterThan(2000);
+
+    await page.getByRole("button", { name: "Shorten all" }).click();
+    expect(await height("huge")).toBeLessThan(300);
+    await page.getByRole("button", { name: "Expand all" }).click();
+    expect(await height("huge")).toBeGreaterThan(2000);
+    expect(await height("medium")).toBe(whole);
+  }, 30000);
+
+  test("subagents stand in the order they ran, one that hit a limit says failed and why, yok's own command is yok's, each day is named, a search opens what it found, and a failed call says why", async () => {
+    const at = (id: string, timestamp: string, over: Partial<EntryInput>) =>
+      entry(id, { timestamp, ...over });
+    const callAt = (
+      id: string,
+      timestamp: string,
+      name: string,
+      input: Readonly<Record<string, string>>,
+    ) =>
+      at(id, timestamp, {
+        msgType: "toolCall",
+        content: null,
+        details: { callId: `c-${id}`, name, input },
+      });
+    const text1 = (value: string) => ({ type: "text" as const, value });
+    const limit = "You've hit your weekly limit";
+    const stored = (agentId: string, launchId: string, description: string) => ({
+      agentId,
+      agentType: "general-purpose",
+      description,
+      spawnToolUseId: `c-${launchId}`,
+    });
+    const env = await start((sessions) =>
+      logged(
+        sessions,
+        SECOND,
+        [
+          at("launch", "2026-12-01T10:00:00.000Z", {
+            msgType: "localCommand",
+            role: "user",
+            content: null,
+            details: {
+              command: "/yok:orchestrate",
+              args: '--workflow /w/task.yaml --inputs {"prompt":"Add a setting\\nto the config"} --name x',
+            },
+          }),
+          callAt("two", "2026-12-01T10:01:00.000Z", "Agent", { prompt: "second" }),
+          callAt("one", "2026-12-01T10:01:01.000Z", "Agent", { prompt: "first" }),
+          at("z1", "2026-12-01T10:02:00.000Z", { agentId: "z", content: text1("early") }),
+          at("a1", "2026-12-01T10:03:00.000Z", { agentId: "a", content: text1("late") }),
+          at("limit", "2026-12-01T10:04:00.000Z", {
+            role: "harness",
+            subType: "taskNotification",
+            content: text1(
+              `<task-notification>\n<tool-use-id>c-two</tool-use-id>\n<status>failed</status>\n<summary>Agent "Later" failed: Agent terminated early due to an API error: ${limit} (error type rate_limit)</summary>\n</task-notification>`,
+            ),
+          }),
+          at("folded", "2026-12-01T10:05:00.000Z", {
+            role: "harness",
+            subType: "toolInjection",
+            content: text1(`${"padding ".repeat(30)}needle in a hook`),
+          }),
+          callAt("bad", "2026-12-02T10:00:00.000Z", "Bash", {
+            command: "cd /very/long/path && make",
+            description: "Build the app",
+          }),
+          at("end", "2026-12-02T10:01:00.000Z", { content: text1("Finished.") }),
+        ],
+        {
+          subagents: [stored("a", "two", "Later"), stored("z", "one", "Earlier")],
+          toolCalls: [
+            {
+              toolId: "c-bad",
+              entryId: "bad",
+              toolName: "Bash",
+              toolInput: { command: "cd /very/long/path && make", description: "Build the app" },
+            },
+          ],
+          toolResults: [
+            {
+              toolId: "c-bad",
+              entryId: "bad",
+              status: "failure",
+              result: "Exit code 2\nmake: no rule",
+            },
+          ],
+        },
+      ),
+    );
+    await openTab(env);
+    await waitPanel("Finished.");
+    const names = await page.locator(".ses-sub .ses-name > :nth-child(2)").allTextContents();
+    expect(names).toEqual(["Earlier", "Later"]);
+    expect(await page.locator(".ses-sub", { hasText: "Later" }).textContent()).toContain("failed");
+    const later = page.locator(".ses-annex", { hasText: "Later" });
+    expect(await later.locator(".ses-st").textContent()).toBe("failed");
+    expect(await later.locator(".ses-why").textContent()).toBe(limit);
+
+    const launch = page.locator("#ses-launch");
+    expect(await launch.locator(".ses-actor").innerText()).toContain("started task");
+    expect(await launch.locator(".ses-body").innerText()).toBe("Add a setting\nto the config");
+    expect(await launch.getAttribute("class")).toContain("yok");
+    expect(await page.locator(".ses-day").allTextContents()).toEqual([
+      "Tuesday 1 December",
+      "Wednesday 2 December",
+    ]);
+
+    expect(await page.locator("#ses-folded").count()).toBe(0);
+    await page.fill("#sesQ", "needle");
+    await until("document.querySelector('#ses-folded details')?.open === true");
+    await page.fill("#sesQ", "");
+    await waitPanel("Finished.");
+
+    await page.click('[data-tab="failures"]');
+    const failure = page.locator(".ses-calls tr[data-jump]");
+    expect(await failure.locator(".ses-sum").textContent()).toBe("Build the app");
+    expect(await failure.locator(".ses-because").textContent()).toBe("make: no rule");
+  }, 30000);
+
+  test("SC21: a log keeps its search, tab and scroll; nothing matching says so; a log shows whole, and one past 1,000 rows opens on its last 1,000 with the rest a press away; a message is searched past 12,000 characters", async () => {
     const env = await start(async (sessions) => {
       await standard(sessions);
       await logged(
         sessions,
         THIRD,
-        Array.from({ length: 400 }, (_, i) =>
+        Array.from({ length: 1200 }, (_, i) =>
           say(`s3-${i}`, "agent", i === 0 ? `${"x ".repeat(6001)}past-the-clip` : `reply ${i}`),
         ),
       );
     });
     await page.setViewportSize({ width: 1280, height: 300 });
     await openTab(env);
-    await waitPanel("I want you to run");
+    await page.locator("#sesPanel .ses-rec").first().waitFor();
     expect(await evaluate("document.querySelector('#sessionsPane').scrollTop")).toBe(0);
 
     await page.fill("#sesQ", "Tests");
@@ -835,12 +1080,12 @@ describe("sessions tab in a browser", () => {
     await page.fill("#sesQ", "zzz-none");
     await waitPanel("Nothing matches.");
 
+    await page.setViewportSize({ width: 1280, height: 800 });
     await goTo(THIRD);
-    expect(await count("#sesPanel .ses-rec")).toBe(150);
-    expect(await text("#sesMore")).toBe("Show more (250 left)");
+    expect(await count("#sesPanel .ses-rec")).toBe(1000);
     await page.click("#sesMore");
-    expect(await count("#sesPanel .ses-rec")).toBe(300);
-    expect(await text("#sesMore")).toBe("Show more (100 left)");
+    expect(await count("#sesPanel .ses-rec")).toBe(1200);
+    expect(await text("#sesShown")).toBe("");
     await page.fill("#sesQ", "past-the-clip");
     await until("document.querySelectorAll('#sesPanel .ses-rec').length === 1");
   }, 30000);
@@ -851,9 +1096,10 @@ describe("sessions tab in a browser", () => {
       await sessions.end(FIXTURE_ID);
       await logged(sessions, SECOND, SECOND_ENTRIES);
     });
-    const detail = (id: string) => env.requests.filter((r) => r === `/api/runs/r1/sessions/${id}`);
+    const detail = (id: string) => env.requests.filter((r) => r === `/runs/r1/sessions/${id}/log`);
     await openTab(env);
     await goTo(SECOND);
+    await showTools();
     await page.fill("#sesQ", "msg");
     await env.sessions.save(SECOND, rowsOf([say("s2-new", "agent", "msg-new-live")]), "cursor-2");
     await waitPanel("msg-new-live", 4500);
@@ -874,11 +1120,13 @@ describe("sessions tab in a browser", () => {
     const env = await start((sessions) =>
       logged(sessions, SECOND, reply, { responses: [{ id: "call-1", agentId: "main" }] }),
     );
-    const detail = () => env.requests.filter((r) => r === `/api/runs/r1/sessions/${SECOND}`);
+    const detail = () => env.requests.filter((r) => r === `/runs/r1/sessions/${SECOND}/log`);
     await openTab(env);
     await goTo(SECOND);
+    await showTools();
     await waitPanel("there are 7");
-    expect(await text("#ses-s2-say")).not.toContain("out");
+    const tokensTip = `document.querySelector("#ses-s2-say .ses-actor")?.title`;
+    expect(await evaluate(tokensTip)).toBe("");
     const before = detail().length;
 
     const tokens = { input: 10, output: 42, cacheRead: 100, cacheWrite: 0, thinking: 0 };
@@ -887,10 +1135,7 @@ describe("sessions tab in a browser", () => {
       { ...rowsOf(reply), responses: [{ id: "call-1", agentId: "main", tokens }] },
       "cursor-tokens",
     );
-    await until(
-      `document.querySelector("#ses-s2-say")?.innerText.includes("110 in · 42 out")`,
-      4500,
-    );
+    await until(`${tokensTip} === "110 tokens in, 42 out"`, 4500);
     expect(detail().length).toBeGreaterThan(before);
   }, 30000);
 
@@ -900,7 +1145,7 @@ describe("sessions tab in a browser", () => {
       await sessions.end(SECOND);
     });
     const detailsOf = (env: Env, id: string) =>
-      env.requests.filter((r) => r === `/api/runs/r1/sessions/${id}`).length;
+      env.requests.filter((r) => r === `/runs/r1/sessions/${id}/log`).length;
     await openTab(ended);
     await waitFor(() => detailsOf(ended, FIXTURE_ID) > 0 && detailsOf(ended, SECOND) > 0);
     await Bun.sleep(7 * SHORT_POLL_MS);
@@ -909,8 +1154,8 @@ describe("sessions tab in a browser", () => {
 
     const live = await start(standard);
     await openTab(live);
-    await until("document.querySelector('#sesRailLabel').innerText === 'SESSIONS · 2'");
-    await page.click("#tabWorkflow");
+    await until("document.querySelector('#sesRailLabel').innerText === '2 sessions, 1 subagent'");
+    await page.click("#tabActivity");
     await Bun.sleep(5 * SHORT_POLL_MS);
     const before = live.requests.length;
     await Bun.sleep(7 * SHORT_POLL_MS);
@@ -939,7 +1184,7 @@ describe("sessions tab in a browser", () => {
   test("SC22: a log fetch that fails on the network is tried again on the next change", async () => {
     const env = await start(standard);
     let aborted = 0;
-    await page.route("**/api/runs/r2/sessions/*", async (route) => {
+    await page.route("**/runs/r2/sessions/*/log", async (route) => {
       aborted += 1;
       await route.abort("connectionreset");
     });
@@ -947,7 +1192,7 @@ describe("sessions tab in a browser", () => {
     await env.sessions.linkLog({ id: THIRD, runId: "r2", agent: "claude" });
     await env.sessions.save(THIRD, rowsOf([say("s3-first", "agent", "first-try")]), "c-3");
     await until("document.querySelector('#sesPanel').innerText.includes('Could not load')", 8000);
-    await page.unroute("**/api/runs/r2/sessions/*");
+    await page.unroute("**/runs/r2/sessions/*/log");
     expect(aborted).toBeGreaterThan(0);
 
     await env.sessions.save(THIRD, rowsOf([say("s3-back", "agent", "back-online")]), "c-3");
@@ -961,8 +1206,8 @@ describe("sessions tab in a browser", () => {
       logged(sessions, SECOND, [...SECOND_ENTRIES, ...replies]),
     );
     await openTab(env);
+    await showTools();
     await waitPanel("reply 39");
-    await page.click("#sesToolsT");
     await page.click("#ses-s2-call summary");
     await page.click("#ses-s2-think summary");
     await page.click("#ses-s2-think summary");
@@ -995,7 +1240,7 @@ describe("sessions tab in a browser", () => {
 
   const view = `(() => ({
     current: document.querySelector('.tab[aria-current="page"]').id,
-    panes: ["workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
+    panes: ["overviewPane", "activityPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
   }))()`;
 
   test("SC23: each tab shows only its own pane, and Sessions stays when the terminal is gone", async () => {
@@ -1004,17 +1249,18 @@ describe("sessions tab in a browser", () => {
     expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
     expect(await evaluate("document.querySelector('#tabSessions').hidden")).toBe(false);
     for (const [click, current, panes] of [
-      ["#tabWorkflow", "tabWorkflow", ["workflowPane"]],
+      ["#tabOverview", "tabOverview", ["overviewPane"]],
+      ["#tabActivity", "tabActivity", ["activityPane"]],
       ["#tabArtifacts", "tabArtifacts", []],
       ["#tabSessions", "tabSessions", ["sessionsPane"]],
-      ["#tabWorkflow", "tabWorkflow", ["workflowPane"]],
+      ["#tabActivity", "tabActivity", ["activityPane"]],
     ] as const) {
       await page.click(click);
       expect(await evaluate(view)).toEqual({ current, panes });
     }
   }, 30000);
 
-  test("SC6: /runs/r1 opens on Workflow, the first tab, with no # in the address and stays there on reload; an artifact address opens design.md on Artifacts, and an unknown run says so", async () => {
+  test("SC6: /runs/r1 opens on Overview, the first tab, with no # in the address and stays there on reload; an artifact address opens design.md on Artifacts, Steps keeps its place too, and an unknown run says so", async () => {
     const env = await start(standard);
     mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
     writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
@@ -1022,13 +1268,13 @@ describe("sessions tab in a browser", () => {
 
     await page.goto(`${env.origin}/runs/r1`);
     await until(designOpen);
-    expect(await evaluate("document.querySelector('.tabs .tab').id")).toBe("tabWorkflow");
-    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+    expect(await evaluate("document.querySelector('.tabs .tab').id")).toBe("tabOverview");
+    expect(await evaluate(view)).toEqual({ current: "tabOverview", panes: ["overviewPane"] });
     expect(await evaluate("location.hash")).toBe("");
 
     await page.reload();
     await until(designOpen);
-    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+    expect(await evaluate(view)).toEqual({ current: "tabOverview", panes: ["overviewPane"] });
 
     await evaluate("location.hash = '#artifacts/design.md'");
     await until("document.querySelector('.tab[aria-current=\"page\"]').id === 'tabArtifacts'");
@@ -1040,29 +1286,13 @@ describe("sessions tab in a browser", () => {
     await until(designOpen);
     expect(await evaluate(view)).toEqual({ current: "tabArtifacts", panes: [] });
 
-    await page.click("#tabWorkflow");
+    await page.click("#tabActivity");
     await page.reload();
     await until(designOpen);
-    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+    expect(await evaluate(view)).toEqual({ current: "tabActivity", panes: ["activityPane"] });
 
     await page.goto(`${env.origin}/runs/none`);
     await until("document.body.innerText.includes('No run with this id.')");
-  }, 30000);
-
-  test("qa-1 01: a run's page opened on Workflow, then switched to Artifacts, marks design.md's first heading in the outline, the one at the top of the page", async () => {
-    const env = await start(standard);
-    mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
-    writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
-
-    await page.goto(`${env.origin}/runs/r1`);
-    await until("document.querySelector('#docPath').textContent === 'artifacts/design.md'");
-    await page.click("#tabArtifacts");
-    await until("document.querySelectorAll('#outline button').length === 2");
-    expect(
-      await evaluate(
-        "document.querySelector('#outline button[aria-current=\"true\"]').textContent",
-      ),
-    ).toBe("Design");
   }, 30000);
 
   test("SC19: a model call's tokens show once, on its first block; the head adds every call; a session whose tokens could not be read says so", async () => {
@@ -1101,18 +1331,26 @@ describe("sessions tab in a browser", () => {
     });
     await openTab(env);
     await goTo(SECOND);
+    await showTools();
     await waitPanel("there are 7");
-    expect(await text("#ses-s2-say")).toContain("110 in · 42 out");
-    expect(await text("#ses-s2-think")).not.toContain("42 out");
-    const facts = await text("dl.ses-facts");
-    expect(facts).toContain("TOKENS OUT\n50");
-    expect(facts).toContain("TOKENS IN\n220");
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("#sesPanel [title]")].map((e) => e.title).filter((tip) => tip.includes("tokens"))`,
+      ),
+    ).toEqual(["110 tokens in, 42 out"]);
+    expect(await text("dl.ses-facts")).toContain("Tokens\n270");
+    await page.click("#sesUsageBtn");
+    const usage = await text(".ses-usage");
+    expect(usage).toContain("Input, new\t20");
+    expect(usage).toContain("Input, read from cache\t200");
+    expect(usage).toContain("Output\t50");
 
     await goTo(THIRD);
     await waitPanel("old codex reply");
-    expect(await text("dl.ses-facts")).toContain("not available");
-    expect(await text("dl.ses-facts")).toContain("Codex 0.153 or later");
-    expect(await text("dl.ses-facts")).not.toContain("TOKENS OUT");
+    expect(await text("dl.ses-facts")).toContain("Not available");
+    if (!(await page.locator(".ses-usage").isVisible())) await page.click("#sesUsageBtn");
+    expect(await text(".ses-usage")).toContain("Codex 0.153 or later");
+    expect(await text(".ses-usage")).not.toContain("Output");
   }, 30000);
 
   test("SC26: a run with no sessions and a failing list each say so", async () => {

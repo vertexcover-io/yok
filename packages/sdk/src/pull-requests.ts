@@ -44,6 +44,8 @@ export const PRCommentSchema = z.strictObject({
   trusted: z.boolean(),
   // posted by yok: it starts with YOK_PREFIX
   byYok: z.boolean(),
+  // a GitHub app wrote it; absent for a person, and on Bitbucket
+  bot: z.literal(true).optional(),
   body: z.string(),
   url: z.string(),
   createdAt: z.iso.datetime({ offset: true }),
@@ -107,6 +109,8 @@ export const PRCheckSchema = z.strictObject({
   name: z.string(),
   state: z.enum(["pending", "passed", "failed", "skipped"]),
   url: z.string().nullable(),
+  // how long a finished check run took; a commit status has no such time
+  tookMs: z.number().nonnegative().nullable(),
 });
 export type PRCheck = z.infer<typeof PRCheckSchema>;
 
@@ -137,8 +141,17 @@ export type PRSnapshot = Readonly<{
   headAt: string;
   // open threads' comments, conversation comments and reviews with text; path and line are null
   // outside a thread
-  comments: readonly (PRComment &
+  comments: readonly (Omit<PRComment, "bot"> &
     Readonly<{ bot: boolean; path: string | null; line: number | null }>)[];
+}>;
+
+// Where a pull request stands on its way in. merge: what the host says of merging it now, whatever
+// its checks say; unknown while the host has not worked it out.
+export type PRStatus = Readonly<{
+  state: PullRequest["state"];
+  draft: boolean;
+  merge: "ready" | "conflicts" | "review" | "changes-requested" | "behind" | "blocked" | "unknown";
+  checks: readonly PRCheck[];
 }>;
 
 // Every comment yok's agents post starts with this, on both hosts; words a person types on the
@@ -177,6 +190,8 @@ export interface IPullRequests {
   watch(pr: string): Promise<Result<PRSnapshot>>;
   // whether this person may read, or write to, the pull request's repo
   hasPermission(pr: string, login: string, level: "read" | "write"): Promise<Result<boolean>>;
+  // its state, its checks and whether it can be merged, in one read
+  status(pr: string): Promise<Result<PRStatus>>;
   // merges only while the pull request's head is still head, the commit the person was shown
   merge(pr: string, method: MergeMethod, head: string): Promise<Result<void>>;
 }
@@ -297,8 +312,9 @@ const fromGh = (value: unknown): PullRequest => {
   });
 };
 
+const GhAuthorSchema = z.looseObject({ login: z.string(), __typename: z.string().optional() });
 const GhCommentSchema = z.looseObject({
-  author: z.looseObject({ login: z.string() }).nullable(),
+  author: GhAuthorSchema.nullable(),
   authorAssociation: z.string().optional(),
   body: z.string(),
   url: z.string(),
@@ -316,10 +332,21 @@ const GhConversationSchema = z.looseObject({
     }),
   ),
 });
+const GhWritersSchema = z.looseObject({
+  nodes: z.array(
+    z.looseObject({
+      id: z.string(),
+      author: z.looseObject({ __typename: z.string() }).nullable(),
+    }),
+  ),
+});
 const GhThreadsReplySchema = z.looseObject({
   data: z.looseObject({
     repository: z.looseObject({
       pullRequest: z.looseObject({
+        // `gh pr view` does not say which of these an app wrote
+        comments: GhWritersSchema.optional(),
+        reviews: GhWritersSchema.optional(),
         reviewThreads: z.looseObject({
           pageInfo: z.looseObject({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
           nodes: z.array(
@@ -355,6 +382,8 @@ const GhThreadsReplySchema = z.looseObject({
 const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      comments(last: 100) { nodes { id author { __typename } } }
+      reviews(last: 100) { nodes { id author { __typename } } }
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -362,7 +391,7 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $af
           comments(first: 100) {
             pageInfo { hasNextPage }
             nodes {
-              databaseId author { login } authorAssociation body url createdAt
+              databaseId author { __typename login } authorAssociation body url createdAt
               originalCommit { oid } diffHunk
             }
           }
@@ -377,6 +406,7 @@ const ghComment = (item: GhComment, id: string): PRComment => ({
   author: item.author?.login ?? "ghost",
   trusted: GITHUB_WRITERS.has(item.authorAssociation ?? ""),
   byYok: item.body.startsWith(YOK_PREFIX),
+  ...(item.author?.__typename === "Bot" ? { bot: true as const } : {}),
   body: item.body,
   url: item.url,
   createdAt: item.createdAt,
@@ -449,13 +479,23 @@ const newestRuns = (items: readonly GhRollupItem[]): GhRollupItem[] => {
 const httpsOnly = (url: string | null | undefined): string | null =>
   url && /^https:\/\//i.test(url) ? url : null;
 
+// gh sends the year 1 for a time that has not come.
+const readTook = (
+  from: string | null | undefined,
+  to: string | null | undefined,
+): number | null => {
+  const took = Date.parse(to ?? "") - Date.parse(from ?? "");
+  return took >= 0 ? took : null;
+};
+
 const fromRollupItem = (item: GhRollupItem): PRCheck =>
   item.__typename === "StatusContext"
-    ? { name: item.context, state: checkState(item), url: httpsOnly(item.targetUrl) }
+    ? { name: item.context, state: checkState(item), url: httpsOnly(item.targetUrl), tookMs: null }
     : {
         name: item.workflowName ? `${item.workflowName} / ${item.name}` : item.name,
         state: checkState(item),
         url: httpsOnly(item.detailsUrl),
+        tookMs: item.status === "COMPLETED" ? readTook(item.startedAt, item.completedAt) : null,
       };
 
 // A commit status carries only the time it was set.
@@ -643,6 +683,35 @@ const toSnapshot = (pr: GhWatched): PRSnapshot => {
     headAt: commit?.committedDate ?? pr.createdAt,
     comments: listWatchedComments(pr),
   };
+};
+
+const GhStatusSchema = GhRollupSchema.extend({
+  state: z.enum(["OPEN", "MERGED", "CLOSED"]),
+  isDraft: z.boolean(),
+  mergeStateStatus: z.string(),
+  reviewDecision: z.string().nullish(),
+});
+
+const readMerge = ({
+  mergeStateStatus,
+  reviewDecision,
+}: z.infer<typeof GhStatusSchema>): PRStatus["merge"] => {
+  switch (mergeStateStatus) {
+    // UNSTABLE: a check that is not required failed or still runs, which GitHub lets through
+    case "CLEAN":
+    case "HAS_HOOKS":
+    case "UNSTABLE":
+      return "ready";
+    case "DIRTY":
+      return "conflicts";
+    case "BEHIND":
+      return "behind";
+    case "BLOCKED":
+      if (reviewDecision === "CHANGES_REQUESTED") return "changes-requested";
+      return reviewDecision === "REVIEW_REQUIRED" ? "review" : "blocked";
+    default:
+      return "unknown";
+  }
 };
 
 // What GitHub's REST API answers for a comment it has just stored.
@@ -870,16 +939,32 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     });
     return GITHUB_PERMISSIONS[level].has(permission.trim());
   };
+  const status = async (pr: string): Promise<PRStatus> => {
+    const fields = "state,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup";
+    const read = GhStatusSchema.parse(
+      JSON.parse(await gh(["pr", "view", "--json", fields, "--", pr])),
+    );
+    return {
+      state: GH_STATES[read.state],
+      draft: read.isDraft,
+      merge: readMerge(read),
+      checks: newestRuns(read.statusCheckRollup).map(fromRollupItem),
+    };
+  };
   const merge = async (pr: string, method: MergeMethod, head: string): Promise<void> => {
     await gh(["pr", "merge", `--${method}`, "--match-head-commit", head, "--", pr]);
   };
   // Every review thread, page by page: resolved threads fill pages too, so one page misses open ones.
-  const readThreads = async (pr: PullRequest): Promise<PRDiscussion["threads"]> => {
+  // botNotes: the ids of the conversation comments and reviews an app wrote
+  const readThreads = async (
+    pr: PullRequest,
+  ): Promise<{ threads: PRDiscussion["threads"]; botNotes: ReadonlySet<string> }> => {
     const threads: PRDiscussion["threads"] = [];
     for (let after: string | null = null; ; ) {
       const reply: unknown = await query(THREADS_QUERY, pr, after);
-      const { pageInfo, nodes } =
-        GhThreadsReplySchema.parse(reply).data.repository.pullRequest.reviewThreads;
+      const { reviewThreads, comments, reviews } =
+        GhThreadsReplySchema.parse(reply).data.repository.pullRequest;
+      const { pageInfo, nodes } = reviewThreads;
       const long = nodes.find((thread) => thread.comments.pageInfo.hasNextPage);
       if (long !== undefined) {
         throw new Error(`the review thread on ${long.path} has more comments than yok reads (100)`);
@@ -904,7 +989,11 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
           }),
         ),
       );
-      if (!pageInfo.hasNextPage || pageInfo.endCursor === null) return threads;
+      if (!pageInfo.hasNextPage || pageInfo.endCursor === null) {
+        const notes = [...(comments?.nodes ?? []), ...(reviews?.nodes ?? [])];
+        const byBots = notes.filter((note) => note.author?.__typename === "Bot");
+        return { threads, botNotes: new Set(byBots.map(({ id }) => id)) };
+      }
       after = pageInfo.endCursor;
     }
   };
@@ -912,16 +1001,21 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     const viewed = await view(pr);
     const read = await gh(["pr", "view", "--json", "comments,reviews", "--", pr]);
     const { comments, reviews } = GhConversationSchema.parse(JSON.parse(read));
+    const { threads, botNotes } = await readThreads(viewed);
+    const bot = (id: string) => (botNotes.has(id) ? { bot: true as const } : {});
     return {
-      threads: await readThreads(viewed),
-      comments: comments.map((comment) => ghComment(comment, comment.id)),
+      threads,
+      comments: comments.map((comment) => ({
+        ...ghComment(comment, comment.id),
+        ...bot(comment.id),
+      })),
       reviews: reviews.flatMap(({ id, state, submittedAt, ...review }) => {
         if (submittedAt === null) return [];
         const { url: _, ...comment } = ghComment(
           { ...review, url: "", createdAt: submittedAt },
           id,
         );
-        return [{ ...comment, state }];
+        return [{ ...comment, ...bot(id), state }];
       }),
     };
   };
@@ -941,6 +1035,7 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     readCheck: (pr, name) => attempt(() => readCheck(pr, name)),
     watch: (pr) => attempt(() => watch(pr)),
     hasPermission: (pr, login, level) => attempt(() => hasPermission(pr, login, level)),
+    status: (pr) => attempt(() => status(pr)),
     merge: (pr, method, head) => attempt(() => merge(pr, method, head)),
   };
 };
@@ -1310,6 +1405,7 @@ const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPull
     readCheck: notOnBitbucket,
     watch: notOnBitbucket,
     hasPermission: notOnBitbucket,
+    status: notOnBitbucket,
     merge: notOnBitbucket,
   };
 };

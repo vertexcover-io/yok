@@ -291,6 +291,7 @@ export {
   type PRDiscussion,
   PRDiscussionSchema,
   type PRSnapshot,
+  type PRStatus,
   type PrEdit,
   type PullRequest,
   PullRequestSchema,

@@ -210,6 +210,30 @@ describe("SC26: orchestrate next and done with stages", () => {
     });
   });
 
+  test("done saves a stage's internal mark and its group of files with what the agent hands in, and refuses a mark from the agent", async () => {
+    const { repo, home, step } = await stageRun(
+      "[{ artifact: plan, internal: true }, { files: phases/*, name: Phases, internal: true }]",
+    );
+    const next = parseStep(step(["next", "--run", "feat-x"]).stdout);
+    const runDir = join(repo, ".yok", "feat-x");
+    mkdirSync(join(runDir, "artifacts", "phases"), { recursive: true });
+    writeFileSync(join(runDir, "artifacts", "plan.md"), "# p");
+    writeFileSync(join(runDir, "artifacts", "phases", "phase-1.md"), "# 1");
+    const done = (artifact: object) =>
+      step([
+        ...["done", next.nodeRunId, "--run", "feat-x", "--summary", "Made it.", "--output", "{}"],
+        ...["--artifact", JSON.stringify(artifact)],
+      ]);
+    const plan = { type: "plan", name: "plan", path: "artifacts/plan.md" };
+    expect(done({ ...plan, internal: true }).code).toBe(1);
+    expect(done(plan).code).toBe(0);
+    const run = (await stateIn(home)).nodeRuns.make;
+    expect(run?.artifacts).toEqual([
+      { ...plan, internal: true },
+      { type: "files", name: "Phases", files: "artifacts/phases/*", internal: true },
+    ]);
+  });
+
   test("SC508: init copies the saved policies into state.json, and the stage and agent replies carry interaction false", async () => {
     const POLICED = `name: policed
 inputs:

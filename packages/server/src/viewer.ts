@@ -1,10 +1,11 @@
 import { realpathSync } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join, posix, relative, resolve, sep } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { basename, join, posix, resolve } from "node:path";
 import {
   colorFile,
   DOC_STYLES,
   isInsideDir,
+  listMatchingFiles,
   renderMarkdown,
   repoFiles,
   resolveRepoPath,
@@ -13,50 +14,46 @@ import {
 import type {
   ArtifactRow,
   EmitInput,
+  Event,
+  Exec,
   IAgentProvider,
   ILogger,
   IStorage,
   ITerminalHost,
   NodeRun,
-  Repository,
   Result,
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import {
-  createGit,
-  emitRunEvent,
-  NonEmptyStringSchema,
-  pullRequestRepo,
-  readPolicies,
-  remoteRepo,
-  runDirOf,
-} from "@yok/sdk";
+import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
 import {
   type Comment,
   type CommentAuthor,
   type CommentDraft,
   CommentDraftSchema,
-  type CommentPlace,
   commentRepliedEvent,
   commentResolvedEvent,
   commentsAddedEvent,
   type ISessionStore,
   listApprovals,
-  PullRequestRepoSchema,
   type SessionDetail,
   type StoredDraft,
-  VERSION,
   workflowSessions,
 } from "@yok/sdk/internal";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import * as z from "zod";
-// @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
-import ANCHOR_SOURCE from "./anchor.ts" with { type: "text" };
+import { listActivity } from "./activity.ts";
 import type { Vars } from "./api.ts";
+import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
 import { findAfterRunRefusal } from "./chat.ts";
+import {
+  type ArtifactWords,
+  type PlacedComment,
+  placeComments,
+  readHtmlWords,
+} from "./comment-places.ts";
 import {
   hasRunEnded,
   isAgentAlive,
@@ -65,31 +62,45 @@ import {
   scheduleDelivery,
 } from "./delivery.ts";
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import ANCHOR_JS from "./generated/anchor.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import HIGHLIGHT_WORKER_JS from "./generated/highlight-worker.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
+import HOME_HTML from "./home.html" with { type: "text" };
 import {
+  findViewedRun,
+  foldRounds,
   listRunSummaries,
   listSteps,
+  type ReadyRun,
+  type RoundsByLoop,
   type RunFiles,
   readRunFiles,
+  requireReadyRun,
   type Step,
   summarizeRun,
   type UsersById,
   usersById,
+  type ViewedRun,
 } from "./overview.ts";
+import { renderPage } from "./page-frame.ts";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
 import { publicOrigin } from "./protocol.ts";
 import RUNS_HTML from "./runs.html" with { type: "text" };
 import VIEWER_HTML from "./viewer.html" with { type: "text" };
+import { streamChanges } from "./worktree-changes.ts";
 
 // The document styles live in core, shared with the plan page; the viewer page carries a slot for them.
 const VIEWER_PAGE = (VIEWER_HTML as unknown as string).replace("/* {{DOC_STYLES}} */", DOC_STYLES);
-const RUNS_PAGE = (RUNS_HTML as unknown as string).replace("{{VERSION}}", VERSION);
+const RUNS_PAGE = RUNS_HTML as unknown as string;
+const HOME_PAGE = HOME_HTML as unknown as string;
+const AUTOMATIONS_PAGE = AUTOMATIONS_HTML as unknown as string;
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });
-const ANCHOR_JS = transpiler.transformSync(ANCHOR_SOURCE as string);
 const SHARED_JS = transpiler.transformSync(SHARED_SOURCE as string);
 
 type EditorTarget = Readonly<{ file: string; line: number | null }>;
@@ -97,11 +108,15 @@ type EditorTarget = Readonly<{ file: string; line: number | null }>;
 export type ViewerDeps = Readonly<{
   openInEditor: (target: EditorTarget) => Result<null>;
   storage: IStorage;
+  // runs git in a repository's folder
+  gitExec: Exec;
   log: ILogger;
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   host: ITerminalHost;
   // the yok home the env and shim of a finished run's question call name
   home: string;
+  // every caller must sign in, so the menu lists Settings
+  gated: boolean;
   now: () => Date;
   // the agent session logs (sessions.db), whose text the Sessions tab shows rendered
   sessions: ISessionStore;
@@ -109,20 +124,26 @@ export type ViewerDeps = Readonly<{
   stopping: AbortSignal;
   // How long the live streams wait between looks at a run, in ms; POLL_MS when left out.
   pollMs?: number;
+  // How long a run's changes count as read while a page is open on it, in ms; CHANGES_EVERY_MS
+  // (worktree-changes.ts) when left out.
+  changesEveryMs?: number;
 }>;
 export type FileType = "md" | "html" | "image" | "video" | "text" | "binary";
 export type ArtifactEntry = Readonly<{
   path: string;
   type: FileType;
+  // what the step called the file, such as plan-page; null on one of a group's files, and on one
+  // that waits for approval before its step hands it over
+  kind: string | null;
+  // the group its stage put it in, such as Screenshots
+  group: string | null;
+  internal: boolean;
+  // the stage that made it, or null when the run's state no longer says
+  stage: string | null;
   draft: boolean;
   awaitingApproval: boolean;
   autoApproved: boolean;
 }>;
-export type ViewedRun =
-  | Readonly<{ kind: "missing" }>
-  | Readonly<{ kind: "starting"; run: WorkflowRun }>
-  | Readonly<{ kind: "ready"; run: WorkflowRun; runDir: string }>;
-
 const EXTENSIONS: Readonly<Record<Exclude<FileType, "binary">, readonly string[]>> = {
   md: [".md", ".markdown"],
   html: [".html", ".htm"],
@@ -219,68 +240,105 @@ export const openInEditor = ({
   return { ok: true, value: null };
 };
 
-const flattenNodeRuns = (nodeRuns: Readonly<Record<string, NodeRun>>): readonly NodeRun[] =>
-  Object.values(nodeRuns).flatMap((run) => [run, ...flattenNodeRuns(run.nodes ?? {})]);
-
 const findAwaitedFiles = (state: State | null): readonly string[] =>
   state === null ? [] : listApprovals(state).map((approval) => approval.details.file);
 
-const walk = async (dir: string): Promise<readonly string[]> => {
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-  const nested = await Promise.all(
-    entries.map(async (entry) =>
-      entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)],
-    ),
-  );
-  return nested.flat();
+const isListable = (runDir: string, path: string): Promise<boolean> => {
+  const abs = resolveArtifactPath(runDir, path);
+  return abs === null ? Promise.resolve(false) : isFile(abs);
 };
 
-const byListOrder = (a: string, b: string): number => {
-  const aNested = a.includes("/");
-  const bNested = b.includes("/");
-  if (aNested !== bNested) return aNested ? 1 : -1;
-  return a < b ? -1 : a > b ? 1 : 0;
+// Each node run's stage, and the stages in the order they first ran.
+const readStages = (state: State | null) => {
+  const flatten = (nodeRuns: State["nodeRuns"]): readonly (readonly [string, NodeRun])[] =>
+    Object.entries(nodeRuns).flatMap(([id, run]) => [[id, run], ...flatten(run.nodes ?? {})]);
+  const ran = flatten(state?.nodeRuns ?? {})
+    .filter(([, run]) => run.nodeType === "agent" && run.startedAt !== null)
+    .toSorted(([, a], [, b]) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
+  const names = ran.map(([id, run]) => [run.nodeRunId, run.stage ?? id] as const);
+  return { byRun: new Map(names), order: [...new Set(names.map(([, stage]) => stage))] };
 };
 
-// The engine writes its own state file and its temp copies beside the artifacts.
-const ENGINE_FILES = /^(state\.json|\.state\..*\.tmp)$/;
+type ListedFile = Pick<ArtifactEntry, "path" | "kind" | "group" | "internal" | "stage">;
 
+// The files the run's steps handed over, the ones in a group a stage named, and the ones that wait
+// for approval, which their step hands over once they have it. Any other file on disk is left out.
 export const listArtifacts = async (
   runDir: string,
   state: State | null,
+  rows: readonly ArtifactRow[],
 ): Promise<readonly ArtifactEntry[]> => {
-  const artifactsDir = join(runDir, "artifacts");
-  const delivered = new Set(
-    flattenNodeRuns(state?.nodeRuns ?? {}).flatMap((run) =>
-      run.artifacts.flatMap((a) => ("path" in a ? [a.path] : [])),
+  const { byRun, order } = readStages(state);
+  const made = rows.flatMap(({ path, type, ...row }) =>
+    path === null || type === null ? [] : [{ ...row, path, type }],
+  );
+  // A loop's state holds its last pass alone, so a file of an earlier one takes the stage of the
+  // others of its type.
+  const byType = new Map(
+    made.flatMap(({ type, nodeRunId }) => {
+      const stage = byRun.get(nodeRunId ?? "");
+      return stage === undefined ? [] : [[type, stage] as const];
+    }),
+  );
+  const stageOf = ({ type, nodeRunId }: (typeof made)[number]): string | null =>
+    byRun.get(nodeRunId ?? "") ?? (type === "files" ? null : (byType.get(type) ?? null));
+  // The newest row of a path wins.
+  const handed = new Map(
+    made
+      .filter(({ type }) => type !== "files")
+      .map((row): readonly [string, ListedFile] => [
+        row.path,
+        {
+          path: row.path,
+          kind: row.type,
+          group: null,
+          internal: row.internal,
+          stage: stageOf(row),
+        },
+      ]),
+  );
+  const groups = new Map(made.filter(({ type }) => type === "files").map((row) => [row.path, row]));
+  const grouped = await Promise.all(
+    [...groups.values()].map(async (row) =>
+      (await listMatchingFiles(runDir, row.path)).map(
+        (path): ListedFile => ({
+          path,
+          kind: null,
+          group: row.name,
+          internal: row.internal,
+          stage: stageOf(row),
+        }),
+      ),
     ),
   );
-  const awaited = new Set(findAwaitedFiles(state));
-  const autoApproved = new Set(state?.autoApproved ?? []);
-  const inside = (await walk(artifactsDir)).filter(
-    (file) => resolveArtifactPath(runDir, relative(runDir, file).split(sep).join("/")) !== null,
+  const awaited = (state === null ? [] : listApprovals(state)).map(
+    ({ details }): ListedFile => ({
+      path: details.file,
+      kind: null,
+      group: null,
+      internal: false,
+      stage: byRun.get(details.nodeRunId) ?? null,
+    }),
   );
-  return inside
-    .map((file) => relative(artifactsDir, file).split(sep).join("/"))
-    .filter((rel) => !ENGINE_FILES.test(rel))
-    .sort(byListOrder)
-    .map((rel) => {
-      const path = `artifacts/${rel}`;
-      return {
-        path,
-        type: fileType(path),
-        draft: !delivered.has(path),
-        awaitingApproval: awaited.has(path),
-        autoApproved: autoApproved.has(path),
-      };
-    });
-};
-
-export const findViewedRun = async (storage: IStorage, runId: string): Promise<ViewedRun> => {
-  const run = await storage.runs.findRun(runId);
-  if (run === undefined) return { kind: "missing" };
-  if (run.name === null) return { kind: "starting", run };
-  return { kind: "ready", run, runDir: runDirOf(run.cwd, run.name) };
+  const isAwaited = new Set(awaited.map(({ path }) => path));
+  const autoApproved = new Set(state?.autoApproved ?? []);
+  const rank = ({ stage }: ListedFile): number =>
+    stage === null ? order.length : order.indexOf(stage);
+  // The first of a path is kept: a file handed over by itself is not one of a group's.
+  const files = [...handed.values(), ...awaited, ...grouped.flat()]
+    .filter((file, at, all) => all.findIndex(({ path }) => path === file.path) === at)
+    .toSorted((a, b) => rank(a) - rank(b));
+  const isThere = await Promise.all(files.map(({ path }) => isListable(runDir, path)));
+  return files
+    .filter((_, at) => isThere[at])
+    .map((file) => ({
+      ...file,
+      type: fileType(file.path),
+      internal: file.internal && !isAwaited.has(file.path),
+      draft: !handed.has(file.path) && isAwaited.has(file.path),
+      awaitingApproval: isAwaited.has(file.path),
+      autoApproved: autoApproved.has(file.path),
+    }));
 };
 
 // A page another site serves to this machine's browser can reach the port, directly or through
@@ -312,10 +370,21 @@ const isFile = (path: string): Promise<boolean> =>
 const contentType = (path: string): string =>
   fileType(path) === "html" ? "text/html; charset=utf-8" : Bun.file(path).type;
 
-export type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
-
 // a session entry's content when it is text, the only kind the Sessions tab renders as markdown
 const TextContentSchema = z.object({ type: z.literal("text"), value: z.string() });
+// How a Claude Code subagent ends: the call that hands its report to the agent that started it.
+const HandbackSchema = z.object({
+  name: z.literal("SubagentHandback"),
+  input: z.object({ message: z.string() }),
+});
+
+const readMarkdown = (entry: SessionDetail["entries"][number]): string | null => {
+  if (entry.msgType === "message") {
+    return TextContentSchema.safeParse(entry.content).data?.value ?? null;
+  }
+  if (entry.msgType !== "toolCall") return null;
+  return HandbackSchema.safeParse(entry.details).data?.input.message ?? null;
+};
 
 // a message's rendered HTML, with a hash of the text it was rendered from: a hash, not the text,
 // so the cache holds only the HTML
@@ -324,6 +393,8 @@ type HtmlCacheLimit = Readonly<{ count: number; chars: number }>;
 // The cache is shared by every viewer and holds at most 50,000 messages and 16M characters of
 // HTML (16-32 MB); past either, the least recently used messages go first.
 const SESSION_HTML_LIMIT: HtmlCacheLimit = { count: 50_000, chars: 16 * 1024 * 1024 };
+// how much of one tool result the Sessions tab shows
+const SHOWN_CHARS = 12_000;
 const sessionHtml = new Map<string, RenderedText>();
 
 // A Map iterates in insertion order, so moving a hit to the end makes the first keys the least
@@ -346,7 +417,7 @@ const evictOldest = (cache: Map<string, RenderedText>, limit: HtmlCacheLimit): v
   }
 };
 
-// Every message text in a session log as HTML, by entry id, so the Sessions tab shows the agent's
+// Every message text in a session log, and every subagent's report, as HTML, by entry id, so the Sessions tab shows the agent's
 // and the person's words through the renderer the document pane uses. A message is
 // rendered again only after its text changes or the cache drops it, so a live session's refreshes
 // render only what arrived since the last one.
@@ -357,10 +428,8 @@ export const renderSessionText = (
 ): Record<string, string> => {
   const html = Object.fromEntries(
     entries.flatMap((entry) => {
-      const content = TextContentSchema.safeParse(entry.content);
-      return entry.msgType === "message" && content.success
-        ? [[entry.id, cachedRender(cache, entry.id, content.data.value)] as const]
-        : [];
+      const text = readMarkdown(entry);
+      return text === null ? [] : [[entry.id, cachedRender(cache, entry.id, text)] as const];
     }),
   );
   // after the whole log, so a log longer than the limit never evicts its own messages mid-render
@@ -368,17 +437,53 @@ export const renderSessionText = (
   return html;
 };
 
+const renderArtifact = (page: ReadyRun, path: string, source: string): string =>
+  renderMarkdown(
+    source,
+    repoFiles(page.run.cwd),
+    `/runs/${page.run.id}/raw/${posix.dirname(path)}/`,
+  );
+
+const WORDS_REMEMBERED = 100;
+// Each commented artifact's words by its full path, read again once the file changes. The files
+// asked about longest ago go first.
+const wordsRead = new Map<string, Readonly<{ stamp: Stamp; words: ArtifactWords }>>();
+
+const readWords = async (page: ReadyRun, path: string): Promise<ArtifactWords | null> => {
+  const abs = resolveArtifactPath(page.runDir, path);
+  const info = abs === null ? null : await stat(abs).catch(() => null);
+  if (abs === null || info === null || !info.isFile()) return null;
+  const stamp = { mtimeMs: info.mtimeMs, size: info.size };
+  const known = wordsRead.get(abs);
+  wordsRead.delete(abs);
+  if (known !== undefined && sameStamp(known.stamp, stamp)) {
+    wordsRead.set(abs, known);
+    return known.words;
+  }
+  const type = fileType(path);
+  // the page takes comments on the words of these two alone
+  const source = type === "md" || type === "html" ? await readFile(abs, "utf8") : "";
+  const html = type === "md" ? renderArtifact(page, path, source) : source;
+  const words = { ...readHtmlWords(html), editedAt: info.mtimeMs };
+  wordsRead.set(abs, { stamp, words });
+  for (const old of [...wordsRead.keys()].slice(0, -WORDS_REMEMBERED)) wordsRead.delete(old);
+  return words;
+};
+
 const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   const abs = resolveArtifactPath(page.runDir, entry.path);
   if (abs === null || !(await isFile(abs))) return notFound(c);
   if (entry.type === "md") {
-    const folder = `/runs/${page.run.id}/raw/${posix.dirname(entry.path)}/`;
-    const html = renderMarkdown(await readFile(abs, "utf8"), repoFiles(page.run.cwd), folder);
-    return c.json({ ...entry, html });
+    return c.json({
+      ...entry,
+      html: renderArtifact(page, entry.path, await readFile(abs, "utf8")),
+    });
   }
   if (entry.type === "text") return c.json({ ...entry, text: await readFile(abs, "utf8") });
   if (entry.type === "html" || entry.type === "image" || entry.type === "video") {
-    return c.json({ ...entry, raw: `/runs/${page.run.id}/raw/${entry.path}` });
+    // an open page shows a picture again from memory, without asking, while its address is the same
+    const { mtimeMs } = await stat(abs);
+    return c.json({ ...entry, raw: `/runs/${page.run.id}/raw/${entry.path}?v=${mtimeMs}` });
   }
   return c.json(entry);
 };
@@ -401,78 +506,25 @@ const readAuthor = (c: Context<{ Variables: Vars }>, state: State | null): Comme
   runState: hasRunEnded(state) ? "finished" : "running",
 });
 
-const git = createGit();
-
-const isSameRepo = (a: string | null | undefined, b: string): boolean =>
-  a?.toLowerCase() === b.toLowerCase();
-
-const rowRepo = (row: ArtifactRow): string | undefined =>
-  PullRequestRepoSchema.safeParse(row.metadata).data?.repo ?? pullRequestRepo(row.url ?? "");
-
-// The newest pull-request row of the run's repository KEY: the one in the same repo on the git
-// host, else the one its name gives, else the one whose name is that repo. An agent types the
-// name, so it may hold either. Runs from before yok stored repo read it from the checkout's origin.
-export const findPullRequestRow = async (
-  rows: readonly ArtifactRow[],
-  key: string,
-  repository: Repository | undefined,
-  cwd: string,
-): Promise<ArtifactRow | undefined> => {
-  const prs = rows.filter((row) => row.type === "pull-request");
-  if (prs.length === 0) return undefined;
-  const repo =
-    repository === undefined
-      ? undefined
-      : (repository.repo ?? remoteRepo((await git.remoteUrl(cwd, "origin")) ?? ""));
-  const named = prs.findLast((row) => row.name === key);
-  if (repo === undefined) return named;
-  return (
-    prs.findLast((row) => isSameRepo(rowRepo(row), repo)) ??
-    named ??
-    prs.findLast((row) => isSameRepo(row.name, repo))
-  );
-};
-
-export const isFolder = (path: string): Promise<boolean> =>
-  stat(path).then(
-    (info) => info.isDirectory(),
-    () => false,
-  );
-
-// A run's worktree is often removed once its PR merges. The project's own checkout shares its
-// commits, and sits at the place in the project that the worktree had in the workspace.
-export const gitFolder = async (
-  projectDir: string,
-  workspaceDir: string,
-  worktreeDir: string,
-): Promise<string> =>
-  (await isFolder(worktreeDir))
-    ? worktreeDir
-    : resolve(projectDir, relative(workspaceDir, worktreeDir));
-
-// The artifacts row a place names: an artifact's newest row, made when the file has none; the
-// pull request's row by its repository key; null for the whole run. Undefined when the place is
-// not this run's.
-const resolveArtifactId = async (
+// The draft with its place turned into what is stored: an artifact's newest row, made when the file
+// has none; a repository's key and branch in the anchor, unless the draft points at code there; or
+// neither for the whole run. Undefined when the place is not this run's.
+const placeDraft = async (
   deps: ViewerDeps,
   page: ReadyRun,
-  place: CommentPlace,
-): Promise<string | null | undefined> => {
-  if ("run" in place) return null;
+  { place, ...draft }: CommentDraft,
+): Promise<StoredDraft | undefined> => {
+  if ("run" in place) return { ...draft, artifactId: null };
   if ("artifact" in place) {
     if (resolveArtifactPath(page.runDir, place.artifact) === null) return undefined;
-    return (await deps.storage.artifacts.ensureForPath(page.run.id, place.artifact)).id;
+    const { id } = await deps.storage.artifacts.ensureForPath(page.run.id, place.artifact);
+    return { ...draft, artifactId: id };
   }
-  const [rows, state] = await Promise.all([
-    deps.storage.artifacts.list(page.run.id),
-    readStateOrNull(deps.storage, page.run.id),
-  ]);
-  const repository = state?.workspace.repositories[place.pullRequest];
-  const folder =
-    state === null || repository === undefined
-      ? page.run.cwd
-      : await gitFolder(page.run.cwd, state.workspace.path, repository.path);
-  return (await findPullRequestRow(rows, place.pullRequest, repository, folder))?.id;
+  const state = await readStateOrNull(deps.storage, page.run.id);
+  const repository = state?.workspace.repositories[place.repo];
+  if (repository === undefined) return undefined;
+  const anchor = draft.anchor ?? { repo: place.repo, branch: repository.git.branch };
+  return { ...draft, artifactId: null, anchor };
 };
 
 // Undefined when any draft's place is not this run's; nothing is stored then.
@@ -481,19 +533,9 @@ const placeDrafts = async (
   page: ReadyRun,
   drafts: readonly CommentDraft[],
 ): Promise<readonly StoredDraft[] | undefined> => {
-  const ids = await Promise.all(drafts.map((d) => resolveArtifactId(deps, page, d.place)));
-  if (ids.some((id) => id === undefined)) return undefined;
-  return drafts.map(({ place: _place, ...draft }, i) => ({ ...draft, artifactId: ids[i] ?? null }));
-};
-
-export const requireReadyRun = async (
-  c: Context,
-  deps: ViewerDeps,
-): Promise<ReadyRun | Response> => {
-  const page = await findViewedRun(deps.storage, c.req.param("id") ?? "");
-  if (page.kind === "missing") return notFound(c);
-  if (page.kind === "starting") return c.text("run has no name yet", 409);
-  return page;
+  const placed = await Promise.all(drafts.map((draft) => placeDraft(deps, page, draft)));
+  const found = placed.filter((draft) => draft !== undefined);
+  return found.length === drafts.length ? found : undefined;
 };
 
 const BatchSchema = z.strictObject({ comments: z.array(CommentDraftSchema).min(1).max(50) });
@@ -530,54 +572,38 @@ const inRunQueue = <T>(runId: string, work: () => Promise<T>): Promise<T> => {
 
 const POLL_MS = 1000;
 
-type StagedFile = ArtifactEntry & Readonly<{ stage: string | null }>;
 type FilesBody = Readonly<{
   state: "starting" | "ready";
   run: Readonly<{ id: string; name: string | null }>;
-  files: readonly StagedFile[];
+  files: readonly ArtifactEntry[];
 }>;
 // askRefusal: why the run takes no agent comment now, or null; the page shows it on Ask agent
 // you: the caller's user id, or null with no sign-in; people: each author's GitHub login, else name
 type CommentsBody = Readonly<{
-  comments: readonly Comment[];
+  comments: readonly PlacedComment[];
   delivery: unknown;
   askRefusal: string | null;
   you: string | null;
   people: Readonly<Record<string, string>>;
 }>;
 
-const flatSteps = (steps: readonly Step[]): readonly Step[] =>
-  steps.flatMap((step) => [step, ...flatSteps(step.children)]);
-
-// A file belongs to the first stage, in workflow order, that delivered it; the rest come last.
-const withStages = (
-  files: readonly ArtifactEntry[],
-  steps: readonly Step[],
-): readonly StagedFile[] => {
-  const staged = flatSteps(steps).filter((step) => step.stage !== null);
-  const order = [...new Set(staged.map((step) => step.stage))];
-  const stageOf = (path: string): string | null =>
-    staged.find((step) => step.artifacts.includes(path))?.stage ?? null;
-  const rank = (file: StagedFile): number =>
-    file.stage === null ? order.length : order.indexOf(file.stage);
-  return files
-    .map((file) => ({ ...file, stage: stageOf(file.path) }))
-    .sort((a, b) => rank(a) - rank(b));
-};
-
 const filesBody = async (
   page: Exclude<ViewedRun, { kind: "missing" }>,
-  runFiles: RunFiles,
+  state: State | null,
+  storage: IStorage,
 ): Promise<FilesBody> => {
   const run = { id: page.run.id, name: page.run.name };
   if (page.kind === "starting") return { state: "starting", run, files: [] };
-  const files = await listArtifacts(page.runDir, runFiles.state);
-  return { state: "ready", run, files: withStages(files, stepsBody(runFiles).steps) };
+  const rows = await storage.artifacts.list(run.id);
+  return { state: "ready", run, files: await listArtifacts(page.runDir, state, rows) };
 };
 
-const stepsBody = ({ state, workflow }: RunFiles): Readonly<{ steps: readonly Step[] }> => {
+const stepsBody = (
+  { state, workflow }: RunFiles,
+  rounds?: RoundsByLoop,
+): Readonly<{ steps: readonly Step[] }> => {
   if (state === null) return { steps: [] };
-  return { steps: listSteps(workflow?.nodes ?? null, state.nodeRuns) };
+  return { steps: listSteps(workflow?.nodes ?? null, state.nodeRuns, [], rounds) };
 };
 
 // A user removed since is left out, and the page shows their words as a teammate's.
@@ -587,9 +613,7 @@ const namePeople = (comments: readonly Comment[], users: UsersById): Record<stri
       .flatMap((c) => [c.userId, ...c.thread.map((entry) => entry.userId)])
       .flatMap((id) => {
         const user = id === undefined ? undefined : users[id];
-        return id === undefined || user === undefined
-          ? []
-          : [[id, user.accounts.github?.login ?? user.name] as const];
+        return id === undefined || user === undefined ? [] : [[id, user.name] as const];
       }),
   );
 
@@ -597,17 +621,18 @@ const commentsBody = async (
   deps: ViewerDeps,
   page: Exclude<ViewedRun, { kind: "missing" }>,
   you: string | null,
+  users: UsersById,
 ): Promise<CommentsBody> => {
   if (page.kind === "starting") {
     return { comments: [], delivery: null, askRefusal: "run has no name yet", you, people: {} };
   }
-  const [comments, state, users] = await Promise.all([
+  const [comments, state] = await Promise.all([
     deps.storage.comments.list(page.run.id),
     readStateOrNull(deps.storage, page.run.id),
-    usersById(deps.storage),
   ]);
+  const read = (path: string) => readWords(page, path);
   return {
-    comments,
+    comments: await placeComments({ ...deps, readWords: read }, page, comments),
     delivery: lastDelivery(page.run.id) ?? null,
     askRefusal: findAskRefusal(page, state),
     you,
@@ -673,15 +698,44 @@ const sendChanged = async (
   await stream.writeSSE({ event, data: json });
 };
 
+const hasPastRounds = (nodeRuns: State["nodeRuns"]): boolean =>
+  Object.values(nodeRuns).some(
+    (node) => (node.iteration ?? 1) > 1 || hasPastRounds(node.nodes ?? {}),
+  );
+
+// The loops' finished rounds. A log that cannot be replayed, such as an old imported run's, costs the
+// page its earlier rounds and nothing else.
+const readRounds = (
+  { log }: ViewerDeps,
+  id: string,
+  state: State,
+  events: readonly Event[],
+): RoundsByLoop | undefined => {
+  if (!hasPastRounds(state.nodeRuns)) return undefined;
+  try {
+    return foldRounds(events, state);
+  } catch (error) {
+    log.warn({ err: error, runId: id }, "a run's earlier rounds were not read");
+    return undefined;
+  }
+};
+
 const streamRun = async (
   stream: SSEStreamingApi,
   deps: ViewerDeps,
   id: string,
   you: string | null,
 ): Promise<void> => {
+  void streamChanges(stream, deps, id);
   const sent = new Map<string, string>();
   // null until the first look at the folder: files already there on connect are not "changed".
   let stamps: ReadonlyMap<string, Stamp> | null = null;
+  // the run's log so far: each look reads only what is new, and works out the rest once it has grown
+  let events: readonly Event[] = [];
+  let rounds: Readonly<{ seq: number; byLoop: RoundsByLoop | undefined }> = {
+    seq: -1,
+    byLoop: undefined,
+  };
   while (!stream.aborted && !deps.stopping.aborted) {
     const page = await findViewedRun(deps.storage, id);
     if (page.kind === "missing") {
@@ -690,8 +744,10 @@ const streamRun = async (
     }
     const runFiles = await readRunFiles(deps.storage, page.run);
     const agentAlive = page.kind === "ready" ? await isAgentAlive(page.run, deps.host) : null;
-    const files = await filesBody(page, runFiles);
+    const files = await filesBody(page, runFiles.state, deps.storage);
     await sendChanged(stream, sent, "files", files);
+    // a run that lost its name lost its log with it
+    if (page.kind === "starting") events = [];
     if (page.kind === "ready") {
       const now = await fileStamps(page.runDir, files.files);
       for (const [path, stamp] of stamps === null ? [] : now) {
@@ -700,18 +756,24 @@ const streamRun = async (
         }
       }
       stamps = now;
-      await sendChanged(stream, sent, "steps", stepsBody(runFiles));
+      const { state } = runFiles;
+      const fresh = await deps.storage.runs.readEvents(id, events.at(-1)?.seq);
+      events = fresh.length === 0 ? events : [...events, ...fresh];
+      if (state !== null && rounds.seq !== state.lastEventSeq) {
+        rounds = { seq: state.lastEventSeq, byLoop: readRounds(deps, id, state, events) };
+      }
+      await sendChanged(stream, sent, "steps", stepsBody(runFiles, rounds.byLoop));
+      if (fresh.length > 0 || !sent.has("activity")) {
+        await sendChanged(stream, sent, "activity", { items: listActivity(events) });
+      }
     }
-    await sendChanged(
-      stream,
-      sent,
-      "summary",
-      summarizeRun(page.run, runFiles, agentAlive, await usersById(deps.storage)),
-    );
+    const users = await usersById(deps.storage);
+    const summary = summarizeRun(page.run, runFiles, agentAlive, users);
+    await sendChanged(stream, sent, "summary", summary);
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
     await sendChanged(stream, sent, "sessions", { sessions: await deps.sessions.listForRun(id) });
     // compared before rendering, so an unchanged run's replies are not rendered again every poll
-    const comments = await commentsBody(deps, page, you);
+    const comments = await commentsBody(deps, page, you, users);
     const plain = JSON.stringify(comments);
     if (sent.get("plain comments") !== plain) {
       sent.set("plain comments", plain);
@@ -738,18 +800,24 @@ const streamRuns = async (stream: SSEStreamingApi, deps: ViewerDeps): Promise<vo
 // createRoot (server.ts) puts hostGuard in front of these routes.
 export const viewerRoutes = (deps: ViewerDeps) =>
   new Hono<{ Variables: Vars }>()
-    .get("/", (c) => c.html(RUNS_PAGE))
-    .get("/runs", async (c) => c.json({ runs: await listRunSummaries(deps.storage, deps.host) }))
+    .get("/", (c) => c.html(renderPage(HOME_PAGE, "home", deps.gated)))
+    .get("/runs", (c) => c.html(renderPage(RUNS_PAGE, "runs", deps.gated)))
+    .get("/automations", (c) => c.html(renderPage(AUTOMATIONS_PAGE, "automations", deps.gated)))
     .get("/stream", (c) => streamSSE(c, (stream) => streamRuns(stream, deps)))
-    .get("/runs/:id", (c) => c.html(VIEWER_PAGE))
+    .get("/runs/:id", (c) => c.html(renderPage(VIEWER_PAGE, "runs", deps.gated)))
     .get("/assets/anchor.js", (c) =>
-      c.body(ANCHOR_JS, 200, { "content-type": "text/javascript; charset=utf-8" }),
+      c.body(ANCHOR_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
     .get("/assets/shared.js", (c) =>
       c.body(SHARED_JS, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
     .get("/assets/pr-page.js", (c) =>
       c.body(PR_PAGE_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
+    )
+    .get("/assets/highlight-worker.js", (c) =>
+      c.body(HIGHLIGHT_WORKER_JS as string, 200, {
+        "content-type": "text/javascript; charset=utf-8",
+      }),
     )
     .get("/assets/comment-card.js", (c) =>
       c.body(COMMENT_CARD_JS as string, 200, {
@@ -759,7 +827,9 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/files", async (c) => {
       const page = await findViewedRun(deps.storage, c.req.param("id"));
       if (page.kind === "missing") return notFound(c);
-      return c.json(await filesBody(page, await readRunFiles(deps.storage, page.run)));
+      return c.json(
+        await filesBody(page, await readStateOrNull(deps.storage, page.run.id), deps.storage),
+      );
     })
     .get("/runs/:id/stream", async (c) => {
       const id = c.req.param("id");
@@ -767,21 +837,25 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       const you = c.get("caller")?.userId ?? null;
       return streamSSE(c, (stream) => streamRun(stream, deps, id, you));
     })
-    // the Sessions tab's rendered text; the API's log route stays JSON data only
-    .get("/runs/:id/sessions/:sid/html", async (c) => {
+    // What the Sessions tab shows of a log, with its text rendered. The API's log route has it whole.
+    .get("/runs/:id/sessions/:sid/log", async (c) => {
       const { id, sid } = c.req.param();
       if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
-      const detail = await deps.sessions.readLog(id, sid);
-      return detail === undefined
-        ? notFound(c)
-        : c.json({ html: renderSessionText(detail.entries) });
+      const detail = await deps.sessions.readLog(id, sid, SHOWN_CHARS);
+      if (detail === undefined) return notFound(c);
+      const shown = JSON.stringify({ ...detail, html: renderSessionText(detail.entries) });
+      return c.body(shown, 200, { "content-type": "application/json" });
     })
     .get("/runs/:id/file", async (c) => {
       const id = c.req.param("id");
       const page = await findViewedRun(deps.storage, id);
       if (page.kind !== "ready") return notFound(c);
       const relPath = c.req.query("path") ?? "";
-      const files = await listArtifacts(page.runDir, await readStateOrNull(deps.storage, id));
+      const { files } = await filesBody(
+        page,
+        await readStateOrNull(deps.storage, id),
+        deps.storage,
+      );
       const entry = files.find((file) => file.path === relPath);
       return entry === undefined ? notFound(c) : fileReply(c, page, entry);
     })
@@ -808,7 +882,9 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/comments", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
-      return c.json(withEntryHtml(await commentsBody(deps, page, c.get("caller")?.userId ?? null)));
+      const you = c.get("caller")?.userId ?? null;
+      const users = await usersById(deps.storage);
+      return c.json(withEntryHtml(await commentsBody(deps, page, you, users)));
     })
     .post("/runs/:id/comments", async (c) => {
       const id = c.req.param("id");

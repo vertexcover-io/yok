@@ -6,7 +6,13 @@ description: >
   or request gets, a change or an answer. Drafts the answers to people's comments and waits for a
   person to approve them. Reads and judges; changes no code. Runs as the first step of a round in
   a workflow's merge loop.
-summary: Say how many checks and comments will be fixed, how many are only answered or left alone, and whether the pull request conflicts.
+summary: |-
+  Count the checks and comments: to fix, only answered, and left alone. Say whether the pull
+  request conflicts, and what the ones to fix ask for.
+  For example:
+    checkout-web #204 has 3 new items
+    To fix: 2    Answer only: 1    Left alone: 0    Conflicts: no
+    To fix: the unit tests fail, and a comment asks to rename the flag
 mode: inline
 allowed-tools: [Bash, Read, Write, Edit]
 tier: deep

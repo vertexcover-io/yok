@@ -154,13 +154,15 @@ export const artifacts = sqliteTable(
     nodeRunId: text("node_run_id"),
     type: text("type"),
     name: text("name"),
-    // a file, relative to the run folder
+    // a file, relative to the run folder; on a row of type files, a pattern for a group of them
     path: text("path"),
     // or a link, such as a pull request
     url: text("url"),
     // a pull request's row starts with its repo; after that only an artifact.updated event writes
     // it, adding the commits its PR tab diffs
     metadata: json("metadata"),
+    // the run page folds it away; false also on the row a comment made, which the page never lists
+    internal: integer("internal", { mode: "boolean" }).notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [
@@ -177,7 +179,7 @@ export const comments = sqliteTable(
       .notNull()
       .references(() => runs.id, { onDelete: "cascade" }),
     id: text("id").notNull(),
-    // null for a comment on the whole run
+    // null for a comment on the whole run or on a repository
     artifactId: text("artifact_id").references(() => artifacts.id, { onDelete: "cascade" }),
     // agent or team
     audience: text("audience").notNull().default("agent"),

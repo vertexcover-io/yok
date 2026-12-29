@@ -65,6 +65,9 @@ const readAnswers = (output: string): ReadonlyMap<string, AgentReply> => {
 const isQuestion = (comment: Comment): boolean =>
   comment.audience === "agent" && comment.thread.some((entry) => entry.runState !== undefined);
 
+const wasAskedAfterRun = (comment: Comment): boolean =>
+  comment.thread.findLast((entry) => entry.by === "user")?.runState === "finished";
+
 // Why a finished run's questions cannot be asked, or null when they can.
 export const findAfterRunRefusal = (run: WorkflowRun): string | null =>
   run.name === null || !existsSync(runDirOf(run.cwd, run.name)) ? FOLDER_GONE : null;
@@ -194,13 +197,13 @@ export const deliverQuestions = async (
   if (run.name === null) return { kind: "nothing" };
   const named = { ...run, name: run.name };
   const comments = await deps.storage.comments.list(run.id);
-  // The run ends inside its agent's last turn, and that agent may still answer until its terminal
-  // closes. Once it is gone no one is answering a delivered question: a run's deliveries take
-  // turns, so no call is in flight now, and one the server stopped during is asked again here.
+  // A run's deliveries take turns, so no call is in flight now: a delivered question asked after the
+  // run was left by a server that stopped during its call. One asked while the run went is with the
+  // run's own agent, which may still answer until its terminal closes.
   const runAgentGone = !(await isAgentAlive(run, deps.host));
-  const questions = comments.filter(
-    (c) => isQuestion(c) && (c.status === "sent" || (c.status === "delivered" && runAgentGone)),
-  );
+  const isLeft = (c: Comment): boolean =>
+    c.status === "delivered" && (runAgentGone || wasAskedAfterRun(c));
+  const questions = comments.filter((c) => isQuestion(c) && (c.status === "sent" || isLeft(c)));
   if (questions.length === 0) return { kind: "nothing" };
   const refusal = findAfterRunRefusal(run);
   if (refusal !== null) {

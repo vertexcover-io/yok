@@ -6,6 +6,11 @@ description: >
   the user, then write a short AGENTS.md, the detail it points to under docs/, and CLAUDE.md as a
   symbolic link to it. Runs as the agents-md stage of the setup workflow, after setup; also use it
   for "write an AGENTS.md", "refresh our conventions" or "our CLAUDE.md is stale".
+summary: |-
+  Say how many conventions AGENTS.md holds, then name each conflict the user settled and how.
+  For example:
+    AGENTS.md written with 14 conventions
+    Settled: new tests use Vitest, not Jest
 mode: inline
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion]
 tier: deep

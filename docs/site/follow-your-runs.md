@@ -12,16 +12,67 @@ A run keeps going whether you watch it or not. There are four ways to keep up wi
 ## In the browser
 
 ```sh
-yok view              # the dashboard: every run, from every project
+yok view              # Runs: every run, from every project
 yok view RUN_NAME     # one run
 ```
 
-![The yok dashboard: a banner for a run that needs an answer, cards for the active runs, and a list of recent ones](./public/screenshots/dashboard.png)
+![yok's Home page: a box to start a run, the runs that need you, and the runs that are working](./public/screenshots/dashboard.png)
 
-It updates by itself, so you can leave it open. Click a run to see its steps, read its documents and [review them](./comment-and-approve.md).
+**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu shows which version of yok is running, folds to its icons with **Collapse**, and has five pages:
 
-- **To find a run,** press `/` and type part of its name, prompt or project.
-- **To move to your terminal,** press a run's copy button, then paste. You get the right command for its state: attach, resume or retry.
+| Page | What it is for |
+|---|---|
+| **Home** | start a run, and see which runs need you and which are working |
+| **Runs** | every run, newest first, 20 to a page. Press **Started** or **Duration** to sort by it, and again to turn the order round |
+| **Automations** | your [schedules](./schedules.md), with their next run and last result |
+| **Integrations** | whether GitHub, Bitbucket and Slack are connected |
+| **Settings** | your account and access tokens; only on a [shared server](./shared-server.md) |
+
+**Needs you** on Home lists only your own runs, and each has a button that opens what it waits for. A run that waits out a usage limit is not there. It is under **Working now**, with the time it goes on.
+
+On **Runs**:
+
+- **To find a run,** press `/` and type part of its name, prompt or project. Or pick a status, a person or a project.
+- **To see what holds one up,** read its status: **Blocked** waits for you, and **Paused** goes on by itself. The line under it says the stage. Press **Blocked: Approval** to open the file.
+- **To bring one back,** press **Retry** on a failed run, or **Resume** on a cancelled one.
+- **To move to your terminal,** open the run and press its id on **Overview**, then paste. You get the right command for its state: attach, resume or retry.
+
+### One run
+
+Press a run's name to open its page. The top shows its status, how long it took, and a link to each pull request. When it started is on **Overview**. A run that needs you also says what it waits for, with a button that goes there. On a small screen, the top shrinks to one line over the tabs as you scroll.
+
+The status is one of these:
+
+| Status | What it means |
+|---|---|
+| **Running** | the agent works, on the step named beside it |
+| **Blocked** | it waits for you: to approve a file, to answer a question, or to look at an agent that is stuck or hit an error |
+| **Paused** | it waits out a usage limit, and goes on by itself |
+| **Failed**, **Cancelled** | it stopped, at the step named beside it |
+| **Pending review** | it is finished, and a pull request of it is still open |
+| **Merged** | it is finished, and its pull requests are in |
+| **Done** | it is finished, with no pull request to follow |
+
+Beside each open pull request stands what holds it back: a check that failed or still runs, a conflict, a missing review. When nothing does, it says **Ready to merge**. yok asks GitHub for this once a minute; for Bitbucket, you get the link alone.
+
+Below that are its tabs:
+
+| Tab | What it shows |
+|---|---|
+| **Overview** | the step the run is on, how long ago the agent last did something, the step that ended last, and what the run changed in each repository, which leaves out what a pull request held before the run. Press a repository to see its code. Once the run is over, it shows what came of it, or why it stopped. Below are its prompt, who started it and what it cost. |
+| **Activity** | the run's story, live. Each step is a box with its time and summary, and a loop has one for each round. Press a box to see what happened in it: what the agent said of its progress, questions and answers, comments, model changes, usage limits, and work yok sent back. The steps still to come stand at the end. |
+| **Terminal** | the agent's own screen, while its session is open |
+| **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md). The main ones are on top; **Internal files** holds the rest, by step. **1 open** marks a file with a comment that waits for an answer. |
+| **Sessions** | everything the agent said and did, each agent in a colour of its own, and what each session cost. A subagent's report stands where it came back. Tick **Tool calls and system lines** to see those too, or search for a word in all of it. **Shorten all** leaves the first lines of each message. |
+| **Code** | the code. [See below](#watch-the-code). |
+
+The comments panel stands beside every tab: your comments and the agent's answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). Press **»** at its top for more room. A strip stays at the right edge, with the number of open comments and a dot when a new answer comes. Press it to open the panel again. Drag the panel's edge to change its width, and double-click the edge to reset it. On a phone, press the **Comments** button at the bottom.
+
+### Watch the code
+
+**Code** shows every change in the run's own copy of your code, while the agent makes it, one repository at a time. yok looks for new changes every 30 seconds while the run's page is open; press **Refresh** to see them at once. You can only read the code here. To ask for something else, [tell the agent](./ask-for-changes.md#while-it-is-building).
+
+Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, checks and comments, and a button to merge it. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request.
 
 ## Inside the agent
 

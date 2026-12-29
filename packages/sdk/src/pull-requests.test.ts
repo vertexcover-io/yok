@@ -752,6 +752,25 @@ describe("GitHub discussion", () => {
     expect(graphql[1]?.join(" ")).toContain("-f after=CURSOR");
   });
 
+  test("discussion marks what a GitHub app wrote, in a thread, in the conversation and as a review, and nothing a person wrote", async () => {
+    const byApp = { ...ghThreadNote(1, "nit"), author: { __typename: "Bot", login: "helper" } };
+    const byPerson = { ...ghThreadNote(2, "ok"), author: { __typename: "User", login: "sam" } };
+    const reply = page([ghThread("a.ts", false, false, false, {}, [byApp, byPerson])], null);
+    const wrote = (id: string, __typename: string) => ({ id, author: { __typename } });
+    const { pullRequest } = reply.data.repository;
+    Object.assign(pullRequest, {
+      comments: { nodes: [wrote("IC_1", "User"), wrote("IC_2", "Bot")] },
+      reviews: { nodes: [wrote("PRR_1", "Bot")] },
+    });
+    const { host } = await openGitHub([reply]);
+    const read = await host.discussion("7");
+    if (!read.ok) throw new Error(read.error);
+    const { threads, comments, reviews } = read.value;
+    expect(threads[0]?.comments.map(({ bot }) => bot)).toEqual([true, undefined]);
+    expect(comments.map(({ bot }) => bot)).toEqual([undefined, true]);
+    expect(reviews.map(({ bot }) => bot)).toEqual([true]);
+  });
+
   test("SC9201: discussion gives each thread its id, side, file flag, lines, commit and hunk, and each comment its id and time", async () => {
     const LATER = "2026-11-30T11:00:00Z";
     const { host, graphql } = await openGitHub(
@@ -996,6 +1015,7 @@ describe("GitHub posting", () => {
       watch: await host.watch("5"),
       readCheck: await host.readCheck("5", "Test / unit"),
       hasPermission: await host.hasPermission("5", "pat", "write"),
+      status: await host.status("5"),
       merge: await host.merge("5", "merge", FULL_HEAD),
     }).toEqual({
       startThread: refused,
@@ -1006,6 +1026,7 @@ describe("GitHub posting", () => {
       watch: refused,
       readCheck: refused,
       hasPermission: refused,
+      status: refused,
       merge: refused,
     });
     expect(sent).toHaveLength(0);
@@ -1014,7 +1035,7 @@ describe("GitHub posting", () => {
 
 describe("GitHub checks and merge", () => {
   // gh answering pr view with ROLLUP as PR 7's status checks, and pr merge with exit MERGE_CODE.
-  const openGh = async (rollup: readonly object[], mergeCode = 0) => {
+  const openGh = async (rollup: readonly object[], mergeCode = 0, view: object = {}) => {
     const calls: string[] = [];
     const exec: Exec = async (_command, args) => {
       const joined = args.join(" ");
@@ -1028,7 +1049,8 @@ describe("GitHub checks and merge", () => {
               stderr: "Head branch was modified. Review and try again",
             };
       }
-      return { code: 0, stdout: JSON.stringify({ statusCheckRollup: rollup }), stderr: "" };
+      const stdout = JSON.stringify({ statusCheckRollup: rollup, ...view });
+      return { code: 0, stdout, stderr: "" };
     };
     const host = await openGitHost(makeRepo(""), { exec });
     if (!host.ok) throw new Error(host.error);
@@ -1043,6 +1065,38 @@ describe("GitHub checks and merge", () => {
     detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
     ...fields,
   });
+
+  test.each([
+    ["CLEAN", "APPROVED", "ready"],
+    ["UNSTABLE", "", "ready"],
+    ["DIRTY", "", "conflicts"],
+    ["BEHIND", "APPROVED", "behind"],
+    ["BLOCKED", "REVIEW_REQUIRED", "review"],
+    ["BLOCKED", "CHANGES_REQUESTED", "changes-requested"],
+    ["BLOCKED", "APPROVED", "blocked"],
+    ["UNKNOWN", "", "unknown"],
+  ] as const)(
+    "status reads GitHub's %s with review decision '%s' as %s, with the state and checks, in one call",
+    async (mergeStateStatus, reviewDecision, merge) => {
+      const view = { state: "OPEN", isDraft: false, mergeStateStatus, reviewDecision };
+      const { host, calls } = await openGh([run({ status: "IN_PROGRESS" })], 0, view);
+
+      const status = await host.status("7");
+
+      expect(status).toEqual({
+        ok: true,
+        value: {
+          state: "open",
+          draft: false,
+          merge,
+          checks: [expect.objectContaining({ name: "CI / test", state: "pending" })],
+        },
+      });
+      expect(calls).toEqual([
+        "pr view --json state,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup -- 7",
+      ]);
+    },
+  );
 
   test("checks reads every check run and commit status with its state, its workflow and its link", async () => {
     const { host, calls } = await openGh([
@@ -1070,13 +1124,33 @@ describe("GitHub checks and merge", () => {
     expect(checks).toEqual({
       ok: true,
       value: [
-        { name: "CI / test", state: "passed", url: "https://github.com/o/r/actions/runs/1/job/2" },
-        { name: "CI / lint", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/3" },
-        { name: "CI / e2e", state: "pending", url: "https://github.com/o/r/actions/runs/1/job/2" },
-        { name: "CI / docs", state: "skipped", url: "https://github.com/o/r/actions/runs/1/job/2" },
-        { name: "neutral", state: "skipped", url: null },
-        { name: "ci/circle", state: "pending", url: "https://circleci.com/x" },
-        { name: "deploy", state: "failed", url: null },
+        {
+          name: "CI / test",
+          state: "passed",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+          tookMs: null,
+        },
+        {
+          name: "CI / lint",
+          state: "failed",
+          url: "https://github.com/o/r/actions/runs/1/job/3",
+          tookMs: null,
+        },
+        {
+          name: "CI / e2e",
+          state: "pending",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+          tookMs: null,
+        },
+        {
+          name: "CI / docs",
+          state: "skipped",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+          tookMs: null,
+        },
+        { name: "neutral", state: "skipped", url: null, tookMs: null },
+        { name: "ci/circle", state: "pending", url: "https://circleci.com/x", tookMs: null },
+        { name: "deploy", state: "failed", url: null, tookMs: null },
       ],
     });
   });
@@ -1113,17 +1187,21 @@ describe("GitHub checks and merge", () => {
     expect(checks).toEqual({
       ok: true,
       value: [
-        { name: "CI / test", state: "passed", url: null },
-        { name: "ci/x", state: "passed", url: null },
+        { name: "CI / test", state: "passed", url: null, tookMs: null },
+        { name: "ci/x", state: "passed", url: null, tookMs: null },
       ],
     });
   });
 
-  test("checks keeps only the newest run of each check, so a re-run job counts as its last result", async () => {
+  test("checks keeps only the newest run of each check, so a re-run job counts as its last result, with how long it took", async () => {
     const { host } = await openGh([
       run({ conclusion: "FAILURE", startedAt: "2026-12-01T10:00:00Z" }),
       run({ workflowName: "Nightly", conclusion: "FAILURE", startedAt: "2026-12-01T09:00:00Z" }),
-      run({ startedAt: "2026-12-01T11:00:00Z", detailsUrl: "https://github.com/o/r/runs/9" }),
+      run({
+        startedAt: "2026-12-01T11:00:00Z",
+        completedAt: "2026-12-01T11:02:10Z",
+        detailsUrl: "https://github.com/o/r/runs/9",
+      }),
       run({ conclusion: "CANCELLED", startedAt: "2026-12-01T08:00:00Z" }),
     ]);
 
@@ -1132,11 +1210,17 @@ describe("GitHub checks and merge", () => {
     expect(checks).toEqual({
       ok: true,
       value: [
-        { name: "CI / test", state: "passed", url: "https://github.com/o/r/runs/9" },
+        {
+          name: "CI / test",
+          state: "passed",
+          url: "https://github.com/o/r/runs/9",
+          tookMs: 130_000,
+        },
         {
           name: "Nightly / test",
           state: "failed",
           url: "https://github.com/o/r/actions/runs/1/job/2",
+          tookMs: null,
         },
       ],
     });
@@ -1366,21 +1450,30 @@ describe("watching a GitHub pull request", () => {
             name: "Test / test",
             state: "failed",
             url: `${RUNS}/52106907008/job/161120697038`,
+            tookMs: 365_000,
             at: "2026-12-27T12:20:40Z",
           },
           {
             name: "Docs / build",
             state: "pending",
             url: `${RUNS}/52106907010/job/161120696684`,
+            tookMs: null,
             at: null,
           },
           {
             name: "Docs / deploy",
             state: "skipped",
             url: `${RUNS}/52106907010/job/161120833201`,
+            tookMs: null,
             at: "2026-12-27T12:14:50Z",
           },
-          { name: "coverage", state: "failed", url: null, at: "2026-12-27T12:21:00Z" },
+          {
+            name: "coverage",
+            state: "failed",
+            url: null,
+            tookMs: null,
+            at: "2026-12-27T12:21:00Z",
+          },
         ],
         comments: [
           {
@@ -1556,6 +1649,7 @@ describe("watching a GitHub pull request", () => {
             name: "Test / unit",
             state: "failed",
             url: JOB_LINK,
+            tookMs: null,
             baseState,
             log: LOG.slice(10).join("\n"),
           },
@@ -1822,6 +1916,7 @@ describe("conflicts and checkout through git", () => {
       watch: fail,
       readCheck: fail,
       hasPermission: fail,
+      status: fail,
       merge: fail,
       view: async (branch) => ({
         ok: true,

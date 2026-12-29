@@ -54,7 +54,7 @@ describe("yok view", () => {
 
     const list = view("--print");
     expect(list.code).toBe(0);
-    expect(list.stdout).toMatch(/^http:\/\/localhost:\d+\/$/);
+    expect(list.stdout).toMatch(/^http:\/\/localhost:\d+\/runs$/);
 
     const printed = view("fix-login", "--print");
     expect(printed.code).toBe(0);

@@ -209,7 +209,7 @@ describe("Slack link commands", () => {
     const unconnected = (await from("U7", "whoami")).text;
     expect(unconnected).toContain("You are *ritesh-gh*");
     expect(unconnected).toContain(
-      "GitHub not connected; connect it at http://localhost:1/settings",
+      "GitHub not connected; connect it at http://localhost:1/integrations",
     );
 
     await storage.users.saveGitHubUser({

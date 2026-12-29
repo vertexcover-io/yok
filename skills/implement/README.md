@@ -17,6 +17,7 @@ Standalone, invoke it with `/yok:implement` in Claude Code or `$yok:implement` i
 - After the last phase: every unit and integration test, typecheck and lint, then the e2e flows, once. Failures get one round of fixes, worked as a batch while rerunning only the failed tests, then one more full run. A failure after that is reported as blocked, not fixed again.
 - Builds each screen to the values in the run's `design/spec.yaml` when it has one.
 - Works with unit and integration tests, which start no simulator. The last phase writes the e2e flows from page objects, and the stage runs them once, on one device, when everything is built.
+- Reports each finished phase with `yok orchestrate progress`, so a person following the run sees how far it is.
 - Commits each completed phase with the plan's `## Commit` message. Never pushes.
 - Asks the user one question when blocked; if the answer cannot unblock it, finishes the stage with an error rather than reporting unfinished work.
 

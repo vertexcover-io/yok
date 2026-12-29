@@ -190,6 +190,20 @@ const projectScope = (
 // A skill folder is a path with a "/", so an absolute one loads with no skills folder involved.
 const loadAt = (skillDir: string) => loadSkill(skillDir, projectScope(dir));
 
+describe("a stage's groups of files", () => {
+  test.each([
+    ["phases/*", true],
+    ["verification/*.mp4", true],
+    ["phases", false],
+    ["*/phase.md", false],
+    ["../secrets/*", false],
+    ["/etc/*", false],
+  ])("files: %s is taken: %p", (files, isTaken) => {
+    const frontmatter = { ...validStage, produces: [{ files, name: "Group" }] };
+    expect(StageSchema.safeParse(frontmatter).success).toBe(isTaken);
+  });
+});
+
 describe("loadSkill", () => {
   test("WS26 — a skill folder whose SKILL.md names it loads with its frontmatter and references", async () => {
     const skillDir = await writeSkill("planning", validFrontmatter);
@@ -197,7 +211,9 @@ describe("loadSkill", () => {
     if (!result.ok) throw new Error(result.error);
     expect(result.value.name).toBe("planning");
     expect(result.value.dir).toBe(skillDir);
-    expect(result.value.frontmatter.produces).toEqual([{ artifact: "plan", optional: false }]);
+    expect(result.value.frontmatter.produces).toEqual([
+      { artifact: "plan", optional: false, internal: false },
+    ]);
     expect(result.value.references).toEqual({
       rubric: {
         kind: "file",

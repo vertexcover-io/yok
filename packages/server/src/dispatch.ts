@@ -4,7 +4,7 @@ import { type ILogger, POLICY_NAMES, type Result } from "@yok/sdk";
 import { parsePolicyFlags, type UserEntry } from "@yok/sdk/internal";
 import * as z from "zod";
 import { apiErrorText, type YokClient } from "./client.ts";
-import { dropGitHubToken, sessionSecret, signValue, tokenAlive } from "./identity.ts";
+import { checkGitHubConnected, sessionSecret, signValue } from "./identity.ts";
 import { type ApiError, StartRunBodySchema } from "./protocol.ts";
 import {
   doctorReply,
@@ -116,8 +116,7 @@ const slackUser = (thread: ChatThread, deps: DispatchDeps): Promise<UserEntry | 
     : deps.storage.users.findByAccount("slack", thread.user);
 
 // The Slack member's yok user, with the line the thread gets when the run will not be able to push.
-// A token GitHub no longer accepts is dropped here, so the run starts as not connected. A member
-// with no yok user can only be here on a server that is not gated; its run has no owner.
+// A member with no yok user can only be here on a server that is not gated; its run has no owner.
 const runOwner = async (thread: ChatThread, deps: DispatchDeps): Promise<Owner> => {
   const linked = await slackUser(thread, deps);
   if (linked === undefined) {
@@ -125,14 +124,7 @@ const runOwner = async (thread: ChatThread, deps: DispatchDeps): Promise<Owner> 
       note: "this Slack account is not linked to a yok user, so the run cannot push or open a pull request; type `@yok login` to link it",
     };
   }
-  const [id, user] = linked;
-  const token = user.accounts.github?.token;
-  if (token !== undefined && (await tokenAlive(deps, token))) return { user: id, note: null };
-  if (token !== undefined) await dropGitHubToken(deps.storage, linked);
-  return {
-    user: id,
-    note: `GitHub is not connected for ${user.name}, so the run will stop at push; connect it at ${deps.publicOrigin}/settings`,
-  };
+  return { user: linked[0], note: await checkGitHubConnected(deps, linked) };
 };
 
 // Flags as yok run takes them: the prompt in --prompt, inputs and policies as --NAME VALUE.
@@ -376,7 +368,7 @@ const whoAmI = async (_args: Args, thread: ChatThread, deps: DispatchDeps): Prom
   const account = user.accounts.github;
   const github =
     account?.token === undefined
-      ? `GitHub not connected; connect it at ${deps.publicOrigin}/settings`
+      ? `GitHub not connected; connect it at ${deps.publicOrigin}/integrations`
       : `GitHub connected as \`${account.login}\``;
   return { text: `You are *${user.name}* · ${github}` };
 };

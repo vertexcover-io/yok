@@ -1,12 +1,13 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import type { notifierHooks } from "@yok/core";
 import type { ILogger, IStorage, Result } from "@yok/sdk";
-import type { Accounts, ApiToken, GitHubSignIn, User, UserEntry } from "@yok/sdk/internal";
+import type { ApiToken, GitHubSignIn, User, UserEntry } from "@yok/sdk/internal";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { html, raw } from "hono/html";
 import * as z from "zod";
 import { errorResponse, jsonBody, type Vars } from "./api.ts";
+import { BRAND, framePage, pageHead } from "./page-frame.ts";
 import {
   DeviceStartBodySchema,
   type DeviceStartReplySchema,
@@ -145,7 +146,7 @@ export const safeNext = (next: string | undefined): string => {
     : "/";
 };
 
-type GitHubCalls = Pick<IdentityDeps, "githubFetch">;
+export type GitHubCalls = Pick<IdentityDeps, "githubFetch">;
 
 const githubFetch = (deps: GitHubCalls): notifierHooks.Fetch => deps.githubFetch ?? fetch;
 
@@ -170,8 +171,14 @@ export const exchangeCode = async (
     : { ok: false, error: "GitHub refused the sign-in code" };
 };
 
-const api = (deps: GitHubCalls, token: string, path: string): Promise<Response> =>
+const api = (
+  deps: GitHubCalls,
+  token: string,
+  path: string,
+  init: Pick<RequestInit, "signal"> = {},
+): Promise<Response> =>
   githubFetch(deps)(`${GITHUB_API}${path}`, {
+    ...init,
     headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}` },
   });
 
@@ -252,9 +259,13 @@ export const revokeToken = async (
   if (!res.ok) deps.log.warn({ status: res.status }, "GitHub did not revoke the token");
 };
 
-// Only a 401 means the person revoked it; an outage must not disconnect anyone.
-export const tokenAlive = async (deps: GitHubCalls, token: string): Promise<boolean> => {
-  const res = await api(deps, token, "/user").catch(() => null);
+// A person waits for their run while GitHub is asked.
+const ALIVE_TIMEOUT_MS = 3000;
+
+// Only a 401 means the person revoked it; an outage or a slow answer must not disconnect anyone.
+const tokenAlive = async (deps: GitHubCalls, token: string): Promise<boolean> => {
+  const signal = AbortSignal.timeout(ALIVE_TIMEOUT_MS);
+  const res = await api(deps, token, "/user", { signal }).catch(() => null);
   return res?.status !== 401;
 };
 
@@ -264,6 +275,19 @@ export const dropGitHubToken = async (storage: IStorage, [userId, user]: UserEnt
   if (github === undefined) return;
   const account = { provider: "github", providerId: String(github.id), username: github.login };
   await storage.users.addUserAccount(userId, account);
+};
+
+// Why a run this person starts will not be able to push, or null. A token GitHub no longer accepts
+// is dropped here, so the run starts as not connected.
+export const checkGitHubConnected = async (
+  deps: Pick<IdentityDeps, "storage" | "publicOrigin" | "githubFetch">,
+  entry: UserEntry,
+): Promise<string | null> => {
+  const [, user] = entry;
+  const token = user.accounts.github?.token;
+  if (token !== undefined && (await tokenAlive(deps, token))) return null;
+  if (token !== undefined) await dropGitHubToken(deps.storage, entry);
+  return `GitHub is not connected for ${user.name}, so the run will stop at push; connect it at ${deps.publicOrigin}/integrations`;
 };
 
 export type Caller = Readonly<{
@@ -373,68 +397,8 @@ export const cookieOnly: MiddlewareHandler<{ Variables: Vars }> = async (c, next
   return next();
 };
 
-// The dashboard's tokens (runs.html), so these pages read as the same product in light and dark.
-const THEME = `:root {
-  --bg: #f4f6f5; --panel: #ffffff; --panel-2: #edf1ef; --line: #d9e0dc;
-  --fg: #18211d; --muted: #5a6862; --accent: #1d6b62; --accent-fg: #ffffff; --accent-soft: #d9eeea;
-  --del: #b2362d; --del-soft: #fbe2df;
-  --ok: #2d7a32; --ok-soft: #e0f1e1; --info: #2b5ca4; --info-soft: #e0eaf8; --warn: #915f00; --warn-soft: #faeed3;
-  --ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0f1412; --panel: #161d1a; --panel-2: #1c2521; --line: #29342f;
-    --fg: #e1eae6; --muted: #92a29b; --accent: #5cc0b2; --accent-fg: #0c1714; --accent-soft: #173330;
-    --del: #f07f75; --del-soft: #3b1d1a;
-    --ok: #79c97d; --ok-soft: #1a321e; --info: #8bb2f2; --info-soft: #1a2740; --warn: #e7b65c; --warn-soft: #3a2d12;
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0f1412; --panel: #161d1a; --panel-2: #1c2521; --line: #29342f;
-  --fg: #e1eae6; --muted: #92a29b; --accent: #5cc0b2; --accent-fg: #0c1714; --accent-soft: #173330;
-  --del: #f07f75; --del-soft: #3b1d1a;
-  --ok: #79c97d; --ok-soft: #1a321e; --info: #8bb2f2; --info-soft: #1a2740; --warn: #e7b65c; --warn-soft: #3a2d12;
-  color-scheme: dark;
-}`;
-
-const STYLE = `*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--ui)}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-a{color:var(--accent)}
-.bar{display:flex;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
-.brand{display:flex;align-items:center;gap:8px;font-weight:600;letter-spacing:.01em;color:inherit;text-decoration:none}
-.brand-mark{width:18px;height:18px;border-radius:4px;background:var(--accent);position:relative}
-.brand-mark::after{content:"";position:absolute;inset:5px 4px;border-top:2px solid var(--accent-fg);border-bottom:2px solid var(--accent-fg)}
-main{max-width:480px;margin:0 auto;padding:48px 16px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:24px}
-h1{margin:0 0 16px;font-size:18px;font-weight:600}
-p{margin:0 0 16px}p:last-child{margin-bottom:0}
-.muted{color:var(--muted)}
-code{font-family:var(--mono);font-size:12.5px;background:var(--panel-2);padding:1px 6px;border-radius:4px;overflow-wrap:anywhere}
-dl{margin:0}
-dt{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 4px}
-dd{margin:0 0 20px;overflow-wrap:anywhere}
-form{margin:0}.actions{margin-top:10px}
-input{font:inherit;font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg)}
-.token{margin-bottom:12px}
-button,a.button{font:inherit;font-size:13px;font-weight:500;padding:6px 14px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);cursor:pointer;text-decoration:none;display:inline-block;white-space:nowrap}
-button:hover,a.button:hover{background:var(--panel-2)}
-a.button.primary,button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
-a.button.primary:hover,button.primary:hover{filter:brightness(1.08)}
-.foot{margin-top:4px;padding-top:16px;border-top:1px solid var(--line)}`;
-
-const page = (title: string, body: ReturnType<typeof html>) => html`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} · yok</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-<style>${raw(THEME)}
-${raw(STYLE)}</style></head>
-<body><header class="bar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>yok</a></header>
-<main><section class="card"><h1>${title}</h1>${body}</section></main></body></html>`;
+const page = (title: string, body: ReturnType<typeof html>) => html`${pageHead(title)}
+<body>${raw(BRAND)}<main class="solo"><h1>${title}</h1>${body}</main></body></html>`;
 
 const newToken = (): string => `yok_${randomBytes(32).toString("base64url")}`;
 
@@ -539,7 +503,7 @@ const pollDevice = async (
 };
 
 const deviceCodeForm = html`<p class="muted">Type the code the yok CLI printed.</p>
-<form method="get" action="/device"><input name="code" autocomplete="off" autofocus required placeholder="ABCD-EFGH"> <button class="primary">Continue</button></form>`;
+<form method="get" action="/device"><input class="field" name="code" autocomplete="off" autofocus required placeholder="ABCD-EFGH"> <button class="button primary">Continue</button></form>`;
 
 const unknownCodePage = (c: Context) =>
   c.html(
@@ -556,7 +520,7 @@ const deviceConfirmPage = (user: User, request: DeviceRequest) =>
     html`<p>Give the yok CLI on <code>${request.hostname}</code> access as ${user.name}?</p>
 <p class="muted">Code ${request.userCode}. The access lasts until you revoke it in Settings.</p>
 <p>Approve only if you just ran <code>yok login</code> yourself.</p>
-<form method="post" action="/device"><input type="hidden" name="code" value="${request.userCode}"><button class="primary">Approve</button></form>`,
+<form method="post" action="/device"><input type="hidden" name="code" value="${request.userCode}"><button class="button primary">Approve</button></form>`,
   );
 
 const signedInUser = (c: Context<{ Variables: Vars }>): UserEntry | null => {
@@ -691,44 +655,47 @@ const callback = async (c: Context, deps: IdentityDeps) => {
   return finishLogin(c, deps, app, token.value, state.next ?? "/");
 };
 
-const slackRow = (slack: string | undefined) =>
-  slack === undefined
-    ? html`<dd>Not linked. Type <code>@yok login</code> in the yok Slack channel to link it.</dd>`
-    : html`<dd>Member <code>${slack}</code>
-<form class="actions" method="post" action="/settings/slack/unlink"><button>Unlink Slack</button></form></dd>`;
+const SETTINGS_STYLE = `.table li { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto; column-gap: 20px; align-items: center; padding: 14px 20px; overflow-wrap: anywhere; }
+.table form { margin: 0; }
+.label { font-size: 16px; font-weight: 500; }
+.account { display: flex; flex-direction: column; gap: 3px; }
+.muted { color: var(--muted); }
+.account .muted, .used { font-size: 14px; color: var(--muted); }
+.account code { font-family: var(--mono); font-size: 13px; }
+/* A narrow box takes the indent first, then the column of the last use; the name keeps its line. */
+.table .token { grid-template-columns: minmax(140px, 1fr) minmax(90px, 200px) auto; padding: 10px 20px 10px clamp(20px, 100% - 620px, 210px); }
+.token .button { min-height: 36px; padding: 0 12px; font-size: 14px; }
+.table .new { display: block; }
+.new form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.new .field { flex: 0 1 260px; min-width: 0; padding: 0 12px; }
+@media (max-width: 760px) {
+  .table li, .table .token { grid-template-columns: minmax(0, 1fr); row-gap: 10px; justify-items: start; }
+  .table .token { padding-left: 20px; }
+  .token .button { min-height: 44px; }
+}`;
 
-const githubRow = (account: Accounts["github"]) =>
-  account?.token === undefined
-    ? html`<dd>Not connected: runs you start cannot push or open pull requests.
-<div class="actions"><a class="button primary" href="/auth/github?next=%2Fsettings">Connect GitHub</a></div></dd>`
-    : html`<dd>Connected as <code>${account.login}</code>: your runs push and open pull requests as you, on every repository you can reach.
-<form class="actions" method="post" action="/settings/github/disconnect"><button>Disconnect GitHub</button></form></dd>`;
+const lastUsed = ({ lastUsedAt }: ApiToken) =>
+  lastUsedAt === null
+    ? "never used"
+    : html`last used <time datetime="${lastUsedAt}">${lastUsedAt.slice(0, 16).replace("T", " ")} UTC</time>`;
 
-const tokenRow = (token: ApiToken) => {
-  const used =
-    token.lastUsedAt === null
-      ? "Never used"
-      : `Last used ${token.lastUsedAt.slice(0, 16).replace("T", " ")} UTC`;
-  return html`<div class="token"><code>${token.name}</code> <span class="muted">${used}</span>
-<form class="actions" method="post" action="/settings/tokens/${token.id}/revoke"><button>Revoke</button></form></div>`;
-};
+const tokenRow = (token: ApiToken) =>
+  html`<li class="token"><span>${token.name}</span><span class="used">${lastUsed(token)}</span>
+<form method="post" action="/settings/tokens/${token.id}/revoke"><button class="button" aria-label="Revoke ${token.name}">Revoke</button></form></li>`;
 
-const tokensRow = (tokens: readonly ApiToken[]) => html`<dd>${
-  tokens.length === 0
-    ? html`<p class="muted">No tokens yet. yok login adds one for each machine.</p>`
-    : tokens.map(tokenRow)
-}
-<form class="actions" method="post" action="/settings/tokens"><input name="name" placeholder="github actions" maxlength="80" required> <button>Create token</button></form></dd>`;
-
-const settingsPage = ([, user]: UserEntry, tokens: readonly ApiToken[]) =>
-  page(
-    "Settings",
-    html`<dl><dt>Signed in as</dt><dd>${user.name} (GitHub <code>${user.accounts.github?.login ?? "-"}</code>)</dd>
-<dt>GitHub access</dt>${githubRow(user.accounts.github)}
-<dt>Slack</dt>${slackRow(user.slack)}
-<dt>CLI tokens</dt>${tokensRow(tokens)}</dl>
-<form class="foot" method="post" action="/logout"><button>Sign out</button></form>`,
-  );
+const settingsPage = ([, user]: UserEntry, tokens: readonly ApiToken[], gated: boolean) =>
+  framePage({
+    title: "Settings",
+    item: "settings",
+    gated,
+    style: SETTINGS_STYLE,
+    body: html`<section class="table"><div class="cell-head"><h2>Your account</h2></div><ul>
+<li><span class="label">Signed in as</span><div class="account"><span>${user.name}</span><span class="muted">GitHub <code>${user.accounts.github?.login ?? "-"}</code>. Connect GitHub and Slack in <a class="link" href="/integrations">Integrations</a>.</span></div>
+<form method="post" action="/logout"><button class="button">Sign out</button></form></li>
+<li><span class="label">Access tokens</span><span class="muted">Keys that let your terminal and GitHub use this server.</span></li>
+${tokens.map(tokenRow)}
+<li class="new"><form method="post" action="/settings/tokens"><label class="muted" for="tokenName">New token name</label><input class="field" id="tokenName" name="name" placeholder="github actions" maxlength="80" autocomplete="off" required><button class="button">Create token</button></form></li></ul></section>`,
+  });
 
 // Slack member ids are not secret, so anyone can send a signed-in teammate their own link. The
 // page therefore names the Slack member and the yok user and links only on a click, a POST the
@@ -756,7 +723,7 @@ const linkSlackPage = async (
       page(
         "Link Slack",
         html`<p>Link Slack member <code>${signed.sub}</code> to ${user.name}? Runs that member starts in Slack will push as you. Only continue if you typed <code>@yok login</code> in Slack.</p>
-<form method="post" action="/link/slack"><input type="hidden" name="state" value="${state}"><button class="primary">Link Slack</button></form>`,
+<form method="post" action="/link/slack"><input type="hidden" name="state" value="${state}"><button class="button primary">Link Slack</button></form>`,
       ),
     );
   }
@@ -765,10 +732,22 @@ const linkSlackPage = async (
   return c.html(
     page(
       "Slack linked",
-      html`<p>Slack linked to ${user.name}. You can close this tab.</p><p><a class="button" href="/settings">Settings</a></p>`,
+      html`<p>Slack linked to ${user.name}. You can close this tab.</p><p><a class="button" href="/integrations">Integrations</a></p>`,
     ),
   );
 };
+
+// A link's #place never reaches the server: the browser keeps it and carries it over the redirect to
+// the sign-in page. There the sign-in link takes it along, so the person comes back to the tab or
+// the file they asked for.
+const KEEP_PLACE = `<script>
+if (location.hash !== "") {
+  const start = document.querySelector("a.button.primary");
+  const to = new URL(start.href);
+  to.searchParams.set("next", to.searchParams.get("next") + location.hash);
+  start.href = to.href;
+}
+</script>`;
 
 // Mounted at / by createRoot, behind the host guard and requireCaller like the dashboard.
 export const identityRoutes = (deps: IdentityDeps) => {
@@ -785,7 +764,7 @@ export const identityRoutes = (deps: IdentityDeps) => {
           page(
             "Sign in to yok",
             html`<p class="muted">yok uses your GitHub account to show who started each run, and to push and open pull requests for the runs you start from Slack.</p>
-<p><a class="button primary" href="${start}">Sign in with GitHub</a></p>`,
+<p><a class="button primary" href="${start}">Sign in with GitHub</a></p>${raw(KEEP_PLACE)}`,
           ),
         );
       })
@@ -811,7 +790,9 @@ export const identityRoutes = (deps: IdentityDeps) => {
       .get("/settings", async (c) => {
         const signedIn = signedInUser(c);
         if (signedIn === null) return c.redirect(loginRedirect("/settings"));
-        return c.html(settingsPage(signedIn, await deps.storage.users.listTokens(signedIn[0])));
+        return c.html(
+          settingsPage(signedIn, await deps.storage.users.listTokens(signedIn[0]), deps.gated),
+        );
       })
       .post("/settings/tokens", cookieOnly, async (c) => {
         const signedIn = signedInUser(c);
@@ -893,17 +874,17 @@ export const identityRoutes = (deps: IdentityDeps) => {
         const body = await c.req.parseBody();
         return linkSlackPage(c, deps, typeof body.state === "string" ? body.state : "", true);
       })
-      .post("/settings/slack/unlink", cookieOnly, async (c) => {
+      .post("/integrations/slack/unlink", cookieOnly, async (c) => {
         const signedIn = signedInUser(c);
-        if (signedIn === null) return c.redirect(loginRedirect("/settings"));
+        if (signedIn === null) return c.redirect(loginRedirect("/integrations"));
         await deps.storage.users.removeUserAccount(signedIn[0], "slack");
-        return c.redirect("/settings");
+        return c.redirect("/integrations");
       })
       // Revoked now, not when the person's runs end: a run holding the token fails its next push,
       // which is what Disconnect asks for.
-      .post("/settings/github/disconnect", cookieOnly, async (c) => {
+      .post("/integrations/github/disconnect", cookieOnly, async (c) => {
         const signedIn = signedInUser(c);
-        if (signedIn === null) return c.redirect(loginRedirect("/settings"));
+        if (signedIn === null) return c.redirect(loginRedirect("/integrations"));
         const [, user] = signedIn;
         const app = oauthApp(deps.home);
         const token = user.accounts.github?.token;
@@ -913,7 +894,7 @@ export const identityRoutes = (deps: IdentityDeps) => {
           );
         }
         await dropGitHubToken(deps.storage, signedIn);
-        return c.redirect("/settings");
+        return c.redirect("/integrations");
       })
   );
 };

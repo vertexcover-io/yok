@@ -113,8 +113,10 @@ export interface IProjectRepository {
   remove(name: string): Promise<boolean>;
 }
 
-// A draft once the server has turned its place into an artifacts row: null for the whole run.
-export type StoredDraft = Omit<CommentDraft, "place"> & Readonly<{ artifactId: string | null }>;
+// A draft once the server has turned its place into an artifacts row: null for the whole run, and
+// for a repository, which the anchor names.
+export type StoredDraft = Omit<CommentDraft, "place" | "anchor"> &
+  Readonly<{ artifactId: string | null; anchor?: Comment["anchor"] }>;
 
 // Who wrote a comment or a reply from the page, and whether the run was going then.
 export type CommentAuthor = Readonly<{ userId?: string | undefined; runState: RunState }>;
@@ -155,13 +157,15 @@ export type ArtifactRow = Readonly<{
   nodeRunId: string | null;
   type: string | null;
   name: string | null;
-  // a file, relative to the run folder
+  // a file, relative to the run folder; on a row of type files, a pattern such as artifacts/phases/*
   path: string | null;
   // or a link, such as a pull request
   url: string | null;
   // a pull request's repo, then whatever an artifact.updated event put there; null on other rows
   // until one names them; the reader checks its shape
   metadata: unknown;
+  // the run page folds the file away
+  internal: boolean;
   createdAt: string;
 }>;
 

@@ -79,6 +79,10 @@ const ORCHESTRATE =
   /\borchestrate(?:\.ts)?\s+(?:init|link-session|emit|next|resume|retry|exec|done|await-approval)\b/;
 // Opening the question gate, like the event it writes, is not work.
 const ALLOW_QUESTION = /\borchestrate(?:\.ts)?\s+allow-question\b/;
+// Nor is a progress line, when it is the whole command: real work chained to one, or run in a $(…)
+// inside it, still counts.
+const ONLY_PROGRESS =
+  /^[^;&|\n"'`$]*\borchestrate(?:\.ts)?\s+progress\s(?:"(?:\\.|[^"\\`$])*"|'[^']*'|2>&1|\|\|\s*true\b|[^;&|\n"'`$])*\s*$/;
 const ASK_RULE =
   "If you need the user's input, ask the way the orchestrate skill's reference for your agent says.";
 
@@ -174,9 +178,16 @@ const priorBlocks = (state: State, progressSinceCheck: boolean): number =>
   state.stopHook === undefined || progressSinceCheck ? 0 : state.stopHook.blockStreak;
 
 // Progress is any event after the last check except the hooks' own logs, which only observe the
-// run, agent.stuck, which this hook records as it gives up, and an opened question gate, which is
-// no answer: an agent that opens it and then asks in plain text must still fail.
-const NOT_PROGRESS: ReadonlySet<string> = new Set(["agent.stuck", "orchestrate.question.allowed"]);
+// run, agent.stuck, which this hook records as it gives up, an opened question gate, which is no
+// answer: an agent that opens it and then asks in plain text must still fail, a step's progress
+// line, which is a claim of work: an agent that only reports would be sent back forever, and yok's
+// record of a subscriber's call, which that line may start. What a subscriber stores itself counts.
+const NOT_PROGRESS: ReadonlySet<string> = new Set([
+  "agent.stuck",
+  "orchestrate.question.allowed",
+  "subscriber.called",
+  "workflow.node.progressed",
+]);
 const progressSince = (events: readonly Event[], seq: number | undefined): boolean =>
   seq !== undefined &&
   events.some(
@@ -330,7 +341,10 @@ const readTranscriptFacts = async (
     touchedRun: position.kind === "between-nodes" ? touchedRunSinceLastPrompt(entries) : undefined,
     toolCalls: entries?.filter(
       (entry) =>
-        entry.kind === "tool" || (entry.kind === "command" && !ALLOW_QUESTION.test(entry.command)),
+        entry.kind === "tool" ||
+        (entry.kind === "command" &&
+          !ALLOW_QUESTION.test(entry.command) &&
+          !ONLY_PROGRESS.test(entry.command)),
     ).length,
   };
 };

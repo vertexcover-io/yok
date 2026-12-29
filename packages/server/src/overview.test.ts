@@ -2,13 +2,21 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readWorkflowFile, type Workflow, WorkflowSchema } from "@yok/core";
-import type { Blocker, NodeRun, SavedPolicies, State, WorkflowRun } from "@yok/sdk";
+import { type Workflow, WorkflowSchema } from "@yok/core";
+import type {
+  Blocker,
+  Event,
+  JsonValue,
+  NodeRun,
+  SavedPolicies,
+  State,
+  WorkflowRun,
+} from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
-import { memoryStorage } from "@yok/sdk/internal";
+import { builtInHandlers, memoryStorage } from "@yok/sdk/internal";
 import { MERGE_WAIT } from "./fake-host.ts";
-import { listSteps, ownerMatches, readRunFiles, summarizeRun } from "./overview.ts";
-import { describeRunStatus } from "./page-shared.ts";
+import { foldRounds, listSteps, ownerMatches, readRunFiles, summarizeRun } from "./overview.ts";
+import { describeStatus, describeSteps, stepCells } from "./page-shared.ts";
 
 const runRecord = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
   id: "r-1",
@@ -106,6 +114,25 @@ describe("summarizeRun", () => {
       project: "shop",
     });
   });
+
+  test("a finished run came to what its last step before the retro said", () => {
+    const said = (summary: string, minute: number, stage: string) =>
+      nodeRun("completed", {
+        stage,
+        agentState: { agent: "claude", tier: null, model: null, sessionId: null, tokens: null },
+        summary,
+        completedAt: `2026-01-01T00:0${minute}:00.000Z`,
+      });
+    const state = stateOf({
+      status: "completed",
+      nodeRuns: {
+        pr: said("Opened PR 140.", 1, "visual-pr"),
+        retro: said("yok's branch tracks main.", 2, "retro"),
+      },
+    });
+    const files = { state, workflow: workflowOf(["pr", "retro"]), hasRunDir: true };
+    expect(summarizeRun(runRecord(), files, false, {}).result).toBe("Opened PR 140.");
+  });
 });
 
 const ritesh = {
@@ -151,6 +178,64 @@ describe("ownerMatches", () => {
     );
     expect(byKey).toEqual([true, true, true, true, false]);
     expect(ownerMatches(null, "ritesh-gh")).toBe(false);
+  });
+});
+
+describe("summarizeRun on a stopped run", () => {
+  const ids = ["plan", "review-loop", "publish", "retro"];
+  const stopped = (status: "failed" | "cancelled", loop: NodeRun["status"]) =>
+    stateOf({
+      status,
+      nodeRuns: {
+        plan: nodeRun("completed"),
+        "review-loop": nodeRun(loop, {
+          nodeType: "loop",
+          nodes: { review: nodeRun(status) },
+        }),
+        retro: nodeRun("completed"),
+      },
+    });
+
+  test.each([
+    ["failed", "failed"],
+    ["cancelled", "running"],
+  ] as const)("a run %s at step 2 of 4 is at step 2, though retro ran after it", (status, loop) => {
+    const state = stopped(status, loop);
+    const files = { state, workflow: workflowOf(ids), hasRunDir: true };
+    const summary = summarizeRun(runRecord(), files, false, {});
+    expect(summary).toMatchObject({
+      current: "review-loop.review",
+      steps: { total: 4, stoppedAt: 2 },
+    });
+    expect(describeSteps(summary)).toBe("Step 2 of 4");
+    expect(stepCells(summary)).toEqual([
+      "done",
+      status === "failed" ? "now" : "todo",
+      "todo",
+      "todo",
+    ]);
+  });
+
+  test("a failed run says the first line of why its step failed, and a cancelled one nothing", () => {
+    const resultOf = (status: "failed" | "cancelled") => {
+      const baseline = nodeRun(status, {
+        output: { kind: "exit", message: "3 tests already fail\nsee the log" },
+      });
+      const state = stateOf({ status, nodeRuns: { baseline } });
+      return summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, false, {})
+        .result;
+    };
+    expect(resultOf("failed")).toBe("3 tests already fail");
+    expect(resultOf("cancelled")).toBeNull();
+  });
+
+  test("with no workflow to read, its place is not known", () => {
+    const files = { state: stopped("failed", "failed"), workflow: null, hasRunDir: true };
+    expect(summarizeRun(runRecord(), files, false, {}).steps).toEqual({
+      done: 3,
+      total: null,
+      stoppedAt: null,
+    });
   });
 });
 
@@ -382,6 +467,145 @@ describe("summarizeRun PR link", () => {
   });
 });
 
+describe("summarizeRun pull requests", () => {
+  const listing = (completedAt: string, ...urls: readonly string[]) =>
+    nodeRun("completed", { completedAt, artifacts: urls.map((url) => pullRequest(url)) });
+  const API = "https://github.com/acme/api/pull";
+  const WEB = "https://bitbucket.org/acme/web/pull-requests";
+
+  test.each([
+    {
+      given: "one node lists two repos",
+      nodeRuns: { pr: listing("2026-01-01T00:02:00.000Z", `${API}/3`, `${WEB}/7`) },
+      expected: [
+        { repo: "acme/api", number: 3, url: `${API}/3` },
+        { repo: "acme/web", number: 7, url: `${WEB}/7` },
+      ],
+    },
+    {
+      given: "a later node lists api again with a new pull request",
+      nodeRuns: {
+        pr: listing("2026-01-01T00:02:00.000Z", `${API}/3`, `${WEB}/7`),
+        again: listing("2026-01-01T00:09:00.000Z", `${API}/4`),
+      },
+      expected: [
+        { repo: "acme/api", number: 4, url: `${API}/4` },
+        { repo: "acme/web", number: 7, url: `${WEB}/7` },
+      ],
+    },
+    {
+      given: "an old pr-fix run whose triage output alone names one",
+      nodeRuns: { "pr-triage": nodeRun("completed", { output: triageOutput(`${API}/6`) }) },
+      expected: [{ repo: "acme/api", number: 6, url: `${API}/6` }],
+    },
+    { given: "no node lists one", nodeRuns: { pr: nodeRun("completed") }, expected: [] },
+  ])("SC4: $given, and the summary holds one link per repo, the newest", (row) => {
+    const state = stateOf({ nodeRuns: row.nodeRuns });
+    const summary = summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {});
+    expect(summary.pullRequests).toEqual(row.expected);
+  });
+
+  test("a finished run's result is the last sentence one of its steps gave, inside a loop too, and a running run has none", () => {
+    const at = (minute: number, summary: string) =>
+      nodeRun("completed", { completedAt: `2026-01-01T00:0${minute}:00.000Z`, summary });
+    const nodeRuns = {
+      loop: nodeRun("completed", { nodeType: "loop", nodes: { send: at(5, "Posted to Slack.") } }),
+      collect: at(2, "Collected 12 changes."),
+    };
+    const resultOf = (status: State["status"]) =>
+      summarizeRun(
+        runRecord(),
+        { state: stateOf({ status, nodeRuns }), workflow: null, hasRunDir: true },
+        true,
+        {},
+      ).result;
+
+    expect(resultOf("completed")).toBe("Posted to Slack.");
+    expect(resultOf("running")).toBeNull();
+  });
+
+  test("a run names its workspace's repositories, and none before it has one", () => {
+    const git = { branch: "b", baseBranch: "main", startSha: "abc" };
+    const repositories = { api: { path: "/x/api", git }, web: { path: "/x/web", git } };
+    const state = stateOf({ workspace: { type: "multi", path: "/x", repositories } });
+    const namesOf = (given: State | null, name: string | null) =>
+      summarizeRun(runRecord({ name }), { state: given, workflow: null, hasRunDir: true }, true, {})
+        .repositories;
+
+    expect(namesOf(state, "feat-x")).toEqual(["api", "web"]);
+    expect(namesOf(null, null)).toEqual([]);
+  });
+
+  test("a run asked to work on a pull request names it before any step does, and a step's own link replaces it", () => {
+    const url = "https://github.com/acme/shop/pull/204";
+    const asked = runRecord({ inputs: { prompt: `/yok fix it\n\nPull request: ${url}` } });
+    const linksOf = (run: WorkflowRun, state: State | null) =>
+      summarizeRun(run, { state, workflow: null, hasRunDir: true }, true, {}).pullRequests;
+
+    expect(linksOf({ ...asked, name: null }, null)).toMatchObject([{ number: 204, url }]);
+    expect(linksOf(asked, stateOf())).toEqual(linksOf({ ...asked, name: null }, null));
+    expect(linksOf(runRecord({ inputs: { pr: url } }), stateOf())).toMatchObject([{ url }]);
+    const other = "https://github.com/acme/shop/pull/205";
+    const artifacts = [{ type: "pull-request", name: "shop", url: other }];
+    const opened = stateOf({ nodeRuns: { pr: nodeRun("completed", { artifacts }) } });
+    expect(linksOf(asked, opened).map((link) => link.number)).toEqual([205]);
+    for (const state of [stateOf(), null]) {
+      const files = { state, workflow: null, hasRunDir: true };
+      expect(summarizeRun(asked, files, true, {}).pr).toBe(url);
+    }
+  });
+
+  test("SC4: a web run's source is web, and an API run and one saved before sources have none", () => {
+    const sources = ([{ source: "web" }, { source: "api" }, {}] as const).map(
+      (started) =>
+        summarizeRun(
+          runRecord(started),
+          { state: null, workflow: null, hasRunDir: false },
+          null,
+          {},
+        ).source,
+    );
+    expect(sources).toEqual(["web", null, null]);
+  });
+});
+
+describe("summarizeRun round", () => {
+  const inLoop = (status: NodeRun["status"]) => ({
+    "review-loop": nodeRun(status === "running" ? "running" : "failed", {
+      nodeType: "loop",
+      iteration: 2,
+      nodes: {
+        retries: nodeRun(status, {
+          nodeType: "loop",
+          iteration: 5,
+          nodes: { fix: nodeRun(status) },
+        }),
+      },
+    }),
+  });
+
+  test.each([
+    {
+      given: "running inside two loops",
+      state: stateOf({ nodeRuns: inLoop("running") }),
+      round: 2,
+    },
+    {
+      given: "failed inside two loops",
+      state: stateOf({ status: "failed", nodeRuns: inLoop("failed") }),
+      round: 2,
+    },
+    {
+      given: "running outside a loop",
+      state: stateOf({ nodeRuns: { design: nodeRun("running") } }),
+      round: null,
+    },
+  ])("a run $given reads round $round", ({ state, round }) => {
+    const summary = summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {});
+    expect(summary.round).toBe(round);
+  });
+});
+
 describe("summarizeRun before or without a state", () => {
   test("SC104: an unnamed run is starting and a named run with no readable files is missing, both with no step total and the registry's start", () => {
     const none = { state: null, workflow: null, hasRunDir: false };
@@ -510,8 +734,20 @@ describe("summarizeRun with a dead terminal", () => {
     const files = { state, workflow: null, hasRunDir: true };
     const summary = summarizeRun(runRecord(), files, false, {});
     expect(summary).toMatchObject({ status: "blocked", blocker: MERGE_WAIT });
-    expect(describeRunStatus(summary)).toBe("Waiting for merge");
+    expect(describeStatus(summary)).toBe("Waiting for merge");
   });
+});
+
+test("a run that is still starting knows its steps from the workflow it starts on, and none when that cannot be read", async () => {
+  const workflows = join(import.meta.dir, "..", "..", "..", "workflows");
+  const stepsOf = async (workflowPath: string) => {
+    const run = runRecord({ name: null, workflowPath });
+    const summary = summarizeRun(run, await readRunFiles(memoryStorage(), run), null, {});
+    return [describeSteps(summary), stepCells(summary).length];
+  };
+
+  expect(await stepsOf(join(workflows, "pr-fix.yaml"))).toEqual(["12 steps", 12]);
+  expect(await stepsOf(join(workflows, "gone.yaml"))).toEqual(["", 0]);
 });
 
 describe("summarizeRun policies", () => {
@@ -569,39 +805,98 @@ describe("listSteps", () => {
       status: "pending",
       startedAt: null,
       completedAt: null,
-      model: null,
       reason: null,
-      output: null,
     };
     expect([steps[0], steps[2]]).toMatchObject([empty, empty]);
   });
 
-  test("SC9: task.yaml's prep step holds baseline then the plan group, which holds design, planning, learn and compact-after-planning in order", async () => {
-    const task = await readWorkflowFile(
-      join(import.meta.dir, "..", "..", "..", "workflows", "task.yaml"),
-    );
-    const runs = {
-      prep: nodeRun("running", {
+  const grouped = workflowWith([
+    exec("start"),
+    {
+      id: "prep",
+      type: "parallel",
+      nodes: [
+        exec("baseline"),
+        { id: "plan", type: "group", nodes: [exec("design"), exec("plan")] },
+      ],
+    },
+    {
+      id: "loop",
+      type: "loop",
+      until: "{{ true }}",
+      maxIterations: 4,
+      nodes: [{ id: "fix-round", type: "group", nodes: [exec("compact"), exec("fix")] }],
+    },
+    exec("retro"),
+  ]);
+
+  test("SC9: a group's steps stand in its place, in written order, under their whole path, and a loop's do inside it", () => {
+    const steps = listSteps(grouped.nodes, {
+      start: nodeRun("completed"),
+      prep: nodeRun("completed", {
         nodeType: "parallel",
-        nodes: {
-          baseline: nodeRun("completed"),
-          plan: nodeRun("running", { nodeType: "group", nodes: { design: nodeRun("running") } }),
-        },
+        nodes: { baseline: nodeRun("completed") },
       }),
+    });
+
+    const paths = ["start", "prep.baseline", "prep.plan.design", "prep.plan.plan", "loop", "retro"];
+    expect(steps.map(({ path }) => path)).toEqual(paths);
+    expect(steps.find(({ id }) => id === "loop")?.children.map(({ path }) => path)).toEqual([
+      "loop.fix-round.compact",
+      "loop.fix-round.fix",
+    ]);
+  });
+
+  test("a skipped group's steps read skipped with its reason, and a group that failed by itself tells why on the last step that ran", () => {
+    const skip = { reason: "when-false", proof: { expression: "x", value: false } };
+    const plan = nodeRun("skipped", { nodeType: "group", output: skip });
+    const skipped = listSteps(grouped.nodes, {
+      prep: nodeRun("completed", {
+        nodeType: "parallel",
+        nodes: { baseline: nodeRun("completed"), plan },
+      }),
+    });
+    const passed = { status: "skipped", reason: "condition was false: x" };
+    expect(skipped.filter(({ path }) => path.startsWith("prep.plan."))).toMatchObject([
+      passed,
+      passed,
+    ]);
+
+    const failed = listSteps(grouped.nodes, {
+      prep: nodeRun("failed", {
+        nodeType: "parallel",
+        nodes: { baseline: nodeRun("completed") },
+        output: { kind: "limit", message: "took too long" },
+      }),
+    });
+    expect(failed.filter(({ reason }) => reason !== null)).toMatchObject([
+      { path: "prep.baseline", reason: "took too long" },
+    ]);
+  });
+
+  test("a run's steps are counted without its groups: 3 of 6 behind it, and a failure in the loop is step 5", () => {
+    const prep = nodeRun("running", {
+      nodeType: "parallel",
+      nodes: {
+        baseline: nodeRun("completed"),
+        plan: nodeRun("running", {
+          nodeType: "group",
+          nodes: { design: nodeRun("completed"), plan: nodeRun("running") },
+        }),
+      },
+    });
+    const stepsAt = (status: State["status"], nodeRuns: State["nodeRuns"]) => {
+      const files = { state: stateOf({ status, nodeRuns }), workflow: grouped, hasRunDir: true };
+      return summarizeRun(runRecord(), files, true, {}).steps;
     };
 
-    const prep = listSteps(task.nodes, runs).find((step) => step.id === "prep");
-
-    expect(prep?.children.map((step) => [step.path, step.status])).toEqual([
-      ["prep.baseline", "completed"],
-      ["prep.plan", "running"],
-    ]);
-    expect(prep?.children[1]?.children.map((step) => [step.id, step.status])).toEqual([
-      ["design", "running"],
-      ["planning", "pending"],
-      ["learn", "pending"],
-      ["compact-after-planning", "pending"],
-    ]);
+    const start = nodeRun("completed");
+    expect(stepsAt("running", { start, prep })).toEqual({ done: 3, total: 6, stoppedAt: null });
+    const fix = nodeRun("failed");
+    const round = nodeRun("failed", { nodeType: "group", nodes: { fix } });
+    const loop = nodeRun("failed", { nodeType: "loop", nodes: { "fix-round": round } });
+    const done = { ...prep, status: "completed" as const };
+    expect(stepsAt("failed", { start, prep: done, loop })).toMatchObject({ stoppedAt: 5 });
   });
 });
 
@@ -688,51 +983,30 @@ describe("listSteps containers", () => {
 });
 
 describe("listSteps details", () => {
-  const long = "x".repeat(5000);
   test.each([
     {
       given: "failed with exit 1",
       run: nodeRun("failed", { output: { kind: "exec", message: "exit 1" } }),
-      expected: { reason: "exit 1", output: null },
+      expected: { reason: "exit 1" },
     },
     {
       given: "skipped on a false condition",
       run: nodeRun("skipped", {
         output: { reason: "when-false", proof: { expression: "x", value: false } },
       }),
-      expected: { reason: "condition was false: x", output: null },
+      expected: { reason: "condition was false: x" },
     },
     {
       given: "skipped after a and b were skipped",
       run: nodeRun("skipped", {
         output: { reason: "dependency-skipped", proof: { dependencies: ["a", "b"] } },
       }),
-      expected: { reason: "skipped because a, b were skipped", output: null },
+      expected: { reason: "skipped because a, b were skipped" },
     },
-    {
-      given: "completed with a 5000-character output and a design file",
-      run: nodeRun("completed", {
-        output: long,
-        artifacts: [{ type: "design", name: "design", path: "artifacts/design.md" }],
-      }),
-      expected: {
-        reason: null,
-        output: `${long.slice(0, 4000)}…`,
-        artifacts: ["artifacts/design.md"],
-      },
-    },
-    {
-      given: "completed with an object output",
-      run: nodeRun("completed", { output: { ok: true } }),
-      expected: { reason: null, output: '{\n  "ok": true\n}' },
-    },
-  ])(
-    "SC121: a step $given carries why it did not complete, or its output and files",
-    ({ run, expected }) => {
-      const [step] = listSteps(workflowWith([exec("x")]).nodes, { x: run });
-      expect(step).toMatchObject(expected);
-    },
-  );
+  ])("SC121: a step $given carries why it did not complete", ({ run, expected }) => {
+    const [step] = listSteps(workflowWith([exec("x")]).nodes, { x: run });
+    expect(step).toMatchObject(expected);
+  });
 
   test("SC18: a step the person skipped reads 'skipped by you', and an old run's dependency-skipped step keeps its reason", () => {
     const steps = listSteps(workflowWith([exec("a"), exec("b")]).nodes, {
@@ -748,47 +1022,167 @@ describe("listSteps details", () => {
   });
 });
 
-describe("listSteps agents", () => {
-  test("SC122: design and qa-loop.qa carry the agent, tier and model they started on, and exec step baseline carries none", () => {
-    const agentNode = (id: string) => ({ id, type: "agent", input: {}, stage: id });
-    const workflow = workflowWith([
-      agentNode("design"),
-      {
-        id: "qa-loop",
-        type: "loop",
-        input: {},
-        until: "{{ true }}",
-        maxIterations: 3,
-        nodes: [agentNode("qa")],
-      },
-      exec("baseline"),
+describe("loop rounds", () => {
+  const loopOf = (id: string, nodes: readonly unknown[]) => ({
+    id,
+    type: "loop",
+    input: {},
+    until: "{{ true }}",
+    maxIterations: 3,
+    nodes,
+  });
+  type Placed = Readonly<{ nodeType?: NodeRun["nodeType"]; parents?: readonly string[] }>;
+  type Happened = readonly [outcome: string, nodeId: string, payload: JsonValue];
+  const placed = ({ nodeType = "exec", parents }: Placed): Readonly<Record<string, JsonValue>> =>
+    parents === undefined ? { nodeType } : { nodeType, parents: [...parents] };
+  const started = (id: string, at: Placed): Happened => ["started", id, placed(at)];
+  const completed = (id: string, at: Placed, summary: string): Happened => [
+    "completed",
+    id,
+    { ...placed(at), attempts: 1, summary },
+  ];
+  const iterated = (id: string, iteration: number, parents?: readonly string[]): Happened => [
+    "iterated",
+    id,
+    { ...placed({ nodeType: "loop", ...(parents ? { parents } : {}) }), iteration, output: {} },
+  ];
+  const eventsOf = (happened: readonly Happened[]): readonly Event[] =>
+    happened.map(([outcome, nodeId, payload], index) => ({
+      schemaVersion: 1,
+      seq: index + 1,
+      id: `evt-${index + 1}`,
+      ts: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+      type: `workflow.node.${outcome}`,
+      source: "test",
+      runId: "r-1",
+      nodeId,
+      nodeRunId: `nr-${nodeId}`,
+      payload,
+    }));
+  const show = (workflow: Workflow, happened: readonly Happened[]) => {
+    const events = eventsOf(happened);
+    const state = events.reduce(
+      (current, event) => builtInHandlers[event.type]?.(current, event) ?? current,
+      stateOf(),
+    );
+    return listSteps(workflow.nodes, state.nodeRuns, [], foldRounds(events, state));
+  };
+  // one pass of a loop's fix and review steps
+  const pass = (parents: readonly string[], round: string): readonly Happened[] => [
+    started("fix", { parents }),
+    completed("fix", { parents }, `fixed ${round}`),
+    started("review", { parents }),
+    completed("review", { parents }, `reviewed ${round}`),
+  ];
+  const body = [exec("fix"), exec("review")];
+
+  test("SC11: a loop in round 3 holds rounds 1 and 2 with their own steps, times and summaries, and round 3 as its children", () => {
+    const parents = ["review-loop"];
+    const [loop] = show(workflowWith([loopOf("review-loop", body)]), [
+      started("review-loop", { nodeType: "loop" }),
+      ...pass(parents, "one"),
+      iterated("review-loop", 2),
+      ...pass(parents, "two"),
+      iterated("review-loop", 3),
+      started("fix", { parents }),
     ]);
-    const agentState = (tier: string, model: string | null) => ({
-      agent: "claude",
-      tier,
-      model,
-      sessionId: null,
-      tokens: null,
+
+    const step = (id: string, start: string, end: string, summary: string) => ({
+      id,
+      summary,
+      path: `review-loop.${id}`,
+      status: "completed",
+      startedAt: `2026-01-01T00:${start}:00.000Z`,
+      completedAt: `2026-01-01T00:${end}:00.000Z`,
     });
-    const runs = {
-      design: nodeRun("completed", {
-        nodeType: "agent",
-        agentState: agentState("deep", "claude-opus-5-6"),
-      }),
-      "qa-loop": nodeRun("running", {
-        nodeType: "loop",
-        iteration: 1,
-        nodes: {
-          qa: nodeRun("running", { nodeType: "agent", agentState: agentState("fast", null) }),
-        },
-      }),
-      baseline: nodeRun("completed"),
-    };
+    expect(loop?.rounds).toMatchObject([
+      {
+        number: 1,
+        steps: [step("fix", "01", "02", "fixed one"), step("review", "03", "04", "reviewed one")],
+      },
+      {
+        number: 2,
+        steps: [step("fix", "06", "07", "fixed two"), step("review", "08", "09", "reviewed two")],
+      },
+    ]);
+    expect(loop).toMatchObject({
+      iteration: 3,
+      maxRounds: 3,
+      children: [
+        { id: "fix", status: "running" },
+        { id: "review", status: "pending" },
+      ],
+    });
+  });
 
-    const [design, loop, baseline] = listSteps(workflow.nodes, runs);
+  test("SC11: a finished round lists only the steps it ran", () => {
+    const parents = ["review-loop"];
+    const [loop] = show(workflowWith([loopOf("review-loop", body)]), [
+      started("review-loop", { nodeType: "loop" }),
+      started("review", { parents }),
+      completed("review", { parents }, "changes requested"),
+      iterated("review-loop", 2),
+      started("fix", { parents }),
+    ]);
 
-    expect(design).toMatchObject({ agent: "claude", tier: "deep", model: "claude-opus-5-6" });
-    expect(loop?.children[0]).toMatchObject({ agent: "claude", tier: "fast", model: null });
-    expect(baseline).toMatchObject({ agent: null, tier: null, model: null });
+    expect(loop?.rounds.map((round) => round.steps.map((step) => step.id))).toEqual([["review"]]);
+    expect(loop?.children.map((step) => step.id)).toEqual(["fix", "review"]);
+  });
+
+  test("SC11: an outer loop's finished round keeps its inner loop's rounds, and its new round starts with none", () => {
+    const inner = ["outer", "inner"];
+    const [outer] = show(workflowWith([loopOf("outer", [loopOf("inner", body)])]), [
+      started("outer", { nodeType: "loop" }),
+      started("inner", { nodeType: "loop", parents: ["outer"] }),
+      ...pass(inner, "one"),
+      iterated("inner", 2, ["outer"]),
+      ...pass(inner, "two"),
+      completed("inner", { nodeType: "loop", parents: ["outer"] }, "inner done"),
+      iterated("outer", 2),
+      started("inner", { nodeType: "loop", parents: ["outer"] }),
+      started("fix", { parents: inner }),
+    ]);
+
+    expect(outer?.rounds).toMatchObject([
+      {
+        number: 1,
+        steps: [
+          {
+            path: "outer.inner",
+            summary: "inner done",
+            rounds: [{ number: 1 }],
+            children: [
+              { id: "fix", status: "completed" },
+              { id: "review", status: "completed" },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(outer?.children).toMatchObject([{ path: "outer.inner", iteration: 1, rounds: [] }]);
+  });
+
+  test("SC11: a loop started again by a retry forgets the rounds it ran before", () => {
+    const parents = ["review-loop"];
+    const [loop] = show(workflowWith([loopOf("review-loop", body)]), [
+      started("review-loop", { nodeType: "loop" }),
+      ...pass(parents, "one"),
+      iterated("review-loop", 2),
+      started("review-loop", { nodeType: "loop" }),
+      started("fix", { parents }),
+    ]);
+
+    expect(loop).toMatchObject({ iteration: 1, rounds: [] });
+  });
+
+  test("SC11: a loop in round 1 has no earlier rounds, and a step that is no loop has none either", () => {
+    const parents = ["review-loop"];
+    const [loop, after] = show(workflowWith([loopOf("review-loop", body), exec("after")]), [
+      started("review-loop", { nodeType: "loop" }),
+      ...pass(parents, "one"),
+    ]);
+
+    expect(loop).toMatchObject({ iteration: 1, rounds: [] });
+    expect(after).toMatchObject({ maxRounds: null, rounds: [] });
   });
 });

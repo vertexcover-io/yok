@@ -28,6 +28,7 @@ import {
   type runDoctor,
   summarize,
   unwrap,
+  type WorkflowList,
 } from "@yok/core";
 import type {
   Exec,
@@ -71,6 +72,7 @@ import {
   MERGE_WAIT,
   seedState,
   seedUser,
+  sseReader,
   seedRun as storeRun,
 } from "./fake-host.ts";
 import { hashToken, sessionSecret, signValue } from "./identity.ts";
@@ -328,6 +330,29 @@ describe("POST /runs", () => {
       source: "api",
     });
   });
+
+  test.each([
+    ["web", { "x-yok-source": "web" }, "web"],
+    ["cli", { "x-yok-source": "cli" }, "cli"],
+    ["pr-comment", { "x-yok-source": "pr-comment" }, "pr-comment"],
+    ["no", {}, "api"],
+    ["an unknown", { "x-yok-source": "other" }, "api"],
+  ] as const)(
+    "SC1: a run started with %s source header answers 201 and is stored as started from it, or as api",
+    async (_label, header, source) => {
+      const deps = await buildDeps(launchesOk);
+      await tempWorkspace(deps.storage);
+
+      const res = await createApi(deps).request("/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...header },
+        body: runBody(),
+      });
+
+      expect(res.status).toBe(201);
+      expect((await deps.storage.runs.listRuns()).map((run) => run.source)).toEqual([source]);
+    },
+  );
 
   test("SC302, SC2013: a doctor that blocks refuses the run with its report, records nothing and leaves the projects unchanged and the project ready", async () => {
     let launched = false;
@@ -1143,7 +1168,10 @@ describe("createYokClient", () => {
         ok: true,
         value: { pid: 4242, version: "0.0.0-test", startedAt: 1_700_000_000_000 },
       });
-      expect(await client.viewRuns()).toEqual({ ok: true, value: { view: "http://localhost:1/" } });
+      expect(await client.viewRuns()).toEqual({
+        ok: true,
+        value: { view: "http://localhost:1/runs" },
+      });
 
       const started = await client.run({ project: "demo", workflow: "ok.yaml", inputs: {} });
       expect(started.ok && started.value.run.sessions).toEqual([]);
@@ -1184,6 +1212,28 @@ describe("createYokClient", () => {
       ["/api/runs/view", bearer],
       ["/api/health", null],
     ]);
+  });
+
+  test("SC1: a run the client starts is stored as cli, and its token still arrives", async () => {
+    const deps = await buildDeps(launchesOk);
+    await tempWorkspace(deps.storage);
+    const api = new Hono().route("/api", createApi(deps));
+    const tokens: Array<string | null> = [];
+    const client = createYokClient({
+      url: "http://yok.internal",
+      token: "yok_abc-123",
+      send: async (input, init) => {
+        const request = new Request(input, init);
+        tokens.push(request.headers.get("authorization"));
+        return api.request(request);
+      },
+    });
+
+    const started = await client.run({ project: "demo", workflow: "ok.yaml", inputs: {} });
+
+    expect(started.ok).toBe(true);
+    expect((await deps.storage.runs.listRuns()).map((run) => run.source)).toEqual(["cli"]);
+    expect(tokens).toEqual(["Bearer yok_abc-123"]);
   });
 
   test("SC2019: doctor() returns the typed report over HTTP and brings a refusal back as bad-request", async () => {
@@ -1235,7 +1285,8 @@ describe("createYokClient", () => {
 
 // The one app the server's listener serves, on port 4000 behind DOMAIN, with project demo and a
 // named run r-1 on its checkout; launched counts agent launches.
-const rootApp = async (domain: string, gated = false) => {
+// github: what GitHub's /user answers a stored token with
+const rootApp = async (domain: string, gated = false, github = 200) => {
   let launched = 0;
   const deps = await buildDeps(() => {
     launched += 1;
@@ -1265,6 +1316,7 @@ const rootApp = async (domain: string, gated = false) => {
     gated,
     now: () => new Date(),
     openInEditor: () => ({ ok: true, value: null }),
+    githubFetch: async () => new Response("{}", { status: github }),
   });
   return {
     app,
@@ -1286,6 +1338,62 @@ const send = (
       ? { body: path === "/api/runs" ? runBody() : JSON.stringify({ comments: [] }) }
       : {}),
   });
+
+describe("what a browser may keep", () => {
+  const LOCAL = { host: "localhost:4000", "accept-encoding": "gzip" };
+  const PAGES = [
+    "/",
+    "/runs/r-1",
+    "/assets/shared.js",
+    "/assets/pr-page.js",
+    "/api/runs",
+    "/runs/r-1/files",
+    "/runs/r-1/comments",
+  ];
+
+  test("every page, script and reading goes out with a tag and is sent again only once it changed, and only the person's own browser may keep it", async () => {
+    const { app } = await rootApp("yok.example.com");
+    for (const path of PAGES) {
+      const first = await send(app, "GET", path, LOCAL);
+      const tag = first.headers.get("etag") ?? "";
+      expect([path, first.status, tag !== ""]).toEqual([path, 200, true]);
+      expect(first.headers.get("cache-control")).toBe("private, no-cache");
+      const again = await send(app, "GET", path, { ...LOCAL, "if-none-match": tag });
+      expect([path, again.status, await again.text()]).toEqual([path, 304, ""]);
+      expect(again.headers.get("cache-control")).toBe("private, no-cache");
+    }
+    const old = await send(app, "GET", "/runs/r-1/files", { ...LOCAL, "if-none-match": '"old"' });
+    expect(old.status).toBe(200);
+  });
+
+  test("text is compressed for a browser that takes it, and sent plain to one that does not", async () => {
+    const { app } = await rootApp("yok.example.com");
+    const plain = await send(app, "GET", "/assets/pr-page.js", { host: "localhost:4000" });
+    const small = await send(app, "GET", "/assets/pr-page.js", LOCAL);
+    expect([plain.headers.get("content-encoding"), small.headers.get("content-encoding")]).toEqual([
+      null,
+      "gzip",
+    ]);
+    const whole = await plain.text();
+    const packed = await small.arrayBuffer();
+    expect(packed.byteLength).toBeLessThan(whole.length / 3);
+    expect(new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(packed)))).toBe(whole);
+  });
+
+  test("a live stream starts at once, neither held for a tag nor compressed", async () => {
+    const { app } = await rootApp("yok.example.com");
+    for (const [path, event] of [
+      ["/stream", "runs"],
+      ["/runs/r-1/stream", "files"],
+    ] as const) {
+      const res = await send(app, "GET", path, LOCAL);
+      expect([res.headers.get("etag"), res.headers.get("content-encoding")]).toEqual([null, null]);
+      const sse = sseReader(res);
+      await sse.waitFor((e) => e.event === event, 2000);
+      await sse.close();
+    }
+  });
+});
 
 describe("createRoot guard", () => {
   test("SC1004: with SERVER_DOMAIN set, its Host and https Origin reach the API and the dashboard", async () => {
@@ -1385,22 +1493,24 @@ const DOMAIN = "yok.example.com";
 const SIGNED_IN = { host: DOMAIN, origin: `https://${DOMAIN}` };
 
 // A gated root with Ada signed in two ways: a session cookie, and a CLI token.
-const gatedRoot = async () => {
-  const root = await rootApp(DOMAIN, true);
+const gatedRoot = async (given: Readonly<{ githubToken?: string; github?: number }> = {}) => {
+  const root = await rootApp(DOMAIN, true, given.github);
   const { storage, home } = root.deps;
-  const userId = await seedUser(storage, { name: "Ada", github: { id: 1, login: "ada" } });
+  const token = given.githubToken;
+  const github = { id: 1, login: "ada", ...(token === undefined ? {} : { token }) };
+  const userId = await seedUser(storage, { name: "Ada", github });
   const session = signValue(await sessionSecret(home), {
     sub: userId,
     purpose: "session",
     exp: Date.now() + 60_000,
   });
-  const token = `yok_${randomBytes(32).toString("base64url")}`;
-  await storage.users.createToken(userId, "laptop", hashToken(token));
+  const cliToken = `yok_${randomBytes(32).toString("base64url")}`;
+  await storage.users.createToken(userId, "laptop", hashToken(cliToken));
   return {
     ...root,
     userId,
     cookie: { cookie: `yok_session=${session}` },
-    bearer: { authorization: `Bearer ${token}` },
+    bearer: { authorization: `Bearer ${cliToken}` },
   };
 };
 
@@ -1418,6 +1528,61 @@ const OPEN = [
 // A path from a registered route pattern, with a made-up value for each parameter or wildcard.
 const concretePath = (pattern: string): string =>
   pattern.replace(/:[A-Za-z]+/g, "x").replace(/\*/g, "x");
+
+describe("pages at their addresses", () => {
+  // The menu's links as [address, whether it is the page's own, whether it is hidden].
+  const menuOf = (html: string) => {
+    const nav = /<div class="side-links">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
+    return [...nav.matchAll(/<a href="([^"]+)"([^>]*)>/g)].map(([, href, rest = ""]) => [
+      href,
+      rest.includes('aria-current="page"'),
+      rest.includes(" hidden"),
+    ]);
+  };
+  const menu = (own: string, gated: boolean) => [
+    ...["/", "/runs", "/automations", "/integrations"].map((href) => [href, href === own, false]),
+    ["/settings", own === "/settings", !gated],
+  ];
+
+  test.each([
+    ["without sign-in", false],
+    ["with sign-in", true],
+  ])(
+    "SC6: on a server %s, each page carries the menu with its own item marked and Settings only where people sign in, and /runs/r-1 is the run page",
+    async (_label, gated) => {
+      const { app, cookie } = gated
+        ? await gatedRoot()
+        : { ...(await rootApp("localhost:4000")), cookie: {} };
+      const read = async (path: string) => {
+        const headers = { host: gated ? DOMAIN : "localhost:4000", accept: "text/html", ...cookie };
+        const res = await app.request(path, { headers });
+        expect([path, res.status]).toEqual([path, 200]);
+        return res.text();
+      };
+
+      // O10
+      const pages = [
+        ["/", '<form id="start"'],
+        ["/runs", 'id="tabs"'],
+        ["/automations", "<h1>Automations</h1>"],
+        ["/integrations", "<h1>Integrations</h1>"],
+        ...(gated ? [["/settings", "<h1>Settings</h1>"] as const] : []),
+      ] as const;
+      for (const [path, own] of pages) {
+        const page = await read(path);
+        expect(menuOf(page)).toEqual(menu(path, gated));
+        expect(page).toContain(own);
+        expect(page).not.toContain("{{");
+      }
+
+      // O11
+      const run = await read("/runs/r-1");
+      expect(run).toContain('id="docPane"');
+      expect(menuOf(run)).toEqual(menu("/runs", gated));
+      expect(run).not.toContain("{{");
+    },
+  );
+});
 
 describe("createRoot caller gate", () => {
   test("SC1: with the gate on, a bare request to every registered route outside the open list is refused", async () => {
@@ -2325,7 +2490,7 @@ describe("Slack run owner", () => {
     expect(reply).toContain("@yok login");
   });
 
-  test("SC125 (SC30): a token GitHub answers 401 for is dropped, the account kept, and the run starts as Ritesh with no token and the settings link", async () => {
+  test("SC125 (SC30): a token GitHub answers 401 for is dropped, the account kept, and the run starts as Ritesh with no token and the integrations link", async () => {
     const { deps, launches, userId, from } = await ownedRunSetup(CONNECTED, 401);
 
     const reply = await from("U7");
@@ -2334,10 +2499,10 @@ describe("Slack run owner", () => {
     expect((await deps.storage.runs.listRuns())[0]?.user).toBe(userId);
     expect(launches[0]?.env?.GH_TOKEN).toBe("");
     expect(reply).toContain("GitHub is not connected for Ritesh");
-    expect(reply).toContain("http://localhost:1/settings");
+    expect(reply).toContain("http://localhost:1/integrations");
   });
 
-  test("SC125: @yok run from U7, linked to Ritesh with no GitHub token, starts as Ritesh with no token and the settings link, and leaves the stored users alone", async () => {
+  test("SC125: @yok run from U7, linked to Ritesh with no GitHub token, starts as Ritesh with no token and the integrations link, and leaves the stored users alone", async () => {
     const { deps, launches, userId, from } = await ownedRunSetup(undefined, "down");
     const before = await deps.storage.users.list();
 
@@ -2346,7 +2511,7 @@ describe("Slack run owner", () => {
     expect((await deps.storage.runs.listRuns())[0]?.user).toBe(userId);
     expect(launches[0]?.env?.GH_TOKEN).toBe("");
     expect(reply).toContain("GitHub is not connected for Ritesh");
-    expect(reply).toContain("http://localhost:1/settings");
+    expect(reply).toContain("http://localhost:1/integrations");
     expect(await deps.storage.users.list()).toEqual(before);
   });
 
@@ -2483,6 +2648,62 @@ describe("Slack gate", () => {
 });
 
 describe("run and project owners", () => {
+  test.each([
+    ["was disconnected", {}, true],
+    ["was revoked at GitHub", { githubToken: "gho_dead", github: 401 }, true],
+    ["is connected", { githubToken: "gho_live" }, false],
+  ] as const)(
+    "a run started on the web by a person whose GitHub %s starts as theirs, and the reply warns when it cannot push",
+    async (_label, given, warns) => {
+      const { app, deps, userId, cookie } = await gatedRoot(given);
+
+      const started = await app.request("/api/runs", {
+        method: "POST",
+        headers: {
+          host: DOMAIN,
+          origin: SIGNED_IN.origin,
+          "content-type": "application/json",
+          "x-yok-source": "web",
+          ...cookie,
+        },
+        body: runBody(),
+      });
+
+      expect(started.status).toBe(201);
+      const { run, note } = (await started.json()) as { run: { id: string }; note?: string };
+      expect(await deps.storage.runs.findRun(run.id)).toMatchObject({
+        source: "web",
+        user: userId,
+      });
+      expect(
+        note?.startsWith("GitHub is not connected for Ada, so the run will stop at push"),
+      ).toBe(warns ? true : undefined);
+      const kept = (await deps.storage.users.find(userId))?.accounts.github?.token;
+      expect(kept).toBe(warns ? undefined : "gho_live");
+    },
+  );
+
+  test("a run started on the web on a Bitbucket project says nothing of the starter's GitHub, and leaves it alone", async () => {
+    const { app, deps, userId, cookie } = await gatedRoot({ githubToken: "gho_dead", github: 401 });
+    const project = await deps.storage.projects.find("demo");
+    writeFileSync(join(project?.path ?? "", "bitbucket.yaml"), "version: 2\ngitHost: bitbucket\n");
+
+    const started = await app.request("/api/runs", {
+      method: "POST",
+      headers: {
+        host: DOMAIN,
+        origin: SIGNED_IN.origin,
+        "content-type": "application/json",
+        ...cookie,
+      },
+      body: runBody({ config: "bitbucket.yaml" }),
+    });
+
+    expect(started.status).toBe(201);
+    expect(await started.json()).not.toHaveProperty("note");
+    expect((await deps.storage.users.find(userId))?.accounts.github?.token).toBe("gho_dead");
+  });
+
   test("SC32: a token caller who starts a run is recorded as its user, and the run keeps the server's GitHub login", async () => {
     const { app, deps, userId, bearer } = await gatedRoot();
 
@@ -2499,6 +2720,39 @@ describe("run and project owners", () => {
     const env = await sessionEnv(deps.storage, { GH_TOKEN: "server" }, run.id, deps.home, "/shims");
     expect(env.GH_TOKEN).toBe("server");
   });
+
+  test.each([
+    ["no", {}],
+    ["the yok command's", { "x-yok-source": "cli" }],
+  ] as const)(
+    "a run started from a signed-in browser with %s source header is a web run, held to its starter's own GitHub login",
+    async (_label, header) => {
+      const { app, deps, cookie } = await gatedRoot();
+
+      const started = await app.request("/api/runs", {
+        method: "POST",
+        headers: {
+          host: DOMAIN,
+          origin: SIGNED_IN.origin,
+          "content-type": "application/json",
+          ...cookie,
+          ...header,
+        },
+        body: runBody(),
+      });
+
+      const { run } = (await started.json()) as { run: { id: string } };
+      expect((await deps.storage.runs.findRun(run.id))?.source).toBe("web");
+      const env = await sessionEnv(
+        deps.storage,
+        { GH_TOKEN: "server" },
+        run.id,
+        deps.home,
+        "/shims",
+      );
+      expect(env.GH_TOKEN).toBe("");
+    },
+  );
 
   test("SC32: a cookie caller who adds a project is recorded as its user", async () => {
     const { app, deps, userId, cookie } = await gatedRoot();
@@ -2587,7 +2841,7 @@ describe("run and project owners", () => {
 describe("GET /runs", () => {
   const minute = (n: number): string => new Date(Date.UTC(2026, 9, 29, 10, n)).toISOString();
 
-  test("SC5006: 21 runs list the newest 20 by default, limit=5 shows 5, all=true shows 21, limit=0 is bad-request", async () => {
+  test("SC5006: 21 runs list the newest 20 by default, limit=5 shows 5, page=2 the ones after the first page, all=true shows 21, and limit=0, limit=101 and page=0 are bad requests", async () => {
     const { deps } = await chatDeps();
     const cwd = gitRepo();
     for (let n = 0; n < 21; n++) {
@@ -2602,8 +2856,19 @@ describe("GET /runs", () => {
     expect(await listIds(deps, { limit: "5" })).toMatchObject({ total: 21 });
     expect((await listIds(deps, { limit: "5" })).ids).toHaveLength(5);
     expect((await listIds(deps, { all: "true" })).ids).toHaveLength(21);
-    const refused = await deps.client.runs({ limit: "0" });
-    expect(!refused.ok && refused.error.code).toBe("bad-request");
+    expect(await listIds(deps, { page: "2" })).toEqual({ ids: ["r-0"], total: 21 });
+    expect(await listIds(deps, { page: "2", limit: "3" })).toEqual({
+      ids: ["r-17", "r-16", "r-15"],
+      total: 21,
+    });
+    expect(await listIds(deps, { page: "3" })).toEqual({ ids: [], total: 21 });
+    expect((await listIds(deps, { limit: "100" })).ids).toHaveLength(21);
+    for (const query of [{ limit: "0" }, { limit: "101" }, { page: "0" }]) {
+      const refused = await deps.client.runs(query);
+      expect(!refused.ok && refused.error.code).toBe("bad-request");
+    }
+    const paged = await deps.client.runs({ all: "true", page: "2" });
+    expect(!paged.ok && paged.error.code).toBe("bad-request");
     const both = await deps.client.runs({ all: "true", limit: "5" });
     expect(!both.ok && both.error.code).toBe("bad-request");
     expect(!both.ok && both.error.message).toContain("--all");
@@ -4171,6 +4436,79 @@ const resume = (deps: Parameters<typeof createApi>[0], run: object | string) =>
     body: JSON.stringify({ run: typeof run === "string" ? { id: run } : run }),
   });
 
+describe("GET /projects/:name/workflows", () => {
+  const flows = async (deps: Awaited<ReturnType<typeof projectDeps>>["deps"], files: object) => {
+    const cwd = gitRepo();
+    writeFileSync(join(cwd, "orchestrate.config.yaml"), "version: 2\nworkflowPath: flows\n");
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(cwd, name), text);
+    await addProjectEntry(deps.storage, "shop", cwd);
+    return cwd;
+  };
+  const listed = async (app: ReturnType<typeof createApi>) => {
+    const res = await app.request("/projects/shop/workflows");
+    expect(res.status).toBe(200);
+    return (await res.json()) as WorkflowList;
+  };
+
+  test("SC3: yok's own workflows and the project's good file are listed, and the broken file is only named in a warning", async () => {
+    const { deps } = await projectDeps();
+    const cwd = await flows(deps, {});
+    mkdirSync(join(cwd, "flows"));
+    writeFileSync(
+      join(cwd, "flows", "nightly.yaml"),
+      JSON.stringify({
+        name: "nightly",
+        description: "Nightly checks.",
+        inputs: { prompt: { type: "string", required: true }, area: { type: "string" } },
+        nodes: OK_NODES,
+      }),
+    );
+    writeFileSync(join(cwd, "flows", "broken.yaml"), "name: [broken\n");
+
+    const { workflows, warnings } = await listed(createApi(deps));
+
+    // O4
+    expect(workflows.find(({ name }) => name === "task")).toMatchObject({
+      workflow: "task",
+      description: expect.stringContaining("pipeline"),
+      required: ["prompt"],
+      steps: expect.any(Number),
+    });
+    expect(workflows.at(-1)).toEqual({
+      name: "nightly",
+      description: "Nightly checks.",
+      workflow: "flows/nightly.yaml",
+      path: join(cwd, "flows", "nightly.yaml"),
+      steps: 1,
+      required: ["prompt"],
+    });
+    // O5
+    expect(warnings).toEqual([expect.stringMatching(/^broken\.yaml is left out: ./)]);
+    expect(workflows.map(({ name }) => name)).not.toContain("broken");
+  });
+
+  test.each([
+    ["whose workflowPath folder is gone", {}, "flows does not exist"],
+    ["whose config does not load", { "orchestrate.config.yaml": "version: 2\nnope: 1\n" }, "nope"],
+  ])("SC3: a project %s still lists yok's own, with a warning", async (_label, files, warning) => {
+    const { deps } = await projectDeps();
+    await flows(deps, files);
+
+    const { workflows, warnings } = await listed(createApi(deps));
+
+    expect(workflows.map(({ name }) => name)).toContain("task");
+    expect(warnings).toEqual([expect.stringContaining(warning)]);
+  });
+
+  test("SC3: a project nobody added answers 404", async () => {
+    const { deps } = await projectDeps();
+
+    const res = await createApi(deps).request("/projects/nobody/workflows");
+
+    expect([res.status, (await errorOf(res)).code]).toEqual([404, "not-found"]);
+  });
+});
+
 describe("POST /runs/resume", () => {
   test("SC602, SC7102: a running run whose session is gone continues s-1 on opus-x, the model it last switched to, in its old terminal, with the env the server built from its checkout's .env", async () => {
     const { deps, launches } = await resumeDeps();
@@ -5170,20 +5508,6 @@ describe("GET /runs/:id/sessions", () => {
     } finally {
       await server.stop(true);
     }
-  });
-
-  test("SC15: a session's detail is gzip-compressed when the caller accepts gzip", async () => {
-    const deps = await buildDeps(launchesOk);
-    await withSessions(deps);
-
-    const res = await createApi(deps).request("/runs/r1/sessions/s1", {
-      headers: { "accept-encoding": "gzip" },
-    });
-
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-encoding")).toBe("gzip");
-    const body = JSON.parse(gunzipSync(new Uint8Array(await res.arrayBuffer())).toString("utf8"));
-    expect(body.entries).toHaveLength(2);
   });
 });
 

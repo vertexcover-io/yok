@@ -1,5 +1,5 @@
-import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { isAbsolute, join, posix, relative } from "node:path";
 import type { ArtifactRef, FileArtifact, JsonValue, NodeRun, Result } from "@yok/sdk";
 import { findNewestArtifacts } from "@yok/sdk/internal";
 import * as z from "zod";
@@ -27,7 +27,7 @@ export const CompletionIssueSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("summary"),
-    reason: z.enum(["missing", "multi-line", "too-long", "not-prose"]),
+    reason: z.enum(["missing", "too-many-lines", "too-long", "not-prose"]),
     message: z.string(),
   }),
   z.strictObject({
@@ -50,9 +50,10 @@ const duplicateIssues = (artifacts: readonly ArtifactRef[]): readonly Completion
       : [],
   );
 
-export const SUMMARY_LIMIT = 200;
+export const SUMMARY_LIMIT = 700;
+export const SUMMARY_LINES = 10;
 const SUMMARY_RULE =
-  "pass --summary with one plain sentence for a person who has not read the run: what the node did and what it means";
+  "pass --summary with a headline for a person who has not read the run, and under it a line for each fact that matters";
 
 const summaryIssue = (
   reason: Extract<CompletionIssue, { kind: "summary" }>["reason"],
@@ -61,10 +62,12 @@ const summaryIssue = (
   { kind: "summary", reason, message: `summary ${problem}; ${SUMMARY_RULE}` },
 ];
 
-// The thread shows the summary as it is, so it must read as one short plain sentence.
+// The thread and the run's page show the summary as it is, so it must be short and in plain words.
 export const summaryIssues = (summary: string | undefined): readonly CompletionIssue[] => {
   if (summary === undefined) return summaryIssue("missing", "is missing");
-  if (summary.includes("\n")) return summaryIssue("multi-line", "has more than one line");
+  if (summary.trim().split("\n").length > SUMMARY_LINES) {
+    return summaryIssue("too-many-lines", `has more than ${SUMMARY_LINES} lines`);
+  }
   if (summary.length > SUMMARY_LIMIT) {
     return summaryIssue("too-long", `is over ${SUMMARY_LIMIT} characters`);
   }
@@ -221,6 +224,47 @@ export const findDefaultIssues = async (
           }),
         );
   return [...artifactIssues, ...schemaIssues];
+};
+
+// The files a pattern such as artifacts/phases/* names now, in number order: phase-2 before phase-10.
+export const listMatchingFiles = async (
+  runDir: string,
+  pattern: string,
+): Promise<readonly string[]> => {
+  const folder = posix.dirname(pattern);
+  const names = new Bun.Glob(posix.basename(pattern));
+  const entries = await readdir(join(runDir, folder), { withFileTypes: true }).catch(() => []);
+  return entries
+    .filter((entry) => entry.isFile() && names.match(entry.name))
+    .map((entry) => posix.join(folder, entry.name))
+    .toSorted((a, b) => a.localeCompare(b, "en", { numeric: true }));
+};
+
+// What a finished node's artifacts are saved as: a file its stage calls internal, or does not name,
+// is marked so, and each group of files the stage names is added once it holds a file. A node whose
+// stage names nothing keeps every file unmarked.
+export const markArtifacts = async (
+  runDir: string,
+  stage: PlanStage | undefined,
+  artifacts: readonly ArtifactRef[],
+): Promise<readonly ArtifactRef[]> => {
+  if (stage === undefined || stage.produces.length + stage.producedFiles.length === 0) {
+    return artifacts;
+  }
+  const isMain = ({ type }: ArtifactRef): boolean =>
+    stage.produces.some((produced) => produced.artifact === type && !produced.internal);
+  const marked = artifacts.map((artifact) =>
+    "path" in artifact && !isMain(artifact) ? { ...artifact, internal: true as const } : artifact,
+  );
+  const groups = await Promise.all(
+    stage.producedFiles.map(async ({ files, name, internal }) => {
+      const pattern = `artifacts/${files}`;
+      if ((await listMatchingFiles(runDir, pattern)).length === 0) return [];
+      const group = { type: "files" as const, name, files: pattern };
+      return [internal ? { ...group, internal: true as const } : group];
+    }),
+  );
+  return [...marked, ...groups.flat()];
 };
 
 // The artifacts a stage consumes that a completed node listed; when several did, the latest wins.

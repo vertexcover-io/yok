@@ -4,7 +4,13 @@ description: >
   Build a requested change, an approved plan or one of its phases test-first,
   one phase at a time, commit each phase and push the branch. Runs as the
   pipeline's implement stage after planning; also use it directly to build any change.
-summary: Say which phases were built and whether their tests pass.
+summary: |-
+  Say how many of the plan's phases are built, then how the tests stand. Name each phase or part
+  that is not built, and why.
+  For example:
+    Built 2 of 3 phases
+    Tests: 412 passed, 0 failed
+    Not built: deleting a saved card, which waits for the gateway's new API
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep
@@ -82,6 +88,12 @@ The node's mode decides who builds each phase:
   section 2, "For each phase" and section 5; the last phase also gets "The e2e flows". It returns `COMPLETED` or
   `BLOCKED` and its commit SHA. You brief it, collect its result and write the report.
 - `mode: inline`, or run standalone: build every phase here, inline.
+
+**Report each finished phase** in a run, when the plan has phases. Once a phase is committed, the stage
+itself, never a phase sub-agent, runs
+`yok orchestrate progress NODE_RUN_ID "Phase 2 of 3 done: WHAT_IT_BUILT" --run RUN`, where NODE_RUN_ID is the id in
+this step's `done` command and WHAT_IT_BUILT is a few plain words with no `"`, `$` or backtick, since the shell
+would run a command named in backticks. If it fails, go on to the next phase.
 
 For each phase:
 

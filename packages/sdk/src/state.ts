@@ -311,7 +311,7 @@ export const appendRunEvent = (
 // orchestrate.done counts a node's rejected attempts, and a context node completes on
 // hooks.session-start.called. Extension code may record anything else.
 const ENGINE_OWNED: readonly (readonly [prefix: string, reason: string])[] = [
-  ["workflow.", "is engine-owned; use next, exec, or done for workflow lifecycle"],
+  ["workflow.", "is engine-owned; use next, exec, done or progress instead"],
   ["orchestrate.", "is written only by the orchestrate script"],
   ["hooks.", "is written only by the agent's hooks"],
   ["subscriber.", "is written only by the run's subscribers"],

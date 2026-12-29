@@ -4,7 +4,13 @@ description: >
   Audit a test suite for broken and flaky tests, slow files and redundant tests, and propose ranked
   actions to fix them. Use when the user says "audit the tests", "too many tests", "the suite is
   slow", "find flaky tests" or "find duplicate tests".
-summary: Say the test count and wall time, how many tests are failing or flaky, and how many removals and merges are proposed.
+summary: |-
+  Give the size and time of the suite, then count the failing, flaky and duplicate tests, and say
+  what is proposed.
+  For example:
+    640 tests in 9 minutes
+    Failing: 0    Flaky: 3    Duplicate: 40
+    Proposed: remove 40 tests and merge 12, which saves about 2 minutes
 mode: inline
 allowed-tools: [Agent, Bash, Read, Write, Edit, Grep, Glob]
 tier: deep

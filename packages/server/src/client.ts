@@ -12,6 +12,7 @@ import {
   type ListRunsQuery,
   type ResumeRunBody,
   type RetryRunBody,
+  SOURCE_HEADER,
   type StartRunBody,
   type TriggerRef,
 } from "./protocol.ts";
@@ -108,7 +109,8 @@ export const createYokClient = ({
     health: () => call(api.health.$get()),
     me: () => call(api.me.$get()),
     revokeCurrentToken: () => call(api.tokens.current.$delete()),
-    run: (body: StartRunBody) => call(api.runs.$post({ json: body })),
+    run: (body: StartRunBody) =>
+      call(api.runs.$post({ json: body }, { headers: { [SOURCE_HEADER]: "cli" } })),
     resume: (body: ResumeRunBody) => call(api.runs.resume.$post({ json: body })),
     retry: (body: RetryRunBody) => call(api.runs.retry.$post({ json: body })),
     projects: () => call(api.projects.$get()),

@@ -56,13 +56,30 @@ const ArtifactPathSchema = RunPathSchema.refine(
 // type says what the artifact is (plan, pr-description, pull-request); produces and consumes
 // match on it. name says which one: the repo, or the type again when there is only one.
 const artifactFields = { type: SlugSchema, name: NonEmptyStringSchema };
-export const FileArtifactSchema = z.strictObject({ ...artifactFields, path: ArtifactPathSchema });
+// internal: the run page folds the file away, as its stage's SKILL.md asked.
+export const FileArtifactSchema = z.strictObject({
+  ...artifactFields,
+  path: ArtifactPathSchema,
+  internal: z.literal(true).exactOptional(),
+});
+// The files of one folder a stage's SKILL.md named as a group, such as every screenshot. Only yok
+// adds one, as the stage ends; a * stands for any part of a file's name.
+export const FilesArtifactSchema = z.strictObject({
+  type: z.literal("files"),
+  name: NonEmptyStringSchema,
+  files: ArtifactPathSchema,
+  internal: z.literal(true).exactOptional(),
+});
 // A link to something outside the run, such as a pull request.
 export const LinkArtifactSchema = z.strictObject({
   ...artifactFields,
   url: z.url({ protocol: /^https$/ }),
 });
-export const ArtifactRefSchema = z.union([FileArtifactSchema, LinkArtifactSchema]);
+export const ArtifactRefSchema = z.union([
+  FileArtifactSchema,
+  LinkArtifactSchema,
+  FilesArtifactSchema,
+]);
 
 export const TokenUsageSchema = z.strictObject({
   input: z.int().nonnegative(),
@@ -472,6 +489,7 @@ export type JsonObject = z.infer<typeof JsonObjectSchema>;
 export type ArtifactRef = z.infer<typeof ArtifactRefSchema>;
 export type FileArtifact = z.infer<typeof FileArtifactSchema>;
 export type LinkArtifact = z.infer<typeof LinkArtifactSchema>;
+export type FilesArtifact = z.infer<typeof FilesArtifactSchema>;
 export type Layout = z.infer<typeof LayoutSchema>;
 export type SkipOutput = z.infer<typeof SkipOutputSchema>;
 

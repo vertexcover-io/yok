@@ -249,9 +249,10 @@ const toArtifactRows = (runId: string, state: State | null, createdAt: string) =
       nodeRunId: nodeRun.nodeRunId,
       type: artifact.type,
       name: artifact.name,
-      path: "path" in artifact ? artifact.path : null,
+      path: "path" in artifact ? artifact.path : "files" in artifact ? artifact.files : null,
       url: "url" in artifact ? artifact.url : null,
       metadata: getPRMetadata(artifact),
+      internal: "internal" in artifact && artifact.internal === true,
       createdAt,
     })),
   );

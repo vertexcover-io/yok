@@ -43,6 +43,7 @@ import {
   nextStep,
   notifyThreadFromEnv,
   readStateKey,
+  reportProgress,
   terminalName,
 } from "./runs.ts";
 import { DEMO_STAGES, writeStages } from "./workflow/test-stages.ts";
@@ -1409,4 +1410,102 @@ describe("allowQuestion", () => {
       expect(state?.questionAllowed !== undefined).toBe(opens);
     },
   );
+});
+
+describe("reportProgress", () => {
+  const progressEvents = async (ref: StagedRef) =>
+    (await ref.storage.runs.readEvents(ref.id)).filter(
+      (event) => event.type === "workflow.node.progressed",
+    );
+
+  test("a stage in a loop that reports on both rounds stores each trimmed line under its own node run, with the stage and the loop as parent, and leaves the run's state as it was", async () => {
+    const { ref } = await stagedRun(`  - id: l
+    type: loop
+    until: "{{ iteration.index == iteration.max }}"
+    maxIterations: 2
+    nodes:
+${stageNode("build", "plain").replaceAll(/^ {2}/gm, "      ")}`);
+    const first = await nextSingleStep(ref);
+    const readFolded = async () => ({
+      ...(await ref.storage.runs.readState(ref.id)),
+      lastEventSeq: null,
+    });
+    const before = await readFolded();
+
+    const reported = await reportProgress(
+      ref.storage,
+      ref,
+      first.nodeRunId,
+      " Phase 1 of 2 done\n",
+    );
+
+    expect(reported).toEqual({
+      ok: true,
+      value: { nodeRunId: first.nodeRunId, text: "Phase 1 of 2 done" },
+    });
+    expect(await readFolded()).toEqual(before);
+    await completeStep(ref, first, ["l"]);
+    const second = await nextSingleStep(ref);
+    await reportProgress(ref.storage, ref, second.nodeRunId, "Phase 2 of 2 done");
+    expect(second.nodeRunId).not.toBe(first.nodeRunId);
+    expect(await progressEvents(ref)).toMatchObject([
+      {
+        nodeId: "build",
+        nodeRunId: first.nodeRunId,
+        stage: "plain",
+        payload: { text: "Phase 1 of 2 done", parents: ["l"] },
+      },
+      {
+        nodeId: "build",
+        nodeRunId: second.nodeRunId,
+        stage: "plain",
+        payload: { text: "Phase 2 of 2 done", parents: ["l"] },
+      },
+    ]);
+  });
+
+  test("a top-level prompt-only agent node's line carries no stage and no parents", async () => {
+    const { ref } = await stagedRun("  - { id: ask, type: agent, prompt: look, input: {} }\n");
+    const { nodeRunId } = await nextSingleStep(ref);
+
+    await reportProgress(ref.storage, ref, nodeRunId, "Read the logs");
+
+    const [event] = await progressEvents(ref);
+    expect(event).toMatchObject({ nodeId: "ask", nodeRunId });
+    expect(event).not.toHaveProperty("stage");
+    expect(event?.payload).toEqual({ text: "Read the logs" });
+  });
+
+  test.each([
+    ["blank", "  \n", "is empty"],
+    ["201 characters long", "a".repeat(201), "over 200 characters"],
+    ["on two lines", "one\ntwo", "more than one line"],
+  ])("a line that is %s is refused and not stored", async (_name, text, reason) => {
+    const { ref } = await stagedRun(stageNode("build", "plain"));
+    const { nodeRunId } = await nextSingleStep(ref);
+
+    const reported = await reportProgress(ref.storage, ref, nodeRunId, text);
+
+    expect(reported).toMatchObject({ ok: false, error: expect.stringContaining(reason) });
+    expect(await progressEvents(ref)).toEqual([]);
+  });
+
+  test("an unknown node run, a finished one and a running exec node's are each refused by id, and nothing is stored", async () => {
+    const { ref } = await stagedRun(stageNode("build", "plain") + execNode("check"));
+    const build = await nextSingleStep(ref);
+    await completeStep(ref, build);
+    const check = await nextSingleStep(ref);
+
+    for (const [nodeRunId, reason] of [
+      ["nr-unknown", "not the step this run is running"],
+      [build.nodeRunId, "not the step this run is running"],
+      [check.nodeRunId, "node of type exec"],
+    ] as const) {
+      const reported = await reportProgress(ref.storage, ref, nodeRunId, "Still going");
+      expect(reported).toMatchObject({ ok: false, error: expect.stringContaining(reason) });
+      expect(reported.ok ? "" : reported.error).toContain(nodeRunId);
+    }
+
+    expect(await progressEvents(ref)).toEqual([]);
+  });
 });

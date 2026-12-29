@@ -5,7 +5,13 @@ description: >
   standard, and return the findings as a fix list. Never edits files. Runs as the
   review-regression-tests node in the regression workflow's review loop, after
   write-regression-tests.
-summary: Say the verdict, which pass this was, and how many findings are open.
+summary: |-
+  Start with the verdict in plain words and the number of rounds. Then count the findings, fixed
+  and open, and give the behaviour the worst open one leaves unprotected.
+  For example:
+    Changes requested after 1 round
+    Fixed: 0    Open: 2
+    Worst open: no test would catch a coupon applied twice
 mode: inline
 allowed-tools: [Agent, Bash, Read, Write, Grep, Glob, Skill]
 tier: deep

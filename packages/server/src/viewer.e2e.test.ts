@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { summarize } from "@yok/core";
-import type { IStorage, State, WorkflowRun } from "@yok/sdk";
-import { noopLogger } from "@yok/sdk";
+import type { IStorage, NodeRun, State, WorkflowRun } from "@yok/sdk";
+import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage, withStorage } from "@yok/sdk/internal";
+import type { Locator, Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
 import { sessionSecret, signValue } from "./identity.ts";
@@ -14,7 +15,6 @@ import { startServer } from "./server.ts";
 import {
   barShown,
   DESIGN,
-  ensureCommentMode,
   evaluate,
   ORCHESTRATE,
   openBrowser,
@@ -24,6 +24,7 @@ import {
   storeRun,
   tempDir,
   until,
+  waitFor,
 } from "./test-browser.ts";
 import { viewerRoutes } from "./viewer.ts";
 
@@ -141,6 +142,27 @@ const MODULE_PAGE = `<!doctype html><html><body>
 <script>fetch("./module.json").then((r) => r.json()).then((d) => { document.getElementById("data").textContent = d.word; });</script>
 </body></html>`;
 
+const DIAGRAM = [
+  "# Flow",
+  "",
+  "Before the diagram.",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  Browser --> Server",
+  "```",
+  "",
+  "After the diagram.",
+  "",
+  "- Outer item",
+  "  - Inner item",
+  "",
+].join("\n");
+
+const DRAWN_PAGE = `<!doctype html><html><body style="margin:40px"><p>Read this first.</p><div id="host"></div>
+<script>setTimeout(() => { document.getElementById("host").innerHTML = '<svg width="300" height="120"><text x="20" y="40">Browser</text><text x="180" y="40">Server</text></svg>'; }, 300);</script>
+</body></html>`;
+
 const gapBelowHead = (heading: string): string => `(() => {
   const head = document.querySelector('#docHead').getBoundingClientRect().bottom;
   const target = [...document.querySelectorAll('#docRoot h1, #docRoot h2, #docRoot h3')].find((h) => h.textContent === ${JSON.stringify(heading)});
@@ -163,6 +185,8 @@ const ARTIFACTS: Readonly<Record<string, string>> = {
   "design.md": DESIGN,
   "mock.html": MOCKUP,
   "module.html": MODULE_PAGE,
+  "diagram.md": DIAGRAM,
+  "drawn.html": DRAWN_PAGE,
   "module.js": 'document.getElementById("mod").textContent = "module ran";',
   "module.json": '{ "word": "fetched" }',
   "code.md": CODE,
@@ -173,18 +197,20 @@ const ARTIFACTS: Readonly<Record<string, string>> = {
   "scenarios.md": CHECKLIST,
 };
 
+const ALL_FILES = Object.keys(ARTIFACTS).map((name) => `artifacts/${name}`);
+
 // Every test starts from the seeded files, no comments and no state: removing the run row takes
 // its comments.
 const resetRun = async (storage: IStorage, run: WorkflowRun, runDir: string): Promise<void> => {
   stopDeliveries();
-  await storeRun(storage, run);
+  await storeRun(storage, run, seedState(runDir, {}), ALL_FILES);
   for (const [name, text] of Object.entries(ARTIFACTS))
     writeFileSync(join(runDir, "artifacts", name), text);
 };
 
-// The first card holding TEXT: a Markdown file's card in its text, else the panel's.
+// The first card in the panel holding TEXT.
 const cardWith = (text: string): string =>
-  `[...document.querySelectorAll('#docRoot .inline-threads .card, #threadsPanel .card')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
+  `[...document.querySelectorAll('#threadsPanel .card')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
 
 describe("viewer in a browser", () => {
   let home: string;
@@ -197,7 +223,7 @@ describe("viewer in a browser", () => {
   // a file storage: the orchestrate commands this suite spawns open the same home's yok.db
   let storage: IStorage;
   let run: WorkflowRun;
-  const putState = (state: State) => storeRun(storage, run, state);
+  const putState = (state: State) => storeRun(storage, run, state, ALL_FILES);
 
   beforeAll(async () => {
     home = tempDir();
@@ -229,9 +255,11 @@ describe("viewer in a browser", () => {
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
+        gitExec: execWithTimeout(60_000),
         providerFor: () => claudeOver(host),
         host,
         home: QUESTION_HOME,
+        gated: false,
         log: noopLogger,
         now: () => new Date(),
         storage,
@@ -255,65 +283,54 @@ describe("viewer in a browser", () => {
     await storage.close();
   });
 
-  test("SC33, SC14: Comment mode gates the selection bar, Add to batch holds comments listed by place until Send 2, and both reach the agent's status", async () => {
+  test("SC33, SC14: selecting words offers Comment alone, and each sent comment stands in the panel in the order it was sent, with its quote and number, and reaches the agent's status", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    await evaluate("localStorage.setItem('yok-viewer:comment-mode','off')");
-    await page.reload();
-    await until("!!document.querySelector('#docRoot')");
 
-    await selectText(false, "one file per run");
-    await Bun.sleep(600);
-    expect(await evaluate(barShown)).toBe(false);
-
-    await page.click("#modeBtn");
-    await selectText(false, "one file per run");
-    await until(barShown);
-
-    await page.click("#selbar button[data-kind=comment]");
-    await page.fill("#composerText", "Why only one file?");
-    await page.click("#batchBtn");
-    await until("document.querySelector('.batch') !== null");
-    expect(await evaluate("document.querySelector('#docRoot mark.hl.is-draft') !== null")).toBe(
-      true,
-    );
-    expect(await evaluate("document.querySelector('.batch .group-label').textContent")).toContain(
-      "Not sent yet",
-    );
-
-    await selectText(false, "Start small");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
-    await page.fill("#composerText", "How small?");
-    await page.click("#batchBtn");
-    await until("document.querySelectorAll('.batch .card').length === 2");
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('.batch .card')].map((c) => c.textContent.includes('How small?'))",
-      ),
-    ).toEqual([true, false]);
-    const before = await (await fetch(`${viewer.origin}/runs/r1/comments`)).json();
-    expect(before.comments).toEqual([]);
-
-    expect(await evaluate("document.querySelector('#sendBtn').textContent")).toBe(
-      "Send 2 to the agent",
-    );
-    await page.click("#sendBtn");
-    await until("document.querySelector('.batch') === null");
-    await until(
-      "[...document.querySelectorAll('#docRoot .inline-threads .card .status')].filter((s) => s.textContent === 'With the agent').length === 2",
-      5000,
-    );
-  }, 60000);
-
-  test("the composer's To switch starts on Agent; Team changes the placeholder, the one send button and the border; ⌘↵ sends to the picked audience; and the delete kind is locked to Agent", async () => {
-    await page.goto(`${url}#artifacts/design.md`);
-    await until("!!document.querySelector('#docRoot')");
-    await ensureCommentMode();
-    const compose = async (kind: string, words: string): Promise<void> => {
+    const comment = async (words: string, text: string): Promise<void> => {
       await selectText(false, words);
       await until(barShown);
-      await page.click(`#selbar button[data-kind=${kind}]`);
+      expect(await page.locator("#selbar button").allTextContents()).toEqual(["Comment"]);
+      await page.click("#selbar button[data-kind=comment]");
+      await page.fill("#composerText", text);
+      await page.click("#sendNowBtn");
+      await page.locator("#threadsPanel .card.focus", { hasText: text }).waitFor();
+      expect(await page.locator("#composer").count()).toBe(0);
+    };
+    await comment("one file per run", "Why just one file?");
+    await comment("Start small", "How small?");
+    const sent = page.locator("#threadsPanel .card");
+    await page.locator("#docRoot mark[data-number='2']").waitFor();
+    expect(await sent.locator(".card-number").allTextContents()).toEqual(["1", "2"]);
+    expect(
+      await evaluate(
+        "[...document.querySelectorAll('#docRoot mark[data-number]')].map((m) => [m.dataset.number, m.textContent])",
+      ),
+    ).toEqual([
+      ["2", "Start small"],
+      ["1", "one file per run"],
+    ]);
+    await until(
+      "[...document.querySelectorAll('#threadsPanel .card .status')].filter((s) => s.textContent === 'Sent').length === 2",
+      5000,
+    );
+    expect((await storage.comments.list("r1")).map((c) => c.text).toSorted()).toEqual([
+      "How small?",
+      "Why just one file?",
+    ]);
+    expect(await page.locator("#threadsPanel .card .quote").allTextContents()).toEqual([
+      "one file per run",
+      "Start small",
+    ]);
+  }, 60000);
+
+  test("the composer's To switch starts on Agent; Team changes the placeholder, the one send button and the border; and ⌘↵ sends to the picked audience and opens its side of the panel", async () => {
+    await page.goto(`${url}#artifacts/design.md`);
+    await until("!!document.querySelector('#docRoot')");
+    const compose = async (words: string): Promise<void> => {
+      await selectText(false, words);
+      await until(barShown);
+      await page.click("#selbar button[data-kind=comment]");
     };
     const option = (name: string) => page.locator("#composerAudience").getByRole("radio", { name });
     const checked = async () => [
@@ -323,7 +340,6 @@ describe("viewer in a browser", () => {
     type Shown = Readonly<{
       placeholder: string;
       send: string;
-      batch: boolean;
       border: string;
       sendColor: string;
       agentColor: string;
@@ -335,20 +351,18 @@ describe("viewer in a browser", () => {
         return {
           placeholder: document.querySelector('#composerText').placeholder,
           send: send.textContent,
-          batch: !document.querySelector('#batchBtn').hidden,
           border: getComputedStyle(document.querySelector('#composer')).borderTopColor,
           sendColor: getComputedStyle(send).backgroundColor,
           agentColor: getComputedStyle(agent).color,
         };
       })()`)) as Shown;
 
-    await compose("comment", "Start small");
+    await compose("Start small");
     expect(await checked()).toEqual([true, false]);
     const forAgent = await shown();
     expect(forAgent).toMatchObject({
       placeholder: "Ask or tell the agent…",
       send: "Send ⌘↵",
-      batch: true,
     });
     expect([forAgent.border, forAgent.sendColor]).toEqual([
       forAgent.agentColor,
@@ -361,7 +375,6 @@ describe("viewer in a browser", () => {
     expect(forTeam).toMatchObject({
       placeholder: "Note for teammates. The agent won't see this.",
       send: "Post for team ⌘↵",
-      batch: false,
     });
     expect(forTeam.border).not.toBe(forAgent.border);
     expect(forTeam.sendColor).not.toBe(forAgent.sendColor);
@@ -370,15 +383,18 @@ describe("viewer in a browser", () => {
     await page.fill("#composerText", "For the team only");
     await page.keyboard.press("Control+Enter");
     await until(
-      "document.querySelector('#threadsPanel [data-tab=team] .count').textContent === '1'",
+      "document.querySelector('#threadsPanel [data-tab=team] .count')?.textContent === '1'",
     );
 
-    await compose("comment", "one file per run");
+    await compose("one file per run");
     expect(await checked()).toEqual([true, false]);
     await page.fill("#composerText", "For the agent only");
     await page.keyboard.press("Control+Enter");
     await until(
       "document.querySelector('#threadsPanel [data-tab=agent] .count').textContent === '1'",
+    );
+    await until(
+      "document.querySelector('#threadsPanel [data-tab=agent]').getAttribute('aria-selected') === 'true'",
     );
     const stored = (await (await fetch(`${viewer.origin}/runs/r1/comments`)).json()) as {
       comments: { text: string; audience: string }[];
@@ -387,13 +403,6 @@ describe("viewer in a browser", () => {
       ["For the team only", "team"],
       ["For the agent only", "agent"],
     ]);
-
-    await compose("delete", "A second sentence");
-    expect(await checked()).toEqual([true, false]);
-    expect(await option("Team").isDisabled()).toBe(true);
-    expect(await evaluate("document.querySelector('#composerText').placeholder")).toBe(
-      "Why? (optional)",
-    );
   }, 60000);
 
   test("SC324 (SC34): a reply sent by the agent from another process and an edit by the agent appear without a reload", async () => {
@@ -448,7 +457,7 @@ describe("viewer in a browser", () => {
     );
     expect(await reply.exited).toBe(0);
     await until(
-      "document.querySelector('#docRoot .inline-threads .card[data-cid=c1]').textContent.includes('Simpler to review.') && document.querySelector('#docRoot .inline-threads .card[data-cid=c1] .status').textContent === 'Answered'",
+      "document.querySelector('#threadsPanel .card[data-cid=c1]').textContent.includes('Simpler to review.') && document.querySelector('#threadsPanel .card[data-cid=c1] .status').textContent === 'Sent'",
       3500,
     );
 
@@ -456,14 +465,8 @@ describe("viewer in a browser", () => {
       join(runDir, "artifacts", "design.md"),
       DESIGN.replace("Keep one file per run so the page stays simple. ", ""),
     );
-    await until(
-      "document.querySelector('#toast').textContent === 'design.md changed' && !document.querySelector('#toast').hidden",
-      3500,
-    );
-    await until(
-      "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
-      3500,
-    );
+    await page.locator(".notice", { hasText: "design.md changed" }).waitFor();
+    await until("document.querySelector('#threadsPanel [data-fold=Outdated]') !== null", 3500);
     const [c1] = await storage.comments.list("r1");
     expect(c1?.thread.at(-1)).toMatchObject({ by: "agent", text: "Simpler to review." });
   }, 30000);
@@ -488,7 +491,8 @@ describe("viewer in a browser", () => {
     const text = `First paragraph.\n\nSecond with **bold** and \`code\`:\n\n- a\n- b\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\``;
     await storage.comments.reply("r1", comment?.id ?? "", { status: "answered", text });
     await page.goto(`${url}#artifacts/design.md`);
-    const reply = "#docRoot .inline-threads .card .msg.agent";
+    const reply = "#threadsPanel .card .msg.agent";
+    await page.locator("#threadsPanel .fold-line").click();
     await until(`!!document.querySelector(${JSON.stringify(`${reply} pre`)})`);
 
     // O12
@@ -502,22 +506,18 @@ describe("viewer in a browser", () => {
     expect(await reads("li")).toEqual(["a", "b"]);
     // O13
     expect(
-      await evaluate(
-        "document.querySelector('#docRoot .inline-threads .card .msg.user .md').innerText",
-      ),
+      await evaluate("document.querySelector('#threadsPanel .card .msg.user .md').innerText"),
     ).toBe("first line\nsecond line");
     // O14
     const pre = `document.querySelector(${JSON.stringify(`${reply} pre`)})`;
     expect(await evaluate(`${pre}.scrollWidth > ${pre}.clientWidth`)).toBe(true);
     expect(
       await evaluate(
-        "document.querySelector('#docRoot .inline-threads .card').offsetWidth <= document.querySelector('#docRoot .inline-threads').clientWidth",
+        "document.querySelector('#threadsPanel .card').offsetWidth <= document.querySelector('#threadsPanel').clientWidth",
       ),
     ).toBe(true);
   }, 30000);
 
-  const inlineCard = (cid: string): string =>
-    `document.querySelector('#docRoot .inline-threads .card[data-cid=${cid}]')`;
   const panelCard = (cid: string): string =>
     `document.querySelector('#threadsPanel .card[data-cid=${cid}]')`;
   const panelTab = (tab: string): string =>
@@ -561,104 +561,122 @@ describe("viewer in a browser", () => {
   };
   const START_SMALL = { quote: "Start small", before: "", after: " and grow." };
 
-  test("SC9710: on a Markdown artifact each thread is a full card under its text and a compact entry in its tab, and Go to text rings the inline card", async () => {
+  const card = (cid: string) => page.locator(`#threadsPanel .card[data-cid="${cid}"]`);
+  const isOpen = async (cid: string) =>
+    (await card(cid).locator(".fold-line").getAttribute("aria-expanded")) === "true";
+  const pressReply = (cid: string) =>
+    card(cid).getByRole("button", { name: "Reply", exact: true }).click();
+  const countOn = (tab: string) => page.locator(`#threadsPanel [data-tab=${tab}] .count`);
+
+  test("a long comment shows its first lines until its button is pressed, a redraw keeps it as it was left, a short one has no button, and an answer that was waited for shows whole", async () => {
+    const long = Array.from({ length: 30 }, (_, n) => `- point ${n + 1}`).join("\n");
+    await addTeammateComment(long);
+    await addTeammateComment("Short.");
+    await page.goto(`${url}#artifacts/design.md`);
+    await page.click("#threadsPanel [data-tab=team]");
+    const moreOf = (cid: string) => card(cid).locator(".clip-btn").first();
+    const sizes = (cid: string) =>
+      card(cid)
+        .locator(".clip")
+        .last()
+        .evaluate((clip) => [clip.clientHeight, clip.scrollHeight] as const);
+    const isWhole = async (cid: string): Promise<boolean> => {
+      const [shown, all] = await sizes(cid);
+      return shown >= all;
+    };
+
+    await moreOf("c1").waitFor();
+    expect(await isWhole("c1")).toBe(false);
+    expect([await isWhole("c2"), await moreOf("c2").isVisible()]).toEqual([true, false]);
+    await moreOf("c1").click();
+    expect(await isWhole("c1")).toBe(true);
+    await addTeammateComment("Another one, which draws the panel again.");
+    await card("c3").waitFor();
+    expect(await isWhole("c1")).toBe(true);
+    await moreOf("c1").click();
+    expect(await isWhole("c1")).toBe(false);
+
+    await postAgentComment("Why one?", ONE_FILE);
+    await page.click("#threadsPanel [data-tab=agent]");
+    await card("c4").locator(".awaited").waitFor();
+    await storage.comments.reply("r1", "c4", { status: "answered", text: long });
+    await card("c4").locator(".replies .clip").waitFor();
+    expect(await isWhole("c4")).toBe(true);
+    await page.reload();
+    await card("c4").locator(".fold-line").click();
+    expect(await isWhole("c4")).toBe(false);
+  }, 30000);
+
+  test("SC9710: a Markdown artifact holds the numbered marks of its threads and no card, each tab lists its own cards, and a thread ends at its first message until it is opened", async () => {
     await postAgentComment("Why one?", ONE_FILE);
     await storage.comments.reply("r1", "c1", { status: "answered", text: "**Yes** — see `x`" });
     await addTeammateComment("Too vague.", START_SMALL);
     await addTeammateComment("Reads well overall.");
     await page.setViewportSize({ width: 1440, height: 420 });
     await page.goto(`${url}#artifacts/design.md`);
-    await until(`!!${inlineCard("c1")} && !!${inlineCard("c2")} && !!${inlineCard("c3")}`);
+    await card("c1").waitFor();
 
     // O22
-    const cardsAfter = (words: string): Promise<unknown> =>
-      evaluate(
-        `[...[...document.querySelectorAll('#docRoot > p')].find((p) => p.textContent.includes(${JSON.stringify(words)})).nextElementSibling.querySelectorAll('.card')].map((c) => c.dataset.cid)`,
-      );
-    expect(await cardsAfter("one file per run")).toEqual(["c1"]);
-    expect(await cardsAfter("Start small")).toEqual(["c2"]);
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#docRoot > :first-child.inline-threads .card')].map((c) => c.dataset.cid)",
-      ),
-    ).toEqual(["c3"]);
-    for (const cid of ["c1", "c2", "c3"]) {
-      expect(
-        await evaluate(
-          `['.card-head', '.avatar', '.who', '.when'].every((s) => !!${inlineCard(cid)}.querySelector(s))`,
-        ),
-      ).toBe(true);
-    }
-    expect(await evaluate(`${inlineCard("c2")}.querySelector('.who').textContent`)).toBe("bo");
+    expect(await page.locator("#docRoot .card").count()).toBe(0);
+    const marks = page.locator("#docRoot mark[data-number]");
+    expect(await marks.evaluateAll((all) => all.map((m) => m.getAttribute("data-cid")))).toEqual([
+      "c2",
+      "c1",
+    ]);
 
-    // O23
-    expect(
-      await evaluate(`${inlineCard("c1")}.querySelector('.msg.agent strong').textContent`),
-    ).toBe("Yes");
-    expect(await evaluate(`${inlineCard("c1")}.querySelector('.msg.agent code').textContent`)).toBe(
-      "x",
-    );
+    // O23, O24
+    expect(await countOn("agent").textContent()).toBe("1");
+    expect(await countOn("team").textContent()).toBe("2");
+    expect(await card("c1").locator(".card-head .status").textContent()).toBe("Sent");
+    expect(await isOpen("c1")).toBe(false);
+    expect(await card("c1").locator(".msg.agent, .card-foot").count()).toBe(0);
+    await card("c1").locator(".fold-line").click();
+    expect(await isOpen("c1")).toBe(true);
+    expect(await card("c1").locator(".msg.agent strong").textContent()).toBe("Yes");
+    expect(await card("c1").locator(".msg.agent code").textContent()).toBe("x");
+    expect(await card("c1").locator(".reply-box").count()).toBe(0);
+    expect(await card("c1").locator(".card-foot button").allTextContents()).toEqual([
+      "Reply",
+      "Resolve",
+    ]);
 
-    // O24
-    expect(await evaluate(`${panelTab("agent")}.textContent`)).toBe("Agent 1");
-    expect(await evaluate(`${panelTab("team")}.textContent`)).toBe("Team 2");
-    expect(await evaluate(`${panelTab("agent")}.getAttribute('aria-selected')`)).toBe("true");
-    expect(await evaluate(`${panelCard("c1")}.classList.contains('compact')`)).toBe(true);
-    expect(await evaluate(`${panelCard("c1")}.querySelector('.go').textContent`)).toBe(
-      "Go to text",
-    );
-    expect(await evaluate("document.querySelector('#threadsPanel .tab-note').textContent")).toBe(
-      "Between you and the run's agent. Never posted to GitHub.",
-    );
     await page.click("#threadsPanel [data-tab=team]");
-    await until(`${panelTab("team")}.getAttribute('aria-selected') === 'true'`);
-    expect(await evaluate("document.querySelector('#threadsPanel .tab-note').textContent")).toBe(
-      "Your team on yok. Stays here; never posted to GitHub.",
-    );
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#threadsPanel .card.compact')].map((c) => c.dataset.cid).sort()",
-      ),
-    ).toEqual(["c2", "c3"]);
+    await card("c2").waitFor();
+    expect(await card("c2").locator(".who").textContent()).toBe("Bo");
     await addTeammateComment("Was this cut?", {
       quote: "words no longer here",
       before: "",
       after: "",
     });
-    await until(
-      "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
-    );
-    expect(await evaluate(`${panelCard("c4")}.classList.contains('inline')`)).toBe(true);
-    expect(await evaluate(`${panelCard("c4")}.querySelector('.card-head').textContent`)).toContain(
-      "was “words no longer here”",
-    );
-    expect(await evaluate(inlineCard("c4"))).toBeNull();
+    await page.locator("#threadsPanel [data-fold=Outdated]").waitFor();
+    expect(await card("c4").locator(".quote").textContent()).toBe("words no longer here");
 
-    // O25
-    await evaluate(
-      "document.querySelector('#docPane').scrollTop = document.querySelector('#docPane').scrollHeight",
-    );
-    await page.click("#threadsPanel .card[data-cid=c2] .go");
-    await until(`${inlineCard("c2")}.classList.contains('focus')`);
+    // O25: a press on what a comment is on brings the words on screen, and a press on a mark opens its thread
+    await page.click("#threadsPanel [data-tab=agent]");
+    await card("c1").locator(".fold-line").click();
+    expect(await isOpen("c1")).toBe(false);
+    await page.click("#threadsPanel [data-tab=team]");
+    const pane = page.locator("#docPane");
+    await pane.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+    await card("c2").locator(".card-context").click();
     await until(`(() => {
-      const card = ${inlineCard("c2")}.getBoundingClientRect();
+      const mark = document.querySelector('#docRoot mark[data-cid=c2]').getBoundingClientRect();
       const pane = document.querySelector('#docPane').getBoundingClientRect();
-      return card.top >= pane.top && card.bottom <= pane.bottom;
+      return mark.top >= pane.top && mark.bottom <= pane.bottom;
     })()`);
-    expect(await evaluate(`${panelTab("team")}.getAttribute('aria-selected')`)).toBe("true");
     await page.click("#docRoot mark[data-cid=c1]");
     await until(`${panelTab("agent")}.getAttribute('aria-selected') === 'true'`);
     expect(await evaluate(`${panelCard("c1")}.classList.contains('focus')`)).toBe(true);
+    expect(await isOpen("c1")).toBe(true);
   }, 30000);
 
-  test("SC9709: cards placed in the document leave highlights on their words, keep card words out of a new comment's anchor, and refuse a selection in or across a card", async () => {
+  test("SC9709: threads leave highlights on their words, and the words around a new comment are the file's own", async () => {
     writeFileSync(
       join(runDir, "artifacts", "design.md"),
       [
         "# Design",
         "Alpha one opens.",
         "Bravo two holds the agent word.",
-        "Charlie three.",
         "Delta four holds the team word.",
         "Echo five closes.",
         "",
@@ -669,31 +687,20 @@ describe("viewer in a browser", () => {
       before: "Bravo two holds the ",
       after: ".",
     });
-    // tall enough that the fifth paragraph, below two cards, and its selection bar are on screen
-    await page.setViewportSize({ width: 1280, height: 1400 });
-    await page.goto(`${url}#artifacts/design.md`);
-    await until(`!!${inlineCard("c1")}`);
     await addTeammateComment("And this?", {
       quote: "team word",
       before: "Delta four holds the ",
       after: ".",
     });
-    await until(`!!${inlineCard("c2")}`);
-    const blockAfter = (words: string): Promise<unknown> =>
-      evaluate(
-        `[...document.querySelectorAll('#docRoot > p')].find((p) => p.textContent.includes(${JSON.stringify(words)})).nextElementSibling.querySelector('.card')?.dataset.cid`,
-      );
-    expect([await blockAfter("Bravo two"), await blockAfter("Delta four")]).toEqual(["c1", "c2"]);
+    await page.goto(`${url}#artifacts/design.md`);
+    await card("c1").waitFor();
 
     // O19
-    const marked = (cid: string): Promise<unknown> =>
-      evaluate(
-        `[...document.querySelectorAll('#docRoot mark[data-cid=${cid}]')].map((m) => m.textContent).join('')`,
-      );
-    expect([await marked("c1"), await marked("c2")]).toEqual(["agent word", "team word"]);
+    const marked = (cid: string) =>
+      page.locator(`#docRoot mark[data-cid=${cid}]`).allTextContents();
+    expect([await marked("c1"), await marked("c2")]).toEqual([["agent word"], ["team word"]]);
 
     // O20
-    await ensureCommentMode();
     await selectText(false, "Echo five");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
@@ -703,34 +710,9 @@ describe("viewer in a browser", () => {
     const stored = (await storage.comments.list("r1")).find((c) => c.text === "Close stronger.");
     const anchor = stored?.anchor !== undefined && "quote" in stored.anchor ? stored.anchor : null;
     expect(anchor?.quote).toBe("Echo five");
-    const docWords = await evaluate(`(() => {
-      const copy = document.querySelector('#docRoot').cloneNode(true);
-      for (const box of copy.querySelectorAll('.inline-threads')) box.remove();
-      return copy.textContent;
-    })()`);
+    const docWords = await page.locator("#docRoot").textContent();
     expect(docWords).toContain(`${anchor?.before}Echo five${anchor?.after}`);
     expect(anchor?.before).toContain("team word.");
-
-    // O21
-    const select = (js: string) =>
-      evaluate(`(() => {
-        const range = document.createRange();
-        ${js}
-        const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
-        return true;
-      })()`);
-    const textIn = (selector: string): string =>
-      `[...document.querySelectorAll(${JSON.stringify(selector)})].find((n) => n.firstChild?.nodeType === 3).firstChild`;
-    await select(`const t = ${textIn("#docRoot .inline-threads .card[data-cid=c1] .msg .md p")};
-      range.setStart(t, 0); range.setEnd(t, 3);`);
-    await Bun.sleep(600);
-    expect(await evaluate(barShown)).toBe(false);
-    await select(`const ps = [...document.querySelectorAll('#docRoot > p')];
-      const from = ps.find((p) => p.textContent.includes('Bravo two')).firstChild;
-      const to = ps.find((p) => p.textContent.includes('Charlie three')).firstChild;
-      range.setStart(from, 0); range.setEnd(to, 7);`);
-    await Bun.sleep(600);
-    expect(await evaluate(barShown)).toBe(false);
   }, 30000);
 
   test("SC9711: a reply on an agent card is stored and typed to the agent, a reply on a team card is only stored, and a half-typed reply survives a redraw with its box still focused", async () => {
@@ -741,35 +723,26 @@ describe("viewer in a browser", () => {
     await postAgentComment("Why one?", ONE_FILE);
     await addTeammateComment("Too vague.", START_SMALL);
     await page.goto(`${url}#artifacts/design.md`);
-    await until(`${inlineCard("c1")}?.querySelector('.status').textContent === 'With the agent'`);
+    await card("c1").locator(".status", { hasText: "Sent" }).waitFor();
 
     // O26
-    await evaluate(`(() => {
-      window.seen = [];
-      const record = () => {
-        const words = ${inlineCard("c1")}?.querySelector('.status')?.textContent;
-        if (words && words !== window.seen.at(-1)) window.seen.push(words);
-      };
-      new MutationObserver(record).observe(document.querySelector('#docRoot'), { childList: true, subtree: true, characterData: true });
-      return true;
-    })()`);
     const typedBefore = typed.length;
-    await page.fill("#docRoot .inline-threads .card[data-cid=c1] input", "And the tests?");
-    await page.press("#docRoot .inline-threads .card[data-cid=c1] input", "Enter");
-    await until("window.seen.at(-1) === 'With the agent' && window.seen.includes('Sending')");
-    expect(await evaluate("window.seen.slice(window.seen.indexOf('Sending'))")).toEqual([
-      "Sending",
-      "With the agent",
-    ]);
+    await pressReply("c1");
+    await card("c1").getByRole("textbox").fill("And the tests?");
+    await card("c1").getByRole("textbox").press("Enter");
+    await card("c1").locator(".replies", { hasText: "And the tests?" }).waitFor();
+    await waitFor(() => typed.slice(typedBefore).some((call) => call.includes("And the tests?")));
+    await waitFor(() => typed.slice(typedBefore).includes("keys:Enter"));
     const [c1] = await storage.comments.list("r1");
     expect(c1?.thread.at(-1)).toMatchObject({ by: "user", text: "And the tests?" });
-    expect(typed.slice(typedBefore).some((call) => call.includes("And the tests?"))).toBe(true);
 
     // O27
     const typedBeforeTeam = typed.length;
-    await page.fill("#docRoot .inline-threads .card[data-cid=c2] input", "Agreed, cut it.");
-    await page.press("#docRoot .inline-threads .card[data-cid=c2] input", "Enter");
-    await until(`${inlineCard("c2")}.textContent.includes('Agreed, cut it.')`);
+    await page.click("#threadsPanel [data-tab=team]");
+    await pressReply("c2");
+    await card("c2").getByRole("textbox").fill("Agreed, cut it.");
+    await card("c2").getByRole("textbox").press("Enter");
+    await card("c2").locator(".replies", { hasText: "Agreed, cut it." }).waitFor();
     const c2 = (await storage.comments.list("r1")).find((c) => c.id === "c2");
     expect(c2?.thread.at(-1)).toMatchObject({ by: "user", text: "Agreed, cut it." });
     await Bun.sleep(500);
@@ -778,68 +751,51 @@ describe("viewer in a browser", () => {
     expect(posts).toContain("/runs/r1/comments/c2/reply");
 
     // O28
-    await page.fill("#docRoot .inline-threads .card[data-cid=c1] input", "half typed");
-    await evaluate(`${inlineCard("c1")}.querySelector('input').dataset.old = 'yes', true`);
+    await page.click("#threadsPanel [data-tab=agent]");
+    const box = card("c1").getByRole("textbox");
+    await box.fill("half typed");
+    await box.evaluate((input) => input.setAttribute("data-old", "yes"));
     await storage.comments.reply("r1", "c1", { status: "answered", text: "Covered by SC1." });
-    await until(`${inlineCard("c1")}.textContent.includes('Covered by SC1.')`, 3500);
-    const input = `${inlineCard("c1")}.querySelector('input')`;
-    expect(await evaluate(`[${input}.dataset.old ?? null, ${input}.value]`)).toEqual([
-      null,
-      "half typed",
-    ]);
-    await until(`document.activeElement === ${input}`, 2000);
+    await card("c1").locator(".replies", { hasText: "Covered by SC1." }).waitFor();
+    expect(await box.getAttribute("data-old")).toBeNull();
+    expect(await box.inputValue()).toBe("half typed");
+    await until(`document.activeElement === ${panelCard("c1")}.querySelector('input')`, 2000);
     await page.keyboard.type(" too");
-    expect(await evaluate(`${input}.value`)).toBe("half typed too");
+    expect(await box.inputValue()).toBe("half typed too");
   }, 30000);
 
-  test("SC9720 O43: Resolve on team c2's inline card folds it and fades its Team entry, a reload keeps both, and Unresolve brings back its reply and reply box", async () => {
+  test("SC9720 O43: Resolve on team c2's card folds and fades it, a reload keeps both, and Unresolve brings back its reply", async () => {
     await postAgentComment("Why one?", ONE_FILE);
     await addTeammateComment("Too vague.", START_SMALL);
     await storage.comments.addUserReply("r1", "c2", "Agreed.", { runState: "running" });
     await page.goto(`${url}#artifacts/design.md`);
-    await until(`${inlineCard("c2")}?.querySelectorAll('.msg').length === 2`);
-    const card = `#docRoot .inline-threads .card[data-cid=c2]`;
-    const looks = () =>
-      evaluate(`(() => {
-        const card = ${inlineCard("c2")}; const entry = ${panelCard("c2")};
-        return {
-          messages: card.querySelectorAll('.msg').length,
-          replyBox: !!card.querySelector('.reply-box'),
-          status: card.querySelector('.card-foot .status').textContent,
-          button: card.querySelector('.card-foot button').textContent,
-          entry: [entry.classList.contains('resolved'), getComputedStyle(entry).opacity, entry.querySelector('.status').textContent],
-          highlight: document.querySelector('#docRoot mark[data-cid=c2]').classList.contains('is-done'),
-        };
-      })()`);
-    const folded = {
-      messages: 1,
-      replyBox: false,
-      status: "Resolved",
-      button: "Unresolve",
-      entry: [true, "0.6", "Resolved"],
-      highlight: true,
-    };
-
-    await page.click(`${card} .card-foot button`);
-    await until(`${inlineCard("c2")}?.classList.contains('resolved')`);
+    await card("c1").waitFor();
     await page.click("#threadsPanel [data-tab=team]");
+    const looks = async () => ({
+      messages: await card("c2").locator(".msg").count(),
+      opacity: await card("c2").evaluate((node) => getComputedStyle(node).opacity),
+      status: await card("c2").locator(".status").allTextContents(),
+      highlight: await evaluate(
+        "document.querySelector('#docRoot mark[data-cid=c2]').classList.contains('is-done')",
+      ),
+    });
+    const folded = { messages: 1, opacity: "0.6", status: ["Resolved"], highlight: true };
+
+    await card("c2").locator(".card-head").click();
+    await card("c2").getByRole("button", { name: "Resolve" }).click();
+    await until(`${panelCard("c2")}?.classList.contains('resolved')`);
     expect(await looks()).toEqual(folded);
 
     await page.reload();
-    await until(`${inlineCard("c2")}?.classList.contains('resolved')`);
+    await card("c1").waitFor();
     await page.click("#threadsPanel [data-tab=team]");
     expect(await looks()).toEqual(folded);
 
-    await page.click(`${card} .card-foot button`);
-    await until(`${inlineCard("c2")}?.classList.contains('resolved') === false`);
-    expect(await looks()).toEqual({
-      messages: 2,
-      replyBox: true,
-      status: "For the team",
-      button: "Resolve",
-      entry: [false, "1", "1 reply · For the team"],
-      highlight: false,
-    });
+    await page.click("#threadsPanel [data-fold=Resolved] summary");
+    await card("c2").getByRole("button", { name: "Unresolve" }).click();
+    await until(`${panelCard("c2")}?.classList.contains('resolved') === false`);
+    await card("c2").locator(".fold-line").click();
+    expect(await looks()).toEqual({ messages: 2, opacity: "1", status: [], highlight: false });
   }, 30000);
 
   test("SC9712: an HTML artifact keeps its thread in the panel as a full card, none in its page, and clicking the card pulses the highlight", async () => {
@@ -870,15 +826,12 @@ describe("viewer in a browser", () => {
     await until(`!!${panelCard("c1")}`);
 
     // O29
-    expect(await evaluate(`${frameDoc}.querySelectorAll('.inline-threads, .card').length`)).toBe(0);
-    expect(await evaluate("document.querySelectorAll('.inline-threads').length")).toBe(0);
-    expect(await evaluate(`${panelCard("c1")}.classList.contains('inline')`)).toBe(true);
-    expect(await evaluate(`!!${panelCard("c1")}.querySelector('form.reply-box input')`)).toBe(true);
+    expect(await evaluate(`${frameDoc}.querySelectorAll('.card').length`)).toBe(0);
     await page.click("#threadsPanel .card[data-cid=c1] .card-head");
     await until(`${frameDoc}.querySelector('mark[data-cid=c1]').classList.contains('pulse')`);
   }, 30000);
 
-  test("SC9713: with the card bundle answering 500, the artifact's text draws, the Workflow tab opens, and the panel says the comments could not load", async () => {
+  test("SC9713: with the card bundle answering 500, the artifact's text draws, the Activity tab opens, and the panel says the comments could not load", async () => {
     await page.route("**/assets/comment-card.js", (route) =>
       route.fulfill({ status: 500, body: "broken" }),
     );
@@ -887,15 +840,13 @@ describe("viewer in a browser", () => {
     await until(
       "document.querySelector('#threadsPanel').textContent === 'Could not load the comments. Reload the page to retry.'",
     );
-    await page.click("#tabWorkflow");
-    await until("!document.querySelector('#workflowPane').hidden");
+    await page.click("#tabActivity");
+    await until("!document.querySelector('#activityPane').hidden");
   }, 30000);
 
-  test("SC9004: dragging the comments panel's edge widens it within 280px and 60% of the window, the width survives a reload in a narrower window, and a double-click resets it", async () => {
-    const width = (selector: string): string =>
-      `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`;
-    const untilWide = (px: number): Promise<void> =>
-      until(`Math.abs(${width(".threads")} - ${px}) <= 2`);
+  test("SC9004: dragging the comments panel's edge widens it until the page beside it is down to a readable width, which a width stored earlier and a narrower window leave it too; the width survives a reload and a double-click resets it", async () => {
+    const width = async (selector: string): Promise<number> =>
+      (await page.locator(selector).boundingBox({ timeout: 5000 }))?.width ?? 0;
     const grip = async (): Promise<Readonly<{ x: number; y: number }>> => {
       const box = await page.locator("#threadsGrip").boundingBox({ timeout: 5000 });
       if (box === null) throw new Error("#threadsGrip is not displayed");
@@ -908,104 +859,78 @@ describe("viewer in a browser", () => {
       await page.mouse.move(x, from.y, { steps: 5 });
       await page.mouse.up();
     };
-    const dblclickGrip = async (): Promise<void> => {
-      const at = await grip();
-      await page.mouse.dblclick(at.x, at.y);
+    const openDesign = async (): Promise<void> => {
+      await page.goto(`${url}#artifacts/design.md`);
+      await page.reload();
+      await page.locator("#docRoot").waitFor();
     };
-    const docShown = "!!document.querySelector('#docRoot')";
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${url}#artifacts/design.md`);
-    await until(docShown);
-    await untilWide(360);
-    const docBefore = Number(await evaluate(width(".doc-pane")));
+    const [DOC, OTHER] = [480, 520];
+    await page.setViewportSize({ width: 1500, height: 800 });
+    await openDesign();
+    const usual = await width(".threads");
+    expect(await width(".doc-pane")).toBeGreaterThan(DOC);
 
-    // O16
-    await dragTo((await grip()).x - 200);
-    await untilWide(560);
-    expect(Number(await evaluate(width(".doc-pane")))).toBeCloseTo(docBefore - 200, 0);
-    // O17
-    await page.reload();
-    await until(docShown);
-    await untilWide(560);
-    // O18
-    await dblclickGrip();
-    await untilWide(360);
-    await page.reload();
-    await until(docShown);
-    await untilWide(360);
-    // O19
+    await dragTo((await grip()).x + 60);
+    expect(await width(".threads")).toBeCloseTo(usual - 60, 0);
+    await openDesign();
+    expect(await width(".threads")).toBeCloseTo(usual - 60, 0);
     await dragTo(0);
-    await untilWide(768);
-    await page.setViewportSize({ width: 1000, height: 800 });
-    await page.reload();
-    await until(docShown);
-    await untilWide(600);
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    // folded files leave the panel more room
+    await page.locator("#filesBtn").click();
+    await dragTo(0);
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    await page.locator("#filesBtn").click();
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    await page.click("#tabOverview");
+    await dragTo(0);
+    expect(await width(".work")).toBeCloseTo(OTHER, 0);
+
+    await evaluate("localStorage.setItem('yok-viewer:comments-width', '1100')");
+    await openDesign();
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    await page.setViewportSize({ width: 1100, height: 800 });
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await untilWide(768);
-    await dragTo(1280);
-    await untilWide(280);
-    // O20
-    await dblclickGrip();
-    await page.setViewportSize({ width: 1000, height: 800 });
-    await untilWide(320);
-    // O21
+    expect(await width(".doc-pane")).toBeCloseTo(DOC, 0);
+    await page.click("#tabOverview");
+    expect(await width(".work")).toBeCloseTo(OTHER, 0);
+
+    await page.setViewportSize({ width: 1500, height: 800 });
+    await page.click("#tabArtifacts");
+    await dragTo(1500);
+    expect(await width(".threads")).toBeCloseTo(280, 0);
+    const at = await grip();
+    await page.mouse.dblclick(at.x, at.y);
+    expect(await width(".threads")).toBeCloseTo(usual, 0);
+    await openDesign();
+    expect(await width(".threads")).toBeCloseTo(usual, 0);
     await page.setViewportSize({ width: 800, height: 800 });
-    await until("getComputedStyle(document.querySelector('#threadsGrip')).display === 'none'");
-    expect(
-      await evaluate(
-        "document.querySelector('.threads').getBoundingClientRect().top >= document.querySelector('.doc-pane').getBoundingClientRect().bottom",
-      ),
-    ).toBe(true);
+    await page.locator("#threadsGrip").waitFor({ state: "hidden" });
   }, 30000);
 
-  const askMenuShown = "!document.querySelector('#askMenu').hidden";
   const wholeRunCard = (text: string): string =>
-    `[...document.querySelectorAll('#threadsPanel .card')].find((c) => c.querySelector('.card-head').textContent === 'Whole run' && c.textContent.includes(${JSON.stringify(text)}))`;
+    `[...document.querySelectorAll('#threadsPanel .card')].find((c) => c.querySelector('.card-place')?.textContent === 'Entire Run' && c.textContent.includes(${JSON.stringify(text)}))`;
 
-  test("SC9606: a person asks about the whole run from the top bar of any view and reads the agent's answer under Whole run", async () => {
+  test("SC9606: the ask box stands beside every tab, and a person asks about the whole run there and reads the agent's answer there", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    for (const tab of ["#tabWorkflow", "#tabSessions", "#tabArtifacts"]) {
+    for (const tab of ["#tabArtifacts", "#tabSessions", "#tabActivity"]) {
       await page.click(tab);
-      expect(await page.locator("#askBtn").isVisible()).toBe(true);
+      expect(await page.locator("#askText").isVisible()).toBe(true);
     }
 
-    await page.click("#askBtn");
-    await until(askMenuShown);
-    expect(await page.locator("#askAgentBtn").isEnabled()).toBe(true);
-    expect(await page.locator("#askGitHubBtn").isVisible()).toBe(false);
-    await page.keyboard.press("Escape");
-    await until(`!(${askMenuShown})`);
-    await page.click("#askBtn");
-    await until(askMenuShown);
-    await page.click("#docHost");
-    await until(`!(${askMenuShown})`);
-    await page.click("#askBtn");
-    await until(askMenuShown);
-
-    await page.click("#askAgentBtn");
-    await page.fill("#askFormText", "What did this run change?");
+    await page.fill("#askText", "What did this run change?");
     await page.keyboard.press("Control+Enter");
-    await until("document.querySelector('#askForm').hidden");
     await until(`!!${wholeRunCard("What did this run change?")}`);
-    expect(
-      await evaluate(
-        "document.querySelector('#threadsPanel [data-tab=agent]').getAttribute('aria-selected')",
-      ),
-    ).toBe("true");
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#threadsPanel .group-label')].map((l) => l.textContent)",
-      ),
-    ).toEqual(["Whole run"]);
-    const card = wholeRunCard("What did this run change?");
-    expect(await evaluate(`${card}.querySelector('.card-head').textContent`)).toBe("Whole run");
-    expect(await evaluate(`!!${card}.querySelector('.reply-box input')`)).toBe(true);
-    expect(
-      await evaluate("document.querySelector('#threadsPanel [data-tab=agent] .count').textContent"),
-    ).toBe("1");
+    await until("document.querySelector('#askText').value === ''");
+    expect(await page.locator("#threadsPanel [data-tab]").count()).toBe(0);
+    const asked = wholeRunCard("What did this run change?");
+    expect(await page.locator("#threadsPanel .card").count()).toBe(1);
 
-    await until(`${card}.querySelector('.status').textContent === 'With the agent'`);
+    await until(
+      `${asked}.querySelector('.awaited-words')?.textContent.startsWith('Waiting for a reply')`,
+    );
     const message = typed.find((call) => call.includes("What did this run change?")) ?? "";
     expect(message).toContain("c1 · whole run\n  What did this run change?");
     expect(message).not.toContain("This is a question");
@@ -1035,7 +960,7 @@ describe("viewer in a browser", () => {
     );
     expect(await reply.exited).toBe(0);
     await until(
-      `${card}.textContent.includes('It added the PR tab.') && ${card}.querySelector('.status').textContent === 'Answered'`,
+      `${asked}.textContent.includes('It added the PR tab.') && ${asked}.querySelector('.status') === null`,
       3500,
     );
   }, 60000);
@@ -1050,7 +975,7 @@ describe("viewer in a browser", () => {
       "this run takes no agent comments while it is going: its interaction policy is off",
     ],
   ])(
-    "SC9607 %s: Ask agent in the top bar is disabled with the reason, and a whole-run reply box too",
+    "SC9607 %s: the ask box is off and gives the reason, and a whole-run reply box is off too",
     async (_label, reason) => {
       await storeRun(storage, { ...run, policies: UNATTENDED });
       await storage.comments.add(
@@ -1060,38 +985,135 @@ describe("viewer in a browser", () => {
       );
       await page.goto(url);
       await until(`!!${wholeRunCard("Asked before")}`);
-      await page.click("#askBtn");
-      await until(askMenuShown);
-      expect(await page.locator("#askAgentBtn").isDisabled()).toBe(true);
-      expect(await page.locator("#askWhy").textContent()).toBe(reason);
-      await page.locator("#askAgentBtn").click({ force: true });
-      expect(await page.locator("#askForm").isHidden()).toBe(true);
-      expect(
-        await evaluate(
-          `${wholeRunCard("Asked before")}.querySelector('.reply-box input').disabled`,
-        ),
-      ).toBe(true);
+      expect(await page.locator("#askText").isDisabled()).toBe(true);
+      expect(await page.locator("#askSend").isDisabled()).toBe(true);
+      expect(await page.locator("#askNote").textContent()).toBe(reason);
+      const asked = page.locator("#threadsPanel .card", { hasText: "Asked before" });
+      await asked.getByRole("button", { name: "Reply", exact: true }).click();
+      expect(await asked.getByRole("textbox").isDisabled()).toBe(true);
     },
     30000,
   );
+
+  // Hovers what is at the locator, moves to the + as a hand does, and presses it.
+  const pressPlus = async (at: Locator): Promise<void> => {
+    await at.hover();
+    const plus = page.locator("#plusBtn");
+    await plus.waitFor();
+    const box = await plus.boundingBox();
+    if (box === null) throw new Error("the + is not on screen");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 });
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+
+  test("the + beside a block opens the box on that block's own words, a nested item's among them", async () => {
+    // a diagram drawn meanwhile would move the blocks under it away from the pointer
+    await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const root = page.locator("#docRoot");
+    await pressPlus(root.getByText("After the diagram."));
+    expect(await page.locator("#composerQuote").textContent()).toBe("After the diagram.");
+    await page.keyboard.press("Escape");
+
+    await pressPlus(root.getByText("Inner item"));
+    expect(await page.locator("#composerQuote").textContent()).toBe("Inner item");
+    await page.fill("#composerText", "Is this one needed?");
+    await page.click("#sendNowBtn");
+    await page.locator("#docRoot mark.hl", { hasText: "Inner item" }).waitFor();
+    expect(await page.locator("#plusBtn").isHidden()).toBe(true);
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ quote: "Inner item", lines: [13, 13] });
+  }, 30000);
+
+  test("a + pressed before the comments have loaded opens the box once they have", async () => {
+    const { promise: isLoaded, resolve: load } = Promise.withResolvers<void>();
+    await page.route("**/assets/comment-card.js", async (route) => {
+      await isLoaded;
+      await route.continue();
+    });
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await pressPlus(page.locator("#docRoot").getByText("Before the diagram."));
+    expect(await page.locator("#composer").count()).toBe(0);
+    load();
+    expect(await page.locator("#composerQuote").textContent()).toBe("Before the diagram.");
+  }, 30000);
+
+  test("a comment on a diagram is on the whole of it, outlines it, keeps its drawing, finds it after a reload and reaches the agent with the diagram's lines", async () => {
+    await page.route("https://cdn.jsdelivr.net/**", (route) =>
+      route.fulfill({
+        path: join(import.meta.dir, "../../../node_modules/mermaid/dist/mermaid.min.js"),
+        contentType: "text/javascript",
+      }),
+    );
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const diagram = page.locator("#docRoot pre.mermaid");
+    await diagram.locator("svg").waitFor();
+    const drawn = await diagram.locator("svg").innerHTML();
+    expect(drawn).toContain("Browser");
+
+    const before = typed.length;
+    await pressPlus(diagram);
+    expect(await page.locator("#composerQuote").textContent()).toBe("Diagram");
+    const [picture, box] = await Promise.all([
+      diagram.boundingBox(),
+      page.locator("#composer").boundingBox(),
+    ]);
+    expect(box?.y ?? 0).toBeGreaterThanOrEqual((picture?.y ?? 0) + (picture?.height ?? 0));
+    await page.fill("#composerText", "Where is the database?");
+    await page.click("#sendNowBtn");
+    const card = page.locator("#threadsPanel .card", { hasText: "Where is the database?" });
+    const outlined = page.locator("#docRoot pre.mermaid[data-hl-picture]");
+    await outlined.waitFor();
+    expect(await card.locator(".quote").textContent()).toBe("Diagram");
+    expect(await diagram.locator("svg").innerHTML()).toBe(drawn);
+    await waitFor(() => typed.length > before);
+    expect(typed.slice(before).join("\n")).toContain(
+      'diagram.md:5-8 on "flowchart LR Browser --> Server"',
+    );
+
+    await page.reload();
+    await outlined.locator("svg").waitFor();
+    expect(await diagram.locator("svg").innerHTML()).toBe(drawn);
+    await outlined.click();
+    await page.locator("#threadsPanel .card.focus", { hasText: "Where is" }).waitFor();
+    // the words beside the diagram still take a comment
+    await selectText(false, "After the diagram");
+    await until(barShown);
+  }, 30000);
+
+  test("a diagram an HTML artifact draws after it loads takes a comment as a whole, which finds it after a reload", async () => {
+    await page.goto(`${url}#artifacts/drawn.html`);
+    const frame = page.frameLocator("#htmlFrame");
+    await pressPlus(frame.locator("svg"));
+    expect(await page.locator("#composerQuote").textContent()).toBe("Diagram");
+    await page.fill("#composerText", "Name the port.");
+    await page.click("#sendNowBtn");
+    const outlined = frame.locator("svg[data-hl-picture]");
+    await outlined.waitFor();
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ quote: "Browser · Server", selector: "div > svg" });
+    await page.reload();
+    await outlined.waitFor();
+    expect(await outlined.locator("text").allTextContents()).toEqual(["Browser", "Server"]);
+
+    await pressPlus(frame.getByText("Read this first."));
+    expect(await page.locator("#composerQuote").textContent()).toBe("Read this first.");
+  }, 30000);
 
   test("SC35: text selected inside an HTML artifact becomes a comment with an element path", async () => {
     await page.goto(`${url}#artifacts/mock.html`);
     await until(
       "document.querySelector('#htmlFrame')?.contentDocument?.getElementById('go')?.textContent === 'Continue'",
     );
-    await ensureCommentMode();
     await selectText(true, "Sign in");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
     await page.fill("#composerText", "Make the title bolder");
-    await page.click("#batchBtn");
-    await until("document.querySelector('.batch') !== null");
-    await page.click("#sendBtn");
-    await until("document.querySelector('.batch') === null");
-    await until(
-      "[...document.querySelectorAll('#threadsPanel .card-head')].some((l) => l.textContent.includes('div.mk-card > h2.mk-title'))",
-    );
+    await page.click("#sendNowBtn");
+    await page.locator("#threadsPanel .card", { hasText: "Make the title" }).waitFor();
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ selector: "div.mk-card > h2.mk-title" });
   }, 30000);
 
   test("an HTML artifact loads a sibling module script and fetches a sibling file, and the fetched text takes a comment", async () => {
@@ -1099,31 +1121,29 @@ describe("viewer in a browser", () => {
     const text = (id: string): string =>
       `document.querySelector('#htmlFrame')?.contentDocument?.getElementById('${id}')?.textContent`;
     await until(`${text("mod")} === 'module ran' && ${text("data")} === 'fetched'`);
-    await ensureCommentMode();
     await selectText(true, "fetched");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
     await page.fill("#composerText", "Say where this came from");
     await page.click("#sendNowBtn");
-    await until(
-      "[...document.querySelectorAll('#threadsPanel .card-head')].some((l) => l.textContent.includes('module.html · p:nth-of-type(2)'))",
-    );
+    await page.locator("#threadsPanel .card", { hasText: "Say where this came from" }).waitFor();
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ selector: "p:nth-of-type(2)" });
     expect(
-      await evaluate(
-        "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
-      ),
+      await evaluate("document.querySelector('#threadsPanel [data-fold=Outdated]') !== null"),
     ).toBe(false);
   }, 30000);
 
   test("SC2: an mp4 artifact opens as a video player with controls on its raw URL, not the no-preview message", async () => {
     const clip = join(runDir, "artifacts", "clip.mp4");
     writeFileSync(clip, new Uint8Array([0, 0, 0, 24]));
+    await storeRun(storage, run, seedState(runDir, {}), ["artifacts/clip.mp4"]);
     try {
       await page.goto(`${url}#artifacts/clip.mp4`);
       await until("document.querySelector('#docHost video') !== null");
       expect(
         await evaluate(
-          "(() => { const v = document.querySelector('#docHost video'); return [v.controls, v.getAttribute('src').endsWith('/raw/artifacts/clip.mp4'), document.querySelector('#docHost').textContent.includes('No preview for this file type.')]; })()",
+          "(() => { const v = document.querySelector('#docHost video'); return [v.controls, v.getAttribute('src').includes('/raw/artifacts/clip.mp4'), document.querySelector('#docHost').textContent.includes('No preview for this file type.')]; })()",
         ),
       ).toEqual([true, true, false]);
     } finally {
@@ -1175,26 +1195,170 @@ describe("viewer in a browser", () => {
     });
   }, 30000);
 
-  test("the outline lists the file's headings, jumps to one on click, and marks the section in view", async () => {
+  test("the table of contents stands under the open file, jumps to a section and marks the one being read, and the files fold away and come back", async () => {
     await page.goto(`${url}#artifacts/outline.md`);
     await until("document.querySelectorAll('#outline button').length > 0");
     expect(
       await evaluate("[...document.querySelectorAll('#outline button')].map((b) => b.textContent)"),
-    ).toEqual(["Outline", "One", "Two", "Three", "Three detail"]);
+    ).toEqual(["One", "Two", "Three"]);
 
     await page.setViewportSize({ width: 1000, height: 800 });
-    await page.click("#outline li:nth-child(4) button");
+    await page.click("#outline li:nth-child(3) button");
     await untilBelowHead("Three");
     expect(await evaluate("location.hash")).toBe("#artifacts/outline.md#three");
-    await until(
-      "document.querySelector('#outline button[aria-current=\"true\"]')?.textContent === 'Three'",
+    // it stands under its file in the list, and marks the section being read
+    const open = page.locator("#fileList li", {
+      has: page.locator(".file-btn[aria-current=true]"),
+    });
+    const now = open.locator("#outline button[aria-current=true]");
+    await now.filter({ hasText: "Three" }).waitFor();
+
+    // sections near the end are all on screen at once, and the one pressed is still the one marked
+    await page.setViewportSize({ width: 1400, height: 9000 });
+    for (const name of ["Two", "Three", "One"]) {
+      await open.locator("#outline button", { hasText: name }).click();
+      await now.filter({ hasText: name }).waitFor({ timeout: 3000 });
+    }
+    // each press is a step, so Back goes to the section before
+    expect(await evaluate("location.hash")).toBe("#artifacts/outline.md#one");
+    await page.goBack();
+    await now.filter({ hasText: "Three" }).waitFor();
+    await page.goBack();
+    await now.filter({ hasText: "Two" }).waitFor();
+    // until the reader scrolls on
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await open.locator("#outline button", { hasText: "Three" }).click();
+    await page.locator("#docPane").evaluate((pane) => pane.scrollTo(0, 0));
+    // over the first section, that one is marked, as on opening a file
+    await now.filter({ hasText: "One" }).waitFor();
+
+    // a press on the open file folds them, and the next one brings them back
+    const file = open.locator(".file-btn");
+    await file.click();
+    expect(await open.locator("#outline").isVisible()).toBe(false);
+    await file.click();
+    expect(await open.locator("#outline").isVisible()).toBe(true);
+
+    // the files fold away to leave the room to the document, also after a reload
+    const width = () => page.locator("#docPane").evaluate((pane) => pane.clientWidth);
+    await page.setViewportSize({ width: 1400, height: 800 });
+    const before = await width();
+    await page.getByRole("button", { name: "Hide files" }).click();
+    expect(await width()).toBeGreaterThan(before + 200);
+    await page.reload();
+    await page.getByRole("button", { name: "Show files" }).click();
+    await open.waitFor();
+    expect(await width()).toBe(before);
+  }, 30000);
+
+  test("a page shows its words while a picture in it still loads", async () => {
+    await page.route("**/slow.png", () => {});
+    await page.route("**/raw/artifacts/mock.html*", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<p>Read me now</p><img src='/slow.png'>" }),
     );
+    await page.goto(`${url}#artifacts/mock.html`, { waitUntil: "commit" });
+    await page.locator("#docHost [role=status]").waitFor();
+    await page.frameLocator("#htmlFrame").getByText("Read me now").waitFor();
+    expect((await page.locator("#htmlFrame").boundingBox())?.height).toBeGreaterThan(100);
+  }, 30000);
+
+  test("an open file stays on screen when reading its new version fails, and one that breaks off as it opens says so", async () => {
+    await page.goto(`${url}#artifacts/outline.md`);
+    await page.locator("#docRoot h1").waitFor();
+    await page.route("**/file?path=*", (route) => route.abort());
+    let failed = 0;
+    page.on("requestfailed", (request) => {
+      if (request.url().includes("/file?")) failed += 1;
+    });
+    // the page is told only of changes made after the server first looked at the files
+    for (let n = 1; failed === 0 && n <= 50; n++) {
+      writeFileSync(join(runDir, "artifacts", "outline.md"), `${OUTLINE}\nMore ${n}.`);
+      await page.waitForTimeout(200);
+    }
+    expect(failed).toBeGreaterThan(0);
+    await page.waitForTimeout(200);
+    expect(await page.locator("#docRoot h1").count()).toBe(1);
+
+    await page.unroute("**/file?path=*");
+    await page.route("**/file?path=*", async (route) => {
+      await Bun.sleep(400);
+      await route.fulfill({ status: 200, body: "{" });
+    });
+    await page.locator("#fileList .file-btn", { hasText: "design.md" }).first().click();
+    await page.locator("#docHost .empty").waitFor();
+    expect(await page.locator("#docHost [role=status]").count()).toBe(0);
+  }, 30000);
+
+  test("a file that takes a moment shows a loader in place of the last one, a page until it has loaded, and one that never comes says so", async () => {
+    const loader = page.locator("#docHost [role=status]");
+    const fileOf = (name: string) => page.locator("#fileList .file-btn", { hasText: name }).first();
+    const later = async (route: Route) => {
+      await Bun.sleep(900);
+      await route.continue();
+    };
+    await page.goto(`${url}#artifacts/design.md`);
+    await until("document.querySelector('#docRoot')?.textContent.includes('Start small') === true");
+
+    await page.route("**/file?path=*outline.md", later);
+    await fileOf("outline.md").click();
+    await loader.filter({ hasText: "outline.md" }).waitFor();
+    expect(await page.locator("#docRoot").count()).toBe(0);
+    await page.locator("#docRoot h1").waitFor();
+    expect(await loader.count()).toBe(0);
+
+    await page.route("**/raw/artifacts/mock.html*", later);
+    await fileOf("mock.html").click();
+    await loader.filter({ hasText: "mock.html" }).waitFor();
+    await loader.waitFor({ state: "detached" });
+    expect(await page.locator("#htmlFrame").isVisible()).toBe(true);
+
+    await page.route("**/file?path=*design.md", (route) => route.abort());
+    await fileOf("design.md").click();
+    await page.locator("#docHost .empty").waitFor();
+    expect(await loader.count()).toBe(0);
+  }, 30000);
+
+  test("a picture shows a loader until it has come, and takes a comment on the whole of it, which reaches the agent", async () => {
+    const dot =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const picture = join(runDir, "artifacts", "shot.png");
+    writeFileSync(picture, Buffer.from(dot, "base64"));
+    const listed = ["artifacts/design.md", "artifacts/shot.png"];
+    await storeRun(storage, run, seedState(runDir, {}), listed);
+    try {
+      await page.route("**/raw/artifacts/shot.png*", async (route) => {
+        await Bun.sleep(700);
+        await route.continue();
+      });
+      await page.goto(`${url}#artifacts/design.md`);
+      await page.locator("#docRoot").waitFor();
+      await page.locator("#fileList .file-btn", { hasText: "shot.png" }).click();
+      const loader = page.locator("#docHost [role=status]");
+      await loader.waitFor();
+      await loader.waitFor({ state: "detached" });
+      expect(await page.locator("#docHost img").isVisible()).toBe(true);
+
+      await page.click("#globalBtn");
+      await page.fill("#composerText", "Why is this grey?");
+      await page.click("#sendNowBtn");
+      const card = page.locator("#threadsPanel .card", { hasText: "Why is this grey?" });
+      await card.waitFor();
+      expect(await card.locator(".card-place").textContent()).toBe("shot.png");
+      await waitFor(() => typed.some((call) => call.includes("shot.png")));
+      expect(await page.locator("#threadsPanel [data-fold=Outdated]").count()).toBe(0);
+    } finally {
+      rmSync(picture);
+    }
   }, 30000);
 
   test("a file whose name holds # opens from its link, keeps its address through a section jump and a reload, and opens on a hash change", async () => {
     mkdirSync(join(runDir, "artifacts", "notes"));
     writeFileSync(join(runDir, "artifacts", "notes", "round #2.md"), OUTLINE);
     writeFileSync(join(runDir, "artifacts", "release notes.md"), "# Release\n");
+    await storeRun(storage, run, seedState(runDir, {}), [
+      "artifacts/notes/round #2.md",
+      "artifacts/release notes.md",
+    ]);
     const shown = (path: string): string =>
       `document.querySelector('#docPath').textContent === ${JSON.stringify(path)}`;
     try {
@@ -1204,7 +1368,7 @@ describe("viewer in a browser", () => {
 
       await until("document.querySelectorAll('#outline button').length > 0");
       await page.setViewportSize({ width: 1000, height: 800 });
-      await page.click("#outline li:nth-child(4) button");
+      await page.click("#outline li:nth-child(3) button");
       await untilBelowHead("Three");
       expect(await evaluate("location.hash")).toBe("#artifacts/notes/round%20%232.md#three");
       await page.reload();
@@ -1272,7 +1436,7 @@ describe("viewer in a browser", () => {
     await until("!!document.querySelector('#docRoot code[data-path]')");
     opened.length = 0;
     await page.click("#docRoot code[data-path]");
-    await until("!document.querySelector('#toast').hidden");
+    await page.locator(".notice").waitFor();
     await page.click("#docRoot pre[data-file] .open-btn");
     await page.click("#editBtn");
     const sample = join(cwd, "src", "sample.ts");
@@ -1346,7 +1510,24 @@ describe("viewer in a browser", () => {
     expect(await evaluate(icon)).toBe(plain);
   }, 30000);
 
-  test("SC531: an unattended going run's page keeps Comment mode for team comments, with Delete and Replace off", async () => {
+  test("a run whose agent hit an error shows the agent's own words under what it needs, as text", async () => {
+    const blocker = {
+      reason: "agent-error" as const,
+      since: "2026-01-01T00:01:00.000Z",
+      details: { error: "crash", message: "exit 1: <b>no space</b> left" },
+    };
+    await putState({ ...seedState(runDir, {}), status: "blocked", blockers: [blocker] });
+    try {
+      await page.goto(url);
+      const need = page.locator("#nowBox");
+      await need.getByText("The agent hit an error and stopped").waitFor();
+      expect(await need.locator("small").first().textContent()).toBe(blocker.details.message);
+    } finally {
+      await storeRun(storage, run);
+    }
+  }, 30000);
+
+  test("SC531: an unattended going run's page still takes team comments on selected words", async () => {
     const policies = {
       values: { interaction: false, learning: true },
       sources: { interaction: "cli" as const },
@@ -1355,19 +1536,14 @@ describe("viewer in a browser", () => {
     try {
       await page.goto(`${url}#artifacts/design.md`);
       await until("!!document.querySelector('#docRoot')");
-      expect(await evaluate("document.querySelector('#modeBtn').hidden")).toBe(false);
-      await ensureCommentMode();
+      await until("document.querySelector('#askText').disabled");
       await selectText(false, "Start small");
       await until(barShown);
-      expect(
-        await evaluate(
-          "[...document.querySelectorAll('#selbar button')].map((b) => [b.dataset.kind, b.disabled])",
-        ),
-      ).toEqual([
-        ["comment", false],
-        ["delete", true],
-        ["replace", true],
-      ]);
+      await page.click("#selbar button[data-kind=comment]");
+      const option = (name: string) =>
+        page.locator("#composerAudience").getByRole("radio", { name });
+      expect(await option("Agent").isDisabled()).toBe(true);
+      expect(await option("Team").isChecked()).toBe(true);
     } finally {
       await storeRun(storage, run);
     }
@@ -1377,10 +1553,9 @@ describe("viewer in a browser", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${url}#artifacts/design.md`);
     await until("document.querySelector('#docPath').textContent === 'artifacts/design.md'");
-    await ensureCommentMode();
     await evaluate(`(() => {
       window.sawBatch = false;
-      new MutationObserver(() => { if (document.querySelector('.batch')) window.sawBatch = true; })
+      new MutationObserver(() => { if (document.querySelector('.card.draft')) window.sawBatch = true; })
         .observe(document.body, { childList: true, subtree: true });
       return true;
     })()`);
@@ -1398,7 +1573,7 @@ describe("viewer in a browser", () => {
     await page.keyboard.press("Control+Enter");
 
     for (const text of ["Say how small.", "Cut the second sentence."])
-      await until(`${cardWith(text)}?.querySelector('.status')?.textContent === 'With the agent'`);
+      await until(`${cardWith(text)}?.querySelector('.status')?.textContent === 'Sent'`);
     expect(await evaluate("window.sawBatch")).toBe(false);
     const stored = await storage.comments.list("r1");
     expect(
@@ -1408,7 +1583,7 @@ describe("viewer in a browser", () => {
     ).toEqual([true, true]);
   }, 30000);
 
-  test("SC15: at desktop width no block shows an L-number label and a card's location reads design.md · Approach with no line", async () => {
+  test("SC15: at desktop width no block shows an L-number label", async () => {
     const anchor = {
       quote: "A second sentence",
       before: "the page stays simple. ",
@@ -1437,12 +1612,9 @@ describe("viewer in a browser", () => {
         "[...document.querySelectorAll('#docRoot [data-lines]')].map((b) => getComputedStyle(b, '::before').content).filter((c) => /L/.test(c))",
       ),
     ).toEqual([]);
-    expect(await evaluate(`${cardWith("Trim it.")}.querySelector('.card-head').textContent`)).toBe(
-      "design.md · Approach",
-    );
   }, 30000);
 
-  test("a failed Send leaves the comment under Not sent yet with the send error, and a failed Approve shows the button again", async () => {
+  test("a failed Send keeps the box open with its words and the error, and a failed Approve shows the button again", async () => {
     const state = seedState(runDir, {
       design: {
         nodeRunId: "n1",
@@ -1469,34 +1641,28 @@ describe("viewer in a browser", () => {
             : real(input, init);
         return true;
       })()`);
-      await ensureCommentMode();
       await selectText(false, "Start small");
       await until(barShown);
       await page.click("#selbar button[data-kind=comment]");
       await page.fill("#composerText", "Never sent.");
       await page.click("#sendNowBtn");
 
-      await until(`!!${cardWith("Never sent.")}?.closest('.batch')`);
-      expect(await evaluate("document.querySelector('.batch .group-label').textContent")).toBe(
-        "Not sent yet · 1",
-      );
-      expect(
-        await evaluate("document.querySelector('.batch > .send-error').textContent"),
-      ).toContain("disk full");
+      await page.locator("#composer .send-error", { hasText: "disk full" }).waitFor();
+      expect(await page.locator("#composerText").inputValue()).toBe("Never sent.");
+      await page.keyboard.press("Escape");
+      expect(await page.locator("#composer").count()).toBe(0);
 
       await page.click("#approveBtn");
-      await until("!document.querySelector('#toast').hidden");
-      expect(await evaluate("document.querySelector('#toast').textContent")).toContain("disk full");
+      await page.locator(".notice", { hasText: "disk full" }).waitFor();
       await until(`!${approveHidden}`);
     } finally {
       await storeRun(storage, run);
     }
   }, 30000);
 
-  test("SC16: hovering the second bullet in comment mode marks that bullet, while the list and the other bullets stay transparent", async () => {
+  test("SC16: hovering the second bullet of a file that takes comments marks that bullet, while the list and the other bullets stay transparent", async () => {
     await page.goto(`${url}#artifacts/list.md`);
     await until("document.querySelectorAll('#docRoot li').length === 3");
-    await ensureCommentMode();
     await page.hover("#docRoot li:nth-child(2)");
     expect(
       await evaluate(
@@ -1523,7 +1689,7 @@ describe("viewer in a browser", () => {
     await until(`document.querySelector('#docPath').textContent === 'artifacts/${file}'`);
     await until("!!document.querySelector('#docRoot .task-box')");
   };
-  const batchLabel = "(document.querySelector('.batch .group-label')?.textContent ?? '')";
+  const unsentCount = "document.querySelectorAll('#threadsPanel .card.draft').length";
 
   test("SC40: a checklist's boxes can only be clicked while its file waits for approval", async () => {
     await openFile("factors.md");
@@ -1532,7 +1698,7 @@ describe("viewer in a browser", () => {
     try {
       await page.reload();
       await until("!document.querySelector('#approveBtn').hidden");
-      await until(`!document.querySelector('${box(1)}').disabled`);
+      await until(`document.querySelector('${box(1)}')?.disabled === false`);
     } finally {
       await storeRun(storage, run);
     }
@@ -1545,20 +1711,20 @@ describe("viewer in a browser", () => {
       await until(`!document.querySelector('${box(2)}').disabled`);
       await page.click(box(2));
       expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(false);
-      await until(`${batchLabel} === 'Not sent yet · 1'`);
+      await until(`${unsentCount} === 1`);
       expect(await evaluate(`!!${cardWith("Untick this")}`)).toBe(true);
 
       await page.click(box(2));
-      await until("!document.querySelector('.batch')");
+      await until(`${unsentCount} === 0`);
       expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(true);
 
       await page.click(box(2));
       await page.click(box(3));
-      await until(`${batchLabel} === 'Not sent yet · 2'`);
+      await until(`${unsentCount} === 2`);
       expect(await evaluate(`!!${cardWith("Tick this")}`)).toBe(true);
       const before = typed.length;
       await page.click("#sendBtn");
-      await until("!document.querySelector('.batch')");
+      await until(`${unsentCount} === 0`);
       for (let i = 0; i < 50 && typed.length === before; i++) await Bun.sleep(100);
       const message = typed.slice(before).join("\n");
       expect(message).toContain(
@@ -1576,7 +1742,7 @@ describe("viewer in a browser", () => {
       await openFile("factors.md");
       await until(`!document.querySelector('${box(2)}').disabled`);
       await page.click(box(2));
-      await until(`${batchLabel} === 'Not sent yet · 1'`);
+      await until(`${unsentCount} === 1`);
       await storage.users.importUser("u2", {
         name: "Bo",
         email: "",
@@ -1598,12 +1764,13 @@ describe("viewer in a browser", () => {
         ],
         { userId: "u2", runState: "running" },
       );
-      const cardBox = "document.querySelector('#docRoot .inline-threads .task-box')";
+      await page.click("#threadsPanel [data-tab=team]");
+      const cardBox = "document.querySelector('#threadsPanel .task-box')";
       await until(`!!${cardBox}`);
-      await page.click(box(3));
-      await until(`!!${cardWith("Tick this")}`);
-      expect(await evaluate(batchLabel)).toBe("Not sent yet · 2");
       expect(await evaluate(`${cardBox}.disabled`)).toBe(true);
+      await page.click(box(3));
+      await page.click("#threadsPanel [data-tab=agent]");
+      await until(`${unsentCount} === 2`);
       expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(false);
     } finally {
       await storeRun(storage, run);
@@ -1616,10 +1783,10 @@ describe("viewer in a browser", () => {
       await openFile("scenarios.md");
       await until(`!document.querySelector('${box(1)}').disabled`);
       await page.click(box(1));
-      await until(`${batchLabel} === 'Not sent yet · 1'`);
+      await until(`${unsentCount} === 1`);
       const before = typed.length;
       await page.click("#approveBtn");
-      await until("!document.querySelector('.batch')");
+      await until(`${unsentCount} === 0`);
       for (let i = 0; i < 50 && !typed.slice(before).some((t) => t.includes("approved:")); i++)
         await Bun.sleep(100);
       const message = typed.slice(before).find((t) => t.includes("approved:")) ?? "";
@@ -1629,69 +1796,103 @@ describe("viewer in a browser", () => {
       await storeRun(storage, run);
     }
   }, 30000);
-  test("the file list groups files under the stage that delivered them, with folders, the rest after a divider, and a bare link opens the first stage's file", async () => {
-    const delivered = (...paths: readonly string[]) => ({
-      nodeRunId: "n",
-      nodeType: "agent" as const,
-      status: "completed" as const,
-      startedAt: null,
-      completedAt: null,
-      artifacts: paths.map((path) => ({ type: "file", name: path, path })),
+  test("the file list holds the files a person reads on top and the internal ones folded below, by stage and group, each fold saying how many comments wait inside", async () => {
+    const step = (
+      nodeRunId: string,
+      startedAt: string,
+      artifacts: NodeRun["artifacts"],
+    ): NodeRun => ({
+      nodeRunId,
+      nodeType: "agent",
+      status: "completed",
+      startedAt,
+      completedAt: startedAt,
+      artifacts,
     });
-    writeFileSync(
-      join(runDir, "workflow.yaml"),
-      [
-        "name: w",
-        "nodes:",
-        "  - { id: design, type: agent, stage: design, input: {} }",
-        "  - { id: plan, type: agent, stage: planning, input: {} }",
-        "  - { id: review, type: agent, stage: code-review, input: {} }",
-        "",
-      ].join("\n"),
-    );
-    mkdirSync(join(runDir, "artifacts", "ux"));
-    writeFileSync(join(runDir, "artifacts", "ux", "flow.md"), "# Flow\n");
-    mkdirSync(join(runDir, "artifacts", "notes"));
-    writeFileSync(join(runDir, "artifacts", "notes", "todo.md"), "# Todo\n");
+    const shots = [1, 2, 10, 3, 4, 5].map((n) => `verification/screenshots/shot-${n}.png`);
+    const loose = ["phases/phase-1.md", "phases/phase-2.md", "verification/run-log.jsonl"];
+    const documents = ["plan.md", "plan.html", "verification/proof-report.html"];
+    for (const file of [...documents, ...loose, ...shots]) {
+      mkdirSync(dirname(join(runDir, "artifacts", file)), { recursive: true });
+      writeFileSync(join(runDir, "artifacts", file), "# Words here\n\nSome words.\n");
+    }
+    const group = (name: string, files: string) =>
+      ({ type: "files", name, files, internal: true }) as const;
     const state = seedState(runDir, {
-      design: delivered("artifacts/design.md"),
-      plan: delivered("artifacts/outline.md", "artifacts/code.md"),
-      review: delivered("artifacts/mock.html", "artifacts/ux/flow.md"),
+      qa: step("n-3", "2026-01-01T03:00:00.000Z", [
+        {
+          type: "proof-report",
+          name: "proof-report",
+          path: "artifacts/verification/proof-report.html",
+        },
+        group("Screenshots", "artifacts/verification/screenshots/*"),
+      ]),
+      design: step("n-1", "2026-01-01T01:00:00.000Z", [
+        { type: "design", name: "design", path: "artifacts/design.md" },
+      ]),
+      planning: step("n-2", "2026-01-01T02:00:00.000Z", [
+        { type: "plan", name: "plan", path: "artifacts/plan.md", internal: true },
+        { type: "plan-page", name: "plan-page", path: "artifacts/plan.html" },
+        group("Phases", "artifacts/phases/*"),
+      ]),
     });
-    await putState(state);
+    await storeRun(storage, run, state);
+    const phase = await storage.artifacts.ensureForPath("r1", "artifacts/phases/phase-2.md");
+    const design = await storage.artifacts.ensureForPath("r1", "artifacts/design.md");
+    const say = (artifactId: string, audience: "agent" | "team") =>
+      ({ artifactId, audience, kind: "global", text: `For the ${audience}` }) as const;
+    await storage.comments.add("r1", [say(phase.id, "agent"), say(design.id, "team")], {
+      runState: "running",
+    });
+    const list = page.locator("#fileList");
+    // an internal file goes by its file's name
+    const rows = () =>
+      list.locator("b, .internal code, .stage, .list-fold span:first-child").allTextContents();
+    const fold = (name: string) => list.locator(".list-fold", { hasText: name });
     try {
       await page.goto(`${url}#artifacts/design.md`);
-      await until(
-        "document.querySelectorAll('#fileList .stage').length === 3 && document.querySelectorAll('#fileList .folder').length === 2",
+      await fold("Internal files").waitFor();
+      expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files"]);
+      expect(await list.locator(".file-btn").first().locator(".open-mark").textContent()).toBe(
+        "1 open",
       );
-      const tree = await evaluate(
-        "(function walk(ul) { return [...ul.children].map((li) => { if (li.classList.contains('divider')) return '---'; const label = li.querySelector(':scope > .stage, :scope > .folder'); return label ? [label.textContent, walk(li.querySelector(':scope > ul'))] : li.querySelector('.name').textContent; }); })(document.querySelector('#fileList'))",
-      );
-      expect(tree).toEqual([
-        ["design", ["design.md"]],
-        ["planning", ["code.md", "outline.md"]],
-        ["code-review", ["mock.html", ["ux/", ["flow.md"]]]],
-        "---",
-        "factors.md",
-        "list.md",
-        "module.html",
-        "module.js",
-        "module.json",
-        "scenarios.md",
-        "steps.md",
-        ["notes/", ["todo.md"]],
-      ]);
-      expect(await evaluate("document.querySelectorAll('#fileList .draft-dot').length")).toBe(0);
+      expect(await fold("Internal files").locator(".open-mark").textContent()).toBe("1 open");
+      expect(await fold("Internal files").locator(".count").textContent()).toBe("9");
 
-      await page.goto(url);
-      await until(
-        "document.querySelector('#fileList [aria-current=\"true\"] .name')?.textContent === 'design.md'",
-      );
+      await fold("Internal files").click();
+      // a short group stands open; the longer one waits to be asked for
+      const phases = ["Phases", "phase-1.md", "phase-2.md"];
+      const inside = ["Planning", "plan.md", ...phases, "QA", "Screenshots"];
+      expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files", ...inside]);
+      await fold("Screenshots").click();
+      expect((await rows()).slice(-6)).toEqual([1, 2, 3, 4, 5, 10].map((n) => `shot-${n}.png`));
+
+      // an answer settles the agent's, Resolve the team's
+      await storage.comments.reply("r1", "c1", { status: "answered", text: "Yes." });
+      await storage.comments.setResolved("r1", "c2", true);
+      await list.locator(".open-mark").first().waitFor({ state: "detached" });
+      await until("document.querySelector('#fileList .open-mark') === null");
+
+      // opened from elsewhere, a folded file shows in the list
+      await fold("Internal files").click();
+      await page.goto(`${url}#artifacts/phases/phase-1.md`);
+      await list.locator('.file-btn[aria-current="true"]', { hasText: "phase-1.md" }).waitFor();
+
+      // in a short list, the open file is in sight
+      await page.setViewportSize({ width: 1280, height: 420 });
+      await page.goto(`${url}#artifacts/design.md`);
+      await page.goto(`${url}#artifacts/verification/screenshots/shot-10.png`);
+      const open = list.locator('.file-btn[aria-current="true"]', { hasText: "shot-10.png" });
+      await open.waitFor();
+      await until(`(() => {
+        const list = document.querySelector('#fileList').getBoundingClientRect();
+        const row = document.querySelector('#fileList .file-btn[aria-current="true"]').getBoundingClientRect();
+        return row.top >= list.top && row.bottom <= list.bottom;
+      })()`);
     } finally {
-      rmSync(join(runDir, "workflow.yaml"), { force: true });
-      await storeRun(storage, run);
-      rmSync(join(runDir, "artifacts", "ux"), { recursive: true, force: true });
-      rmSync(join(runDir, "artifacts", "notes"), { recursive: true, force: true });
+      for (const folder of ["phases", "verification", "plan.md", "plan.html"]) {
+        rmSync(join(runDir, "artifacts", folder), { recursive: true, force: true });
+      }
     }
   }, 30000);
 });
@@ -1735,7 +1936,7 @@ describe("asking after the run in a browser", () => {
       runName: name,
       status: "completed",
     };
-    await seedRun(storage, run, state);
+    await seedRun(storage, run, state, ["artifacts/design.md"]);
   };
 
   beforeAll(async () => {
@@ -1753,6 +1954,7 @@ describe("asking after the run in a browser", () => {
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
+        gitExec: execWithTimeout(60_000),
         providerFor: (agent) =>
           claudeOver(fake.host, async (request) => {
             asked.push({ agent, prompt: request.prompt });
@@ -1761,6 +1963,7 @@ describe("asking after the run in a browser", () => {
           }),
         host: fake.host,
         home,
+        gated: false,
         sessions: memorySessionStore(),
         log: noopLogger,
         now: () => new Date(),
@@ -1788,7 +1991,6 @@ describe("asking after the run in a browser", () => {
     const runId = runName === "asked" ? "r-asked" : "r-codex";
     await page.goto(`${origin}/runs/${runId}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    await ensureCommentMode();
     await selectText(false, "one file per run");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
@@ -1800,22 +2002,19 @@ describe("asking after the run in a browser", () => {
     await page.fill("#composerText", "Why one file per run?");
     await page.click("#sendNowBtn");
     const card = cardWith("Why one file per run?");
-    await until(`${card}?.querySelector('.status').textContent === 'With the agent'`);
+    await until(`${card}?.querySelector('.status').textContent === 'Sent'`);
 
     expect(asked.map((call) => call.agent)).toEqual(["claude"]);
     expect(asked[0]?.prompt).toContain("Why one file per run?");
     expect([fake.created, fake.typed]).toEqual([[], []]);
 
     holdAnswer = false;
-    await until(
-      `${card}.textContent.includes('${ANSWER}') && ${card}.querySelector('.status').textContent === 'Answered'`,
-      3500,
-    );
+    await until(`${card}.textContent.includes('${ANSWER}')`, 3500);
   }, 60000);
 
   test("SC9517: a finished Codex run's page leaves the composer's Agent option on and picked, and a question sent there is asked of Codex and answered", async () => {
     await openComposer("codex-run");
-    expect(await evaluate("document.querySelector('#composerAgentOff').hidden")).toBe(true);
+    expect(await page.locator("#composerAgentOff").count()).toBe(0);
     const toAgent = page.locator("#composerAudience").getByRole("radio", { name: "Agent" });
     expect(await toAgent.isEnabled()).toBe(true);
     expect(await toAgent.isChecked()).toBe(true);
@@ -1823,10 +2022,7 @@ describe("asking after the run in a browser", () => {
     await page.fill("#composerText", "And on Codex?");
     await page.click("#sendNowBtn");
     const card = cardWith("And on Codex?");
-    await until(
-      `${card}?.textContent.includes('${ANSWER}') && ${card}.querySelector('.status').textContent === 'Answered'`,
-      3500,
-    );
+    await until(`${card}?.textContent.includes('${ANSWER}')`, 3500);
     expect(asked.at(-1)).toMatchObject({ agent: "codex" });
     expect(asked.at(-1)?.prompt).toContain("And on Codex?");
   }, 60000);
@@ -1869,7 +2065,7 @@ describe("runs page in a browser", () => {
     ] as const;
     for (const [n, [id, user]] of owners.entries()) {
       const createdAt = `2026-10-29T10:0${n}:00.000Z`;
-      // ritesh-gh's runs are named with no run folder, so they read missing and land in the Recent table.
+      // ritesh-gh's runs are named with no run folder, so they read as having no run folder.
       const name = user === ritesh ? id : null;
       await seedRun(storage, {
         ...base,
@@ -1911,9 +2107,11 @@ describe("runs page in a browser", () => {
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
+        gitExec: execWithTimeout(60_000),
         providerFor: () => claudeOver(host),
         host,
         home: QUESTION_HOME,
+        gated: false,
         log: noopLogger,
         now: () => new Date(),
         storage,
@@ -1930,93 +2128,84 @@ describe("runs page in a browser", () => {
   const allCount = "document.querySelector('#tabs .tab .n').textContent";
   const shownIds =
     "[...document.querySelectorAll('#list .item a.open')].map((a) => a.getAttribute('href').split('/').pop())";
-  const byCells =
-    "[...document.querySelectorAll('#list .row.item .owner')].map((s) => s.textContent)";
-  const bannerShown =
-    "[...document.querySelectorAll('#list .banner')].map((b) => b.textContent.includes('Which store for Asha?'))";
+  const startedBy = "[...document.querySelectorAll('#list .by')].map((cell) => cell.textContent)";
 
-  test("SC126 (SC41): picking ritesh-gh in Started by, or searching ritesh@, narrows All to ritesh-gh's 2 runs, and Asha's blocked run keeps its banner", async () => {
-    await page.goto(viewer.origin);
+  test("SC126 (SC41): picking ritesh-gh in Person, or searching ritesh@, narrows All to ritesh-gh's 2 runs, newest first", async () => {
+    await page.goto(`${viewer.origin}/runs`);
     await until("document.querySelectorAll('#who option').length === 3");
     expect(
       await evaluate("[...document.querySelectorAll('#who option')].map((o) => o.textContent)"),
-    ).toEqual(["Anyone", "Asha (asha-gh)", "ritesh-gh (ritesh-gh)"]);
+    ).toEqual(["Everyone", "Asha", "ritesh-gh"]);
 
-    await page.selectOption("#who", { label: "ritesh-gh (ritesh-gh)" });
+    await page.selectOption("#who", { label: "ritesh-gh" });
     await until(`${allCount} === "2"`);
     expect(await evaluate(shownIds)).toEqual(["r-3", "r-1"]);
-    expect(await evaluate(byCells)).toEqual(["ritesh-gh (ritesh-gh)", "ritesh-gh (ritesh-gh)"]);
-    expect(await evaluate(bannerShown)).toEqual([true]);
+    expect(await evaluate(startedBy)).toEqual(["ritesh-gh", "ritesh-gh"]);
 
-    await page.selectOption("#who", { label: "Anyone" });
+    await page.selectOption("#who", { label: "Everyone" });
     await until(`${allCount} === "5"`);
     await page.fill("#search", "ritesh@");
     await until(`${allCount} === "2"`);
     expect(await evaluate(shownIds)).toEqual(["r-3", "r-1"]);
-    expect(await evaluate(byCells)).toEqual(["ritesh-gh (ritesh-gh)", "ritesh-gh (ritesh-gh)"]);
-    expect(await evaluate(bannerShown)).toEqual([true]);
+    expect(await evaluate(startedBy)).toEqual(["ritesh-gh", "ritesh-gh"]);
   }, 60000);
 
-  test("SC317: a run waiting for approval of artifacts/design.md shows its banner and card as approve design.md", async () => {
+  test("SC317: a run waiting for approval of artifacts/design.md reads Blocked: Approval, and names design.md in its title; one stopped by an agent error puts the error there", async () => {
     const blocker = {
       reason: "approval" as const,
       node: "design",
       since: "2026-10-29T10:06:00.000Z",
       details: { nodeRunId: "nr-design", file: "artifacts/design.md" },
     };
+    const state = `document.querySelector('#list .item:has(a[href="/runs/r-5"]) .state')`;
     await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [blocker] });
     try {
-      await page.goto(viewer.origin);
-      await until("document.querySelectorAll('#list .banner').length === 1");
-      expect(await evaluate("document.querySelector('#list .banner').textContent")).toContain(
-        "needs you — approve design.md · in design",
+      await page.goto(`${viewer.origin}/runs`);
+      await until(`${state}?.textContent.includes('Design · ')`);
+      expect(await evaluate(`${state}.firstElementChild.textContent`)).toBe("Blocked: Approval");
+      expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
+        "design.md is ready for you to approve",
       );
-      expect(await evaluate("document.querySelector('#list .blocker').textContent")).toBe(
-        "approve design.md · in design",
+
+      const error = {
+        reason: "agent-error" as const,
+        since: blocker.since,
+        details: { error: "crash", message: "exit 1" },
+      };
+      await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [error] });
+      await until(`${state}.textContent.includes('Blocked: Error')`);
+      expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
+        "The agent hit an error and stopped · exit 1",
       );
     } finally {
       await storeRun(storage, blockedRun.run, blockedRun.state);
     }
   }, 60000);
 
-  test("the header stays at the top and the version footer at the bottom of the window on a long page at its top and at its end, and on a page too short to scroll", async () => {
-    const edges =
-      "(() => ({ header: document.querySelector('header.bar').getBoundingClientRect().top, footer: Math.round(document.querySelector('footer.foot').getBoundingClientRect().bottom), height: innerHeight }))()";
-    await page.setViewportSize({ width: 393, height: 300 });
-    await page.goto(viewer.origin);
-    await until(`${allCount} === "5"`);
-    expect(await evaluate("document.documentElement.scrollHeight > innerHeight + 100")).toBe(true);
-    expect(await evaluate(edges)).toEqual({ header: 0, footer: 300, height: 300 });
-    await evaluate("window.scrollTo(0, document.documentElement.scrollHeight)");
-    expect(await evaluate(edges)).toEqual({ header: 0, footer: 300, height: 300 });
-
-    await page.setViewportSize({ width: 1280, height: 2000 });
-    expect(await evaluate(edges)).toEqual({ header: 0, footer: 2000, height: 2000 });
-  }, 60000);
-
-  test("focusing the search box or a status tab after scrolling down the list leaves the page where it was", async () => {
+  test("pressing / after scrolling down the list focuses the search box and brings it into view", async () => {
     await page.setViewportSize({ width: 393, height: 420 });
-    await page.goto(viewer.origin);
+    await page.goto(`${viewer.origin}/runs`);
     await until(`${allCount} === "5"`);
-    await evaluate("window.scrollTo(0, 200)");
-    expect(await evaluate("scrollY")).toBe(200);
+    await evaluate("window.scrollTo(0, 400)");
     await page.keyboard.press("/");
-    expect(await evaluate("[document.activeElement.id, scrollY]")).toEqual(["search", 200]);
-    await evaluate("document.querySelector('#tabs .tab').focus()");
-    expect(await evaluate("scrollY")).toBe(200);
+    expect(
+      await evaluate(
+        "(() => { const { top, bottom } = document.activeElement.getBoundingClientRect(); return { id: document.activeElement.id, value: document.activeElement.value, inView: top >= 0 && bottom <= innerHeight }; })()",
+      ),
+    ).toEqual({ id: "search", value: "", inView: true });
   }, 60000);
 
   test.each([
     [1280, 240],
     [393, 420],
   ])(
-    "at %ix%i, Tab and Shift+Tab through the runs list never leave the focused link under the pinned header or footer",
+    "at %ix%i, Tab and Shift+Tab through the runs list never leave the focused link out of view or under a phone's menu",
     async (width, height) => {
-      // Each stop reads null outside the list, "ok" when the focused element is clear of both bars, else its text.
+      // Each stop reads null outside the list, "ok" when the focused element is in view, else its text.
       const stop =
-        "(() => { const el = document.activeElement; if (!document.querySelector('#list').contains(el)) return null; const r = el.getBoundingClientRect(); const clear = r.top >= document.querySelector('.top').getBoundingClientRect().bottom - 1 && r.bottom <= document.querySelector('footer.foot').getBoundingClientRect().top + 1; return clear ? 'ok' : el.textContent.trim().slice(0, 40); })()";
+        "(() => { const el = document.activeElement; if (!document.querySelector('#list').contains(el)) return null; const r = el.getBoundingClientRect(); const menu = document.querySelector('.side-links').getBoundingClientRect().top; const end = innerWidth <= 760 ? menu : innerHeight; return r.top >= -1 && r.bottom <= end + 1 ? 'ok' : el.textContent.trim().slice(0, 40); })()";
       await page.setViewportSize({ width, height });
-      await page.goto(viewer.origin);
+      await page.goto(`${viewer.origin}/runs`);
       await until(`${allCount} === "5"`);
       expect(await evaluate("document.documentElement.scrollHeight > innerHeight + 100")).toBe(
         true,
@@ -2032,7 +2221,7 @@ describe("runs page in a browser", () => {
     60000,
   );
 
-  test("a starter's name that is one long word wraps inside its card on a phone, so the page never scrolls sideways", async () => {
+  test("a starter's name that is one long word wraps inside its row on a phone, so the page never scrolls sideways", async () => {
     const rename = (name: string) =>
       storage.users.saveGitHubUser({
         id: 42,
@@ -2045,9 +2234,9 @@ describe("runs page in a browser", () => {
     await rename(long);
     try {
       await page.setViewportSize({ width: 393, height: 852 });
-      await page.goto(viewer.origin);
+      await page.goto(`${viewer.origin}/runs`);
       await until(
-        `[...document.querySelectorAll('.card .owner')].some((s) => s.textContent.startsWith(${JSON.stringify(long)}))`,
+        `[...document.querySelectorAll('#list .began')].some((s) => s.textContent.includes(${JSON.stringify(long)}))`,
       );
       expect(
         await evaluate(
@@ -2108,7 +2297,7 @@ describe("a shared server's dashboard in a browser", () => {
     await page.context().addCookies([{ name: "yok_session", value: session, url: origin }]);
     const live = page.waitForResponse((res) => res.url().endsWith("/runs/r-1/stream"));
     await page.goto(`${origin}/runs/r-1`);
-    await until("document.querySelector('#runId').textContent === 'r-1'");
+    await until("document.querySelector('#runId')?.textContent === 'r-1'");
     expect((await live).status()).toBe(200);
   };
 
@@ -2117,7 +2306,7 @@ describe("a shared server's dashboard in a browser", () => {
     try {
       await openRunPage(origin, session);
       await page.context().clearCookies();
-      await evaluate("document.querySelector('#retryBtn').hidden = false");
+      await evaluate("document.getElementById('retryBtn').hidden = false");
 
       await page.click("#retryBtn");
 

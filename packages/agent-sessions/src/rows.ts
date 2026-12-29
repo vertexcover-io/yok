@@ -49,6 +49,28 @@ const RESPONSE_NAMESPACE = "6ba7b812-9dad-11d1-80b4-00c04fd430c8";
 const toJson = (value: unknown): unknown =>
   value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const stripImage = (block: unknown): unknown => {
+  if (!isObject(block)) return block;
+  if (block.type === "inputImage") return { type: block.type };
+  if (block.type !== "image") return block;
+  // Claude keeps the picture in the block's source, an MCP server in the block itself
+  const { data: _data, source, ...rest } = block;
+  if (!isObject(source)) return rest;
+  const { data: _source, ...about } = source;
+  return { ...rest, source: about };
+};
+
+// A screenshot a tool answered with is up to a megabyte of base64 that nothing shows. The raw copy of
+// the line keeps it. Codex wraps an MCP server's blocks in an object.
+const stripImageData = (output: unknown): unknown => {
+  if (Array.isArray(output)) return output.map(stripImage);
+  if (!isObject(output) || !Array.isArray(output.content)) return output;
+  return { ...output, content: output.content.map(stripImage) };
+};
+
 const entryIdFor = (sessionId: string, lineUuid: string, subIndex: number): string =>
   uuidV5(ENTRY_NAMESPACE, JSON.stringify([sessionId, lineUuid, subIndex]));
 
@@ -176,13 +198,23 @@ const mergedById = (rows: readonly AgentResponseRow[]): AgentResponseRow[] => [
     .values(),
 ];
 
+const stripResultImages = (message: NormalizedMessage): NormalizedMessage =>
+  message.msgType === "toolResult"
+    ? {
+        ...message,
+        details: { ...message.details, output: stripImageData(message.details.output) },
+      }
+    : message;
+
 export const toRows = (
   sessionId: string,
   records: readonly FileRecord[],
   responseRecords: readonly ResponseRecord[] = [],
 ): LogRows => {
   const blocks = records.flatMap((record) =>
-    record.messages.map((message) => ({ message, entry: toEntry(sessionId, record, message) })),
+    record.messages
+      .map(stripResultImages)
+      .map((message) => ({ message, entry: toEntry(sessionId, record, message) })),
   );
   const fromLines = records.flatMap((record): ResponseRecord[] => {
     const first = record.messages[0];

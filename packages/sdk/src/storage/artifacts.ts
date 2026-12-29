@@ -26,6 +26,7 @@ export const ensureArtifactRow = (db: Db, runId: string, path: string, at: strin
     path,
     url: null,
     metadata: null,
+    internal: false,
     createdAt: at,
   };
   db.insert(tables.artifacts).values(row).run();

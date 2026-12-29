@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { JsonValue } from "./contracts.ts";
 import { openDatabase, SESSION_MIGRATIONS } from "./db.ts";
 import type { ISessionStore, SessionRowsInput } from "./session-store.ts";
 import {
@@ -118,6 +119,61 @@ const link = async (store: ISessionStore, id = "s1", runId = "r1"): Promise<void
   store.linkLog({ id, runId, agent: "claude" });
 
 describe("session store", () => {
+  test("a log read for a screen ends long texts, leaves out a picture's data and the entry's copy of a result, and keeps the rest", async () => {
+    const store = memorySessionStore();
+    await link(store);
+    const rows = sessionRows();
+    const picture = { type: "image", source: { type: "base64", data: "A".repeat(500) } };
+    const result = [
+      { type: "text", text: "x".repeat(30) },
+      { type: "text", text: "short" },
+      picture,
+    ];
+    const toolResults = rows.toolResults.map((row) => ({
+      ...row,
+      result: [...result, "plain", 7],
+    }));
+    await store.save("s1", { ...rows, toolResults }, "C");
+
+    const whole = await store.readLog("r1", "s1");
+    const cut = await store.readLog("r1", "s1", 10);
+    expect(whole?.toolCalls[0]?.result).toEqual([...result, "plain", 7]);
+    expect(cut?.toolCalls[0]?.result).toEqual([
+      { type: "text", text: `${"x".repeat(10)}\n… (20 more characters)` },
+      { type: "text", text: "short" },
+      { type: "image" },
+      "plain",
+      7,
+    ]);
+    const others = (detail: typeof cut) => detail?.toolCalls.map(({ result: _, ...call }) => call);
+    expect(others(cut)).toEqual(others(whole));
+    const withoutDetails = whole?.entries.map((entry) =>
+      entry.msgType === "toolResult" ? { ...entry, details: null } : entry,
+    );
+    expect(cut?.entries).toEqual(withoutDetails);
+
+    const cutOf = async (stored: JsonValue): Promise<unknown> => {
+      const other = memorySessionStore();
+      await link(other);
+      const toolResults = rows.toolResults.map((row) => ({ ...row, result: stored }));
+      await other.save("s1", { ...rows, toolResults }, "C");
+      return (await other.readLog("r1", "s1", 60))?.toolCalls[0]?.result;
+    };
+    expect(await cutOf("y".repeat(62))).toBe(`${"y".repeat(60)}\n… (2 more characters)`);
+    // Codex wraps an MCP server's answer in an object
+    const shot = { type: "image", data: "A".repeat(500), mimeType: "image/png" };
+    expect(await cutOf({ content: [shot], isError: false })).toEqual({
+      content: [{ type: "image" }],
+      isError: false,
+    });
+    expect(await cutOf([{ type: "inputImage", imageUrl: "data:image/png;base64,AAAA" }])).toEqual([
+      { type: "image" },
+    ]);
+    const long = await cutOf({ structured: "z".repeat(500) });
+    expect(long).toStartWith('{"structured":"zzz');
+    expect(String(long).length).toBeLessThan(100);
+  });
+
   test("SC7: a saved session reads back whole, saving twice stores nothing twice, and the first start stands", async () => {
     const store = memorySessionStore();
     await link(store);

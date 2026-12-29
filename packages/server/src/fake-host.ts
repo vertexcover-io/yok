@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { claudeProvider } from "@yok/core";
 import type {
   AgentResult,
@@ -61,6 +61,12 @@ export const fakePullRequests = (
         : { ok: true, value: found };
     },
     hasPermission: refuse,
+    status: async (pr) => {
+      const found = await view(pr);
+      if (!found.ok) return found;
+      const { state, draft } = found.value;
+      return { ok: true, value: { state, draft, merge: "ready", checks: [] } };
+    },
     merge: refuse,
     discussion: async () =>
       readDiscussion === undefined ? refuse() : { ok: true, value: readDiscussion() },
@@ -220,10 +226,13 @@ export const seedUser = async (storage: IStorage, user: SeededUser): Promise<str
 
 // Stores RUN, first adding its project at the run's folder when there is no such project. A
 // named run given STATE is stored unnamed and named by init with it, as orchestrate init does.
+// FILES, under the run's folder, are listed as handed over by a step the state does not hold, with
+// the artifacts of its own node runs. The event that makes their rows has seq 0, which no reader sees.
 export const seedRun = async (
   storage: IStorage,
   run: WorkflowRun,
   state?: State,
+  files: readonly string[] = [],
 ): Promise<void> => {
   if ((await storage.projects.find(run.project)) === undefined) {
     const project = { path: run.cwd, addedBy: { channel: "api" }, addedAt: run.createdAt };
@@ -233,6 +242,28 @@ export const seedRun = async (
   const { cwd: _cwd, ...draft } = run;
   if (state === undefined || run.name === null) return storage.runs.addRun(draft);
   await storage.runs.addRun({ ...draft, name: null });
+  const handed: NodeRun = {
+    nodeRunId: "seeded",
+    nodeType: "exec",
+    status: "completed",
+    startedAt: null,
+    completedAt: null,
+    artifacts: files.map((path) => ({ type: basename(path, extname(path)), name: path, path })),
+  };
+  await storage.runs.appendEvent(run.id, {
+    event: {
+      schemaVersion: 1,
+      seq: 0,
+      id: "seeded",
+      runId: run.id,
+      ts: run.createdAt,
+      type: "test.seeded",
+      source: "test",
+      payload: {},
+    },
+    state: { ...state, nodeRuns: { ...state.nodeRuns, seeded: handed } },
+    expectedSeq: 0,
+  });
   const named = await storage.runs.initRun(run.id, run.name, state);
   if (!named.ok) throw new Error(named.error);
 };
@@ -292,10 +323,15 @@ export const seedPullRequestRun = async (
   {
     workspacePath = run.cwd,
     repos = {},
+    startSha = "s",
+    files = [],
   }: Readonly<{
+    // under the run's folder, handed over by a step
+    files?: readonly string[];
     workspacePath?: string;
     // key → OWNER/NAME, for a run that stored its repositories' repos
     repos?: Readonly<Record<string, string>> | undefined;
+    startSha?: string | undefined;
   }> = {},
 ): Promise<void> => {
   const name = run.name ?? run.id;
@@ -312,13 +348,13 @@ export const seedPullRequestRun = async (
           {
             path,
             ...(repos[repo] === undefined ? {} : { repo: repos[repo] }),
-            git: { branch: "feat", baseBranch: "main", startSha: "s" },
+            git: { branch: "feat", baseBranch: "main", startSha },
           },
         ]),
       ),
     },
   };
-  await seedRun(storage, run, state);
+  await seedRun(storage, run, state, files);
   const at = "2026-01-01T00:00:00.000Z";
   const nodeRuns: Record<string, NodeRun> = {};
   for (const [index, [repo, url]] of prs.entries()) {
@@ -372,3 +408,38 @@ export const alphaOrigin = () =>
       "lib/tool.rb": "puts 'hi'\nputs 'there'\n",
     },
   );
+
+export type SseEvent = { event: string; data: unknown };
+
+// The events of a live stream as they arrive.
+export const sseReader = (res: Response) => {
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const decoder = new TextDecoder();
+  const seen: SseEvent[] = [];
+  let buffer = "";
+  const parse = (chunk: string): void => {
+    const event = /^event: (.*)$/m.exec(chunk)?.[1];
+    const data = /^data: (.*)$/m.exec(chunk)?.[1];
+    if (event !== undefined && data !== undefined) seen.push({ event, data: JSON.parse(data) });
+  };
+  const pump = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() ?? "";
+      chunks.forEach(parse);
+    }
+  })().catch(() => undefined);
+  const waitFor = async (match: (e: SseEvent) => boolean, ms = 3000): Promise<SseEvent> => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      const hit = seen.find(match);
+      if (hit !== undefined) return hit;
+      await Bun.sleep(25);
+    }
+    throw new Error(`no matching event in ${ms}ms; saw ${JSON.stringify(seen)}`);
+  };
+  return { seen, waitFor, close: () => reader.cancel().then(() => pump) };
+};

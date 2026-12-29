@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Automations · yok</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* {{THEME}} */
+
+p { margin: 0; }
+.sub { font-size: 14px; color: var(--muted); }
+.table code { font-family: var(--mono); font-size: 13px; }
+
+.head, .item { display: grid; grid-template-columns: minmax(0, 1.5fr) 96px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) 112px; column-gap: 20px; }
+.head { padding: 10px 20px; font-size: 14px; color: var(--muted); }
+.item { align-items: center; padding: 14px 20px; }
+.item:hover { background: var(--panel); }
+.item > div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; overflow-wrap: anywhere; }
+.name { font-size: 17px; font-weight: 500; }
+.reason { white-space: pre-wrap; }
+.run-now { padding: 0 12px; }
+/* The column's name, for a row that stacks. */
+.item .cap { display: none; }
+
+.empty { padding: 32px 20px; color: var(--muted); text-align: center; }
+.empty .button { margin-left: 14px; }
+.how { max-width: 600px; display: flex; flex-direction: column; gap: 12px; padding: 20px; }
+.how h3 { margin: 0; font-size: 17px; font-weight: 500; }
+.how ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.how li { border: 0; }
+.how pre { margin: 6px 0 0; padding: 10px 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); font: 13px/1.5 var(--mono); }
+.add { border-bottom: 1px solid var(--line); }
+.add summary { padding: 12px 20px; cursor: pointer; }
+
+@media (max-width: 1120px) {
+  .head { display: none; }
+  .item { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  .item .cap { display: block; }
+}
+</style>
+</head>
+<body>
+<div class="frame">
+<!-- {{MENU}} -->
+<main class="page">
+  <header class="page-head">
+    <h1>Automations</h1>
+    <div class="filter"><label for="project">Project</label><select class="field" id="project"><option value="">All projects</option></select></div>
+  </header>
+  <section class="table" aria-labelledby="schedulesTitle">
+    <div class="cell-head"><h2 id="schedulesTitle">Schedules</h2><span class="sub"><span id="conn" role="status" hidden>reconnecting… </span><span id="count" role="status"></span></span></div>
+    <details class="add" id="add" hidden><summary>Add a schedule</summary></details>
+    <div id="list"><p class="empty">Loading schedules…</p></div>
+  </section>
+</main>
+</div>
+
+<script type="module">
+import {
+  checkSignedIn, classifyRun, describeCron, describeElapsed, describeStatus, describeSteps, fetchSignedIn,
+  formatUntil, formatZoned, iconSvg, mountFrame, mountProjectMenu, readRefusal, replaceIfChanged, showBadge, statusMark,
+} from "/assets/shared.js";
+
+// busy: the schedules a Run now is out for; their buttons stay off through a redraw.
+const view = { schedules: null, runs: null, project: "", busy: new Set() };
+const $ = (id) => document.getElementById(id);
+
+const el = (tag, props = {}, children = []) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const span = (className, text, title = "") => el("span", { className, textContent: text, ...(title === "" ? {} : { title }) });
+
+const HOW_TO_ADD = [
+  el("ol", {}, [
+    el("li", {}, ["Add a ", el("code", { textContent: "trigger" }), " to the workflow file:", el("pre", { textContent: 'trigger:\n  cron: "0 9 * * 1-5"' })]),
+    el("li", {}, ["Run ", el("code", { textContent: "yok trigger add NAME" }), "."]),
+  ]),
+  el("p", { className: "sub" }, [
+    "Schedules run only while the yok server is running. ",
+    el("a", { className: "link", href: "https://yok.vertexcover.io/schedules", target: "_blank", rel: "noopener", textContent: "Schedules guide" }),
+  ]),
+];
+const howToAdd = (...heading) => el("div", { className: "how" }, [...heading, ...HOW_TO_ADD.map((part) => part.cloneNode(true))]);
+
+const loadSchedules = async () => {
+  const res = await fetchSignedIn("/api/triggers").catch(() => null);
+  if (res?.ok) view.schedules = (await res.json()).triggers;
+  render();
+};
+
+const runNow = async ({ id, project, name }) => {
+  view.busy.add(id);
+  render();
+  const res = await fetchSignedIn("/api/triggers/fire", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ project, name }),
+  }).catch(() => null);
+  const refusal = res?.ok ? null : await readRefusal(res);
+  await loadSchedules();
+  view.busy.delete(id);
+  render();
+  if (refusal !== null) alert(refusal);
+};
+
+const runNowButton = (schedule) => {
+  const button = el("button", {
+    type: "button",
+    className: "button run-now",
+    innerHTML: iconSvg("resume"),
+    disabled: view.busy.has(schedule.id),
+  }, ["Run now"]);
+  button.setAttribute("aria-label", `Run now: ${schedule.name} in ${schedule.project}`);
+  button.addEventListener("click", () => runNow(schedule));
+  return button;
+};
+
+const showTime = (at, now, zone) => {
+  const { day, time } = formatZoned(new Date(at), new Date(now), zone);
+  return `${day} ${time}`;
+};
+
+const LIVE = new Set(["running", "starting", "needs", "paused"]);
+
+// What follows the run's link: where a live run is, and when a finished one ran and for how long.
+const runDetail = (run, at, now, zone) => {
+  if (run !== undefined && LIVE.has(classifyRun(run))) return describeSteps(run).toLowerCase();
+  const elapsed = run === undefined ? null : describeElapsed(run, now);
+  return [showTime(at, now, zone), elapsed].filter((part) => part !== null).join(", ");
+};
+
+// A run missing from the list was deleted, or is so new that the list does not hold it yet.
+const runMark = (run) => {
+  if (run === undefined) return statusMark("none", "Started");
+  const state = classifyRun(run);
+  return statusMark(state, state === "running" ? "Running now" : describeStatus(run));
+};
+
+const lastRun = ({ lastFire, createdAt, timezone }, now) => {
+  if (lastFire === null) {
+    const { day } = formatZoned(new Date(createdAt), new Date(now), timezone);
+    return [statusMark("none", "Not run yet"), span("sub", `Added ${day}`)];
+  }
+  const { status, reason, runId, runName, at } = lastFire;
+  if (status !== "started") {
+    const mark = status === "failed" ? statusMark("failed", "Not started") : statusMark("none", "Skipped");
+    return [mark, span("sub reason", reason.startsWith("missed:") ? "Missed: yok was not running then" : reason), span("sub", showTime(at, now, timezone))];
+  }
+  const run = view.runs.find(({ id }) => id === runId);
+  const link = el("a", { className: "link", href: `/runs/${encodeURIComponent(runId)}`, textContent: runName });
+  const detail = runDetail(run, at, now, timezone);
+  return [runMark(run), el("span", { className: "sub" }, [link, ...(detail === "" ? [] : [` · ${detail}`])])];
+};
+
+const when = ({ cron, timezone }, isZoneShown) => {
+  const words = describeCron(cron);
+  const code = el("code", { textContent: cron });
+  const zone = isZoneShown ? [span("sub", timezone)] : [];
+  return words === null ? [code, ...zone] : [span("", words), el("span", { className: "sub" }, [code]), ...zone];
+};
+
+const nextRun = ({ nextFireAt, timezone }, now) => {
+  const { day, time } = formatZoned(new Date(nextFireAt), new Date(now), timezone);
+  return [
+    span("", `${day === "today" ? "Today" : day}, ${time}`),
+    span("sub", formatUntil(Date.parse(nextFireAt) - now)),
+  ];
+};
+
+const row = (schedule, isZoneShown, now) =>
+  el("li", { className: "item" }, [
+    el("div", {}, [
+      span("name", schedule.name),
+      el("code", { className: "sub", textContent: schedule.workflow.split("/").at(-1), title: schedule.workflow }),
+    ]),
+    el("div", {}, [span("cap sub", "Project"), span("", schedule.project)]),
+    el("div", {}, when(schedule, isZoneShown)),
+    el("div", {}, [span("cap sub", "Next run"), ...nextRun(schedule, now)]),
+    el("div", { className: "last" }, lastRun(schedule, now)),
+    el("div", {}, [runNowButton(schedule)]),
+  ]);
+
+const headRow = () => {
+  const head = el("li", { className: "head" }, ["Workflow", "Project", "When", "Next run", "Last run", ""].map((word) => span("", word)));
+  head.setAttribute("aria-hidden", "true");
+  return head;
+};
+
+const describeCount = (schedules, zones) => {
+  if (schedules.length === 0) return "";
+  const count = `${schedules.length} ${schedules.length === 1 ? "schedule" : "schedules"}`;
+  return zones.size === 1 ? `${count} · times in ${[...zones][0]}` : count;
+};
+
+const emptyState = () => {
+  if (view.schedules.length === 0) {
+    return howToAdd(
+      el("h3", { textContent: "No schedules yet" }),
+      el("p", { textContent: "A schedule starts a workflow by itself, for example every weekday at 9:00." }),
+    );
+  }
+  const all = el("button", { type: "button", className: "button", textContent: "Show all projects" });
+  all.addEventListener("click", () => {
+    $("project").value = "";
+    $("project").dispatchEvent(new Event("change"));
+  });
+  return el("p", { className: "empty" }, ["No schedules in this project.", all]);
+};
+
+const render = () => {
+  if (view.schedules === null || view.runs === null) return;
+  const now = Date.now();
+  const shown = view.schedules.filter(({ project }) => view.project === "" || project === view.project);
+  const zones = new Set(shown.map(({ timezone }) => timezone));
+  const count = describeCount(shown, zones);
+  if ($("count").textContent !== count) $("count").textContent = count;
+  $("add").hidden = view.schedules.length === 0;
+  replaceIfChanged($("list"), [
+    shown.length === 0
+      ? emptyState()
+      : el("ul", {}, [headRow(), ...shown.map((schedule) => row(schedule, zones.size > 1, now))]),
+  ]);
+};
+
+$("add").append(howToAdd());
+void loadSchedules();
+// A schedule fires on the server's own clock, so the list is read again as often as it looks.
+setInterval(loadSchedules, 15000);
+const [me] = await Promise.all([mountFrame(), mountProjectMenu($("project"), (project) => {
+  view.project = project;
+  render();
+})]);
+
+const source = new EventSource("/stream");
+source.addEventListener("runs", (event) => {
+  $("conn").hidden = true;
+  view.runs = JSON.parse(event.data).runs;
+  showBadge(view.runs, me);
+  render();
+});
+source.addEventListener("error", () => {
+  $("conn").hidden = false;
+  checkSignedIn();
+});
+</script>
+</body>
+</html>

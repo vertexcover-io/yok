@@ -1,7 +1,12 @@
 ---
 name: resolve-merge-conflict
 description: "Resolves git merge, rebase, cherry-pick and stash-pop conflicts, stopped locally or reported on an open pull request, by recovering the intent behind each conflicting change, then finishing the merge. Use when git stops on conflicts, when a pull request says it cannot merge because of them, or when the user asks to resolve a conflict or which side to keep. Handles conflicts only: git-commit writes ordinary commits. Outside a run it pushes only to return an open PR's resolution, and asks first; in a run a later stage pushes."
-summary: Say whether the base was merged, how many files conflicted, and which side won each clash.
+summary: |-
+  Say whether the base was merged and how many files conflicted. Then say, for each clash that
+  mattered, what was kept.
+  For example:
+    Merged main, 2 files conflicted
+    Kept both: the new coupon rule and the saved cards
 mode: inline
 allowed-tools: [Bash, Read, Edit, Grep, Glob]
 tier: deep

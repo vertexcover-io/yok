@@ -1,8 +1,9 @@
 name: task
 description: >-
-  The full pipeline for a change that needs decisions, touches more than one part, or must be
-  verified in the running app: baseline, design, plan, implement, review, qa, commit, PR, then
-  stay on the PR until it is merged.
+  A change that needs a design, a plan and QA in the running app. The full pipeline, for a change
+  that needs decisions, touches more than one part, or must be verified in the running app:
+  baseline, design, plan, implement, review, qa, commit, PR, then stay on the PR until it is
+  merged.
 inputs:
   prompt:
     type: string
