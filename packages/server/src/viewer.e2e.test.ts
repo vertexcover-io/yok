@@ -14,8 +14,10 @@ import { readPort } from "./protocol.ts";
 import { startServer } from "./server.ts";
 import {
   barShown,
+  becomes,
   DESIGN,
   evaluate,
+  expectPage,
   ORCHESTRATE,
   openBrowser,
   page,
@@ -290,26 +292,28 @@ describe("viewer in a browser", () => {
     const comment = async (words: string, text: string): Promise<void> => {
       await selectText(false, words);
       await until(barShown);
-      expect(await page.locator("#selbar button").allTextContents()).toEqual(["Comment"]);
+      await expectPage(page.locator("#selbar button")).toHaveText(["Comment"]);
       await page.click("#selbar button[data-kind=comment]");
       await page.fill("#composerText", text);
       await page.click("#sendNowBtn");
       await page.locator("#threadsPanel .card.focus", { hasText: text }).waitFor();
-      expect(await page.locator("#composer").count()).toBe(0);
+      await expectPage(page.locator("#composer")).toHaveCount(0);
     };
     await comment("one file per run", "Why just one file?");
     await comment("Start small", "How small?");
     const sent = page.locator("#threadsPanel .card");
     await page.locator("#docRoot mark[data-number='2']").waitFor();
-    expect(await sent.locator(".card-number").allTextContents()).toEqual(["1", "2"]);
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#docRoot mark[data-number]')].map((m) => [m.dataset.number, m.textContent])",
-      ),
-    ).toEqual([
-      ["2", "Start small"],
-      ["1", "one file per run"],
-    ]);
+    await expectPage(sent.locator(".card-number")).toHaveText(["1", "2"]);
+    await becomes(
+      () =>
+        evaluate(
+          "[...document.querySelectorAll('#docRoot mark[data-number]')].map((m) => [m.dataset.number, m.textContent])",
+        ),
+      [
+        ["2", "Start small"],
+        ["1", "one file per run"],
+      ],
+    );
     await until(
       "[...document.querySelectorAll('#threadsPanel .card .status')].filter((s) => s.textContent === 'Sent').length === 2",
       5000,
@@ -318,7 +322,7 @@ describe("viewer in a browser", () => {
       "How small?",
       "Why just one file?",
     ]);
-    expect(await page.locator("#threadsPanel .card .quote").allTextContents()).toEqual([
+    await expectPage(page.locator("#threadsPanel .card .quote")).toHaveText([
       "one file per run",
       "Start small",
     ]);
@@ -378,7 +382,7 @@ describe("viewer in a browser", () => {
     });
     expect(forTeam.border).not.toBe(forAgent.border);
     expect(forTeam.sendColor).not.toBe(forAgent.sendColor);
-    expect(await page.locator("#composer button[type=submit]:visible").count()).toBe(1);
+    await expectPage(page.locator("#composer button[type=submit]:visible")).toHaveCount(1);
 
     await page.fill("#composerText", "For the team only");
     await page.keyboard.press("Control+Enter");
@@ -505,17 +509,20 @@ describe("viewer in a browser", () => {
     expect(await reads("p code")).toEqual(["code"]);
     expect(await reads("li")).toEqual(["a", "b"]);
     // O13
-    expect(
-      await evaluate("document.querySelector('#threadsPanel .card .msg.user .md').innerText"),
-    ).toBe("first line\nsecond line");
+    await becomes(
+      () => evaluate("document.querySelector('#threadsPanel .card .msg.user .md').innerText"),
+      "first line\nsecond line",
+    );
     // O14
     const pre = `document.querySelector(${JSON.stringify(`${reply} pre`)})`;
-    expect(await evaluate(`${pre}.scrollWidth > ${pre}.clientWidth`)).toBe(true);
-    expect(
-      await evaluate(
-        "document.querySelector('#threadsPanel .card').offsetWidth <= document.querySelector('#threadsPanel').clientWidth",
-      ),
-    ).toBe(true);
+    await becomes(() => evaluate(`${pre}.scrollWidth > ${pre}.clientWidth`), true);
+    await becomes(
+      () =>
+        evaluate(
+          "document.querySelector('#threadsPanel .card').offsetWidth <= document.querySelector('#threadsPanel').clientWidth",
+        ),
+      true,
+    );
   }, 30000);
 
   const panelCard = (cid: string): string =>
@@ -587,7 +594,7 @@ describe("viewer in a browser", () => {
 
     await moreOf("c1").waitFor();
     expect(await isWhole("c1")).toBe(false);
-    expect([await isWhole("c2"), await moreOf("c2").isVisible()]).toEqual([true, false]);
+    await becomes(async () => [await isWhole("c2"), await moreOf("c2").isVisible()], [true, false]);
     await moreOf("c1").click();
     expect(await isWhole("c1")).toBe(true);
     await addTeammateComment("Another one, which draws the panel again.");
@@ -617,7 +624,7 @@ describe("viewer in a browser", () => {
     await card("c1").waitFor();
 
     // O22
-    expect(await page.locator("#docRoot .card").count()).toBe(0);
+    await expectPage(page.locator("#docRoot .card")).toHaveCount(0);
     const marks = page.locator("#docRoot mark[data-number]");
     expect(await marks.evaluateAll((all) => all.map((m) => m.getAttribute("data-cid")))).toEqual([
       "c2",
@@ -625,31 +632,28 @@ describe("viewer in a browser", () => {
     ]);
 
     // O23, O24
-    expect(await countOn("agent").textContent()).toBe("1");
-    expect(await countOn("team").textContent()).toBe("2");
-    expect(await card("c1").locator(".card-head .status").textContent()).toBe("Sent");
+    await expectPage(countOn("agent")).toHaveText("1");
+    await expectPage(countOn("team")).toHaveText("2");
+    await expectPage(card("c1").locator(".card-head .status")).toHaveText("Sent");
     expect(await isOpen("c1")).toBe(false);
-    expect(await card("c1").locator(".msg.agent, .card-foot").count()).toBe(0);
+    await expectPage(card("c1").locator(".msg.agent, .card-foot")).toHaveCount(0);
     await card("c1").locator(".fold-line").click();
     expect(await isOpen("c1")).toBe(true);
-    expect(await card("c1").locator(".msg.agent strong").textContent()).toBe("Yes");
-    expect(await card("c1").locator(".msg.agent code").textContent()).toBe("x");
-    expect(await card("c1").locator(".reply-box").count()).toBe(0);
-    expect(await card("c1").locator(".card-foot button").allTextContents()).toEqual([
-      "Reply",
-      "Resolve",
-    ]);
+    await expectPage(card("c1").locator(".msg.agent strong")).toHaveText("Yes");
+    await expectPage(card("c1").locator(".msg.agent code")).toHaveText("x");
+    await expectPage(card("c1").locator(".reply-box")).toHaveCount(0);
+    await expectPage(card("c1").locator(".card-foot button")).toHaveText(["Reply", "Resolve"]);
 
     await page.click("#threadsPanel [data-tab=team]");
     await card("c2").waitFor();
-    expect(await card("c2").locator(".who").textContent()).toBe("Bo");
+    await expectPage(card("c2").locator(".who")).toHaveText("Bo");
     await addTeammateComment("Was this cut?", {
       quote: "words no longer here",
       before: "",
       after: "",
     });
     await page.locator("#threadsPanel [data-fold=Outdated]").waitFor();
-    expect(await card("c4").locator(".quote").textContent()).toBe("words no longer here");
+    await expectPage(card("c4").locator(".quote")).toHaveText("words no longer here");
 
     // O25: a press on what a comment is on brings the words on screen, and a press on a mark opens its thread
     await page.click("#threadsPanel [data-tab=agent]");
@@ -666,7 +670,7 @@ describe("viewer in a browser", () => {
     })()`);
     await page.click("#docRoot mark[data-cid=c1]");
     await until(`${panelTab("agent")}.getAttribute('aria-selected') === 'true'`);
-    expect(await evaluate(`${panelCard("c1")}.classList.contains('focus')`)).toBe(true);
+    await becomes(() => evaluate(`${panelCard("c1")}.classList.contains('focus')`), true);
     expect(await isOpen("c1")).toBe(true);
   }, 30000);
 
@@ -757,11 +761,11 @@ describe("viewer in a browser", () => {
     await box.evaluate((input) => input.setAttribute("data-old", "yes"));
     await storage.comments.reply("r1", "c1", { status: "answered", text: "Covered by SC1." });
     await card("c1").locator(".replies", { hasText: "Covered by SC1." }).waitFor();
-    expect(await box.getAttribute("data-old")).toBeNull();
-    expect(await box.inputValue()).toBe("half typed");
+    await expectPage(box).not.toHaveAttribute("data-old");
+    await expectPage(box).toHaveValue("half typed");
     await until(`document.activeElement === ${panelCard("c1")}.querySelector('input')`, 2000);
     await page.keyboard.type(" too");
-    expect(await box.inputValue()).toBe("half typed too");
+    await expectPage(box).toHaveValue("half typed too");
   }, 30000);
 
   test("SC9720 O43: Resolve on team c2's card folds and fades it, a reload keeps both, and Unresolve brings back its reply", async () => {
@@ -826,7 +830,7 @@ describe("viewer in a browser", () => {
     await until(`!!${panelCard("c1")}`);
 
     // O29
-    expect(await evaluate(`${frameDoc}.querySelectorAll('.card').length`)).toBe(0);
+    await becomes(() => evaluate(`${frameDoc}.querySelectorAll('.card').length`), 0);
     await page.click("#threadsPanel .card[data-cid=c1] .card-head");
     await until(`${frameDoc}.querySelector('mark[data-cid=c1]').classList.contains('pulse')`);
   }, 30000);
@@ -917,16 +921,16 @@ describe("viewer in a browser", () => {
     await until("!!document.querySelector('#docRoot')");
     for (const tab of ["#tabArtifacts", "#tabSessions", "#tabActivity"]) {
       await page.click(tab);
-      expect(await page.locator("#askText").isVisible()).toBe(true);
+      await expectPage(page.locator("#askText")).toBeVisible();
     }
 
     await page.fill("#askText", "What did this run change?");
     await page.keyboard.press("Control+Enter");
     await until(`!!${wholeRunCard("What did this run change?")}`);
     await until("document.querySelector('#askText').value === ''");
-    expect(await page.locator("#threadsPanel [data-tab]").count()).toBe(0);
+    await expectPage(page.locator("#threadsPanel [data-tab]")).toHaveCount(0);
     const asked = wholeRunCard("What did this run change?");
-    expect(await page.locator("#threadsPanel .card").count()).toBe(1);
+    await expectPage(page.locator("#threadsPanel .card")).toHaveCount(1);
 
     await until(
       `${asked}.querySelector('.awaited-words')?.textContent.startsWith('Waiting for a reply')`,
@@ -985,12 +989,12 @@ describe("viewer in a browser", () => {
       );
       await page.goto(url);
       await until(`!!${wholeRunCard("Asked before")}`);
-      expect(await page.locator("#askText").isDisabled()).toBe(true);
-      expect(await page.locator("#askSend").isDisabled()).toBe(true);
-      expect(await page.locator("#askNote").textContent()).toBe(reason);
+      await expectPage(page.locator("#askText")).toBeDisabled();
+      await expectPage(page.locator("#askSend")).toBeDisabled();
+      await expectPage(page.locator("#askNote")).toHaveText(reason);
       const asked = page.locator("#threadsPanel .card", { hasText: "Asked before" });
       await asked.getByRole("button", { name: "Reply", exact: true }).click();
-      expect(await asked.getByRole("textbox").isDisabled()).toBe(true);
+      await expectPage(asked.getByRole("textbox")).toBeDisabled();
     },
     30000,
   );
@@ -1013,15 +1017,15 @@ describe("viewer in a browser", () => {
     await page.goto(`${url}#artifacts/diagram.md`);
     const root = page.locator("#docRoot");
     await pressPlus(root.getByText("After the diagram."));
-    expect(await page.locator("#composerQuote").textContent()).toBe("After the diagram.");
+    await expectPage(page.locator("#composerQuote")).toHaveText("After the diagram.");
     await page.keyboard.press("Escape");
 
     await pressPlus(root.getByText("Inner item"));
-    expect(await page.locator("#composerQuote").textContent()).toBe("Inner item");
+    await expectPage(page.locator("#composerQuote")).toHaveText("Inner item");
     await page.fill("#composerText", "Is this one needed?");
     await page.click("#sendNowBtn");
     await page.locator("#docRoot mark.hl", { hasText: "Inner item" }).waitFor();
-    expect(await page.locator("#plusBtn").isHidden()).toBe(true);
+    await expectPage(page.locator("#plusBtn")).toBeHidden();
     const [stored] = await storage.comments.list("r1");
     expect(stored?.anchor).toMatchObject({ quote: "Inner item", lines: [13, 13] });
   }, 30000);
@@ -1034,9 +1038,9 @@ describe("viewer in a browser", () => {
     });
     await page.goto(`${url}#artifacts/diagram.md`);
     await pressPlus(page.locator("#docRoot").getByText("Before the diagram."));
-    expect(await page.locator("#composer").count()).toBe(0);
+    await expectPage(page.locator("#composer")).toHaveCount(0);
     load();
-    expect(await page.locator("#composerQuote").textContent()).toBe("Before the diagram.");
+    await expectPage(page.locator("#composerQuote")).toHaveText("Before the diagram.");
   }, 30000);
 
   test("a comment on a diagram is on the whole of it, outlines it, keeps its drawing, finds it after a reload and reaches the agent with the diagram's lines", async () => {
@@ -1054,7 +1058,7 @@ describe("viewer in a browser", () => {
 
     const before = typed.length;
     await pressPlus(diagram);
-    expect(await page.locator("#composerQuote").textContent()).toBe("Diagram");
+    await expectPage(page.locator("#composerQuote")).toHaveText("Diagram");
     const [picture, box] = await Promise.all([
       diagram.boundingBox(),
       page.locator("#composer").boundingBox(),
@@ -1065,7 +1069,7 @@ describe("viewer in a browser", () => {
     const card = page.locator("#threadsPanel .card", { hasText: "Where is the database?" });
     const outlined = page.locator("#docRoot pre.mermaid[data-hl-picture]");
     await outlined.waitFor();
-    expect(await card.locator(".quote").textContent()).toBe("Diagram");
+    await expectPage(card.locator(".quote")).toHaveText("Diagram");
     expect(await diagram.locator("svg").innerHTML()).toBe(drawn);
     await waitFor(() => typed.length > before);
     expect(typed.slice(before).join("\n")).toContain(
@@ -1086,7 +1090,7 @@ describe("viewer in a browser", () => {
     await page.goto(`${url}#artifacts/drawn.html`);
     const frame = page.frameLocator("#htmlFrame");
     await pressPlus(frame.locator("svg"));
-    expect(await page.locator("#composerQuote").textContent()).toBe("Diagram");
+    await expectPage(page.locator("#composerQuote")).toHaveText("Diagram");
     await page.fill("#composerText", "Name the port.");
     await page.click("#sendNowBtn");
     const outlined = frame.locator("svg[data-hl-picture]");
@@ -1095,10 +1099,10 @@ describe("viewer in a browser", () => {
     expect(stored?.anchor).toMatchObject({ quote: "Browser · Server", selector: "div > svg" });
     await page.reload();
     await outlined.waitFor();
-    expect(await outlined.locator("text").allTextContents()).toEqual(["Browser", "Server"]);
+    await expectPage(outlined.locator("text")).toHaveText(["Browser", "Server"]);
 
     await pressPlus(frame.getByText("Read this first."));
-    expect(await page.locator("#composerQuote").textContent()).toBe("Read this first.");
+    await expectPage(page.locator("#composerQuote")).toHaveText("Read this first.");
   }, 30000);
 
   test("SC35: text selected inside an HTML artifact becomes a comment with an element path", async () => {
@@ -1129,9 +1133,7 @@ describe("viewer in a browser", () => {
     await page.locator("#threadsPanel .card", { hasText: "Say where this came from" }).waitFor();
     const [stored] = await storage.comments.list("r1");
     expect(stored?.anchor).toMatchObject({ selector: "p:nth-of-type(2)" });
-    expect(
-      await evaluate("document.querySelector('#threadsPanel [data-fold=Outdated]') !== null"),
-    ).toBe(false);
+    await expectPage(page.locator("#threadsPanel [data-fold=Outdated]")).toHaveCount(0);
   }, 30000);
 
   test("SC2: an mp4 artifact opens as a video player with controls on its raw URL, not the no-preview message", async () => {
@@ -1141,11 +1143,13 @@ describe("viewer in a browser", () => {
     try {
       await page.goto(`${url}#artifacts/clip.mp4`);
       await until("document.querySelector('#docHost video') !== null");
-      expect(
-        await evaluate(
-          "(() => { const v = document.querySelector('#docHost video'); return [v.controls, v.getAttribute('src').includes('/raw/artifacts/clip.mp4'), document.querySelector('#docHost').textContent.includes('No preview for this file type.')]; })()",
-        ),
-      ).toEqual([true, true, false]);
+      await becomes(
+        () =>
+          evaluate(
+            "(() => { const v = document.querySelector('#docHost video'); return [v.controls, v.getAttribute('src').includes('/raw/artifacts/clip.mp4'), document.querySelector('#docHost').textContent.includes('No preview for this file type.')]; })()",
+          ),
+        [true, true, false],
+      );
     } finally {
       rmSync(clip, { force: true });
     }
@@ -1198,14 +1202,12 @@ describe("viewer in a browser", () => {
   test("the table of contents stands under the open file, jumps to a section and marks the one being read, and the files fold away and come back", async () => {
     await page.goto(`${url}#artifacts/outline.md`);
     await until("document.querySelectorAll('#outline button').length > 0");
-    expect(
-      await evaluate("[...document.querySelectorAll('#outline button')].map((b) => b.textContent)"),
-    ).toEqual(["One", "Two", "Three"]);
+    await expectPage(page.locator("#outline button")).toHaveText(["One", "Two", "Three"]);
 
     await page.setViewportSize({ width: 1000, height: 800 });
     await page.click("#outline li:nth-child(3) button");
     await untilBelowHead("Three");
-    expect(await evaluate("location.hash")).toBe("#artifacts/outline.md#three");
+    await expectPage(page).toHaveURL(({ hash }) => hash === "#artifacts/outline.md#three");
     // it stands under its file in the list, and marks the section being read
     const open = page.locator("#fileList li", {
       has: page.locator(".file-btn[aria-current=true]"),
@@ -1220,7 +1222,7 @@ describe("viewer in a browser", () => {
       await now.filter({ hasText: name }).waitFor({ timeout: 3000 });
     }
     // each press is a step, so Back goes to the section before
-    expect(await evaluate("location.hash")).toBe("#artifacts/outline.md#one");
+    await expectPage(page).toHaveURL(({ hash }) => hash === "#artifacts/outline.md#one");
     await page.goBack();
     await now.filter({ hasText: "Three" }).waitFor();
     await page.goBack();
@@ -1235,9 +1237,9 @@ describe("viewer in a browser", () => {
     // a press on the open file folds them, and the next one brings them back
     const file = open.locator(".file-btn");
     await file.click();
-    expect(await open.locator("#outline").isVisible()).toBe(false);
+    await expectPage(open.locator("#outline")).toBeHidden();
     await file.click();
-    expect(await open.locator("#outline").isVisible()).toBe(true);
+    await expectPage(open.locator("#outline")).toBeVisible();
 
     // the files fold away to leave the room to the document, also after a reload
     const width = () => page.locator("#docPane").evaluate((pane) => pane.clientWidth);
@@ -1277,7 +1279,7 @@ describe("viewer in a browser", () => {
     }
     expect(failed).toBeGreaterThan(0);
     await page.waitForTimeout(200);
-    expect(await page.locator("#docRoot h1").count()).toBe(1);
+    await expectPage(page.locator("#docRoot h1")).toHaveCount(1);
 
     await page.unroute("**/file?path=*");
     await page.route("**/file?path=*", async (route) => {
@@ -1286,7 +1288,7 @@ describe("viewer in a browser", () => {
     });
     await page.locator("#fileList .file-btn", { hasText: "design.md" }).first().click();
     await page.locator("#docHost .empty").waitFor();
-    expect(await page.locator("#docHost [role=status]").count()).toBe(0);
+    await expectPage(page.locator("#docHost [role=status]")).toHaveCount(0);
   }, 30000);
 
   test("a file that takes a moment shows a loader in place of the last one, a page until it has loaded, and one that never comes says so", async () => {
@@ -1302,20 +1304,20 @@ describe("viewer in a browser", () => {
     await page.route("**/file?path=*outline.md", later);
     await fileOf("outline.md").click();
     await loader.filter({ hasText: "outline.md" }).waitFor();
-    expect(await page.locator("#docRoot").count()).toBe(0);
+    await expectPage(page.locator("#docRoot")).toHaveCount(0);
     await page.locator("#docRoot h1").waitFor();
-    expect(await loader.count()).toBe(0);
+    await expectPage(loader).toHaveCount(0);
 
     await page.route("**/raw/artifacts/mock.html*", later);
     await fileOf("mock.html").click();
     await loader.filter({ hasText: "mock.html" }).waitFor();
     await loader.waitFor({ state: "detached" });
-    expect(await page.locator("#htmlFrame").isVisible()).toBe(true);
+    await expectPage(page.locator("#htmlFrame")).toBeVisible();
 
     await page.route("**/file?path=*design.md", (route) => route.abort());
     await fileOf("design.md").click();
     await page.locator("#docHost .empty").waitFor();
-    expect(await loader.count()).toBe(0);
+    await expectPage(loader).toHaveCount(0);
   }, 30000);
 
   test("a picture shows a loader until it has come, and takes a comment on the whole of it, which reaches the agent", async () => {
@@ -1336,16 +1338,16 @@ describe("viewer in a browser", () => {
       const loader = page.locator("#docHost [role=status]");
       await loader.waitFor();
       await loader.waitFor({ state: "detached" });
-      expect(await page.locator("#docHost img").isVisible()).toBe(true);
+      await expectPage(page.locator("#docHost img")).toBeVisible();
 
       await page.click("#globalBtn");
       await page.fill("#composerText", "Why is this grey?");
       await page.click("#sendNowBtn");
       const card = page.locator("#threadsPanel .card", { hasText: "Why is this grey?" });
       await card.waitFor();
-      expect(await card.locator(".card-place").textContent()).toBe("shot.png");
+      await expectPage(card.locator(".card-place")).toHaveText("shot.png");
       await waitFor(() => typed.some((call) => call.includes("shot.png")));
-      expect(await page.locator("#threadsPanel [data-fold=Outdated]").count()).toBe(0);
+      await expectPage(page.locator("#threadsPanel [data-fold=Outdated]")).toHaveCount(0);
     } finally {
       rmSync(picture);
     }
@@ -1364,13 +1366,15 @@ describe("viewer in a browser", () => {
     try {
       await page.goto(`${url}#artifacts/notes/round%20%232.md`);
       await until(shown("artifacts/notes/round #2.md"));
-      expect(await evaluate("location.hash")).toBe("#artifacts/notes/round%20%232.md");
+      await expectPage(page).toHaveURL(({ hash }) => hash === "#artifacts/notes/round%20%232.md");
 
       await until("document.querySelectorAll('#outline button').length > 0");
       await page.setViewportSize({ width: 1000, height: 800 });
       await page.click("#outline li:nth-child(3) button");
       await untilBelowHead("Three");
-      expect(await evaluate("location.hash")).toBe("#artifacts/notes/round%20%232.md#three");
+      await expectPage(page).toHaveURL(
+        ({ hash }) => hash === "#artifacts/notes/round%20%232.md#three",
+      );
       await page.reload();
       await until(shown("artifacts/notes/round #2.md"));
       await untilBelowHead("Three");
@@ -1390,21 +1394,29 @@ describe("viewer in a browser", () => {
     await until("!!document.querySelector('#docRoot pre .copy-btn')");
     const fold =
       "document.querySelector('#docRoot pre.language-ts, #docRoot pre:has(code.language-ts)')";
-    expect(
-      await evaluate(
-        `${fold}.classList.contains('folded') && ${fold}.clientHeight < ${fold}.scrollHeight`,
-      ),
-    ).toBe(true);
-    expect(await evaluate("document.querySelector('#docRoot .fold-btn').dataset.more")).toBe("20");
+    await becomes(
+      () =>
+        evaluate(
+          `${fold}.classList.contains('folded') && ${fold}.clientHeight < ${fold}.scrollHeight`,
+        ),
+      true,
+    );
+    await expectPage(page.locator("#docRoot .fold-btn").first()).toHaveAttribute("data-more", "20");
     await page.click("#docRoot .fold-btn");
-    expect(await evaluate(`${fold}.classList.contains('folded')`)).toBe(false);
+    await expectPage(
+      page.locator("#docRoot pre.language-ts, #docRoot pre:has(code.language-ts)").first(),
+    ).not.toContainClass("folded");
 
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.click("#docRoot pre:has(code.language-ts) .copy-btn");
     await until(
       "document.querySelector('#docRoot pre:has(code.language-ts) .copy-btn').dataset.state === 'copied'",
     );
-    expect(await evaluate("navigator.clipboard.readText()")).toContain("const line50 = 50;");
+    await becomes(
+      async () =>
+        (await page.evaluate(() => navigator.clipboard.readText())).includes("const line50 = 50;"),
+      true,
+    );
   }, 30000);
 
   test("a diff shows more of its file above and below on request, until the file runs out", async () => {
@@ -1412,23 +1424,26 @@ describe("viewer in a browser", () => {
     await until("!!document.querySelector('#docRoot .hunk .expand-btn')");
     const hunk = "document.querySelector('#docRoot .hunk')";
     const shown = `[${hunk}.dataset.from, ${hunk}.dataset.to].join('-')`;
-    expect(await evaluate(shown)).toBe("19-21");
+    await becomes(() => evaluate(shown), "19-21");
 
     await page.click("#docRoot .expand-btn[data-dir=up]");
     await until(`${shown} === '9-21'`);
-    expect(await evaluate(`${hunk}.querySelector('.diff-line').textContent`)).toBe(
+    await becomes(
+      () => evaluate(`${hunk}.querySelector('.diff-line').textContent`),
       " export const v9 = 9;",
     );
-    expect(await evaluate(`!!${hunk}.querySelector('.diff-line .hljs-keyword')`)).toBe(true);
+    await expectPage(page.locator("#docRoot .hunk .diff-line .hljs-keyword")).not.toHaveCount(0);
 
     await page.click("#docRoot .expand-btn[data-dir=up]");
     await until(`${shown} === '1-21'`);
-    expect(await evaluate(`${hunk}.querySelector('.expand-btn[data-dir=up]').hidden`)).toBe(true);
+    await expectPage(page.locator("#docRoot .hunk .expand-btn[data-dir=up]").first()).toBeHidden();
     for (const expected of ["1-31", "1-40"]) {
       await page.click("#docRoot .expand-btn[data-dir=down]");
       await until(`${shown} === '${expected}'`);
     }
-    expect(await evaluate(`${hunk}.querySelector('.expand-btn[data-dir=down]').hidden`)).toBe(true);
+    await expectPage(
+      page.locator("#docRoot .hunk .expand-btn[data-dir=down]").first(),
+    ).toBeHidden();
   }, 30000);
 
   test("a file path, a diff and the open artifact each open in the editor at their line", async () => {
@@ -1465,21 +1480,19 @@ describe("viewer in a browser", () => {
       const approveHidden = "document.querySelector('#approveBtn').hidden";
       await page.goto(`${url}#artifacts/code.md`);
       await until("document.querySelector('#docPath').textContent === 'artifacts/code.md'");
-      expect(await evaluate(approveHidden)).toBe(true);
+      await expectPage(page.locator("#approveBtn").first()).toBeHidden();
 
       await page.goto(`${url}#artifacts/design.md`);
       await until(
         `document.querySelector('#docPath').textContent === 'artifacts/design.md' && !${approveHidden}`,
       );
-      expect(await evaluate("document.querySelector('#docBadge').textContent")).toBe(
-        "Waiting for your approval",
-      );
+      await expectPage(page.locator("#docBadge").first()).toHaveText("Waiting for your approval");
       await page.click("#approveBtn");
-      expect(await evaluate(approveHidden)).toBe(true);
+      await expectPage(page.locator("#approveBtn").first()).toBeHidden();
       await until(
         "[...document.querySelectorAll('#threadsPanel .card .chip')].some((c) => c.textContent === 'Approved')",
       );
-      expect(await evaluate(approveHidden)).toBe(true);
+      await expectPage(page.locator("#approveBtn").first()).toBeHidden();
       const after = await storage.runs.readState("r1");
       expect(after?.blockers).toEqual([]);
       const typedNow = () => typed.slice(typedBefore);
@@ -1504,10 +1517,10 @@ describe("viewer in a browser", () => {
     };
     await putState({ ...seedState(runDir, {}), status: "blocked", blockers: [blocker] });
     await until("document.title === '● demo · yok'");
-    expect(await evaluate(icon)).not.toBe(plain);
+    await becomes(async () => (await evaluate(icon)) === plain, false);
     await putState(seedState(runDir, {}));
     await until("document.title === 'demo · yok'");
-    expect(await evaluate(icon)).toBe(plain);
+    await becomes(() => evaluate(icon), plain);
   }, 30000);
 
   test("a run whose agent hit an error shows the agent's own words under what it needs, as text", async () => {
@@ -1521,7 +1534,7 @@ describe("viewer in a browser", () => {
       await page.goto(url);
       const need = page.locator("#nowBox");
       await need.getByText("The agent hit an error and stopped").waitFor();
-      expect(await need.locator("small").first().textContent()).toBe(blocker.details.message);
+      await expectPage(need.locator("small").first()).toHaveText(blocker.details.message);
     } finally {
       await storeRun(storage, run);
     }
@@ -1542,8 +1555,8 @@ describe("viewer in a browser", () => {
       await page.click("#selbar button[data-kind=comment]");
       const option = (name: string) =>
         page.locator("#composerAudience").getByRole("radio", { name });
-      expect(await option("Agent").isDisabled()).toBe(true);
-      expect(await option("Team").isChecked()).toBe(true);
+      await expectPage(option("Agent")).toBeDisabled();
+      await expectPage(option("Team")).toBeChecked();
     } finally {
       await storeRun(storage, run);
     }
@@ -1574,7 +1587,7 @@ describe("viewer in a browser", () => {
 
     for (const text of ["Say how small.", "Cut the second sentence."])
       await until(`${cardWith(text)}?.querySelector('.status')?.textContent === 'Sent'`);
-    expect(await evaluate("window.sawBatch")).toBe(false);
+    await becomes(() => evaluate("window.sawBatch"), false);
     const stored = await storage.comments.list("r1");
     expect(
       stored
@@ -1607,11 +1620,13 @@ describe("viewer in a browser", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${url}#artifacts/design.md`);
     await until(`${cardWith("Trim it.")} !== undefined`);
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#docRoot [data-lines]')].map((b) => getComputedStyle(b, '::before').content).filter((c) => /L/.test(c))",
-      ),
-    ).toEqual([]);
+    await becomes(
+      () =>
+        evaluate(
+          "[...document.querySelectorAll('#docRoot [data-lines]')].map((b) => getComputedStyle(b, '::before').content).filter((c) => /L/.test(c))",
+        ),
+      [],
+    );
   }, 30000);
 
   test("a failed Send keeps the box open with its words and the error, and a failed Approve shows the button again", async () => {
@@ -1648,9 +1663,9 @@ describe("viewer in a browser", () => {
       await page.click("#sendNowBtn");
 
       await page.locator("#composer .send-error", { hasText: "disk full" }).waitFor();
-      expect(await page.locator("#composerText").inputValue()).toBe("Never sent.");
+      await expectPage(page.locator("#composerText")).toHaveValue("Never sent.");
       await page.keyboard.press("Escape");
-      expect(await page.locator("#composer").count()).toBe(0);
+      await expectPage(page.locator("#composer")).toHaveCount(0);
 
       await page.click("#approveBtn");
       await page.locator(".notice", { hasText: "disk full" }).waitFor();
@@ -1664,11 +1679,13 @@ describe("viewer in a browser", () => {
     await page.goto(`${url}#artifacts/list.md`);
     await until("document.querySelectorAll('#docRoot li').length === 3");
     await page.hover("#docRoot li:nth-child(2)");
-    expect(
-      await evaluate(
-        "['ul', 'li:nth-child(1)', 'li:nth-child(2)', 'li:nth-child(3)'].map((s) => getComputedStyle(document.querySelector('#docRoot ' + s)).backgroundColor !== 'rgba(0, 0, 0, 0)')",
-      ),
-    ).toEqual([false, false, true, false]);
+    await becomes(
+      () =>
+        evaluate(
+          "['ul', 'li:nth-child(1)', 'li:nth-child(2)', 'li:nth-child(3)'].map((s) => getComputedStyle(document.querySelector('#docRoot ' + s)).backgroundColor !== 'rgba(0, 0, 0, 0)')",
+        ),
+      [false, false, true, false],
+    );
   }, 30000);
   const box = (n: number): string => `#docRoot li.task:nth-of-type(${n}) .task-box`;
   const awaiting = async (file: string): Promise<void> => {
@@ -1693,7 +1710,7 @@ describe("viewer in a browser", () => {
 
   test("SC40: a checklist's boxes can only be clicked while its file waits for approval", async () => {
     await openFile("factors.md");
-    expect(await evaluate(`document.querySelector('${box(1)}').disabled`)).toBe(true);
+    await expectPage(page.locator(`${box(1)}`).first()).toBeDisabled();
     await awaiting("factors.md");
     try {
       await page.reload();
@@ -1710,18 +1727,18 @@ describe("viewer in a browser", () => {
       await openFile("factors.md");
       await until(`!document.querySelector('${box(2)}').disabled`);
       await page.click(box(2));
-      expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(false);
+      await expectPage(page.locator(`${box(2)}`).first()).not.toBeChecked();
       await until(`${unsentCount} === 1`);
-      expect(await evaluate(`!!${cardWith("Untick this")}`)).toBe(true);
+      await becomes(() => evaluate(`!!${cardWith("Untick this")}`), true);
 
       await page.click(box(2));
       await until(`${unsentCount} === 0`);
-      expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(true);
+      await expectPage(page.locator(`${box(2)}`).first()).toBeChecked();
 
       await page.click(box(2));
       await page.click(box(3));
       await until(`${unsentCount} === 2`);
-      expect(await evaluate(`!!${cardWith("Tick this")}`)).toBe(true);
+      await becomes(() => evaluate(`!!${cardWith("Tick this")}`), true);
       const before = typed.length;
       await page.click("#sendBtn");
       await until(`${unsentCount} === 0`);
@@ -1767,11 +1784,11 @@ describe("viewer in a browser", () => {
       await page.click("#threadsPanel [data-tab=team]");
       const cardBox = "document.querySelector('#threadsPanel .task-box')";
       await until(`!!${cardBox}`);
-      expect(await evaluate(`${cardBox}.disabled`)).toBe(true);
+      await expectPage(page.locator("#threadsPanel .task-box").first()).toBeDisabled();
       await page.click(box(3));
       await page.click("#threadsPanel [data-tab=agent]");
       await until(`${unsentCount} === 2`);
-      expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(false);
+      await expectPage(page.locator(`${box(2)}`).first()).not.toBeChecked();
     } finally {
       await storeRun(storage, run);
     }
@@ -1853,11 +1870,11 @@ describe("viewer in a browser", () => {
       await page.goto(`${url}#artifacts/design.md`);
       await fold("Internal files").waitFor();
       expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files"]);
-      expect(await list.locator(".file-btn").first().locator(".open-mark").textContent()).toBe(
+      await expectPage(list.locator(".file-btn").first().locator(".open-mark")).toHaveText(
         "1 open",
       );
-      expect(await fold("Internal files").locator(".open-mark").textContent()).toBe("1 open");
-      expect(await fold("Internal files").locator(".count").textContent()).toBe("9");
+      await expectPage(fold("Internal files").locator(".open-mark")).toHaveText("1 open");
+      await expectPage(fold("Internal files").locator(".count")).toHaveText("9");
 
       await fold("Internal files").click();
       // a short group stands open; the longer one waits to be asked for
@@ -2014,10 +2031,10 @@ describe("asking after the run in a browser", () => {
 
   test("SC9517: a finished Codex run's page leaves the composer's Agent option on and picked, and a question sent there is asked of Codex and answered", async () => {
     await openComposer("codex-run");
-    expect(await page.locator("#composerAgentOff").count()).toBe(0);
+    await expectPage(page.locator("#composerAgentOff")).toHaveCount(0);
     const toAgent = page.locator("#composerAudience").getByRole("radio", { name: "Agent" });
-    expect(await toAgent.isEnabled()).toBe(true);
-    expect(await toAgent.isChecked()).toBe(true);
+    await expectPage(toAgent).toBeEnabled();
+    await expectPage(toAgent).toBeChecked();
 
     await page.fill("#composerText", "And on Codex?");
     await page.click("#sendNowBtn");
@@ -2133,21 +2150,19 @@ describe("runs page in a browser", () => {
   test("SC126 (SC41): picking ritesh-gh in Person, or searching ritesh@, narrows All to ritesh-gh's 2 runs, newest first", async () => {
     await page.goto(`${viewer.origin}/runs`);
     await until("document.querySelectorAll('#who option').length === 3");
-    expect(
-      await evaluate("[...document.querySelectorAll('#who option')].map((o) => o.textContent)"),
-    ).toEqual(["Everyone", "Asha", "ritesh-gh"]);
+    await expectPage(page.locator("#who option")).toHaveText(["Everyone", "Asha", "ritesh-gh"]);
 
     await page.selectOption("#who", { label: "ritesh-gh" });
     await until(`${allCount} === "2"`);
-    expect(await evaluate(shownIds)).toEqual(["r-3", "r-1"]);
-    expect(await evaluate(startedBy)).toEqual(["ritesh-gh", "ritesh-gh"]);
+    await becomes(() => evaluate(shownIds), ["r-3", "r-1"]);
+    await becomes(() => evaluate(startedBy), ["ritesh-gh", "ritesh-gh"]);
 
     await page.selectOption("#who", { label: "Everyone" });
     await until(`${allCount} === "5"`);
     await page.fill("#search", "ritesh@");
     await until(`${allCount} === "2"`);
-    expect(await evaluate(shownIds)).toEqual(["r-3", "r-1"]);
-    expect(await evaluate(startedBy)).toEqual(["ritesh-gh", "ritesh-gh"]);
+    await becomes(() => evaluate(shownIds), ["r-3", "r-1"]);
+    await becomes(() => evaluate(startedBy), ["ritesh-gh", "ritesh-gh"]);
   }, 60000);
 
   test("SC317: a run waiting for approval of artifacts/design.md reads Blocked: Approval, and names design.md in its title; one stopped by an agent error puts the error there", async () => {
@@ -2162,8 +2177,9 @@ describe("runs page in a browser", () => {
     try {
       await page.goto(`${viewer.origin}/runs`);
       await until(`${state}?.textContent.includes('Design · ')`);
-      expect(await evaluate(`${state}.firstElementChild.textContent`)).toBe("Blocked: Approval");
-      expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
+      await becomes(() => evaluate(`${state}.firstElementChild.textContent`), "Blocked: Approval");
+      await becomes(
+        () => evaluate(`${state}.lastElementChild.title`),
         "design.md is ready for you to approve",
       );
 
@@ -2174,7 +2190,8 @@ describe("runs page in a browser", () => {
       };
       await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [error] });
       await until(`${state}.textContent.includes('Blocked: Error')`);
-      expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
+      await becomes(
+        () => evaluate(`${state}.lastElementChild.title`),
         "The agent hit an error and stopped · exit 1",
       );
     } finally {
@@ -2188,11 +2205,13 @@ describe("runs page in a browser", () => {
     await until(`${allCount} === "5"`);
     await evaluate("window.scrollTo(0, 400)");
     await page.keyboard.press("/");
-    expect(
-      await evaluate(
-        "(() => { const { top, bottom } = document.activeElement.getBoundingClientRect(); return { id: document.activeElement.id, value: document.activeElement.value, inView: top >= 0 && bottom <= innerHeight }; })()",
-      ),
-    ).toEqual({ id: "search", value: "", inView: true });
+    await becomes(
+      () =>
+        evaluate(
+          "(() => { const { top, bottom } = document.activeElement.getBoundingClientRect(); return { id: document.activeElement.id, value: document.activeElement.value, inView: top >= 0 && bottom <= innerHeight }; })()",
+        ),
+      { id: "search", value: "", inView: true },
+    );
   }, 60000);
 
   test.each([
@@ -2207,7 +2226,8 @@ describe("runs page in a browser", () => {
       await page.setViewportSize({ width, height });
       await page.goto(`${viewer.origin}/runs`);
       await until(`${allCount} === "5"`);
-      expect(await evaluate("document.documentElement.scrollHeight > innerHeight + 100")).toBe(
+      await becomes(
+        () => evaluate("document.documentElement.scrollHeight > innerHeight + 100"),
         true,
       );
       const stops: unknown[] = [];
@@ -2238,11 +2258,11 @@ describe("runs page in a browser", () => {
       await until(
         `[...document.querySelectorAll('#list .began')].some((s) => s.textContent.includes(${JSON.stringify(long)}))`,
       );
-      expect(
-        await evaluate(
-          "document.documentElement.scrollWidth - document.documentElement.clientWidth",
-        ),
-      ).toBe(0);
+      await becomes(
+        () =>
+          evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"),
+        0,
+      );
     } finally {
       await rename("Asha");
     }

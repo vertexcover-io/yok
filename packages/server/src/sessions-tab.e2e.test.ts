@@ -14,8 +14,10 @@ import { Hono } from "hono";
 import { createApi } from "./app.ts";
 import { claudeOver, fakeHost, seedRun, seedState } from "./fake-host.ts";
 import {
+  becomes,
   DESIGN,
   evaluate,
+  expectPage,
   openBrowser,
   page,
   QUESTION_HOME,
@@ -317,10 +319,9 @@ describe("sessions tab in a browser", () => {
     // O8
     expect(await text("#ses-s9-md h2")).toBe("Plan");
     expect(await count("#ses-s9-md li")).toBe(2);
-    expect(
-      await evaluate(`[...document.querySelectorAll("#ses-s9-md td")].map((td) => td.innerText)`),
-    ).toEqual(["1", "2"]);
-    expect(await evaluate(`document.querySelector("#ses-s9-md a").getAttribute("href")`)).toBe(
+    await expectPage(page.locator("#ses-s9-md td")).toHaveText(["1", "2"], { useInnerText: true });
+    await expectPage(page.locator("#ses-s9-md a").first()).toHaveAttribute(
+      "href",
       "https://example.com",
     );
     // O9
@@ -444,17 +445,21 @@ describe("sessions tab in a browser", () => {
 
     // on a phone a long pill label wraps instead of widening the pane past the screen
     await page.setViewportSize({ width: 390, height: 844 });
-    expect(
-      await evaluate(
-        `(() => { const p = document.querySelector("#sessionsPane"); return p.scrollWidth - p.clientWidth; })()`,
-      ),
-    ).toBe(0);
+    await becomes(
+      () =>
+        evaluate(
+          `(() => { const p = document.querySelector("#sessionsPane"); return p.scrollWidth - p.clientWidth; })()`,
+        ),
+      0,
+    );
     // and no label is squeezed into a column narrower than its words
-    expect(
-      await evaluate(
-        `[...document.querySelectorAll("details.ses-fold > summary b")].filter((b) => b.getBoundingClientRect().width < 40).length`,
-      ),
-    ).toBe(0);
+    await becomes(
+      () =>
+        evaluate(
+          `[...document.querySelectorAll("details.ses-fold > summary b")].filter((b) => b.getBoundingClientRect().width < 40).length`,
+        ),
+      0,
+    );
   }, 30000);
 
   test("SC20: tool calls are hidden until switched on, which a reload keeps, the subagent card always shows, and failures jump to their call", async () => {
@@ -499,11 +504,13 @@ describe("sessions tab in a browser", () => {
     await goTo(SECOND);
     await showTools();
     expect(await text("details.ses-tool.pending summary")).toContain("running");
-    expect(
-      await evaluate(
-        `document.querySelector("details.ses-tool").textContent.includes("No result yet")`,
-      ),
-    ).toBe(true);
+    await becomes(
+      () =>
+        evaluate(
+          `document.querySelector("details.ses-tool").textContent.includes("No result yet")`,
+        ),
+      true,
+    );
     await page.click('[data-tab="failures"]');
     expect(await text("#sesPanel")).toBe("No tool call failed.");
   }, 30000);
@@ -680,33 +687,26 @@ describe("sessions tab in a browser", () => {
     expect(await count(".ses-ask")).toBe(6);
     const first = "#ses-q-call";
     expect(await text(`${first} .ses-actor`)).toContain("asked");
-    expect(
-      await evaluate(
-        `[...document.querySelectorAll("${first} .ses-qhead")].map((h) => h.textContent)`,
-      ),
-    ).toEqual(["Scope · pick any", "Tests"]);
+    await expectPage(page.locator(`${first} .ses-qhead`)).toHaveText(["Scope · pick any", "Tests"]);
     expect(await text(`${first} .ses-qtext b`)).toBe("parts");
-    expect(
-      await evaluate(
-        `[...document.querySelectorAll("${first} .ses-opt")].map((o) => o.innerText.replace(/\\s+/g, " ").trim())`,
-      ),
-    ).toEqual([
-      "Server The Hono routes",
-      "Viewer The run page",
-      "CLI The <yok> binary",
-      "E2E In a browser",
-      "Unit With bun test",
-    ]);
-    expect(
-      await evaluate(
-        `[...document.querySelectorAll("${first} .ses-opt.chosen b")].map((b) => b.textContent)`,
-      ),
-    ).toEqual(["Server", "Viewer"]);
-    expect(
-      await evaluate(
-        `[...document.querySelectorAll("${first} .ses-answer")].map((a) => a.innerText)`,
-      ),
-    ).toEqual(["Answered: Server, Viewer", "Answered: Both, please"]);
+    await becomes(
+      () =>
+        evaluate(
+          `[...document.querySelectorAll("${first} .ses-opt")].map((o) => o.innerText.replace(/\\s+/g, " ").trim())`,
+        ),
+      [
+        "Server The Hono routes",
+        "Viewer The run page",
+        "CLI The <yok> binary",
+        "E2E In a browser",
+        "Unit With bun test",
+      ],
+    );
+    await expectPage(page.locator(`${first} .ses-opt.chosen b`)).toHaveText(["Server", "Viewer"]);
+    await expectPage(page.locator(`${first} .ses-answer`)).toHaveText(
+      ["Answered: Server, Viewer", "Answered: Both, please"],
+      { useInnerText: true },
+    );
     const shown = (card: string, what: string) =>
       evaluate(
         `[...document.querySelectorAll("${card} ${what}")].map((e) => e.innerText.replace(/\\s+/g, " ").trim())`,
@@ -781,16 +781,20 @@ describe("sessions tab in a browser", () => {
       await showTools();
       await waitPanel("run the checks");
       // the subagent card's pill reads on one line, not squeezed to a column of letters
-      expect(
-        await evaluate(
-          `[...document.querySelectorAll(".ses-annex details.ses-fold > summary b")].map((b) => Math.round(b.getBoundingClientRect().width))`,
-        ),
-      ).toEqual([expect.any(Number)]);
-      expect(
-        await evaluate(
-          `document.querySelector(".ses-annex details.ses-fold > summary b").getBoundingClientRect().width > 60`,
-        ),
-      ).toBe(true);
+      await becomes(
+        () =>
+          evaluate(
+            `[...document.querySelectorAll(".ses-annex details.ses-fold > summary b")].map((b) => Math.round(b.getBoundingClientRect().width))`,
+          ),
+        [expect.any(Number)],
+      );
+      await becomes(
+        () =>
+          evaluate(
+            `document.querySelector(".ses-annex details.ses-fold > summary b").getBoundingClientRect().width > 60`,
+          ),
+        true,
+      );
 
       const folded = (await evaluate(pills)) as string[];
       expect(folded.some((p) => p.includes("Hook · added context"))).toBe(true);
@@ -870,9 +874,9 @@ describe("sessions tab in a browser", () => {
     await openTab(env);
     const row = page.locator(".ses-rec.report");
     await row.waitFor();
-    expect(await row.count()).toBe(1);
-    expect(await row.locator(".ses-actor").innerText()).toContain("Build it");
-    expect(await row.locator("strong").innerText()).toBe("Built");
+    await expectPage(row).toHaveCount(1);
+    await expectPage(row.locator(".ses-actor")).toContainText("Build it", { useInnerText: true });
+    await expectPage(row.locator("strong")).toHaveText("Built", { useInnerText: true });
     // it stands in for the framed copy and the notice that the agent finished
     expect(await text("#sesPanel")).not.toContain("Subagent report");
     expect(await text("#sesPanel")).not.toContain("Background task finished");
@@ -882,15 +886,17 @@ describe("sessions tab in a browser", () => {
     expect(await height()).toBeGreaterThan(folded * 2);
 
     const cards = page.locator(".ses-annex");
-    expect(await cards.nth(0).innerText()).not.toContain("Built the setting.");
+    await expectPage(cards.nth(0)).not.toContainText("Built the setting.", { useInnerText: true });
     await cards.nth(0).getByRole("button", { name: "Go to report" }).click();
-    expect(await cards.nth(1).locator(".ses-clip strong").innerText()).toBe("answer");
+    await expectPage(cards.nth(1).locator(".ses-clip strong")).toHaveText("answer", {
+      useInnerText: true,
+    });
 
     await row.getByRole("button", { name: "View logs" }).click();
     await until("document.querySelector('.ses-h1').innerText.includes('Build it')");
     const last = page.locator("#sesPanel .ses-rec").last();
-    expect(await last.innerText()).toContain("Reported to Session 1");
-    expect(await last.innerText()).toContain("point 29");
+    await expectPage(last).toContainText("Reported to Session 1", { useInnerText: true });
+    await expectPage(last).toContainText("point 29", { useInnerText: true });
   }, 30000);
 
   test("a message of a few lines shows whole and can be shortened, a very long one starts shortened, a short one has nothing to press, and one button does all of them", async () => {
@@ -908,9 +914,9 @@ describe("sessions tab in a browser", () => {
     const button = (id: string) => row(id).locator(".ses-more-less");
     const height = (id: string) => row(id).evaluate((node) => node.clientHeight);
     await row("huge").waitFor();
-    expect(await button("brief").isVisible()).toBe(false);
-    expect(await button("medium").textContent()).toBe("Show less");
-    expect(await button("huge").textContent()).toBe("Show more");
+    await expectPage(button("brief")).toBeHidden();
+    await expectPage(button("medium")).toHaveText("Show less");
+    await expectPage(button("huge")).toHaveText("Show more");
 
     const whole = await height("medium");
     await button("medium").click();
@@ -921,7 +927,7 @@ describe("sessions tab in a browser", () => {
     // each choice stays as new messages arrive
     await env.sessions.save(SECOND, rowsOf([say("newer", "agent", "More.")]), "cursor-3");
     await waitPanel("More.");
-    expect(await button("medium").textContent()).toBe("Show more");
+    await expectPage(button("medium")).toHaveText("Show more");
     expect(await height("huge")).toBeGreaterThan(2000);
 
     await page.getByRole("button", { name: "Shorten all" }).click();
@@ -1014,21 +1020,23 @@ describe("sessions tab in a browser", () => {
     await waitPanel("Finished.");
     const names = await page.locator(".ses-sub .ses-name > :nth-child(2)").allTextContents();
     expect(names).toEqual(["Earlier", "Later"]);
-    expect(await page.locator(".ses-sub", { hasText: "Later" }).textContent()).toContain("failed");
+    await expectPage(page.locator(".ses-sub", { hasText: "Later" })).toContainText("failed");
     const later = page.locator(".ses-annex", { hasText: "Later" });
-    expect(await later.locator(".ses-st").textContent()).toBe("failed");
-    expect(await later.locator(".ses-why").textContent()).toBe(limit);
+    await expectPage(later.locator(".ses-st")).toHaveText("failed");
+    await expectPage(later.locator(".ses-why")).toHaveText(limit);
 
     const launch = page.locator("#ses-launch");
-    expect(await launch.locator(".ses-actor").innerText()).toContain("started task");
-    expect(await launch.locator(".ses-body").innerText()).toBe("Add a setting\nto the config");
-    expect(await launch.getAttribute("class")).toContain("yok");
-    expect(await page.locator(".ses-day").allTextContents()).toEqual([
+    await expectPage(launch.locator(".ses-actor")).toContainText("started task", {
+      useInnerText: true,
+    });
+    await becomes(() => launch.locator(".ses-body").innerText(), "Add a setting\nto the config");
+    await expectPage(launch).toHaveAttribute("class", /yok/);
+    await expectPage(page.locator(".ses-day")).toHaveText([
       "Tuesday 1 December",
       "Wednesday 2 December",
     ]);
 
-    expect(await page.locator("#ses-folded").count()).toBe(0);
+    await expectPage(page.locator("#ses-folded")).toHaveCount(0);
     await page.fill("#sesQ", "needle");
     await until("document.querySelector('#ses-folded details')?.open === true");
     await page.fill("#sesQ", "");
@@ -1036,8 +1044,8 @@ describe("sessions tab in a browser", () => {
 
     await page.click('[data-tab="failures"]');
     const failure = page.locator(".ses-calls tr[data-jump]");
-    expect(await failure.locator(".ses-sum").textContent()).toBe("Build the app");
-    expect(await failure.locator(".ses-because").textContent()).toBe("make: no rule");
+    await expectPage(failure.locator(".ses-sum")).toHaveText("Build the app");
+    await expectPage(failure.locator(".ses-because")).toHaveText("make: no rule");
   }, 30000);
 
   test("SC21: a log keeps its search, tab and scroll; nothing matching says so; a log shows whole, and one past 1,000 rows opens on its last 1,000 with the rest a press away; a message is searched past 12,000 characters", async () => {
@@ -1054,7 +1062,7 @@ describe("sessions tab in a browser", () => {
     await page.setViewportSize({ width: 1280, height: 300 });
     await openTab(env);
     await page.locator("#sesPanel .ses-rec").first().waitFor();
-    expect(await evaluate("document.querySelector('#sessionsPane').scrollTop")).toBe(0);
+    await becomes(() => evaluate("document.querySelector('#sessionsPane').scrollTop"), 0);
 
     await page.fill("#sesQ", "Tests");
     await until("document.querySelectorAll('#sesPanel .ses-rec').length === 1");
@@ -1065,13 +1073,12 @@ describe("sessions tab in a browser", () => {
     await page.click(".ses-sub");
     await until("document.querySelector('.ses-h1').innerText.includes('Plan test matrix')");
     await goTo(FIXTURE_ID);
-    expect(await evaluate("document.querySelector('#sesQ').value")).toBe("Tests");
-    expect(
-      await evaluate(
-        "document.querySelector('[data-tab=\"tools\"]').getAttribute('aria-selected')",
-      ),
-    ).toBe("true");
-    expect(await evaluate("document.querySelector('#sessionsPane').scrollTop")).toBe(placed);
+    await expectPage(page.locator("#sesQ").first()).toHaveValue("Tests");
+    await expectPage(page.locator('[data-tab="tools"]').first()).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await becomes(() => evaluate("document.querySelector('#sessionsPane').scrollTop"), placed);
 
     await page.click('[data-tab="conversation"]');
     await until("document.querySelectorAll('#sesPanel .ses-rec').length === 1");
@@ -1102,8 +1109,8 @@ describe("sessions tab in a browser", () => {
     await page.fill("#sesQ", "msg");
     await env.sessions.save(SECOND, rowsOf([say("s2-new", "agent", "msg-new-live")]), "cursor-2");
     await waitPanel("msg-new-live", 4500);
-    expect(await evaluate("document.activeElement.id")).toBe("sesQ");
-    expect(await evaluate("document.querySelector('#sesQ').value")).toBe("msg");
+    await expectPage(page.locator("#sesQ")).toBeFocused();
+    await expectPage(page.locator("#sesQ").first()).toHaveValue("msg");
 
     const live = detail(SECOND).length;
     await env.sessions.end(SECOND);
@@ -1125,7 +1132,7 @@ describe("sessions tab in a browser", () => {
     await showTools();
     await waitPanel("there are 7");
     const tokensTip = `document.querySelector("#ses-s2-say .ses-actor")?.title`;
-    expect(await evaluate(tokensTip)).toBe("");
+    await becomes(() => evaluate(tokensTip), "");
     const before = detail().length;
 
     const tokens = { input: 10, output: 42, cacheRead: 100, cacheWrite: 0, thinking: 0 };
@@ -1214,27 +1221,31 @@ describe("sessions tab in a browser", () => {
 
     await env.sessions.save(SECOND, rowsOf([say("s2-new1", "agent", "new-one")]), "cursor-2");
     await waitPanel("new-one", 4000);
-    expect(
-      await evaluate(`[
+    await becomes(
+      () =>
+        evaluate(`[
         document.querySelector('#ses-s2-call details').open,
         document.querySelector('#ses-s2-think details').open,
         document.querySelector('#sessionsPane').scrollTop,
       ]`),
-    ).toEqual([true, false, 40]);
+      [true, false, 40],
+    );
 
     await evaluate(
       "(() => { const p = document.querySelector('#sessionsPane'); p.scrollTop = p.scrollHeight; })()",
     );
     await env.sessions.save(SECOND, rowsOf([say("s2-new2", "agent", "new-two")]), "cursor-2");
     await waitPanel("new-two", 4000);
-    expect(
-      await evaluate(`(() => {
+    await becomes(
+      () =>
+        evaluate(`(() => {
         const p = document.querySelector('#sessionsPane');
         const pane = p.getBoundingClientRect();
         const newest = document.querySelector('#ses-s2-new2').getBoundingClientRect();
         return { atBottom: p.scrollHeight - p.scrollTop - p.clientHeight < 8, inView: newest.top >= pane.top && newest.bottom <= pane.bottom };
       })()`),
-    ).toEqual({ atBottom: true, inView: true });
+      { atBottom: true, inView: true },
+    );
   }, 30000);
 
   const view = `(() => ({
@@ -1245,8 +1256,8 @@ describe("sessions tab in a browser", () => {
   test("SC23: each tab shows only its own pane, and Sessions stays when the terminal is gone", async () => {
     const env = await start(standard);
     await page.goto(`${env.origin}/runs/r1`);
-    expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
-    expect(await evaluate("document.querySelector('#tabSessions').hidden")).toBe(false);
+    await expectPage(page.locator("#tabTerminal").first()).toBeHidden();
+    await expectPage(page.locator("#tabSessions").first()).toBeVisible();
     for (const [click, current, panes] of [
       ["#tabOverview", "tabOverview", ["overviewPane"]],
       ["#tabActivity", "tabActivity", ["activityPane"]],
@@ -1255,7 +1266,7 @@ describe("sessions tab in a browser", () => {
       ["#tabActivity", "tabActivity", ["activityPane"]],
     ] as const) {
       await page.click(click);
-      expect(await evaluate(view)).toEqual({ current, panes });
+      await becomes(() => evaluate(view), { current, panes });
     }
   }, 30000);
 
@@ -1267,28 +1278,26 @@ describe("sessions tab in a browser", () => {
 
     await page.goto(`${env.origin}/runs/r1`);
     await until(designOpen);
-    expect(await evaluate("document.querySelector('.tabs .tab').id")).toBe("tabOverview");
-    expect(await evaluate(view)).toEqual({ current: "tabOverview", panes: ["overviewPane"] });
-    expect(await evaluate("location.hash")).toBe("");
+    await becomes(() => evaluate("document.querySelector('.tabs .tab').id"), "tabOverview");
+    await becomes(() => evaluate(view), { current: "tabOverview", panes: ["overviewPane"] });
+    await expectPage(page).toHaveURL(({ hash }) => hash === "");
 
     await page.reload();
     await until(designOpen);
-    expect(await evaluate(view)).toEqual({ current: "tabOverview", panes: ["overviewPane"] });
+    await becomes(() => evaluate(view), { current: "tabOverview", panes: ["overviewPane"] });
 
     await evaluate("location.hash = '#artifacts/design.md'");
     await until("document.querySelector('.tab[aria-current=\"page\"]').id === 'tabArtifacts'");
-    expect(await evaluate("document.querySelector('#docPath').textContent")).toBe(
-      "artifacts/design.md",
-    );
+    await expectPage(page.locator("#docPath").first()).toHaveText("artifacts/design.md");
 
     await page.reload();
     await until(designOpen);
-    expect(await evaluate(view)).toEqual({ current: "tabArtifacts", panes: [] });
+    await becomes(() => evaluate(view), { current: "tabArtifacts", panes: [] });
 
     await page.click("#tabActivity");
     await page.reload();
     await until(designOpen);
-    expect(await evaluate(view)).toEqual({ current: "tabActivity", panes: ["activityPane"] });
+    await becomes(() => evaluate(view), { current: "tabActivity", panes: ["activityPane"] });
 
     await page.goto(`${env.origin}/runs/none`);
     await until("document.body.innerText.includes('No run with this id.')");
@@ -1332,11 +1341,13 @@ describe("sessions tab in a browser", () => {
     await goTo(SECOND);
     await showTools();
     await waitPanel("there are 7");
-    expect(
-      await evaluate(
-        `[...document.querySelectorAll("#sesPanel [title]")].map((e) => e.title).filter((tip) => tip.includes("tokens"))`,
-      ),
-    ).toEqual(["110 tokens in, 42 out"]);
+    await becomes(
+      () =>
+        evaluate(
+          `[...document.querySelectorAll("#sesPanel [title]")].map((e) => e.title).filter((tip) => tip.includes("tokens"))`,
+        ),
+      ["110 tokens in, 42 out"],
+    );
     expect(await text("dl.ses-facts")).toContain("Tokens\n270");
     await page.click("#sesUsageBtn");
     const usage = await text(".ses-usage");

@@ -24,9 +24,11 @@ import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.t
 import { openPullRequestHost } from "./server.ts";
 import {
   barShown,
+  becomes,
   bringIntoView,
   DESIGN,
   evaluate,
+  expectPage,
   ORCHESTRATE,
   openBrowser,
   page,
@@ -341,7 +343,7 @@ describe("PR tab in a browser", () => {
 
     await page.locator('.pr-tab[data-tab="description"]').click();
     const body = page.locator(".pr-desc-body");
-    expect(await body.textContent()).toContain("Paragraph 60 of the summary.");
+    await expectPage(body).toContainText("Paragraph 60 of the summary.");
     const overflow = await body.evaluate((node) => node.scrollHeight - node.clientHeight);
     expect(overflow).toBeLessThanOrEqual(1);
   }, 30000);
@@ -355,54 +357,52 @@ describe("PR tab in a browser", () => {
     const noneList = page.waitForResponse((res) => res.url().endsWith("/runs/none/pull-requests"));
     await page.goto(`${origin}/runs/none`);
     expect((await noneList).status()).toBe(200);
-    expect(await page.locator("#tabPr").isHidden()).toBe(true);
+    await expectPage(page.locator("#tabPr")).toBeHidden();
 
     await openTab("two", "description");
-    expect(await page.locator(".pr-card-name").allTextContents()).toEqual(["alpha#3", "beta#9"]);
+    await expectPage(page.locator(".pr-card-name")).toHaveText(["alpha#3", "beta#9"]);
     expect(await shownRepo()).toBe("alpha");
 
     const description = page.locator(".pr-desc-body");
-    expect(await cardFor("alpha").textContent()).toContain("Change alpha");
-    expect(await cardFor("alpha").locator(".pr-branch").textContent()).toBe(
+    await expectPage(cardFor("alpha")).toContainText("Change alpha");
+    await expectPage(cardFor("alpha").locator(".pr-branch")).toHaveText(
       "feat into main · 3 files, +4 −1",
     );
-    expect(await page.locator(".pr-about").textContent()).toBe("by ann · #3 on GitHub");
-    expect(await description.locator("h1").textContent()).toBe("Why this change");
-    expect(await description.locator("img").count()).toBe(0);
-    expect(await description.textContent()).toContain("<img src=x onerror=alert(1)>");
+    await expectPage(page.locator(".pr-about")).toHaveText("by ann · #3 on GitHub");
+    await expectPage(description.locator("h1")).toHaveText("Why this change");
+    await expectPage(description.locator("img")).toHaveCount(0);
+    await expectPage(description).toContainText("<img src=x onerror=alert(1)>");
     const chart = description.locator("a", { hasText: "a chart" });
-    expect(await chart.getAttribute("href")).toBe("https://images.example/chart.png");
-    expect(await description.locator("a", { hasText: "the plain page" }).count()).toBe(0);
-    expect(await description.textContent()).toContain("the plain page");
+    await expectPage(chart).toHaveAttribute("href", "https://images.example/chart.png");
+    await expectPage(description.locator("a", { hasText: "the plain page" })).toHaveCount(0);
+    await expectPage(description).toContainText("the plain page");
     const secure = description.locator("a", { hasText: "the secure page" });
-    expect(await secure.getAttribute("href")).toBe("https://example.com/secure");
-    expect(await secure.getAttribute("target")).toBe("_blank");
+    await expectPage(secure).toHaveAttribute("href", "https://example.com/secure");
+    await expectPage(secure).toHaveAttribute("target", "_blank");
 
     await page.locator('.pr-tab[data-tab="code"]').click();
     const tree = page.locator(".pr-files");
-    expect(await tree.locator("button.folder").allTextContents()).toEqual([
-      "src/",
-      "lib/",
-      "docs/",
-    ]);
-    expect(await tree.locator('.file-btn[title="src/a.ts"]').textContent()).toBe("a.ts+2−1");
-    expect(await tree.locator('.file-btn[title="docs/y.md"]').textContent()).toBe("y.md+0−0");
+    await expectPage(tree.locator("button.folder")).toHaveText(["src/", "lib/", "docs/"]);
+    await expectPage(tree.locator('.file-btn[title="src/a.ts"]')).toHaveText("a.ts+2−1");
+    await expectPage(tree.locator('.file-btn[title="docs/y.md"]')).toHaveText("y.md+0−0");
     const src = tree.locator("button.folder", { hasText: "src" });
     await src.click();
-    expect(await tree.locator('.file-btn[title="src/a.ts"]').isHidden()).toBe(true);
-    expect(await src.getAttribute("aria-expanded")).toBe("false");
+    await expectPage(tree.locator('.file-btn[title="src/a.ts"]')).toBeHidden();
+    await expectPage(src).toHaveAttribute("aria-expanded", "false");
     await src.click();
-    expect(await tree.locator('.file-btn[title="src/a.ts"]').isVisible()).toBe(true);
+    await expectPage(tree.locator('.file-btn[title="src/a.ts"]')).toBeVisible();
 
     await diffBox("src/a.ts").locator("[data-line]").first().waitFor();
     expect(await titles()).toEqual(["src/a.ts", "lib/tool.rb", "docs/y.md"]);
     const header = diffBox("src/a.ts").locator("[data-diffs-header]");
     expect(await header.evaluate((node) => getComputedStyle(node).position)).toBe("sticky");
-    expect(await diffBox("src/a.ts").locator('pre[data-diff-type="split"] code').count()).toBe(2);
+    await expectPage(diffBox("src/a.ts").locator('pre[data-diff-type="split"] code')).toHaveCount(
+      2,
+    );
     const tokens = '[data-line] span[style*="--diffs-token"]';
-    expect(await diffBox("src/a.ts").locator(tokens).count()).toBeGreaterThan(0);
+    await expectPage(diffBox("src/a.ts").locator(tokens)).not.toHaveCount(0);
     await diffBox("lib/tool.rb").locator("[data-line]").first().waitFor();
-    expect(await diffBox("lib/tool.rb").locator(tokens).count()).toBe(0);
+    await expectPage(diffBox("lib/tool.rb").locator(tokens)).toHaveCount(0);
 
     await cardFor("beta").click();
     await until("[...document.querySelectorAll('.diffbox')].length === 1");
@@ -412,7 +412,7 @@ describe("PR tab in a browser", () => {
     await page.locator("#tabPr").click();
     await page.locator(".diffbox").first().waitFor();
     expect(await shownRepo()).toBe("beta");
-    expect(await evaluate("localStorage.getItem('yok-viewer:pull-request:two')")).toBe("beta");
+    await becomes(() => evaluate("localStorage.getItem('yok-viewer:pull-request:two')"), "beta");
     // the run page already loads its web fonts from Google; the PR tab adds no other origin
     expect(
       leaving.filter((url) => !/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(url)),
@@ -450,7 +450,7 @@ describe("PR tab in a browser", () => {
     const first = diffBox("src/one.ts").locator("[data-line]").first();
     await first.waitFor();
     await first.locator('span[style*="--diffs-token"]').first().waitFor();
-    expect(await teamCards().count()).toBe(0);
+    await expectPage(teamCards()).toHaveCount(0);
     const drawn = () => page.locator(".diffbox [data-line]").count();
     expect(await drawn()).toBeLessThan(300);
 
@@ -484,19 +484,20 @@ describe("PR tab in a browser", () => {
     await openTab("two");
     await diffBox("src/a.ts").locator("[data-line]").first().waitFor();
     const aTs = diffBox("src/a.ts");
-    expect(await aTs.locator("pre").getAttribute("data-diff-type")).toBe("split");
+    await expectPage(aTs.locator("pre")).toHaveAttribute("data-diff-type", "split");
 
     const unified = page.locator('button[data-style="unified"]');
     await unified.click();
     await until(
       "[...document.querySelectorAll('.diffbox diffs-container')].flatMap((box) => [...box.shadowRoot.querySelectorAll('pre')]).every((pre) => pre.dataset.diffType === 'single')",
     );
-    expect(await unified.getAttribute("aria-pressed")).toBe("true");
+    await expectPage(unified).toHaveAttribute("aria-pressed", "true");
     await page.reload();
     await page.locator("#tabPr").click();
     await aTs.locator("[data-line]").first().waitFor();
-    expect(await aTs.locator("pre").getAttribute("data-diff-type")).toBe("single");
-    expect(await page.locator('button[data-style="unified"]').getAttribute("aria-pressed")).toBe(
+    await expectPage(aTs.locator("pre")).toHaveAttribute("data-diff-type", "single");
+    await expectPage(page.locator('button[data-style="unified"]')).toHaveAttribute(
+      "aria-pressed",
       "true",
     );
 
@@ -505,10 +506,10 @@ describe("PR tab in a browser", () => {
     await until(
       "[...document.querySelectorAll('.diffbox')].every((box) => !box.querySelector('diffs-container').shadowRoot.querySelector('pre'))",
     );
-    expect(await foldAll.getAttribute("aria-label")).toBe("Expand all");
+    await expectPage(foldAll).toHaveAttribute("aria-label", "Expand all");
     await page.locator('button[aria-label="Expand src/a.ts"]').click();
     await aTs.locator("pre").waitFor();
-    expect(await diffBox("lib/tool.rb").locator("pre").count()).toBe(0);
+    await expectPage(diffBox("lib/tool.rb").locator("pre")).toHaveCount(0);
 
     await page.locator('.file-btn[title="lib/tool.rb"]').click();
     await diffBox("lib/tool.rb").locator("pre").waitFor();
@@ -518,15 +519,15 @@ describe("PR tab in a browser", () => {
 
     // the icons after the layout pair: fold all, files
     const files = page.locator(".pr-code-only > .icon-btn").nth(1);
-    expect(await files.getAttribute("aria-label")).toBe("Hide files");
+    await expectPage(files).toHaveAttribute("aria-label", "Hide files");
     await files.click();
-    expect(await page.locator(".pr-files").isHidden()).toBe(true);
-    expect(await files.getAttribute("aria-label")).toBe("Show files");
+    await expectPage(page.locator(".pr-files")).toBeHidden();
+    await expectPage(files).toHaveAttribute("aria-label", "Show files");
     await files.click();
-    expect(await page.locator(".pr-files").isVisible()).toBe(true);
+    await expectPage(page.locator(".pr-files")).toBeVisible();
 
     requests.length = 0;
-    expect(await aTs.locator('[data-line="16"]').count()).toBe(0);
+    await expectPage(aTs.locator('[data-line="16"]')).toHaveCount(0);
     await aTs.getByRole("button", { name: /^@@ / }).first().click();
     await aTs.locator('[data-line="16"]').waitFor();
     expect(requests.some((path) => path.startsWith("/runs/two/pull-requests/alpha/file"))).toBe(
@@ -535,7 +536,7 @@ describe("PR tab in a browser", () => {
 
     await evaluate("import('/assets/pr-page.js').then((m) => m.refreshPullRequestTab())");
     await aTs.locator("[data-line]").first().waitFor();
-    expect(await page.locator(".pr-bar").count()).toBe(1);
+    await expectPage(page.locator(".pr-bar")).toHaveCount(1);
     expect(await shownRepo()).toBe("alpha");
     expect(await titles()).toEqual(["src/a.ts", "lib/tool.rb", "docs/y.md"]);
   }, 30000);
@@ -549,8 +550,8 @@ describe("PR tab in a browser", () => {
     await page.locator("#tabPr").click();
     await page.locator('.pr-tab[data-tab="description"]').click();
     await page.locator(".pr-desc-body").waitFor();
-    expect(await page.locator(".pr-desc-body h1").textContent()).toBe("Why this change");
-    expect(await page.locator(".pr-diffs .empty").textContent()).toBe(
+    await expectPage(page.locator(".pr-desc-body h1")).toHaveText("Why this change");
+    await expectPage(page.locator(".pr-diffs .empty")).toHaveText(
       "The checkout of alpha is gone, so its changes cannot be shown.",
     );
   }, 30000);
@@ -560,28 +561,28 @@ describe("PR tab in a browser", () => {
     await page.evaluate(() => localStorage.removeItem("yok-viewer:pr-tab"));
     await openTab("two", "as-opened");
     await page.locator(".pr-tabs").waitFor();
-    expect(await page.locator("#prPane").getAttribute("data-tab")).toBe("description");
+    await expectPage(page.locator("#prPane")).toHaveAttribute("data-tab", "description");
     const tabs = page.locator(".pr-tabs .pr-tab");
-    expect(await tabs.allTextContents()).toEqual(["Description", "Code 3 files"]);
-    expect(await page.locator(".pr-desc-body").isVisible()).toBe(true);
-    expect(await page.locator(".pr-files").isHidden()).toBe(true);
-    expect(await page.locator(".pr-code-only").isHidden()).toBe(true);
+    await expectPage(tabs).toHaveText(["Description", "Code 3 files"]);
+    await expectPage(page.locator(".pr-desc-body")).toBeVisible();
+    await expectPage(page.locator(".pr-files")).toBeHidden();
+    await expectPage(page.locator(".pr-code-only")).toBeHidden();
 
     await tabs.nth(1).click();
     await diffBox("src/a.ts").locator("[data-line]").first().waitFor();
-    expect(await page.locator(".pr-desc-body").isHidden()).toBe(true);
-    expect(await page.locator(".pr-files").isVisible()).toBe(true);
-    expect(await page.locator('.pr-code-only [data-style="split"]').isVisible()).toBe(true);
-    expect(await page.locator(".pr-code-only > .icon-btn").count()).toBe(2);
+    await expectPage(page.locator(".pr-desc-body")).toBeHidden();
+    await expectPage(page.locator(".pr-files")).toBeVisible();
+    await expectPage(page.locator('.pr-code-only [data-style="split"]')).toBeVisible();
+    await expectPage(page.locator(".pr-code-only > .icon-btn")).toHaveCount(2);
 
     await refresh().click();
     await diffBox("src/a.ts").locator("[data-line]").first().waitFor();
-    expect(await tabs.nth(1).getAttribute("aria-selected")).toBe("true");
-    expect(await page.locator(".pr-desc-body").isHidden()).toBe(true);
+    await expectPage(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+    await expectPage(page.locator(".pr-desc-body")).toBeHidden();
 
     await cardFor("beta").click();
     await diffBox("web/page.css").waitFor();
-    expect(await tabs.nth(1).getAttribute("aria-selected")).toBe("true");
+    await expectPage(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
   }, 30000);
 
   const prComment = (id: string, body: string, minutesAgo: number): PRComment => ({
@@ -630,17 +631,17 @@ describe("PR tab in a browser", () => {
     await openTab("whole");
     await page.locator(".diffbox").first().waitFor();
 
-    expect(await page.locator("#askText").isDisabled()).toBe(true);
+    await expectPage(page.locator("#askText")).toBeDisabled();
     await page.locator('.pr-tab[data-tab="description"]').click();
     await page.locator("#prCommentBtn").click();
-    expect(await page.locator("#composerTitle").textContent()).toBe("Comment on #9 · beta");
+    await expectPage(page.locator("#composerTitle")).toHaveText("Comment on #9 · beta");
     await toTeam();
     await page.locator("#composerText").fill("Looks good overall.");
     await page.locator("#sendNowBtn").click();
     await page
       .locator("#composer .send-error", { hasText: "Resource not accessible by integration" })
       .waitFor();
-    expect(await page.locator("#composerText").inputValue()).toBe("Looks good overall.");
+    await expectPage(page.locator("#composerText")).toHaveValue("Looks good overall.");
 
     refuse = false;
     await page.locator("#sendNowBtn").click();
@@ -660,8 +661,8 @@ describe("PR tab in a browser", () => {
     await page.locator("#tabArtifacts").click();
     await page.locator("#threadsPanel [data-tab=agent]").click();
     await page.locator("#threadsPanel .card", { hasText: "Why two repos?" }).waitFor();
-    expect(await page.locator("#threadsPanel .card").count()).toBe(1);
-    expect(await page.locator("#threadsPanel details[data-fold=Outdated]").count()).toBe(0);
+    await expectPage(page.locator("#threadsPanel .card")).toHaveCount(1);
+    await expectPage(page.locator("#threadsPanel details[data-fold=Outdated]")).toHaveCount(0);
   }, 30000);
 
   test("SC9705: a GitHub thread and an agent question each leave a mark under their line and no card, their cards stand on the panel's Team and Agent sides, and Go to line rings the mark", async () => {
@@ -682,42 +683,42 @@ describe("PR tab in a browser", () => {
 
     const marks = markIn("annotation-additions-20");
     await marks.nth(1).waitFor();
-    expect(await marks.allTextContents()).toEqual(["sam · 2", "You · 2"]);
-    expect(await page.locator(".pr-pane .card.thread").count()).toBe(0);
+    await expectPage(marks).toHaveText(["sam · 2", "You · 2"]);
+    await expectPage(page.locator(".pr-pane .card.thread")).toHaveCount(0);
 
     await marks.nth(0).click();
     const github = page.locator("#threadsPanel .card.team.focus");
     await github.waitFor();
-    expect(await github.locator(".card-place").textContent()).toBe("src/a.ts:20");
-    expect(await github.locator(".who").allTextContents()).toEqual(["sam", "sam"]);
-    expect(await github.locator(".when").first().textContent()).toMatch(/\d\d:\d\d$/);
-    expect(await github.locator(".replies .msg .md p").textContent()).toBe("It is the new limit.");
+    await expectPage(github.locator(".card-place")).toHaveText("src/a.ts:20");
+    await expectPage(github.locator(".who")).toHaveText(["sam", "sam"]);
+    await expectPage(github.locator(".when").first()).toHaveText(/\d\d:\d\d$/);
+    await expectPage(github.locator(".replies .msg .md p")).toHaveText("It is the new limit.");
     const review = teamCard("Please split this.");
-    expect(await review.locator(".card-place").textContent()).toBe("Whole pull request");
-    expect(await review.locator(".chip").textContent()).toBe("Changes requested");
-    expect(await outdatedFold().locator("summary").textContent()).toBe("Outdated 1");
-    expect(await outdatedFold().getAttribute("open")).toBeNull();
+    await expectPage(review.locator(".card-place")).toHaveText("Whole pull request");
+    await expectPage(review.locator(".chip")).toHaveText("Changes requested");
+    await expectPage(outdatedFold().locator("summary")).toHaveText("Outdated 1");
+    await expectPage(outdatedFold()).not.toHaveAttribute("open");
 
     await marks.nth(1).click();
     const question = page.locator("#threadsPanel .card.agent.focus");
     await question.waitFor();
-    expect(await question.locator(".who").allTextContents()).toEqual(["You", "Agent"]);
+    await expectPage(question.locator(".who")).toHaveText(["You", "Agent"]);
     const answer = question.locator(".replies .msg.agent .md");
-    expect(await answer.locator("strong").textContent()).toBe("Bold");
-    expect(await answer.locator("code").textContent()).toBe("code");
-    expect(await answer.locator("li").allTextContents()).toEqual(["one", "two"]);
+    await expectPage(answer.locator("strong")).toHaveText("Bold");
+    await expectPage(answer.locator("code")).toHaveText("code");
+    await expectPage(answer.locator("li")).toHaveText(["one", "two"]);
 
     // the thread, the outdated one and the review
     expect(await teamCount()).toBe("3");
     const entry = page.locator("#threadsPanel .card.thread.panel", { hasText: "Why 2000?" });
-    expect(await entry.locator(".card-place").textContent()).toBe("a.ts:20");
+    await expectPage(entry.locator(".card-place")).toHaveText("a.ts:20");
     // its answer stands under it, so it needs no word
-    expect(await entry.locator(".status").count()).toBe(0);
+    await expectPage(entry.locator(".status")).toHaveCount(0);
 
     // O12: Go to line opens Code from Description, scrolls the mark into view and rings it
     await page.locator('.pr-tab[data-tab="description"]').click();
     const mark = marks.nth(1);
-    expect(await mark.isVisible()).toBe(false);
+    await expectPage(mark).toBeHidden();
     await entry.locator(".card-context").click();
     await page.locator('.pr-tab[data-tab="code"][aria-selected="true"]').waitFor();
     await mark.and(page.locator(".focus")).waitFor();
@@ -816,26 +817,23 @@ describe("PR tab in a browser", () => {
     await openTeam();
     const range = teamCard("src/a.ts:18-20").filter({ has: page.locator(".fold-line") });
     await openThread(range);
-    expect(await range.locator(".card-place").textContent()).toBe("src/a.ts:18-20");
-    expect(await range.locator(".who").allTextContents()).toEqual(["sam", "sam"]);
-    expect(await range.locator(".when").first().textContent()).toMatch(/\d\d:\d\d$/);
-    expect(await range.locator(".md strong").textContent()).toBe("2000");
-    expect(await range.locator(".replies .md p").textContent()).toBe("It is the new limit.");
-    expect(await range.locator(".card-foot button").allTextContents()).toEqual([
-      "Reply",
-      "Resolve",
-    ]);
+    await expectPage(range.locator(".card-place")).toHaveText("src/a.ts:18-20");
+    await expectPage(range.locator(".who")).toHaveText(["sam", "sam"]);
+    await expectPage(range.locator(".when").first()).toHaveText(/\d\d:\d\d$/);
+    await expectPage(range.locator(".md strong")).toHaveText("2000");
+    await expectPage(range.locator(".replies .md p")).toHaveText("It is the new limit.");
+    await expectPage(range.locator(".card-foot button")).toHaveText(["Reply", "Resolve"]);
 
-    expect(await markIn("annotation-additions-41").getAttribute("class")).toContain("resolved");
+    await expectPage(markIn("annotation-additions-41")).toHaveAttribute("class", /resolved/);
     await openResolved();
     const one = teamCard("Fine.");
-    expect(await one.locator(".md p").allTextContents()).toEqual(["Fine."]);
-    expect(await one.locator(".who").textContent()).toBe("sam");
-    expect(await one.locator(".reply-box").count()).toBe(0);
-    expect(await one.locator(".status").textContent()).toBe("Resolved");
-    expect(await one.locator(".card-foot button").first().textContent()).toBe("Unresolve");
+    await expectPage(one.locator(".md p")).toHaveText(["Fine."]);
+    await expectPage(one.locator(".who")).toHaveText("sam");
+    await expectPage(one.locator(".reply-box")).toHaveCount(0);
+    await expectPage(one.locator(".status")).toHaveText("Resolved");
+    await expectPage(one.locator(".card-foot button").first()).toHaveText("Unresolve");
 
-    expect(await teamCard("Move this into src.").locator(".card-place").textContent()).toBe(
+    await expectPage(teamCard("Move this into src.").locator(".card-place")).toHaveText(
       "lib/tool.rb · whole file",
     );
     const above = await diffBox("lib/tool.rb").evaluate(
@@ -846,22 +844,24 @@ describe("PR tab in a browser", () => {
     const top = teamCards().filter({
       has: page.locator(".card-place", { hasText: "Whole pull request" }),
     });
-    expect(await top.count()).toBe(2);
-    expect(await top.locator(".card-foot button").allTextContents()).toEqual(["Reply", "Reply"]);
+    await expectPage(top).toHaveCount(2);
+    await expectPage(top.locator(".card-foot button")).toHaveText(["Reply", "Reply"]);
     const review = top.filter({ has: page.locator(".chip", { hasText: "Approved" }) });
-    expect(await review.locator(".md p").textContent()).toBe("Looks right.");
+    await expectPage(review.locator(".md p")).toHaveText("Looks right.");
     const unsafe = top.filter({ has: page.locator(".who", { hasText: "eve" }) });
-    expect(await unsafe.locator("img").count()).toBe(0);
-    expect(await unsafe.textContent()).toContain("<img src=x onerror=alert(1)>");
-    expect(await unsafe.locator("a", { hasText: "a chart" }).getAttribute("href")).toBe(
+    await expectPage(unsafe.locator("img")).toHaveCount(0);
+    await expectPage(unsafe).toContainText("<img src=x onerror=alert(1)>");
+    await expectPage(unsafe.locator("a", { hasText: "a chart" })).toHaveAttribute(
+      "href",
       "https://images.example/chart.png",
     );
-    expect(await unsafe.locator('a[href="https://ci.example/run"]').textContent()).toBe("a shield");
-    expect(await unsafe.locator('a[href="https://images.example/shield.svg"]').count()).toBe(0);
+    await expectPage(unsafe.locator('a[href="https://ci.example/run"]')).toHaveText("a shield");
+    await expectPage(unsafe.locator('a[href="https://images.example/shield.svg"]')).toHaveCount(0);
     expect(imageRequests).toEqual([]);
-    expect(await unsafe.locator("a", { hasText: "bad" }).count()).toBe(0);
-    expect(await unsafe.textContent()).toContain("bad");
-    expect(await unsafe.locator("a", { hasText: "good" }).getAttribute("href")).toBe(
+    await expectPage(unsafe.locator("a", { hasText: "bad" })).toHaveCount(0);
+    await expectPage(unsafe).toContainText("bad");
+    await expectPage(unsafe.locator("a", { hasText: "good" })).toHaveAttribute(
+      "href",
       "https://example.com",
     );
 
@@ -869,15 +869,15 @@ describe("PR tab in a browser", () => {
     expect(await teamCount()).toBe("5");
 
     const outdated = outdatedFold();
-    expect(await outdated.locator("summary").textContent()).toBe("Outdated 1");
-    expect(await outdated.getAttribute("open")).toBeNull();
+    await expectPage(outdated.locator("summary")).toHaveText("Outdated 1");
+    await expectPage(outdated).not.toHaveAttribute("open");
     await outdated.locator("summary").click();
     const old = outdated.locator(".card.thread");
-    expect(await old.locator(".card-place").textContent()).toBe(
+    await expectPage(old.locator(".card-place")).toHaveText(
       `src/a.ts:18-20 · commit ${H0.slice(0, 7)}`,
     );
-    expect(await old.locator(".snippet").textContent()).toContain("+export const line20 = 2000;");
-    expect(await old.locator(".md p").textContent()).toBe("Old remark.");
+    await expectPage(old.locator(".snippet")).toContainText("+export const line20 = 2000;");
+    await expectPage(old.locator(".md p")).toHaveText("Old remark.");
     expect(dialogs).toBe(0);
   }, 30000);
 
@@ -905,16 +905,16 @@ describe("PR tab in a browser", () => {
     await openTeam();
     const cards = teamCards();
     await cards.first().waitFor();
-    expect(await cards.locator(".card-place").allTextContents()).toEqual([
+    await expectPage(cards.locator(".card-place")).toHaveText([
       "src/a.ts:18-20",
       "lib/tool.rb · whole file",
     ]);
     const range = cards.filter({ hasText: "src/a.ts:18-20" });
-    expect(await range.locator(".snippet").textContent()).toContain("+export const line20 = 2000;");
+    await expectPage(range.locator(".snippet")).toContainText("+export const line20 = 2000;");
     await openThread(range);
-    expect(await range.locator(".md strong").textContent()).toBe("2000");
-    expect(await range.locator(".replies .md p").textContent()).toBe("It is the new limit.");
-    expect(await range.getByRole("button", { name: "Resolve" }).count()).toBe(1);
+    await expectPage(range.locator(".md strong")).toHaveText("2000");
+    await expectPage(range.locator(".replies .md p")).toHaveText("It is the new limit.");
+    await expectPage(range.getByRole("button", { name: "Resolve" })).toHaveCount(1);
   }, 30000);
 
   test("a review written in GitHub's HTML reads as on GitHub: its pictures are links named by their alt text, its details fold, and no raw tag shows", async () => {
@@ -946,33 +946,35 @@ describe("PR tab in a browser", () => {
     // on every tab, before Code is opened
     await page.goto(`${origin}/runs/threads`);
     await openTeam();
-    expect(await page.locator("#askBox").isVisible()).toBe(false);
+    await expectPage(page.locator("#askBox")).toBeHidden();
     await page.locator("#seeAll").click();
     const card = teamCard("Runs are misreported");
     await card.waitFor();
-    expect(await card.locator("a", { hasText: "Medium" }).getAttribute("href")).toBe(
+    await expectPage(card.locator("a", { hasText: "Medium" })).toHaveAttribute(
+      "href",
       "https://images.example/medium.svg",
     );
-    expect(await card.locator("details summary").textContent()).toBe("Commands");
-    expect(await card.locator("sub a", { hasText: "XHawk" }).getAttribute("href")).toBe(
+    await expectPage(card.locator("details summary")).toHaveText("Commands");
+    await expectPage(card.locator("sub a", { hasText: "XHawk" })).toHaveAttribute(
+      "href",
       "https://xhawk.example",
     );
-    expect(await card.textContent()).not.toMatch(/<picture|<details|<sub/);
-    expect(await card.locator("img").count()).toBe(0);
+    await expectPage(card).not.toHaveText(/<picture|<details|<sub/);
+    await expectPage(card.locator("img")).toHaveCount(0);
     expect(imageRequests).toEqual([]);
   }, 30000);
 
   test("the description links to the pull request on GitHub, in a new tab, and follows the repository picked", async () => {
     const link = page.locator(".pr-about a", { hasText: "on GitHub" });
     await openTab("threads");
-    expect(await link.getAttribute("href")).toBe(THREADS_URL);
-    expect(await link.getAttribute("target")).toBe("_blank");
-    expect(await link.getAttribute("rel")).toBe("noreferrer");
+    await expectPage(link).toHaveAttribute("href", THREADS_URL);
+    await expectPage(link).toHaveAttribute("target", "_blank");
+    await expectPage(link).toHaveAttribute("rel", "noreferrer");
 
     await page.goto(`${origin}/runs/two`);
     await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "beta"));
     await openTab("two");
-    expect(await link.getAttribute("href")).toBe(BETA_URL);
+    await expectPage(link).toHaveAttribute("href", BETA_URL);
   }, 30000);
 
   test("SC9209: Refresh reads GitHub again and never polls; after a new head a thread stays under its lines while GitHub calls it current, and moves to Outdated once GitHub says so", async () => {
@@ -1000,21 +1002,19 @@ describe("PR tab in a browser", () => {
     await diffBox("src/b.ts").waitFor();
     await markIn("annotation-additions-20").waitFor();
     expect(discussionReads).toBe(2);
-    expect(await outdatedFold().count()).toBe(0);
+    await expectPage(outdatedFold()).toHaveCount(0);
 
     discussion = { ...discussion, threads: [prThread({ line: null, outdated: true })] };
     await refresh().click();
     await until("document.querySelector('#threadsPanel details[data-fold=Outdated]') !== null");
-    expect(await page.locator(".diffbox [data-annotation-slot] .code-mark").count()).toBe(0);
+    await expectPage(page.locator(".diffbox [data-annotation-slot] .code-mark")).toHaveCount(0);
     const outdated = outdatedFold();
-    expect(await outdated.locator("summary").textContent()).toBe("Outdated 1");
+    await expectPage(outdated.locator("summary")).toHaveText("Outdated 1");
     await outdated.locator("summary").click();
-    expect(await outdated.locator(".card-place").textContent()).toBe(
+    await expectPage(outdated.locator(".card-place")).toHaveText(
       `src/a.ts:18-20 · commit ${source.featSha.slice(0, 7)}`,
     );
-    expect(await outdated.locator(".snippet").textContent()).toContain(
-      "+export const line20 = 2000;",
-    );
+    await expectPage(outdated.locator(".snippet")).toContainText("+export const line20 = 2000;");
   }, 30000);
 
   test("SC10: a question on the old side of a renamed file keeps the line as src/old.ts had it, filed under src/new.ts", async () => {
@@ -1106,7 +1106,7 @@ describe("PR tab in a browser", () => {
       release();
       await delivered;
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
-      expect(await cardFor("alpha").textContent()).toContain("Change alpha, read again");
+      await expectPage(cardFor("alpha")).toContainText("Change alpha, read again");
     } finally {
       prs = prs.map(title("Change alpha"));
       await page.unroute("**/runs/two/pull-requests/alpha");
@@ -1165,7 +1165,7 @@ describe("PR tab in a browser", () => {
       await delivered;
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
       expect(views).toBe(1);
-      expect(await page.locator(".pr-bar").isVisible()).toBe(true);
+      await expectPage(page.locator(".pr-bar")).toBeVisible();
     } finally {
       release();
       await page.unroute("**/runs/two/pull-requests");
@@ -1181,7 +1181,7 @@ describe("PR tab in a browser", () => {
     try {
       await refresh().click();
       await page.locator(".pr-detail .empty", { hasText: "did not answer" }).waitFor();
-      expect(await page.locator(".pr-card").count()).toBe(2);
+      await expectPage(page.locator(".pr-card")).toHaveCount(2);
     } finally {
       await page.unroute(list);
     }
@@ -1197,7 +1197,7 @@ describe("PR tab in a browser", () => {
     try {
       await refresh().click();
       await page.locator(".pr-detail .empty", { hasText: "This run was deleted." }).waitFor();
-      expect(await page.locator(".pr-card", { hasText: "Bitbucket" }).count()).toBe(0);
+      await expectPage(page.locator(".pr-card", { hasText: "Bitbucket" })).toHaveCount(0);
     } finally {
       await page.unroute(deleted);
     }
@@ -1237,9 +1237,9 @@ describe("PR tab in a browser", () => {
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
       expect(await titles()).toEqual(["web/page.css"]);
       expect(await shownRepo()).toBe("beta");
-      expect(
-        await page.locator(".pr-outcome", { hasText: "Queued. GitHub merges it" }).count(),
-      ).toBe(0);
+      await expectPage(
+        page.locator(".pr-outcome", { hasText: "Queued. GitHub merges it" }),
+      ).toHaveCount(0);
       expect(views).toBe(viewsBefore + 1);
     } finally {
       release();
@@ -1289,9 +1289,9 @@ describe("PR tab in a browser", () => {
         .waitFor({ timeout: 5000 });
       readHeld.resolve();
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
-      expect(
-        await page.locator(".pr-outcome", { hasText: "Queued. GitHub merges it" }).count(),
-      ).toBe(1);
+      await expectPage(
+        page.locator(".pr-outcome", { hasText: "Queued. GitHub merges it" }),
+      ).toHaveCount(1);
       expect(await shownRepo()).toBe("alpha");
       expect(reads).toBe(2);
     } finally {
@@ -1340,9 +1340,9 @@ describe("PR tab in a browser", () => {
       await answered;
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
       expect(await shownRepo()).toBe("beta");
-      expect(
-        await page.locator(".pr-outcome", { hasText: "Queued. GitHub merges it" }).count(),
-      ).toBe(0);
+      await expectPage(
+        page.locator(".pr-outcome", { hasText: "Queued. GitHub merges it" }),
+      ).toHaveCount(0);
     } finally {
       threadsHeld.resolve();
       await page.unroute("**/runs/two/pull-requests/alpha/merge");
@@ -1692,26 +1692,26 @@ describe("posting on the PR tab in a browser", () => {
     if (one === null) throw new Error("line 19 is not on screen");
     await page.mouse.move(one.x + one.width / 2, one.y + one.height / 2);
     await aTs().locator("[data-utility-button]").click();
-    expect(await quote().textContent()).toBe("src/a.ts, line 19");
+    await expectPage(quote()).toHaveText("src/a.ts, line 19");
     await page.keyboard.press("Escape");
-    expect(await composer().count()).toBe(0);
+    await expectPage(composer()).toHaveCount(0);
 
     // picked lines are what the panel's box asks the agent about, and the + beside them takes them all
     await dragLines(18, 20);
     await page.locator("#askPlace", { hasText: "a.ts:18-20" }).waitFor();
-    expect(await composer().count()).toBe(0);
+    await expectPage(composer()).toHaveCount(0);
     await aTs().locator("[data-utility-button]").click();
-    expect(await quote().textContent()).toBe("src/a.ts, lines 18–20");
+    await expectPage(quote()).toHaveText("src/a.ts, lines 18–20");
     await toTeam();
-    expect(await page.locator("#sendNowBtn").textContent()).toBe("Post on GitHub ⌘↵");
+    await expectPage(page.locator("#sendNowBtn")).toHaveText("Post on GitHub ⌘↵");
     await composer().locator("textarea").fill("Rename this");
     await page.keyboard.press("ControlOrMeta+Enter");
 
     await aTs().locator('[slot="annotation-additions-20"] .code-mark').waitFor();
-    expect(await composer().count()).toBe(0);
+    await expectPage(composer()).toHaveCount(0);
     const listed = page.locator("#threadsPanel .card.team.focus", { hasText: "Rename this" });
     await listed.waitFor();
-    expect(await listed.locator(".card-place").textContent()).toBe("src/a.ts:18-20");
+    await expectPage(listed.locator(".card-place")).toHaveText("src/a.ts:18-20");
     const threadPosts = posts().filter((call) => call.args[1] === "repos/o/alpha/pulls/7/comments");
     expect(threadPosts).toHaveLength(1);
     expect(threadPosts[0]?.fields).toMatchObject({
@@ -1734,8 +1734,6 @@ describe("posting on the PR tab in a browser", () => {
     await lineNumber(20).waitFor();
     await bringIntoView(lineNumber(20));
     const code = (line: number) => aTs().locator(`code[data-additions] [data-line="${line}"]`);
-    // the colours draw the lines anew, which would end a selection under way
-    await code(19).locator('span[style*="--diffs-token"]').first().waitFor();
     const dragCode = async (from: number, to: number): Promise<void> => {
       const start = await code(from).boundingBox();
       const end = await code(to).boundingBox();
@@ -1753,7 +1751,7 @@ describe("posting on the PR tab in a browser", () => {
     for (const name of ["line18", "line19", "line20"])
       await asked.filter({ hasText: name }).waitFor();
     await aTs().locator('[data-line="19"][data-selected-line]').first().waitFor();
-    expect(await evaluate("String(getSelection())")).toContain("line19");
+    await becomes(() => page.evaluate(() => String(getSelection()).includes("line19")), true);
 
     await page.locator("#askDrop").click();
     // a press on words still selected would drag those
@@ -1775,18 +1773,18 @@ describe("posting on the PR tab in a browser", () => {
     writeFileSync(join(shim, "fail-next"), "2");
 
     await aTs().locator("button", { hasText: "Comment on file" }).click();
-    expect(await page.locator("#composerTitle").textContent()).toBe("Comment on a.ts");
-    expect(await quote().textContent()).toBe("src/a.ts");
+    await expectPage(page.locator("#composerTitle")).toHaveText("Comment on a.ts");
+    await expectPage(quote()).toHaveText("src/a.ts");
     await toTeam();
     await composer().locator("textarea").fill("Whole file note");
     await page.locator("#sendNowBtn").click();
     await composer().locator(".send-error", { hasText: "HTTP 422" }).waitFor();
-    expect(await composer().locator("textarea").inputValue()).toBe("Whole file note");
-    expect(await page.locator(".file-threads .code-mark").count()).toBe(0);
+    await expectPage(composer().locator("textarea")).toHaveValue("Whole file note");
+    await expectPage(page.locator(".file-threads .code-mark")).toHaveCount(0);
 
     await page.locator("#sendNowBtn").click();
     await teamCard("Whole file note").waitFor();
-    expect(await composer().count()).toBe(0);
+    await expectPage(composer()).toHaveCount(0);
     const above = await aTs().evaluate(
       (box) => box.previousElementSibling?.querySelectorAll(".code-mark").length,
     );
@@ -1815,7 +1813,8 @@ describe("posting on the PR tab in a browser", () => {
     expect(Math.abs(widths.box - widths.card)).toBeLessThanOrEqual(1);
 
     const input = box.getByRole("textbox", { name: "Reply to PRRT_1" });
-    expect(await input.getAttribute("placeholder")).toMatch(
+    await expectPage(input).toHaveAttribute(
+      "placeholder",
       /^Reply to \S+, or ask the agent about this line$/,
     );
     await input.fill("Because");
@@ -1832,15 +1831,15 @@ describe("posting on the PR tab in a browser", () => {
     expect(lastMutation()?.id).toBe("PRRT_1");
     expect(lastMutation()?.query).toContain("resolveReviewThread");
     expect(lastMutation()?.query).not.toContain("unresolveReviewThread");
-    expect(await card.locator(".md p").allTextContents()).toEqual(["Why?"]);
-    expect(await card.locator(".replies").count()).toBe(0);
-    expect(await card.locator(".reply-box").count()).toBe(0);
-    expect(await card.locator(".status").textContent()).toBe("Resolved");
+    await expectPage(card.locator(".md p")).toHaveText(["Why?"]);
+    await expectPage(card.locator(".replies")).toHaveCount(0);
+    await expectPage(card.locator(".reply-box")).toHaveCount(0);
+    await expectPage(card.locator(".status")).toHaveText("Resolved");
 
     await card.locator(".card-foot button", { hasText: "Unresolve" }).click();
     await card.locator(".reply-box").waitFor();
     expect(lastMutation()?.query).toContain("unresolveReviewThread");
-    expect(await card.locator(".md p").allTextContents()).toEqual(["Why?", "Because"]);
+    await expectPage(card.locator(".md p")).toHaveText(["Why?", "Because"]);
 
     const shipIt = teamCard("Ship it?");
     await pressReply(shipIt);
@@ -1849,7 +1848,7 @@ describe("posting on the PR tab in a browser", () => {
     await teamCard("Yes").waitFor();
     const issuePosts = posts().filter((call) => call.args[1] === "repos/o/alpha/issues/7/comments");
     expect(issuePosts.map((call) => call.body)).toEqual(["Yes"]);
-    expect(await shipIt.locator(".card-foot button").count()).toBe(0);
+    await expectPage(shipIt.locator(".card-foot button")).toHaveCount(0);
   }, 30000);
 
   test("while a reply posts to GitHub its button reads Sending… and stays busy until the reply shows on the card", async () => {
@@ -1863,16 +1862,16 @@ describe("posting on the PR tab in a browser", () => {
       await card.getByRole("textbox", { name: "Reply to PRRT_1" }).fill("Because");
       await card.locator(".reply-box button", { hasText: "Comment on GitHub" }).click();
       await card.locator('.reply-box button[aria-busy="true"]', { hasText: "Sending…" }).waitFor();
-      expect(await card.locator(".reply-box button:enabled").count()).toBe(0);
+      await expectPage(card.locator(".reply-box button:enabled")).toHaveCount(0);
     } finally {
       rmSync(join(shim, "hold"), { force: true });
     }
     await card.locator(".replies .msg .md p", { hasText: "Because" }).waitFor();
-    expect(await card.locator(".reply-box button").allTextContents()).toEqual([
+    await expectPage(card.locator(".reply-box button")).toHaveText([
       "Comment on GitHub",
       "Ask agent",
     ]);
-    expect(await card.locator('[aria-busy="true"]').count()).toBe(0);
+    await expectPage(card.locator('[aria-busy="true"]')).toHaveCount(0);
   }, 30000);
 
   test("a refused reply shows GitHub's error until the person edits the reply, and a redraw does not bring the old error back", async () => {
@@ -1889,14 +1888,14 @@ describe("posting on the PR tab in a browser", () => {
     await error.filter({ hasText: "HTTP 422" }).waitFor();
 
     await input.fill("Because it is");
-    expect(await error.textContent()).toBe("");
+    await expectPage(error).toHaveText("");
 
     await refresh().click();
     await card.getByRole("textbox", { name: "Reply to PRRT_1" }).waitFor();
-    expect(await card.getByRole("textbox", { name: "Reply to PRRT_1" }).inputValue()).toBe(
+    await expectPage(card.getByRole("textbox", { name: "Reply to PRRT_1" })).toHaveValue(
       "Because it is",
     );
-    expect(await card.locator(".reply-box .send-error").textContent()).toBe("");
+    await expectPage(card.locator(".reply-box .send-error")).toHaveText("");
   }, 30000);
 
   const AGENT_OFF =
@@ -1908,15 +1907,15 @@ describe("posting on the PR tab in a browser", () => {
     await lineNumber(20).waitFor();
 
     await dragLines(18, 20);
-    expect(await composer().count()).toBe(0);
+    await expectPage(composer()).toHaveCount(0);
     await page.locator("#askPlace", { hasText: "a.ts:18-20" }).waitFor();
     await page.locator("#askText").fill("Why a loop?");
     await page.keyboard.press("ControlOrMeta+Enter");
 
     await aTs().locator('[slot="annotation-additions-20"] .code-mark.agent').waitFor();
     const card = page.locator("#threadsPanel .card.agent", { hasText: "Why a loop?" });
-    expect(await card.locator(".md p").first().textContent()).toBe("Why a loop?");
-    expect(await card.locator(".card-place").textContent()).toBe("a.ts:18-20");
+    await expectPage(card.locator(".md p").first()).toHaveText("Why a loop?");
+    await expectPage(card.locator(".card-place")).toHaveText("a.ts:18-20");
     expect(posts().filter((call) => call.args[1]?.endsWith("/comments"))).toEqual([]);
 
     await until(
@@ -1952,7 +1951,7 @@ describe("posting on the PR tab in a browser", () => {
     expect(await reply.exited).toBe(0);
     const answer = card.locator(".replies .msg.agent");
     await answer.waitFor();
-    expect(await answer.locator(".md p").textContent()).toBe("Because.");
+    await expectPage(answer.locator(".md p")).toHaveText("Because.");
 
     await pressReply(card);
     const followUp = card.getByRole("textbox", { name: "Reply to c1" });
@@ -1970,7 +1969,7 @@ describe("posting on the PR tab in a browser", () => {
       text: "A map **allocates**.",
     });
     await card.locator(".replies .msg.agent strong", { hasText: "allocates" }).waitFor();
-    expect(await card.locator(".replies .msg .md p").allTextContents()).toEqual([
+    await expectPage(card.locator(".replies .msg .md p")).toHaveText([
       "Because.",
       "And why not a map?",
       "A map allocates.",
@@ -1993,20 +1992,20 @@ describe("posting on the PR tab in a browser", () => {
       hasText: "Is this a real limit?",
     });
     await question.waitFor();
-    expect(await question.locator(".card-place").textContent()).toBe("a.ts:18");
+    await expectPage(question.locator(".card-place")).toHaveText("a.ts:18");
     await waitFor(() => typed.some((call) => call.includes("Is this a real limit?")));
     await openTeam();
-    expect(await box.inputValue()).toBe("");
-    expect(await box.isEnabled()).toBe(true);
+    await expectPage(box).toHaveValue("");
+    await expectPage(box).toBeEnabled();
     expect(posts().filter((call) => /\/(comments|replies)$/.test(call.args[1] ?? ""))).toEqual([]);
 
     await openTab("quiet");
     await openTeam();
     await pressReply(card);
     const ways = card.locator(".reply-box");
-    expect(await ways.locator("button", { hasText: "Ask agent" }).isDisabled()).toBe(true);
-    expect(await ways.locator(".hint").textContent()).toBe(AGENT_OFF);
-    expect(await ways.locator("button", { hasText: "Comment on GitHub" }).isEnabled()).toBe(true);
+    await expectPage(ways.locator("button", { hasText: "Ask agent" })).toBeDisabled();
+    await expectPage(ways.locator(".hint")).toHaveText(AGENT_OFF);
+    await expectPage(ways.locator("button", { hasText: "Comment on GitHub" })).toBeEnabled();
   }, 60000);
 
   test("a person comments to the agent on a whole pull request, which reaches the agent with the pull request's address, stands on the panel's Agent side and posts nothing to GitHub", async () => {
@@ -2019,7 +2018,7 @@ describe("posting on the PR tab in a browser", () => {
     await page.locator("#sendNowBtn").click();
     const listed = page.locator("#threadsPanel .card.agent.focus", { hasText: "Split this up?" });
     await listed.waitFor();
-    expect(await listed.locator(".card-place").textContent()).toBe("alpha:feat");
+    await expectPage(listed.locator(".card-place")).toHaveText("alpha:feat");
     await waitFor(() => typed.some((call) => call.includes("alpha on branch feat")));
     expect(posts().filter((call) => call.args[1]?.endsWith("/comments"))).toEqual([]);
   }, 60000);
@@ -2068,8 +2067,8 @@ describe("posting on the PR tab in a browser", () => {
     await lineNumber(20).waitFor();
     await dragLines(18, 20);
     const option = (name: string) => page.locator("#composerAudience").getByRole("radio", { name });
-    expect(await option("Agent").isDisabled()).toBe(true);
-    expect(await option("Team").isChecked()).toBe(true);
+    await expectPage(option("Agent")).toBeDisabled();
+    await expectPage(option("Team")).toBeChecked();
     await page.keyboard.press("Escape");
 
     // the same page with another hash stays on the PR view, so the Artifacts tab is pressed
@@ -2079,19 +2078,20 @@ describe("posting on the PR tab in a browser", () => {
     await selectText(false, "Start small");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
-    expect(await option("Agent").isDisabled()).toBe(true);
+    await expectPage(option("Agent")).toBeDisabled();
     const struck = page.locator("#composerAudience label", { hasText: "Agent" });
-    expect(await struck.getAttribute("title")).toBe(AGENT_OFF);
+    await expectPage(struck).toHaveAttribute("title", AGENT_OFF);
     expect(
       await struck.locator("span").evaluate((el) => getComputedStyle(el).textDecorationLine),
     ).toBe("line-through");
-    expect(await option("Team").isChecked()).toBe(true);
+    await expectPage(option("Team")).toBeChecked();
     const why = page.locator("#composerAgentOff");
-    expect(await why.isVisible()).toBe(true);
-    expect((await why.textContent())?.trim()).toBe(
+    await expectPage(why).toBeVisible();
+    await becomes(
+      async () => (await why.textContent())?.trim(),
       "The agent isn't taking comments: its interaction policy is off",
     );
-    expect(await page.locator("#sendNowBtn").textContent()).toBe("Post for team ⌘↵");
+    await expectPage(page.locator("#sendNowBtn")).toHaveText("Post for team ⌘↵");
 
     await page.fill("#composerText", "Looks right");
     await page.keyboard.press("Control+Enter");
@@ -2102,14 +2102,14 @@ describe("posting on the PR tab in a browser", () => {
       "document.querySelector('#threadsPanel [data-tab=team] .count')?.textContent === '1'",
     );
     const team = page.locator("#threadsPanel .card", { hasText: "Looks right" });
-    expect(await team.getAttribute("class")).toContain("team");
-    expect(await team.getAttribute("class")).not.toContain("agent");
+    await expectPage(team).toHaveAttribute("class", /team/);
+    await expectPage(team).not.toHaveAttribute("class", /agent/);
 
     await page.click("#threadsPanel [data-tab=agent]");
     const agentCard = page.locator("#threadsPanel .card", { hasText: "Why so short?" });
     if ((await agentCard.locator(".fold-line").count()) > 0) await openThread(agentCard);
     await pressReply(agentCard);
-    expect(await agentCard.locator(".reply-box input").isDisabled()).toBe(true);
+    await expectPage(agentCard.locator(".reply-box input")).toBeDisabled();
   }, 60000);
 
   test("SC9: a teammate's words show their login and the viewer's show You; the ask box sends once while a send is out, and keeps its words after a failed one", async () => {
@@ -2157,7 +2157,7 @@ describe("posting on the PR tab in a browser", () => {
     await page.click("#threadsPanel [data-tab=team]");
     const card = page.locator("#threadsPanel .card", { hasText: "Ship it?" });
     await card.waitFor();
-    expect(await card.locator(".who").allTextContents()).toEqual(["Bo", "You"]);
+    await expectPage(card.locator(".who")).toHaveText(["Bo", "You"]);
 
     // every POST to the run's comments is counted, and the first is held until released
     let posted = 0;
@@ -2192,8 +2192,8 @@ describe("posting on the PR tab in a browser", () => {
     await box.fill("And tomorrow?");
     await send.click();
     await page.locator("#askError", { hasText: "the store is down" }).waitFor();
-    expect(await box.inputValue()).toBe("And tomorrow?");
-    expect(await send.isEnabled()).toBe(true);
+    await expectPage(box).toHaveValue("And tomorrow?");
+    await expectPage(send).toBeEnabled();
     await page.unroute("**/runs/names/comments");
   }, 60000);
 
@@ -2237,8 +2237,8 @@ describe("posting on the PR tab in a browser", () => {
     const card = (text: string) =>
       page.locator("#threadsPanel .card.agent", { hasText: text }).locator(".byline .who").first();
     await card("Who wrote this?").waitFor();
-    expect(await card("Who wrote this?").textContent()).toBe("Cy");
-    expect(await card("Is it tested?").textContent()).toBe("You");
+    await expectPage(card("Who wrote this?")).toHaveText("Cy");
+    await expectPage(card("Is it tested?")).toHaveText("You");
   }, 60000);
 
   test("SC9418: a question keeps its mark under its lines after a commit that leaves them alone, a whole-file question keeps its own above its file, and a commit that changes the lines takes the first mark away and shows the code as asked on its card", async () => {
@@ -2300,7 +2300,7 @@ describe("posting on the PR tab in a browser", () => {
     await onLine.waitFor();
     await onFile.waitFor();
     const asked = page.locator("#threadsPanel .card.agent", { hasText: "Is this needed?" });
-    expect(await asked.locator(".snippet").count()).toBe(0);
+    await expectPage(asked.locator(".snippet")).toHaveCount(0);
 
     const edited = git(own.source, "show", `${own.featSha}:src/a.ts`).replace(
       "line20 = 2000",
@@ -2312,12 +2312,12 @@ describe("posting on the PR tab in a browser", () => {
       "!document.querySelector('.diffbox [slot=\"annotation-additions-20\"] .code-mark.agent')",
     );
     await onFile.waitFor();
-    expect(await asked.locator(".card-place").textContent()).toBe(
+    await expectPage(asked.locator(".card-place")).toHaveText(
       `a.ts:18-20 · commit ${own.featSha.slice(0, 7)}`,
     );
-    expect(await asked.locator(".snippet").textContent()).toBe(snippet);
+    await expectPage(asked.locator(".snippet")).toHaveText(snippet);
     const onWhole = page.locator("#threadsPanel .card.agent", { hasText: "Who owns this?" });
-    expect(await onWhole.locator(".snippet").count()).toBe(0);
+    await expectPage(onWhole.locator(".snippet")).toHaveCount(0);
   }, 60000);
 
   const mergeMain = () => page.locator(".pr-merge-main");
@@ -2342,24 +2342,25 @@ describe("posting on the PR tab in a browser", () => {
     await openTab();
     const checks = page.locator(".pr-checks .pr-check");
     await checks.first().waitFor();
-    expect(await cardFor("alpha").locator(".pr-checks-sum").textContent()).toBe(
+    await expectPage(cardFor("alpha").locator(".pr-checks-sum")).toHaveText(
       "1 of 2 checks passed, 1 failed",
     );
-    expect(await page.locator(".pr-checks h3").textContent()).toBe("Checks on #7");
-    expect(await checks.allTextContents()).toEqual(["CI / test Failed", "CI / lint Passed"]);
+    await expectPage(page.locator(".pr-checks h3")).toHaveText("Checks on #7");
+    await expectPage(checks).toHaveText(["CI / test Failed", "CI / lint Passed"]);
     const details = checks.first().locator("a");
-    expect(await details.getAttribute("href")).toBe(
+    await expectPage(details).toHaveAttribute(
+      "href",
       "https://github.com/o/alpha/actions/runs/1/job/2",
     );
-    expect(await details.getAttribute("target")).toBe("_blank");
+    await expectPage(details).toHaveAttribute("target", "_blank");
 
     // a failed check keeps the button but names the risk
-    expect(await mergeMain().textContent()).toBe("Merge anyway #7");
+    await expectPage(mergeMain()).toHaveText("Merge anyway #7");
     const mergeCalls = () => shimCalls().filter((call) => call.args[1] === "merge");
 
     await mergeMain().click();
-    expect(await confirmBox().locator(".title").textContent()).toBe("Merge #7 into main?");
-    expect(await confirmBox().locator(".hint").textContent()).toBe(
+    await expectPage(confirmBox().locator(".title")).toHaveText("Merge #7 into main?");
+    await expectPage(confirmBox().locator(".hint")).toHaveText(
       "All commits become one commit on main. It goes out under your GitHub name.",
     );
     await confirmBox().locator("button", { hasText: "Cancel" }).click();
@@ -2369,8 +2370,8 @@ describe("posting on the PR tab in a browser", () => {
     await mergeMain().click();
     await confirmBox().locator("button", { hasText: "Squash and merge" }).click();
     await page.locator(".pr-state", { hasText: /^Merged$/ }).waitFor();
-    expect(await page.locator(".pr-outcome").textContent()).toBe("Merged into main");
-    expect(await page.locator(".pr-split").count()).toBe(0);
+    await expectPage(page.locator(".pr-outcome")).toHaveText("Merged into main");
+    await expectPage(page.locator(".pr-split")).toHaveCount(0);
     expect(dialogs).toEqual([]);
     expect(mergeCalls().map((call) => [call.args, call.tokens])).toEqual([
       [
@@ -2420,21 +2421,21 @@ describe("posting on the PR tab in a browser", () => {
     seedGitHub();
     await openTab();
     await mergeMain().waitFor();
-    expect(await mergeMain().textContent()).toBe("Squash and merge #7");
+    await expectPage(mergeMain()).toHaveText("Squash and merge #7");
 
     await page.locator(".pr-merge-arrow").click();
-    expect(await page.locator(".pr-method").allTextContents()).toEqual([
+    await expectPage(page.locator(".pr-method")).toHaveText([
       "Squash and mergeAll commits become one commit on main.",
       "Create a merge commitEvery commit is kept, plus a merge commit.",
       "Rebase and mergeEvery commit is replayed on top of main.",
     ]);
     await page.locator(".pr-method", { hasText: "Rebase and merge" }).click();
-    expect(await page.locator(".pr-pop").count()).toBe(0);
-    expect(await mergeMain().textContent()).toBe("Rebase and merge #7");
+    await expectPage(page.locator(".pr-pop")).toHaveCount(0);
+    await expectPage(mergeMain()).toHaveText("Rebase and merge #7");
 
     await page.reload();
     await page.locator("#tabPr").click();
-    expect(await mergeMain().textContent()).toBe("Rebase and merge #7");
+    await expectPage(mergeMain()).toHaveText("Rebase and merge #7");
 
     await mergeMain().click();
     await confirmBox().locator("button", { hasText: "Rebase and merge" }).click();
@@ -2454,11 +2455,11 @@ describe("posting on the PR tab in a browser", () => {
     await confirmBox().locator("button", { hasText: "Squash and merge" }).click();
 
     await page.locator(".pr-outcome").waitFor();
-    expect(await page.locator(".pr-outcome").textContent()).toBe(
+    await expectPage(page.locator(".pr-outcome")).toHaveText(
       "Queued. GitHub merges it when the queue's checks pass",
     );
-    expect(await page.locator(".pr-state").textContent()).toBe("Not merged");
-    expect(await page.locator(".pr-split").count()).toBe(0);
+    await expectPage(page.locator(".pr-state")).toHaveText("Not merged");
+    await expectPage(page.locator(".pr-split")).toHaveCount(0);
   }, 30000);
 
   test("CI checks that cannot be fetched say so instead of reading for good", async () => {
@@ -2468,7 +2469,7 @@ describe("posting on the PR tab in a browser", () => {
       await openTab();
       const sum = page.locator(".pr-checks-sum");
       await sum.filter({ hasText: "could not be read" }).waitFor();
-      expect(await sum.textContent()).toStartWith("CI checks could not be read: ");
+      await expectPage(sum).toHaveText(/^CI checks could not be read: /);
     } finally {
       await page.unroute("**/pull-requests/alpha/checks");
     }
@@ -2486,12 +2487,12 @@ describe("posting on the PR tab in a browser", () => {
     });
     try {
       await openTab();
-      expect(await page.locator(".pr-checks-sum").textContent()).toBe("Reading CI checks…");
-      expect(await mergeMain().getAttribute("class")).toContain("quiet");
-      expect(await mergeMain().textContent()).toBe("Squash and merge #7");
+      await expectPage(page.locator(".pr-checks-sum")).toHaveText("Reading CI checks…");
+      await expectPage(mergeMain()).toHaveAttribute("class", /quiet/);
+      await expectPage(mergeMain()).toHaveText("Squash and merge #7");
       release();
       await page.locator(".pr-checks-sum").filter({ hasText: "No CI checks" }).waitFor();
-      expect(await mergeMain().getAttribute("class")).toContain("primary");
+      await expectPage(mergeMain()).toHaveAttribute("class", /primary/);
     } finally {
       release();
       await page.unroute("**/pull-requests/alpha/checks");
@@ -2515,11 +2516,9 @@ describe("posting on the PR tab in a browser", () => {
     );
     await openTab();
     await page.locator(".pr-checks-sum").filter({ hasText: "running" }).waitFor();
-    expect(await page.locator(".pr-checks-sum").textContent()).toBe(
-      "0 of 1 check passed, 1 running",
-    );
-    expect(await mergeMain().getAttribute("class")).toContain("quiet");
-    expect(await mergeMain().isEnabled()).toBe(true);
+    await expectPage(page.locator(".pr-checks-sum")).toHaveText("0 of 1 check passed, 1 running");
+    await expectPage(mergeMain()).toHaveAttribute("class", /quiet/);
+    await expectPage(mergeMain()).toBeEnabled();
   }, 30000);
 
   test.each([
@@ -2532,10 +2531,10 @@ describe("posting on the PR tab in a browser", () => {
       await openTab();
       await page.locator(".pr-outcome").waitFor();
 
-      expect(await page.locator(".pr-state").getAttribute("data-state")).toBe("cancelled");
-      expect(await page.locator(".pr-state").textContent()).toBe("Closed");
-      expect(await page.locator(".pr-outcome").textContent()).toBe("Closed without merging");
-      expect(await page.locator(".pr-split").count()).toBe(0);
+      await expectPage(page.locator(".pr-state")).toHaveAttribute("data-state", "cancelled");
+      await expectPage(page.locator(".pr-state")).toHaveText("Closed");
+      await expectPage(page.locator(".pr-outcome")).toHaveText("Closed without merging");
+      await expectPage(page.locator(".pr-split")).toHaveCount(0);
     },
     30000,
   );
@@ -2545,12 +2544,10 @@ describe("posting on the PR tab in a browser", () => {
     await openTab();
     await page.locator(".pr-outcome").waitFor();
 
-    expect(await page.locator(".pr-state").getAttribute("data-state")).toBe("none");
-    expect(await page.locator(".pr-state").textContent()).toBe("Draft");
-    expect(await page.locator(".pr-outcome").textContent()).toBe(
-      "Mark it ready on GitHub to merge",
-    );
-    expect(await page.locator(".pr-split").count()).toBe(0);
+    await expectPage(page.locator(".pr-state")).toHaveAttribute("data-state", "none");
+    await expectPage(page.locator(".pr-state")).toHaveText("Draft");
+    await expectPage(page.locator(".pr-outcome")).toHaveText("Mark it ready on GitHub to merge");
+    await expectPage(page.locator(".pr-split")).toHaveCount(0);
   }, 30000);
 
   test("a merge GitHub refuses shows 'Not merged.' and GitHub's words under the button and gives it back", async () => {
@@ -2560,11 +2557,11 @@ describe("posting on the PR tab in a browser", () => {
     await confirmBox().locator("button", { hasText: "Squash and merge" }).click();
 
     await refusal().filter({ hasText: "base branch policy" }).waitFor();
-    expect(await refusal().textContent()).toBe(
+    await expectPage(refusal()).toHaveText(
       "Not merged. Pull request is not mergeable: the base branch policy prohibits the merge.",
     );
-    expect(await mergeMain().isEnabled()).toBe(true);
-    expect(await page.locator(".pr-state").textContent()).toBe("Not merged");
+    await expectPage(mergeMain()).toBeEnabled();
+    await expectPage(page.locator(".pr-state")).toHaveText("Not merged");
   }, 30000);
 
   test("a merge refused because the head moved tells the person to refresh and look again", async () => {
@@ -2574,9 +2571,9 @@ describe("posting on the PR tab in a browser", () => {
     await confirmBox().locator("button", { hasText: "Squash and merge" }).click();
 
     await refusal().filter({ hasText: "Not merged" }).waitFor();
-    expect(await refusal().textContent()).toBe(
+    await expectPage(refusal()).toHaveText(
       "Not merged. New commits were pushed after you opened this page. Refresh, look again, then merge.",
     );
-    expect(await mergeMain().isEnabled()).toBe(true);
+    await expectPage(mergeMain()).toBeEnabled();
   }, 30000);
 });

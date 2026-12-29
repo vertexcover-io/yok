@@ -15,6 +15,7 @@ import {
   type YokPlace,
 } from "./comment-card.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
+import { becomes, expectPage } from "./test-browser.ts";
 
 const NOW = new Date("2026-11-30T12:00:00Z");
 const hoursBefore = (hours: number): string =>
@@ -529,17 +530,17 @@ describe("a card drawn in a browser", () => {
       onPage(async (page) => {
         await drawPanel(page, { [tab]: [thread] }, tab);
         const { card, line, replies, buttons, isOpen } = cardOn(page, "t");
-        expect(await card.locator(".msg").count()).toBe(1);
-        expect([await isOpen(), await buttons.count()]).toEqual([false, 0]);
-        expect(await line.textContent()).toContain(count);
-        expect(await line.locator(".who").textContent()).toBe(last);
+        await expectPage(card.locator(".msg")).toHaveCount(1);
+        await becomes(async () => [await isOpen(), await buttons.count()], [false, 0]);
+        await expectPage(line).toContainText(count);
+        await expectPage(line.locator(".who")).toHaveText(last);
 
         await line.click();
-        expect([await isOpen(), await replies.count()]).toEqual([true, Number(count)]);
-        expect(await buttons.count()).toBeGreaterThan(0);
-        expect(await line.locator(".who").count()).toBe(0);
+        await becomes(async () => [await isOpen(), await replies.count()], [true, Number(count)]);
+        await expectPage(buttons).not.toHaveCount(0);
+        await expectPage(line.locator(".who")).toHaveCount(0);
         await line.click();
-        expect([await isOpen(), await replies.count()]).toEqual([false, 0]);
+        await becomes(async () => [await isOpen(), await replies.count()], [false, 0]);
 
         await line.focus();
         await page.keyboard.press("Enter");
@@ -576,7 +577,7 @@ describe("a card drawn in a browser", () => {
         .first()
         .dblclick({ position: { x: 10, y: 5 } });
       const before = await isOpen();
-      expect(await page.evaluate(() => getSelection()?.toString().trim())).not.toBe("");
+      await becomes(() => page.evaluate(() => getSelection()?.toString().trim() !== ""), true);
       await card.locator(".md p").first().dispatchEvent("click");
       expect(await isOpen()).toBe(before);
       // the line is a button of its own, whatever is selected
@@ -596,11 +597,11 @@ describe("a card drawn in a browser", () => {
       const more = agentThread("more", 2, { status: "sent" });
       await drawPanel(page, { agent: [waiting, more] }, "agent");
       const first = cardOn(page, "t");
-      expect(await first.line.count()).toBe(0);
-      expect(await first.card.locator(".awaited").count()).toBe(1);
-      expect(await first.buttons.count()).toBeGreaterThan(0);
+      await expectPage(first.line).toHaveCount(0);
+      await expectPage(first.card.locator(".awaited")).toHaveCount(1);
+      await expectPage(first.buttons).not.toHaveCount(0);
       const second = cardOn(page, "more");
-      expect([await second.isOpen(), await second.replies.count()]).toEqual([true, 2]);
+      await becomes(async () => [await second.isOpen(), await second.replies.count()], [true, 2]);
       // nothing of it can fold yet, so this press must not hide the answer
       await first.card.locator(".card-head").click();
 
@@ -611,8 +612,8 @@ describe("a card drawn in a browser", () => {
         { agent: [agentThread("t", 1), agentThread("more", 3), agentThread("unseen", 1)] },
         "agent",
       );
-      expect([await first.isOpen(), await first.replies.count()]).toEqual([true, 1]);
-      expect([await second.isOpen(), await second.replies.count()]).toEqual([true, 3]);
+      await becomes(async () => [await first.isOpen(), await first.replies.count()], [true, 1]);
+      await becomes(async () => [await second.isOpen(), await second.replies.count()], [true, 3]);
       expect(await cardOn(page, "unseen").isOpen()).toBe(true);
     }));
 
@@ -620,7 +621,7 @@ describe("a card drawn in a browser", () => {
     onPage(async (page) => {
       const elsewhere = [githubThread("away"), { ...agentThread("done", 1), resolved: true }];
       await drawPanel(page, { agent: [agentThread("t", 1)], elsewhere }, "agent");
-      expect(await page.locator("[data-tab] .count").allTextContents()).toEqual(["1", "1"]);
+      await expectPage(page.locator("[data-tab] .count")).toHaveText(["1", "1"]);
     }));
 
   test("a thread a person closed while it waited stays closed when the answer comes, and opens for the next wait", () =>
@@ -662,10 +663,10 @@ describe("a card drawn in a browser", () => {
       await redraw(4);
       await boxHasFocus();
       await page.keyboard.type(" typed");
-      expect(await box.inputValue()).toBe("half typed");
+      await expectPage(box).toHaveValue("half typed");
 
       await line.click();
-      expect([await isOpen(), await box.inputValue()]).toEqual([true, "half typed"]);
+      await becomes(async () => [await isOpen(), await box.inputValue()], [true, "half typed"]);
     }));
 
   test("closing a thread puts its empty reply box away", () =>
@@ -675,9 +676,9 @@ describe("a card drawn in a browser", () => {
       await line.click();
       await reply.click();
       await line.click();
-      expect([await isOpen(), await box.count()]).toEqual([false, 0]);
+      await becomes(async () => [await isOpen(), await box.count()], [false, 0]);
       await line.click();
-      expect([await isOpen(), await box.count()]).toEqual([true, 0]);
+      await becomes(async () => [await isOpen(), await box.count()], [true, 0]);
     }));
 
   test("the first reply to a comment leaves its thread open for the person who sent it", async () => {
@@ -694,7 +695,7 @@ describe("a card drawn in a browser", () => {
       );
       const replied = { ...team, messages: [...team.messages, ...team.messages] };
       await drawPanel(page, { team: [replied] }, "team");
-      expect([await isOpen(), await replies.count()]).toEqual([true, 1]);
+      await becomes(async () => [await isOpen(), await replies.count()], [true, 1]);
     }, posts);
     expect(posts).toEqual(['{"text":"Yes"}']);
   });
@@ -708,8 +709,8 @@ describe("a card drawn in a browser", () => {
       expect(await cardOn(page, "t").isOpen()).toBe(true);
       for (const id of ["bare", "done"]) {
         const { card, line, buttons } = cardOn(page, id);
-        expect([await line.count(), await card.locator(".msg").count()]).toEqual([0, 1]);
-        expect(await buttons.count()).toBeGreaterThan(0);
+        await becomes(async () => [await line.count(), await card.locator(".msg").count()], [0, 1]);
+        await expectPage(buttons).not.toHaveCount(0);
         await card.locator(".card-head").click();
       }
       await cardOn(page, "t").card.locator(".card-head").click();
@@ -727,8 +728,8 @@ describe("a card drawn in a browser", () => {
       await drawPanel(page, { team: threads }, "team");
 
       await cardOn(page, "done").card.locator(".card-open").click();
-      expect(await whole.locator(".msg").count()).toBe(3);
-      expect(await whole.getByRole("textbox").count()).toBe(0);
+      await expectPage(whole.locator(".msg")).toHaveCount(3);
+      await expectPage(whole.getByRole("textbox")).toHaveCount(0);
       await page.keyboard.press("Escape");
       await whole.waitFor({ state: "detached" });
 
@@ -737,11 +738,11 @@ describe("a card drawn in a browser", () => {
       await reply.click();
       await box.fill("From the card");
       await card.locator(".card-open").click();
-      expect(await whole.locator(".msg").count()).toBe(3);
+      await expectPage(whole.locator(".msg")).toHaveCount(3);
       const large = whole.getByRole("textbox");
-      expect(await large.inputValue()).toBe("From the card");
+      await expectPage(large).toHaveValue("From the card");
       await large.fill("From the dialog");
-      expect(await box.inputValue()).toBe("From the dialog");
+      await expectPage(box).toHaveValue("From the dialog");
       await drawPanel(page, { team: [done] }, "team");
       await whole.waitFor({ state: "detached" });
     }));
