@@ -3758,7 +3758,9 @@ describe("a run's page", () => {
       await expectPage(questionForm.self()).toBeVisible();
       await questionForm.ownWords().focus();
       await page.keyboard.type(" title");
-      await questionForm.tab("Reload").click();
+      await questionForm.tab("Question 3").focus();
+      await page.keyboard.press("ArrowRight");
+      await expectPage(questionForm.tab("Reload")).toBeFocused();
       await expectPage(questionForm.choice("Open the tab only")).toBeChecked();
       await questionForm.choice("Open it again").check();
 
