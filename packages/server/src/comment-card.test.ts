@@ -353,6 +353,7 @@ describe("a card drawn in a browser", () => {
         const card: HTMLElement = cards.drawCard(shown, {
           changed: () => {},
           go: () => {},
+          copyLink: async () => true,
         });
         const listButtons = () =>
           [...card.querySelectorAll(".card-foot button")].map((b) => b.textContent ?? "");
@@ -405,7 +406,9 @@ describe("a card drawn in a browser", () => {
       async ([shown, src]) => {
         const cards: typeof import("./comment-card.ts") = await import(src);
         const draw = (): void =>
-          document.body.replaceChildren(cards.drawCard(shown, { changed: draw, go: () => {} }));
+          document.body.replaceChildren(
+            cards.drawCard(shown, { changed: draw, go: () => {}, copyLink: async () => true }),
+          );
         const box = () => ({
           input: document.querySelector<HTMLInputElement>(".reply-box input"),
           send: document.querySelector<HTMLButtonElement>(".reply-box button"),
@@ -482,6 +485,10 @@ describe("a card drawn in a browser", () => {
             changed: () => {},
             go: ({ id }) => {
               document.title += `[${id}]`;
+            },
+            copyLink: async ({ id }) => {
+              document.title += `(${id})`;
+              return id !== "refused";
             },
           },
         });
@@ -571,6 +578,31 @@ describe("a card drawn in a browser", () => {
       await pressAll([...outside, ".replies", ".replies .md", ".replies .byline"]);
       expect(await isOpen()).toBe(true);
       expect(await page.title()).toBe("");
+    }));
+
+  test("Copy link stands on every card but an unsent one, shows a check for a moment, through a redraw too, and none when the link was not copied, and neither opens the thread nor goes to its place", () =>
+    onPage(async (page) => {
+      const draft: CardThread = {
+        ...agentThread("draft", 0),
+        status: { key: "draft", label: "Not sent" },
+      };
+      const ids = ["t", "bare", "refused"];
+      const agent = [agentThread("t", 1), agentThread("bare", 0), agentThread("refused", 1), draft];
+      const copyOn = (id: string) =>
+        cardOn(page, id).card.getByRole("button", { name: "Copy link" });
+      const readDone = () =>
+        Promise.all(
+          ids.map((id) => copyOn(id).evaluate((button) => button.classList.contains("done"))),
+        );
+      await drawPanel(page, { agent }, "agent");
+      await expectPage(copyOn("draft")).toHaveCount(0);
+      for (const id of ids) await copyOn(id).click();
+      await becomes(readDone, [true, true, false]);
+      await drawPanel(page, { agent }, "agent");
+      expect(await readDone()).toEqual([true, true, false]);
+      expect(await cardOn(page, "t").isOpen()).toBe(false);
+      expect(await page.title()).toBe("(t)(bare)(refused)");
+      await becomes(readDone, [false, false, false]);
     }));
 
   test("a waiting thread is open and stays open once its answer comes, also while the other tab was on screen", () =>

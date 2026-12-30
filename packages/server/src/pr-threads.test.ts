@@ -185,6 +185,17 @@ test("of two overlapping reads of a pull request's comments, the one started las
     older.resolve(new Response("older", { status: 502 }));
     await first;
     expect(shown).toEqual(["newer"]);
+
+    // one that is overtaken ends once the newer one is shown
+    const newest = Promise.withResolvers<Response>();
+    fetches
+      .mockResolvedValueOnce(new Response("overtaken", { status: 502 }))
+      .mockReturnValueOnce(newest.promise);
+    const overtaken = loadThreads("r-1", "app").then(() => shown);
+    const last = loadThreads("r-1", "app");
+    setTimeout(() => newest.resolve(new Response("newest", { status: 502 })), 20);
+    expect(await overtaken).toEqual(["newest"]);
+    await last;
   } finally {
     fetches.mockRestore();
   }

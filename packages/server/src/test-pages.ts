@@ -336,6 +336,7 @@ export const agentPanel = {
   // the line of a closed one that says how many it has, and opens it
   replies: (words: string) => agentPanel.card(words).locator(".fold-line"),
   header: (words: string) => agentPanel.card(words).locator(".card-head"),
+  copyLink: (words: string) => agentPanel.card(words).getByRole("button", { name: "Copy link" }),
   // the question, which the header of an open one shows once it has scrolled away
   askedInHeader: (words: string) => agentPanel.card(words).locator(".card-asked"),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),

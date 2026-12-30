@@ -79,10 +79,12 @@ export type CardThread = Readonly<{
   resolveUrl: string | null;
   reply: CardReply | null;
 }>;
-// changed: read again after the card posted a reply or a resolve; go: show the thread's inline card
+// changed: read again after the card posted a reply or a resolve; go: show the thread's inline card;
+// copyLink: answers whether the thread's address was copied
 export type CardActions = Readonly<{
   changed: (thread: CardThread) => unknown;
   go: (thread: CardThread) => unknown;
+  copyLink: (thread: CardThread) => Promise<boolean>;
 }>;
 export type Readers = Readonly<{ you: string | null; people: Readonly<Record<string, string>> }>;
 export type YokPlace = Readonly<{
@@ -134,6 +136,7 @@ const REVIEW_VERDICTS: Readonly<Record<string, string>> = {
 };
 const ON_GITHUB = { key: "github", label: "" } as const;
 const RING_MS = 2200;
+const COPIED_MS = 2000;
 
 // Each card's reply box state, kept across redraws: the run's stream redraws often.
 const typed = new Map<string, string>();
@@ -950,6 +953,36 @@ const iconButton = (name: Parameters<typeof lineIcon>[0], className: string, lab
   return button;
 };
 
+// The threads whose link was just copied, each with what ends its check mark. Kept across redraws.
+const copied = new Map<string, ReturnType<typeof setTimeout>>();
+const showCopied = (button: HTMLElement, id: string): void => {
+  button.classList.toggle("done", copied.has(id));
+  button.replaceChildren(lineIcon(copied.has(id) ? "check" : "link"));
+};
+const syncCopied = (id: string): void => {
+  for (const button of document.querySelectorAll<HTMLElement>(".card-copy")) {
+    if (button.dataset.for === id) showCopied(button, id);
+  }
+};
+
+const drawCopy = (thread: CardThread, actions: CardActions): HTMLButtonElement => {
+  const { id } = thread;
+  const button = iconButton("link", "card-copy", "Copy link");
+  button.dataset.for = id;
+  showCopied(button, id);
+  button.onclick = async () => {
+    if (!(await actions.copyLink(thread))) return;
+    clearTimeout(copied.get(id));
+    const end = (): void => {
+      copied.delete(id);
+      syncCopied(id);
+    };
+    copied.set(id, setTimeout(end, COPIED_MS));
+    syncCopied(id);
+  };
+  return button;
+};
+
 const listAlike = (within: Element, node: Element): readonly HTMLElement[] =>
   [...within.querySelectorAll<HTMLElement>(node.localName)].filter(
     ({ className }) => className === node.className,
@@ -1124,7 +1157,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     // the page's CSS shows it on a card with replies or a long message
     const open = iconButton("large", "card-open", "Open large");
     open.onclick = () => openWhole(thread, actions);
-    head.append(open);
+    head.append(drawCopy(thread, actions), open);
   }
   if (canFold) {
     const asked = el("div", "card-asked", words[0]?.textContent ?? "");

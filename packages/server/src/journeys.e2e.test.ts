@@ -1530,6 +1530,8 @@ describe("a run's page", () => {
       const { run, ask, answer } = await addAskedRun(app);
       const onFile = await ask("Why small?", true);
       await answer(onFile, "It is cheaper.");
+      const onRun = await ask("How long will it take?");
+      await answer(onRun, "An hour.");
       const settled = await ask("Settled long ago", true);
       await answer(settled, "Done.");
       await app.storage.comments.setResolved(run.id, settled, true);
@@ -1539,6 +1541,25 @@ describe("a run's page", () => {
       await agentPanel.isInView("It is cheaper.");
       await waitForAsync(async () => runPage.address() === "#artifacts/design.md");
 
+      // the link its card copies is that address in full
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await agentPanel.copyLink("Why small?").click();
+      await notices.notice("Link copied").waitFor();
+      const link = `${app.origin}/runs/${run.id}#comments/${onFile}`;
+      await becomes(() => page.evaluate(() => navigator.clipboard.readText()), link);
+      await expectPage(agentPanel.copyLink("Why small?")).toHaveClass(/done/);
+      await expectPage(agentPanel.thread("Why small?")).toHaveAttribute("aria-expanded", "true");
+
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));
+      });
+      await page.evaluate((id) => location.assign(`#comments/${id}`), onRun);
+      await standsAt("Overview");
+      await agentPanel.isInView("An hour.");
+      await agentPanel.copyLink("How long").click();
+      await notices.notice("Could not copy").waitFor();
+      await expectPage(agentPanel.copyLink("How long")).not.toHaveClass(/done/);
+
       await runPage.open(app.origin, "r-saved-cards", "#activity");
       await page.evaluate((id) => location.assign(`#comments/${id}`), settled);
       await agentPanel.isInView("Settled long ago");
@@ -1546,7 +1567,7 @@ describe("a run's page", () => {
       await standsAt("Activity");
 
       await page.evaluate(() => location.assign("#comments/c999"));
-      await notices.all().waitFor();
+      await notices.notice("not on this run").waitFor();
       await standsAt("Overview");
       await waitForAsync(async () => runPage.address() === "");
 

@@ -75,7 +75,7 @@ const EMPTY: ThreadsBody = { url: "", threads: [], comments: [], reviews: [] };
 type HostRead = Readonly<{ runId: string; body: ThreadsBody; error: string | null }>;
 // What GitHub last said of each repository's pull request.
 let hostReads: ReadonlyMap<string, HostRead> = new Map();
-const newestRead = new Map<string, number>();
+const newestRead = new Map<string, Promise<void>>();
 const readBody = (repo: string): ThreadsBody => hostReads.get(repo)?.body ?? EMPTY;
 
 // The run's comments come from viewer.html's live stream and the refusal from the page, not from
@@ -418,21 +418,24 @@ const readThreads = async (
   return res.ok ? ((await res.json()) as ThreadsBody) : res.text();
 };
 
-// Reads as the run's page opens, on tab open, on Refresh and after a post; never on a timer. Of two
-// reads that overlap, the one started last is kept. isLatest: the server looks for a newer head too,
+// Reads as the run's page opens, on tab open, on Refresh, after a post and for an address that names a
+// comment not read yet; never on a timer. Of two reads that overlap, the one started last is kept, and
+// both end once it shows. isLatest: the server looks for a newer head too,
 // for a page that has not drawn the pull request, which brings one itself.
-export const loadThreads = async (
+export const loadThreads = (
   runId: string,
   repo: string,
   { isLatest = false }: Readonly<{ isLatest?: boolean }> = {},
 ): Promise<void> => {
-  const turn = (newestRead.get(repo) ?? 0) + 1;
-  newestRead.set(repo, turn);
-  const read = await readThreads(runId, repo, isLatest);
-  if (newestRead.get(repo) !== turn) return;
-  const [body, error] = typeof read === "string" ? [EMPTY, read] : [read, null];
-  hostReads = new Map([...hostReads, [repo, { runId, body, error }]]);
-  drawThreads();
+  const load: Promise<void> = readThreads(runId, repo, isLatest).then((read) => {
+    const newest = newestRead.get(repo);
+    if (newest !== load) return newest;
+    const [body, error] = typeof read === "string" ? [EMPTY, read] : [read, null];
+    hostReads = new Map([...hostReads, [repo, { runId, body, error }]]);
+    drawThreads();
+  });
+  newestRead.set(repo, load);
+  return load;
 };
 
 export const showAgentComments = (

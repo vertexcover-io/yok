@@ -1705,6 +1705,16 @@ const listPullRequests = (runId: string): ReturnType<typeof readPullRequests> =>
 
 let listed: Listed = { entries: [], isGitHub: true };
 
+// Reads the comments of each of the run's pull requests; answers why the pull requests themselves
+// could not be read, or null.
+export const loadEveryThread = async (runId: string): Promise<string | null> => {
+  const found = await listPullRequests(runId);
+  if ("error" in found) return found.error;
+  const isLatest = mounted === null;
+  await Promise.all(found.entries.map(({ repo }) => loadThreads(runId, repo, { isLatest })));
+  return null;
+};
+
 const readOtherCards = (runId: string, known: ReadonlySet<string>): void => {
   for (const card of cards) {
     if (card.kind !== "pull-request" || card.repo === picked || known.has(card.entry.url)) continue;

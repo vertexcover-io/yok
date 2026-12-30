@@ -331,8 +331,8 @@ mark.hl.is-done { background: transparent; }
 /* a short bar in the middle of the edge, so it reads as something to drag */
 .threads-grip::before { content: ""; position: absolute; top: calc(50% - 22px); left: 1px; width: 5px; height: 44px; border-radius: 3px; background: var(--border); }
 :is(.threads-grip:hover, .app.resizing .threads-grip)::before { background: var(--fg); }
-.panel-close, .card-open, .card-fold, .whole-close { place-items: center; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--muted); }
-:is(.panel-close, .card-open, .card-fold, .whole-close):hover { background: var(--panel-2); color: var(--fg); }
+.panel-close, .card-copy, .card-open, .card-fold, .whole-close { place-items: center; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--muted); }
+:is(.panel-close, .card-copy, .card-open, .card-fold, .whole-close):hover { background: var(--panel-2); color: var(--fg); }
 .panel-close { position: absolute; top: 6px; right: 6px; z-index: 4; width: 32px; height: 32px; display: grid; }
 .panel-close .icon { width: 18px; height: 18px; }
 .panel-close .icon:last-child { display: none; }
@@ -396,24 +396,25 @@ mark.hl.is-done { background: transparent; }
 /* one comment card, in the panel, in a document and in a pull request */
 .card { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 16px 14px; }
 .card.thread.focus { --ring: inset 2px 0 0 var(--accent); box-shadow: var(--ring); }
-.card-head { display: flex; align-items: center; gap: 4px; }
-.card-names { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) fit-content(60%); align-items: baseline; gap: 0 10px; padding: 0; border: 0; background: none; text-align: left; }
+.card-head { display: flex; align-items: center; }
+.card-names { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 10px; padding: 0; border: 0; background: none; text-align: left; }
 .card.panel { padding-top: 0; }
 .card.panel > .card-head { margin: 0 -16px; padding: 0 10px 0 16px; background: var(--bg); box-shadow: var(--ring, 0 0 transparent); }
 .card.panel .card-names { padding: 7px 0; }
 /* opens the conversation large, where there is more of it than the card shows */
-.card-open, .card-fold { flex: none; width: 32px; height: 32px; margin: 7px 0; }
+.card-copy, .card-open, .card-fold { flex: none; width: 32px; height: 32px; margin: 7px 0; }
 .card-open { display: none; }
-.card-fold { display: grid; }
-.card-open .icon { width: 16px; height: 16px; }
+.card-copy, .card-fold { display: grid; }
+.card-copy.done { color: var(--ok); }
+:is(.card-copy, .card-open) .icon { width: 16px; height: 16px; }
 .card:is(.has-replies, :has(.clip-btn:not([hidden]))) .card-open { display: grid; }
 .card.open > .card-head { position: sticky; top: calc(var(--tabs-h, 0px) + var(--group-h, 0px)); z-index: 1; }
 /* the question in one line. The header grows over the answer, so nothing under it moves. */
-.card-asked { display: none; grid-column: 1 / -1; height: 20px; overflow: hidden; color: var(--fg); font-size: 14px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.card-asked { display: none; flex: 0 0 100%; height: 20px; overflow: hidden; color: var(--fg); font-size: 14px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 .card.stuck .card-asked { display: block; }
 .card.stuck > .card-head { margin-bottom: -20px; box-shadow: var(--ring, 0 0 transparent), 0 1px 0 var(--line), 0 5px 8px -5px rgb(0 0 0 / .28); }
 /* what the page scrolls to, or the keyboard reaches, comes clear of that header */
-.card.open :is(.msg, .card-context, .card-more :is(a, button, input, textarea)) { scroll-margin-top: calc(var(--tabs-h, 0px) + var(--group-h, 0px) + 70px); }
+.card.open :is(.msg, .card-context, .card-more :is(a, button, input, textarea)) { scroll-margin-top: calc(var(--tabs-h, 0px) + var(--group-h, 0px) + 80px); }
 .card-more { display: flex; flex-direction: column; gap: 8px; }
 .chip { align-self: flex-start; font-size: 14px; color: var(--accent); }
 .msg { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
@@ -449,7 +450,7 @@ mark.hl.is-done { background: transparent; }
 .drafts-foot { padding: 14px 16px; }
 .draft-ways .quiet { border-color: var(--line); color: var(--muted); }
 .card-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.status { flex: none; max-width: 60%; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.status { flex: none; max-width: 100%; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .status .mark { align-items: baseline; font-weight: 400; }
 .status .mark svg { align-self: center; }
 .s-waiting { color: var(--warn); }
@@ -810,7 +811,7 @@ button.folder:hover { color: var(--fg); }
   .panel-close .icon:first-child { display: none; }
   .panel-close .icon:last-child { display: block; }
   .card.panel > .card-head { padding-right: 4px; }
-  .card-open, .card-fold { width: 44px; height: 44px; margin: 1px 0; }
+  .card-copy, .card-open, .card-fold { width: 44px; height: 44px; margin: 1px 0; }
   html:has(.has-sheet) { overflow: hidden; }
   .whole { top: var(--view-top, 0px); bottom: auto; width: 100vw; height: var(--view-h, 100dvh); max-height: none; margin: 0; border: 0; border-radius: 0; }
   .whole-close { top: 4px; right: 4px; width: 44px; height: 44px; }
@@ -2000,20 +2001,39 @@ async function openPlaceOf(c) {
   pulse(mark);
 }
 
+// The pull request that holds a comment written on GitHub; each is read again for one not read yet.
+// Without it, why not every one could be read, or null.
+async function findHosted(id) {
+  if (findTeam(id)) return { team: findTeam(id), error: null };
+  const error = await loadPrModule()
+    .then((loaded) => loaded.loadEveryThread(runId))
+    .catch(() => "the page could not load its code. Reload the page to retry.");
+  return { team: findTeam(id), error: error ?? teams.find((team) => team.error !== null)?.error ?? null };
+}
+
+// One on the whole pull request, or on lines that are gone, has no line there to go to.
+async function openHostedPlace({ repo }, id) {
+  const turn = turns;
+  await openPullRequest(repo);
+  await prModule?.showThread(repo, id, () => turn === turns);
+}
+
 // Opens the place of the comment ID with its thread in the panel, wherever the reader is.
 async function openComment(id) {
-  const c = comments.find((x) => x.id === id);
-  if (c === undefined) {
-    showView("overview");
-    return say("That comment is not on this run");
-  }
   const turn = turns;
-  cards.closeWhole();
-  await openPlaceOf(c);
+  const c = comments.find((x) => x.id === id);
+  const { team, error } = c === undefined ? await findHosted(id) : {};
   if (turn !== turns) return;
-  threadsTab = tabFor(c);
+  if (c === undefined && team === undefined) {
+    showView("overview");
+    return say(error === null ? "That comment is not on this run" : `Could not read the comments on GitHub: ${error}`);
+  }
+  cards.closeWhole();
+  await (c ? openPlaceOf(c) : openHostedPlace(team, id));
+  if (turn !== turns) return;
+  threadsTab = c ? tabFor(c) : "team";
   // its file is gone, so it stands among the comments from elsewhere
-  allFrom = isOnScreen(c) ? null : readPlace().key;
+  allFrom = isOnScreen(c ?? { file: team.url }) ? null : readPlace().key;
   focusId = id;
   cards.openCard(id);
   showPanel(true);
@@ -2121,7 +2141,14 @@ function draftOf(d) {
   };
 }
 
-const cardActions = { changed: ({ id }) => (findTeam(id)?.changed ?? refreshComments)(), go: openPlace };
+async function copyLink({ id }) {
+  const link = `${location.origin}${location.pathname}${formatRunAddress({ view: "comment", id })}`;
+  const isCopied = await (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(() => true, () => false);
+  say(isCopied ? "Link copied" : "Could not copy the link");
+  return isCopied;
+}
+
+const cardActions = { changed: ({ id }) => (findTeam(id)?.changed ?? refreshComments)(), go: openPlace, copyLink };
 
 const sendButton = (words) => {
   const send = el("button", "button");

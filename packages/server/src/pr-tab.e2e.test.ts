@@ -109,6 +109,8 @@ describe("PR tab in a browser", () => {
   let threadsOrigin: ReturnType<typeof alphaOrigin> | null = null;
   let discussion: PRDiscussion = { threads: [], comments: [], reviews: [] };
   let discussionReads = 0;
+  // why GitHub gives no comments, or null
+  let discussionError: string | null = null;
   let storage: IStorage;
   let postComment = async (_pr: string, _body: string): Promise<Result<PRComment>> => ({
     ok: false,
@@ -279,10 +281,13 @@ describe("PR tab in a browser", () => {
       gitHost: async () => ({
         ok: true,
         value: {
-          ...fakePullRequests(prs, "github", () => {
+          ...fakePullRequests(prs),
+          discussion: async () => {
             discussionReads += 1;
-            return discussion;
-          }),
+            return discussionError === null
+              ? { ok: true, value: discussion }
+              : { ok: false, error: discussionError };
+          },
           post: (pr, body) => postComment(pr, body),
         },
       }),
@@ -665,6 +670,86 @@ describe("PR tab in a browser", () => {
     await expectPage(page.locator("#threadsPanel details[data-fold=Outdated]")).toHaveCount(0);
   }, 30000);
 
+  test("a comment's address opens its line with its thread open beside it, for a question on code and for a GitHub thread, a review and a comment on the whole pull request, and one that is nowhere says so once GitHub was read", async () => {
+    discussion = {
+      threads: [
+        prThread({ id: "PRRT_LINE", startLine: null }),
+        prThread({
+          id: "PRRT_OLD",
+          originalCommit: H0,
+          outdated: true,
+          comments: [prComment("41", "Old remark.", 300), prComment("42", "Gone since.", 200)],
+        }),
+        prThread({
+          id: "PRRT_DONE",
+          resolved: true,
+          comments: [prComment("51", "Settled remark.", 300), prComment("52", "Agreed.", 200)],
+        }),
+      ],
+      comments: [prComment("IC_1", "Nice work.", 80)],
+      reviews: [{ ...prComment("PRR_1", "Please split this.", 100), state: "CHANGES_REQUESTED" }],
+    };
+    const cardOf = (id: string) => page.locator(`#threadsPanel .card[data-cid="${id}"]`);
+    const shows = async (id: string, side: "agent" | "team", words: string) => {
+      await expectPage(cardOf(id).getByText(words)).toBeInViewport();
+      await expectPage(cardOf(id)).toHaveClass(/focus/);
+      await expectPage(page.locator(`#threadsPanel [data-tab=${side}]`)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expectPage(page.locator("#prPane")).toBeVisible();
+    };
+    const load = async (id: string) => {
+      await page.goto("about:blank");
+      await page.goto(`${origin}/runs/asked#comments/${id}`);
+    };
+    const write = (id: string) => page.evaluate((to) => location.assign(`#comments/${to}`), id);
+    const mark = (id: string) =>
+      page.locator(`.diffbox .code-mark[data-cid="${id}"]`).and(page.locator(".focus"));
+
+    await load("c1");
+    await expectPage(mark("c1")).toBeInViewport();
+    await shows("c1", "agent", "Bold");
+
+    await load("PRRT_LINE");
+    await expectPage(mark("PRRT_LINE")).toBeInViewport();
+    await shows("PRRT_LINE", "team", "It is the new limit.");
+
+    await write("c1");
+    await expectPage(mark("c1")).toBeInViewport();
+    await shows("c1", "agent", "Bold");
+    await write("PRRT_LINE");
+    await expectPage(mark("PRRT_LINE")).toBeInViewport();
+    await shows("PRRT_LINE", "team", "It is the new limit.");
+
+    // these have no line to go to
+    await write("PRRT_OLD");
+    await shows("PRRT_OLD", "team", "Gone since.");
+    await write("PRRT_DONE");
+    await shows("PRRT_DONE", "team", "Settled remark.");
+    await write("PRR_1");
+    await shows("PRR_1", "team", "Please split this.");
+    await load("IC_1");
+    await shows("IC_1", "team", "Nice work.");
+
+    // one made since the page read GitHub
+    discussion = { ...discussion, comments: [prComment("IC_2", "One more thing.", 1)] };
+    await write("IC_2");
+    await shows("IC_2", "team", "One more thing.");
+
+    const notice = page.locator(".notice");
+    await write("PRRT_NONE");
+    await expectPage(notice).toContainText("not on this run");
+    await expectPage(page.locator("#overviewPane")).toBeVisible();
+    discussionError = "GitHub is resting";
+    try {
+      await load("PRRT_LINE");
+      await expectPage(notice).toContainText("GitHub is resting");
+    } finally {
+      discussionError = null;
+    }
+  }, 60000);
+
   test("SC9705: a GitHub thread and an agent question each leave a mark under their line and no card, their cards stand on the panel's Team and Agent sides, and Go to line rings the mark", async () => {
     discussion = {
       threads: [
@@ -815,7 +900,7 @@ describe("PR tab in a browser", () => {
 
     await markIn("annotation-additions-20").waitFor();
     await openTeam();
-    const range = teamCard("src/a.ts:18-20").filter({ has: page.locator(".fold-line") });
+    const range = teamCard("src/a.ts:18-20").filter({ has: page.locator(".card-fold") });
     await openThread(range);
     await expectPage(range.locator(".card-place")).toHaveText("src/a.ts:18-20");
     await expectPage(range.locator(".who")).toHaveText(["sam", "sam"]);
