@@ -1,9 +1,7 @@
 name: Docs
 
-# Builds docs/site with VitePress. A pull request only builds, which also fails on a dead link. A
-# stable release publishes its own docs to GitHub Pages, so the site describes the yok people
-# install: release.yml starts this on main, the one branch the github-pages environment lets
-# publish, with the release's tag as ref. Pages must be set to deploy from GitHub Actions.
+# Builds docs/site with VitePress, which fails on a dead link. A pull request only checks that. A
+# stable release builds its own docs here and publishes them itself, in release.yml.
 on:
   pull_request:
     paths:
@@ -12,10 +10,11 @@ on:
       - .github/workflows/docs.yml
       - package.json
       - bun.lock
-  workflow_dispatch:
+  workflow_call:
     inputs:
       ref:
-        description: "What to publish: a release's tag, or main for docs of unreleased work too"
+        description: "The release's tag"
+        type: string
         required: true
 
 permissions:
@@ -40,21 +39,3 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           path: docs/.vitepress/dist
-
-  deploy:
-    needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
