@@ -3,6 +3,7 @@ import type { Blocker, PRCheck, PRStatus } from "@yok/sdk";
 import { resolvePolicies } from "@yok/sdk/internal";
 import type { RunStatus, RunSummary, StartedBy, Step } from "./overview.ts";
 import {
+  answerMerge,
   buildFileTree,
   classifyRun,
   countDone,
@@ -30,6 +31,7 @@ import {
   humanizeStep,
   isLinkFor,
   isMine,
+  isUndecided,
   listNextSteps,
   listPeople,
   listStepEnds,
@@ -37,6 +39,7 @@ import {
   nameInRound,
   nameStarter,
   nameStep,
+  nextPullRead,
   orderWaiting,
   orderWorkflows,
   orderWorking,
@@ -656,6 +659,48 @@ describe("a run's one status", () => {
     ["not worked out by GitHub yet", { merge: "unknown" }, "none"],
   ] as const)("a pull request %s", (_label, over, state) => {
     expect(describePullRequest(pull(over)).state).toBe(state);
+  });
+
+  test("a pull request with conflicts and a failed check says both, and one with either says that one", () => {
+    const said = (merge: PRStatus["merge"], ...states: readonly PRCheck["state"][]) =>
+      describePullRequest(pull({ merge, checks: checks(...states) })).text;
+    expect(said("conflicts", "failed", "pending")).toBe("Has conflicts, 1 check failed");
+    expect(said("conflicts", "passed")).toBe("Has conflicts");
+    expect(said("ready", "failed", "failed")).toBe("2 checks failed");
+  });
+
+  test.each([
+    ["ready", false, "ready"],
+    ["ready", true, "ready"],
+    ["conflicts", false, "held"],
+    ["review", false, "held"],
+    ["changes-requested", false, "held"],
+    ["behind", false, "held"],
+    ["blocked", true, "held"],
+    ["unknown", false, "checking"],
+    ["unknown", true, "unsure"],
+  ] as const)("a merge GitHub calls %s (asked for long: %p) is %s", (merge, isLate, kind) => {
+    expect(answerMerge(pull({ merge }), { base: "main", isLate }).kind).toBe(kind);
+  });
+
+  test("a merge whose state could not be read is checked on, then left to the person", () => {
+    expect(answerMerge(null, { base: "main", isLate: false }).kind).toBe("checking");
+    expect(answerMerge(null, { base: "main", isLate: true }).kind).toBe("unsure");
+  });
+
+  test("the next read comes a minute later, or seconds later while GitHub works one out, each wait longer up to that minute", () => {
+    const waits = [0, 1, 2, 3, 4, 5, 50].map(nextPullRead);
+    expect(waits).toEqual([60_000, 5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
+  });
+
+  test("only an open pull request that is no draft is still being worked out", () => {
+    const isWorkedOn = (over: Partial<PRStatus>) =>
+      isUndecided(pull({ merge: "unknown", ...over }));
+    expect(isWorkedOn({})).toBe(true);
+    // GitHub calls a draft DRAFT and a merged one UNKNOWN for good
+    expect(isWorkedOn({ draft: true })).toBe(false);
+    expect(isWorkedOn({ state: "merged" })).toBe(false);
+    expect(isWorkedOn({ merge: "ready" })).toBe(false);
   });
 });
 

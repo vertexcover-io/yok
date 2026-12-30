@@ -13,7 +13,7 @@ import {
   Virtualizer,
 } from "@pierre/diffs";
 import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/diffs/worker";
-import type { MergeMethod, PRCheck } from "@yok/sdk";
+import type { MergeMethod, PRCheck, PRStatus } from "@yok/sdk";
 import {
   el,
   errorLine,
@@ -25,15 +25,18 @@ import {
   postYokComment,
   sendPost,
 } from "./comment-card.ts";
+import { conflictFix, findGoingFix, GOING_STATUSES } from "./conflict-fix.ts";
 import { GITHUB_ONLY } from "./github-only.ts";
-import type { RunPullRequest } from "./overview.ts";
+import type { RunPullRequest, RunSummary } from "./overview.ts";
 import {
+  answerMerge,
   buildFileTree,
   type CodePart,
   createCopyButton,
   createPager,
   cutPage,
   describeChecks,
+  describeConflict,
   type FileTree,
   fetchSignedIn,
   formatAgo,
@@ -43,6 +46,7 @@ import {
   lineIcon,
   listTreeFiles,
   type RunState,
+  readRefusal,
   readSaved,
   replaceIfChanged,
   SAVED,
@@ -114,7 +118,20 @@ type Tab = CodeView &
     entry: PullRequestEntry;
     shown: PullRequestView;
     threads: ThreadsView;
-  }>;
+    // why the last merge or start of a run was refused
+    error: HTMLElement;
+  }> & {
+    refusal: Refusal | null;
+    // GitHub's merge queue has it, until a conflict drops it out
+    queued: boolean;
+    // it had conflicts when last read, so its head may have moved once it has none
+    hadConflicts: boolean;
+  };
+
+// A refusal on screen that a later state of the pull request may change. start: a run that was to
+// resolve the conflicts. conflict: a merge told to conflict, for as long as it does. undecided: a
+// merge GitHub refused with the words FAILED while it still worked out why.
+type Refusal = Readonly<{ kind: "start" | "conflict" } | { kind: "undecided"; failed: string }>;
 
 // What a repository of the run has to show: its GitHub pull request, a pull request on a host yok
 // shows no code for, or its worktree's changes until there is one.
@@ -165,6 +182,20 @@ let cards: readonly RepoCard[] = [];
 const facts = new Map<string, Facts>();
 // the run's pull requests as its summary names them
 let links: readonly RunPullRequest[] = [];
+// the run whose page this is, as its last summary tells it
+let run: Pick<RunSummary, "id" | "project" | "status"> | null = null;
+
+// Where each pull request stands on GitHub, by its address. viewer.html keeps it and says it at the
+// top of the page, so the merge button never says something else. read asks GitHub now, and answers
+// null when it could not.
+type PullStates = Readonly<{
+  find: (url: string) => PRStatus | undefined;
+  read: (pull: Readonly<{ repo: string; url: string }>) => Promise<PRStatus | null>;
+}>;
+let pulls: PullStates = { find: () => undefined, read: async () => null };
+export const linkPullStates = (link: PullStates): void => {
+  pulls = link;
+};
 // the worktrees' changes as last read, with their ETag
 let changes: Readonly<{ repos: readonly RepoChanges[]; etag: string }> = { repos: [], etag: "" };
 // the ETag of the changes as the server last read them, which the run's stream names
@@ -981,6 +1012,13 @@ const readShown = (url: string): PullRequestView | null => {
   return view === null || "error" in view ? null : view;
 };
 
+// The pull request with the state read last. A merge the tab has seen stands over an older read.
+const withLatestState = (pr: PullRequestView["pr"], url: string): PullRequestView["pr"] => {
+  const status = pulls.find(url);
+  if (status === undefined || pr.state !== "open") return pr;
+  return { ...pr, state: status.state, draft: status.draft };
+};
+
 const markMerge = (pr: PullRequestView["pr"]): HTMLElement => {
   const [state, text] = MERGE_MARKS[pr.state === "open" && pr.draft ? "draft" : pr.state];
   const mark = statusMark(state, text);
@@ -1022,7 +1060,8 @@ const pullRequestLines = ({ url, branch, base }: PullRequestEntry): readonly HTM
       describeCode(branch, base, null),
     ];
   }
-  const { pr, checkout } = view;
+  const { checkout } = view;
+  const pr = withLatestState(view.pr, url);
   // Checks of a merged or closed pull request are never shown, so they are not read.
   const running = pr.state === "open" ? [markChecks(checks)] : [];
   for (const mark of running) mark.classList.add("pr-checks-sum");
@@ -1196,8 +1235,14 @@ const checkItem = (check: PRCheck): HTMLElement => {
   return item;
 };
 
-// Checks load on their own, after the tab draws, so a slow CI host never holds the tab or its merge button.
-const readChecks = async (runId: string, repo: string): Promise<readonly PRCheck[] | string> => {
+// Checks load on their own, after the tab draws, so a slow CI host never holds the tab or its merge
+// button. They come with where the pull request stands; asked for alone, they say why they cannot be read.
+const readChecks = async (
+  runId: string,
+  { repo, url }: PullRequestEntry,
+): Promise<readonly PRCheck[] | string> => {
+  const status = await pulls.read({ repo, url });
+  if (status !== null) return status.checks;
   try {
     const res = await fetchSignedIn(`${pullRequestPath(runId, repo)}/checks`);
     if (!res.ok) return await res.text();
@@ -1231,17 +1276,40 @@ const refusalText = (failed: string): string =>
     ? "Not merged. New commits were pushed after you opened this page. Refresh, look again, then merge."
     : `Not merged. ${failed.replace(GH_PREFIX, "")}`;
 
+const tell = (tab: Tab, text: string, refusal: Refusal | null = null): void => {
+  tab.refusal = refusal;
+  tab.error.textContent = text;
+};
+
+// merge is what GitHub says after the refusal.
+const tellRefusal = (tab: Tab, failed: string, merge: PRStatus["merge"]): void => {
+  const mayConflict = GH_PREFIX.test(failed) && !MOVED_HEAD.test(failed);
+  if (mayConflict && merge === "conflicts") {
+    tell(tab, `Not merged. This now conflicts with ${tab.shown.pr.base}.`, { kind: "conflict" });
+    return;
+  }
+  const isUndecided = mayConflict && merge === "unknown";
+  tell(tab, refusalText(failed), isUndecided ? { kind: "undecided", failed } : null);
+};
+
+const updateRefusal = (tab: Tab, merge: PRStatus["merge"]): void => {
+  const { refusal } = tab;
+  if (refusal === null) return;
+  if (refusal.kind === "undecided") tellRefusal(tab, refusal.failed, merge);
+  else if (merge !== "conflicts") tell(tab, "");
+};
+
 // The split button reads the method and the checks each time it is drawn or tuned, so it can
 // stand from the first paint and change in place when the checks arrive.
-const tuneMerge = (wrap: HTMLElement, { number, url }: PullRequestEntry): void => {
+const tuneMerge = (split: HTMLElement, { number, url }: PullRequestEntry): void => {
   const reading = readFacts(url).checks;
   const states = Array.isArray(reading) ? reading.map((check) => check.state) : null;
   const failing = states?.includes("failed") === true;
   const settled = states !== null && !states.includes("pending");
   const unfailed = settled ? "primary" : "quiet";
   const tone = failing ? "danger" : unfailed;
-  const main = wrap.querySelector<HTMLElement>(".pr-merge-main");
-  const arrow = wrap.querySelector<HTMLElement>(".pr-merge-arrow");
+  const main = split.querySelector<HTMLElement>(".pr-merge-main");
+  const arrow = split.querySelector<HTMLElement>(".pr-merge-arrow");
   if (main === null || arrow === null) return;
   main.className = `button pr-merge-main ${tone}`;
   arrow.className = `button pr-merge-arrow ${tone}`;
@@ -1252,14 +1320,121 @@ const tuneMerge = (wrap: HTMLElement, { number, url }: PullRequestEntry): void =
 const chosenMerge = (): MergeChoice =>
   MERGES.find((merge) => merge.method === savedMethod()) ?? SQUASH;
 
+type Confirm = Readonly<{ label: string; title: string; go: HTMLButtonElement }>;
+
+const drawConfirm = ({ label, title, go }: Confirm, ...hint: readonly HTMLElement[]) => {
+  const cancel = el("button", "button btn", "Cancel");
+  cancel.type = "button";
+  cancel.onclick = () => closePops();
+  const box = el(
+    "div",
+    `${POP} pr-confirm`,
+    el("div", "title", title),
+    ...hint,
+    el("div", "row", cancel, go),
+  );
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", label);
+  return box;
+};
+
+const goButton = (label: string): HTMLButtonElement => {
+  const go = el("button", "button btn primary", label);
+  go.type = "button";
+  return go;
+};
+
+const ASK_AGAIN_MS = 2_000;
+const ASK_FOR_MS = 20_000;
+
+// The box that confirms a merge, while it is open: it hears each state of its pull request.
+let openMerge: Readonly<{ url: string; show: (status: PRStatus) => void }> | null = null;
+
+// Asks GitHub whether the merge can go out, until it knows, the time is up or the box is closed.
+const drawMergeConfirm = (tab: Tab, wrap: HTMLElement): HTMLElement => {
+  const { entry, shown } = tab;
+  const { number, base } = shown.pr;
+  const choice = chosenMerge();
+  const go = goButton(choice.label);
+  go.onclick = () => void sendMerge(tab, wrap, go);
+  const hint = el("p", "hint");
+  hint.setAttribute("role", "status");
+  const box = drawConfirm(
+    { label: "Confirm merge", title: `Merge #${number} into ${base}?`, go },
+    hint,
+  );
+  let status: PRStatus | null = null;
+  let isLate = false;
+  const draw = (): void => {
+    // the merge is out
+    if (go.hasAttribute("aria-busy")) return;
+    const answer = answerMerge(status, { base, isLate });
+    hint.textContent =
+      answer.kind === "ready"
+        ? `${choice.hint(base)} It goes out under your GitHub name.`
+        : answer.text;
+    go.hidden = answer.kind === "held";
+    go.disabled = answer.kind === "checking";
+  };
+  const ask = async (): Promise<void> => {
+    do {
+      await pulls.read(entry);
+      if (status !== null && status.merge !== "unknown") return;
+      await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS));
+    } while (box.isConnected && !isLate);
+  };
+  openMerge = {
+    url: entry.url,
+    show: (found) => {
+      if (!box.isConnected) return;
+      if (found.state !== "open" || found.draft) return closePops();
+      status = found;
+      draw();
+    },
+  };
+  setTimeout(() => {
+    isLate = true;
+    draw();
+  }, ASK_FOR_MS);
+  draw();
+  void ask();
+  return box;
+};
+
 // Merging goes out as the signed-in person, only while GitHub's head is still the one shown.
-const mergeControl = (
-  tab: Tab,
-  error: HTMLElement,
-  redraw: (queued: boolean) => Promise<void>,
-): HTMLElement => {
-  const { pr, head } = tab.shown;
-  const base = pr.base;
+const sendMerge = async (tab: Tab, wrap: HTMLElement, go: HTMLButtonElement): Promise<void> => {
+  const { runId, entry, shown } = tab;
+  const main = wrap.querySelector<HTMLButtonElement>(".pr-merge-main");
+  const arrow = wrap.querySelector<HTMLButtonElement>(".pr-merge-arrow");
+  // the confirm box closes on Escape, so the split button itself shows the merge is out
+  const setBusy = (label: string | null): void => {
+    if (main !== null) markBusy(main, label);
+    if (arrow !== null) arrow.disabled = label !== null;
+  };
+  markBusy(go, "Merging…");
+  setBusy("Merging…");
+  const { method } = chosenMerge();
+  const path = `${pullRequestPath(runId, entry.repo)}/merge`;
+  const failed = await sendPost(path, { method, head: shown.head });
+  const status = failed === null ? null : await pulls.read(entry);
+  setBusy(null);
+  if (go.isConnected) closePops();
+  if (failed !== null) {
+    // the person may have opened another pull request while the merge was out
+    const drawn = findDrawn(entry.url);
+    if (drawn === null) return;
+    tellRefusal(drawn, failed, status?.merge ?? "unknown");
+    drawMerge(drawn);
+    return;
+  }
+  document.dispatchEvent(new Event("yok:merged"));
+  // The person may have picked another pull request while the merge was out, so only the card is new.
+  if (picked !== entry.repo) return readCard(runId, entry);
+  await showRepo(entry.repo, true);
+};
+
+const drawMergeButton = (tab: Tab, wrap: HTMLElement): HTMLElement => {
+  const { base } = tab.shown.pr;
   const main = el("button", "button pr-merge-main", "");
   main.type = "button";
   main.setAttribute("aria-expanded", "false");
@@ -1267,53 +1442,9 @@ const mergeControl = (
   arrow.type = "button";
   arrow.setAttribute("aria-label", "Choose how to merge");
   arrow.setAttribute("aria-expanded", "false");
-  const wrap = popWrap(el("div", "pr-split", main, arrow));
-  tuneMerge(wrap, tab.entry);
-
-  const send = async (confirmButton: HTMLButtonElement): Promise<void> => {
-    const method = chosenMerge().method;
-    // the confirm box closes on Escape, so the split button itself shows the merge is out
-    markBusy(confirmButton, "Merging…");
-    markBusy(main, "Merging…");
-    arrow.disabled = true;
-    const failed = await sendPost(`${pullRequestPath(tab.runId, tab.entry.repo)}/merge`, {
-      method,
-      head,
-    });
-    markBusy(main, null);
-    arrow.disabled = false;
-    tuneMerge(wrap, tab.entry);
-    closePops();
-    if (failed !== null) {
-      error.textContent = refusalText(failed);
-      return;
-    }
-    document.dispatchEvent(new Event("yok:merged"));
-    // The person may have picked another pull request while the merge was out, so only the card is new.
-    if (picked !== tab.entry.repo) return readCard(tab.runId, tab.entry);
-    await redraw(true);
-  };
-
-  main.onclick = () =>
-    togglePop(wrap, main, () => {
-      const choice = chosenMerge();
-      const cancel = el("button", "button btn", "Cancel");
-      cancel.type = "button";
-      cancel.onclick = () => closePops();
-      const go = el("button", "button btn primary", choice.label);
-      go.type = "button";
-      go.onclick = () => void send(go);
-      const box = el(
-        "div",
-        `${POP} pr-confirm`,
-        el("div", "title", `Merge #${pr.number} into ${base}?`),
-        el("p", "hint", `${choice.hint(base)} It goes out under your GitHub name.`),
-        el("div", "row", cancel, go),
-      );
-      box.setAttribute("role", "group");
-      box.setAttribute("aria-label", "Confirm merge");
-      return box;
-    });
+  const split = el("div", "pr-split", main, arrow);
+  tuneMerge(split, tab.entry);
+  main.onclick = () => togglePop(wrap, main, () => drawMergeConfirm(tab, wrap));
   arrow.onclick = () =>
     togglePop(wrap, arrow, () => {
       const items = MERGES.map((merge) => {
@@ -1327,33 +1458,153 @@ const mergeControl = (
         item.setAttribute("aria-pressed", String(merge.method === chosenMerge().method));
         item.onclick = () => {
           save(SAVED.mergeMethod, merge.method);
-          tuneMerge(wrap, tab.entry);
+          tuneMerge(split, tab.entry);
           closePops();
         };
         return item;
       });
       return el("div", `${POP} pr-methods`, ...items);
     });
-  return wrap;
+  return split;
+};
+
+const noteOutcome = (tone: string, text: string): HTMLElement => {
+  const span = el("span", "pr-outcome", text);
+  span.dataset.tone = tone;
+  return span;
 };
 
 // What stands in the merge button's place once there is nothing to press.
-const mergeOutcome = (tab: Tab, queued: boolean): HTMLElement | null => {
-  const { pr } = tab.shown;
-  const note = (tone: string, text: string): HTMLElement => {
-    const span = el("span", "pr-outcome", text);
-    span.dataset.tone = tone;
-    return span;
-  };
-  if (pr.state === "merged") return note("merged", `Merged into ${pr.base}`);
-  if (pr.state === "closed") return note("muted", "Closed without merging");
+const mergeOutcome = ({ shown, entry, queued }: Tab): HTMLElement | null => {
+  const pr = withLatestState(shown.pr, entry.url);
+  if (pr.state === "merged") return noteOutcome("merged", `Merged into ${pr.base}`);
+  if (pr.state === "closed") return noteOutcome("muted", "Closed without merging");
   // GitHub keeps a closed draft a draft, so Draft is shown only while the pull request is open
-  if (pr.draft) return note("muted", "Mark it ready on GitHub to merge");
+  if (pr.draft) return noteOutcome("muted", "Mark it ready on GitHub to merge");
   // Under a merge queue gh only queues the pull request, so it is still open once redrawn.
   if (queued) {
-    return note("pending", "Queued. GitHub merges it when the queue's checks pass");
+    return noteOutcome("pending", "Queued. GitHub merges it when the queue's checks pass");
   }
   return null;
+};
+
+// The run that resolves each pull request's conflicts, by the pull request's address: null for none,
+// and no entry until the runs are read once.
+const fixes = new Map<string, Pick<RunSummary, "id" | "name"> | null>();
+const startingFixes = new Set<string>();
+
+const findDrawn = (url: string): Tab | null => (current?.entry.url === url ? current : null);
+
+const listGoingRuns = async (): Promise<readonly RunSummary[] | null> => {
+  try {
+    const query = `status=${GOING_STATUSES.join(",")}&all=true`;
+    const res = await fetchSignedIn(`/api/runs?${query}`);
+    return res.ok ? ((await res.json()) as { runs: readonly RunSummary[] }).runs : null;
+  } catch {
+    return null;
+  }
+};
+
+const readFix = async (url: string): Promise<void> => {
+  const runs = await listGoingRuns();
+  if (runs === null) return;
+  fixes.set(url, findGoingFix(runs, url) ?? null);
+  const tab = findDrawn(url);
+  if (tab === null) return;
+  if (tab.refusal?.kind === "start" && fixes.get(url) != null) tell(tab, "");
+  drawMerge(tab);
+};
+
+// Started as Home starts a run, so it pushes as the signed-in person.
+const startFix = async (tab: Tab, project: string): Promise<void> => {
+  const { url } = tab.entry;
+  closePops();
+  tell(tab, "");
+  startingFixes.add(url);
+  drawMerge(tab);
+  const res = await fetchSignedIn("/api/runs", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-yok-source": "web" },
+    body: JSON.stringify(conflictFix({ project, pr: url })),
+  }).catch(() => null);
+  type Started = Readonly<{ run: Pick<RunSummary, "id" | "name">; note?: string }>;
+  const started = res?.ok ? ((await res.json().catch(() => null)) as Started | null) : null;
+  let said = "";
+  let refusal: Refusal | null = null;
+  if (started !== null) {
+    fixes.set(url, started.run);
+    if (started.note !== undefined) said = `Run started. ${started.note}.`;
+  } else {
+    // someone else's run may be the reason, or this one started and its answer broke off: then its
+    // link says so
+    await readFix(url);
+    if (fixes.get(url) == null) {
+      said = await readRefusal(res?.ok ? null : res);
+      refusal = { kind: "start" };
+    }
+  }
+  startingFixes.delete(url);
+  const drawn = findDrawn(url);
+  if (drawn === null) return;
+  tell(drawn, said, refusal);
+  drawMerge(drawn);
+};
+
+const drawFixButton = (tab: Tab, wrap: HTMLElement, project: string): HTMLElement => {
+  const isStarting = startingFixes.has(tab.entry.url);
+  const button = el("button", "button btn", isStarting ? "Starting…" : "Resolve conflicts");
+  button.type = "button";
+  button.disabled = isStarting;
+  button.onclick = () =>
+    togglePop(wrap, button, () => {
+      const go = goButton("Start run");
+      go.onclick = () => void startFix(tab, project);
+      const title = `Start a run to resolve the conflicts with ${tab.shown.pr.base}?`;
+      const box = drawConfirm({ label: "Confirm run", title, go });
+      box.classList.add("pr-start");
+      return box;
+    });
+  return button;
+};
+
+// What a person can do about the conflicts: nothing while an agent works on the branch.
+const drawConflictWay = (tab: Tab, wrap: HTMLElement): readonly HTMLElement[] => {
+  if (GOING_STATUSES.some((going) => going === run?.status)) {
+    return [noteOutcome("muted", "This run is still working")];
+  }
+  const fix = fixes.get(tab.entry.url);
+  // the page's own run may be a fix that has ended since the runs were read
+  if (fix != null && fix.id !== run?.id) {
+    const link = el("a", "link", `${fix.name ?? fix.id} is resolving them`);
+    link.href = `/runs/${encodeURIComponent(fix.id)}`;
+    return [link];
+  }
+  return run === null || fix === undefined ? [] : [drawFixButton(tab, wrap, run.project)];
+};
+
+const drawConflict = (tab: Tab, wrap: HTMLElement): HTMLElement | null => {
+  if (pulls.find(tab.entry.url)?.merge !== "conflicts") return null;
+  const said = noteOutcome("failed", describeConflict(tab.shown.pr.base));
+  return el("div", "pr-conflict", said, ...drawConflictWay(tab, wrap));
+};
+
+// The merge button's place. The box of a merge being confirmed stays open as the place changes,
+// since it says the same; a menu or box of what is no longer offered goes.
+const drawMerge = (tab: Tab): void => {
+  const wrap = tab.root.querySelector<HTMLElement>(".pr-merge");
+  if (wrap === null) return;
+  const shown = wrap.querySelector<HTMLElement>(":scope > :not(.pr-pop)");
+  const instead = mergeOutcome(tab) ?? drawConflict(tab, wrap);
+  if (instead === null && shown?.classList.contains("pr-split")) {
+    tuneMerge(shown, tab.entry);
+    return;
+  }
+  const place = instead ?? drawMergeButton(tab, wrap);
+  // by its words: the button of an open box is marked, and drawing it again would close the box
+  if (shown?.textContent === place.textContent) return;
+  shown?.remove();
+  wrap.prepend(place);
+  wrap.querySelector(":scope > :is(.pr-methods, .pr-start)")?.remove();
 };
 
 const commentButton = (tab: Tab): HTMLButtonElement => {
@@ -1410,10 +1661,8 @@ const drawTabs = (root: HTMLElement, label: string, parts: readonly PartTab[]): 
 };
 
 // The picked pull request's tabs, with what a person does to the whole of it on the right.
-const drawBar = (tab: Tab, queued: boolean): readonly HTMLElement[] => {
-  const error = errorLine();
-  const again = (isQueued: boolean): Promise<void> => showRepo(tab.entry.repo, isQueued);
-  const merge = mergeOutcome(tab, queued) ?? mergeControl(tab, error, again);
+const drawBar = (tab: Tab): readonly HTMLElement[] => {
+  const merge = popWrap();
   merge.classList.add("pr-merge");
   const { root, entry, shown } = tab;
   const tabs = drawTabs(root, `${entry.repo} #${entry.number}`, [
@@ -1421,7 +1670,7 @@ const drawBar = (tab: Tab, queued: boolean): readonly HTMLElement[] => {
     { part: "code", count: plural(shown.files.length, "file") },
     { part: "commits", ...(shown.checkout ? { count: String(shown.commits.length) } : {}) },
   ]);
-  return [el("div", "pr-bar", tabs, el("div", "pr-actions", merge)), error];
+  return [el("div", "pr-bar", tabs, el("div", "pr-actions", merge)), tab.error];
 };
 
 // ---- the commits
@@ -1613,7 +1862,16 @@ const drawPullRequest = (
     showCode: () => showTab(root, "code"),
   });
   const view = newCodeView(root, (path) => annotateLines(threads, path));
-  const tab: Tab = Object.assign(view, { runId, entry, shown, threads });
+  const tab: Tab = Object.assign(view, {
+    runId,
+    entry,
+    shown,
+    threads,
+    queued,
+    hadConflicts: pulls.find(entry.url)?.merge === "conflicts",
+    error: errorLine(),
+    refusal: null,
+  });
   current = tab;
   code = tab;
   const diffs = el("div", "pr-diffs");
@@ -1623,7 +1881,7 @@ const drawPullRequest = (
   const commits = el("section", "pr-commits");
   const layout = drawLayout(files, el("div", "pr-body", description, diffs, commits));
   const checks = shown.pr.state === "open" ? [el("section", "pr-checks")] : [];
-  detail.replaceChildren(...drawBar(tab, queued), ...checks, layout);
+  detail.replaceChildren(...drawBar(tab), ...checks, layout);
   drawPicked(tab);
   drawTools(tab, layout);
   showTab(root, savedTab());
@@ -1646,12 +1904,33 @@ const drawPullRequest = (
   return tab;
 };
 
-// The parts of the picked pull request that wait on its checks.
-const drawPicked = ({ root, entry }: Tab): void => {
+// The parts of the picked pull request that wait on its checks and on where it stands.
+const drawPicked = (tab: Tab): void => {
+  const { root, entry } = tab;
   const checks = root.querySelector<HTMLElement>(".pr-checks");
-  checks?.replaceChildren(...drawChecks(entry.number, readFacts(entry.url).checks));
-  const merge = root.querySelector<HTMLElement>(".pr-merge");
-  if (merge !== null) tuneMerge(merge, entry);
+  if (checks !== null) {
+    replaceIfChanged(checks, drawChecks(entry.number, readFacts(entry.url).checks));
+  }
+  drawMerge(tab);
+};
+
+// viewer.html calls this with the address of a pull request whose state it has just read.
+export const showPullState = (url: string): void => {
+  const status = pulls.find(url);
+  if (status === undefined) return;
+  noteFacts(url, { checks: status.checks });
+  if (openMerge?.url === url) openMerge.show(status);
+  const tab = findDrawn(url);
+  if (tab === null) return;
+  const hasConflicts = status.merge === "conflicts";
+  if (hasConflicts) {
+    tab.queued = false;
+    tab.hadConflicts = true;
+  }
+  drawPicked(tab);
+  updateRefusal(tab, status.merge);
+  if (hasConflicts && !startingFixes.has(url)) void readFix(url);
+  if (!hasConflicts && tab.hadConflicts) void followHead(tab);
 };
 
 // A pull request's page as the server reads it, or why it could not be read.
@@ -1677,10 +1956,19 @@ const showPullRequest = async (
   if (load !== loads) return;
   noteFacts(entry.url, { view });
   if ("error" in view) return showNote(page, view.error);
+  showView(page, entry, view, queued);
+};
+
+const showView = (
+  page: Mounted,
+  entry: PullRequestEntry,
+  view: PullRequestView,
+  queued: boolean,
+): void => {
   const tab = drawPullRequest(page, entry, view, queued);
   // Checks load on their own, so a slow CI host never holds the tab or its merge button.
   if (view.pr.state === "open") {
-    void readChecks(page.runId, entry.repo).then((checks) => {
+    void readChecks(page.runId, entry).then((checks) => {
       noteFacts(entry.url, { checks });
       if (current === tab) drawPicked(tab);
     });
@@ -1688,13 +1976,31 @@ const showPullRequest = async (
   threadsRead = loadThreads(page.runId, entry.repo);
 };
 
+// A push is what resolves most conflicts, and a merge goes out only at the head on screen: it would
+// be refused until the person pressed Refresh. A failed read is made again with the next state.
+const followHead = async (tab: Tab): Promise<void> => {
+  const { entry, runId, root } = tab;
+  const load = loads;
+  const view = await readView(runId, entry.repo);
+  await refreshQuestions();
+  if (mounted === null || load !== loads || current !== tab || "error" in view) return;
+  tab.hadConflicts = false;
+  if (view.head === tab.shown.head) return;
+  noteFacts(entry.url, { view });
+  const place = readCodeScroll();
+  save(SAVED.prTab, readTab(root));
+  showView(mounted, entry, view, tab.queued);
+  if (place !== null) showCodeScroll(place);
+};
+
 // A pull request that is not on screen is read once, for its card alone.
-const readCard = async (runId: string, { repo, url }: PullRequestEntry): Promise<void> => {
+const readCard = async (runId: string, entry: PullRequestEntry): Promise<void> => {
+  const { repo, url } = entry;
   const view = await readView(runId, repo);
   noteFacts(url, { view });
   if ("error" in view) return;
   void loadThreads(runId, repo);
-  if (view.pr.state === "open") noteFacts(url, { checks: await readChecks(runId, repo) });
+  if (view.pr.state === "open") noteFacts(url, { checks: await readChecks(runId, entry) });
 };
 
 // ---- a worktree's changes, until its pull request exists
@@ -1952,9 +2258,12 @@ export const checkPullRequests = async (): Promise<void> => {
   await showRepo(shown.repo);
 };
 
-export const setPullRequestLinks = (found: readonly RunPullRequest[]): void => {
-  if (JSON.stringify(found) === JSON.stringify(links)) return;
-  links = found;
+// viewer.html calls this with each new summary of the run.
+export const followRun = (found: RunSummary): void => {
+  run = found;
+  if (current !== null) drawMerge(current);
+  if (JSON.stringify(found.pullRequests) === JSON.stringify(links)) return;
+  links = found.pullRequests;
   void checkPullRequests();
 };
 
