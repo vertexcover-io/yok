@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ArtifactRef, JsonValue } from "@yok/sdk";
+import { type ArtifactRef, type JsonValue, yokHome } from "@yok/sdk";
+import { appendRunEvent, createState, withStorage } from "@yok/sdk/internal";
 import { checkFixResults } from "./fixes.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "fixes-"));
@@ -13,19 +15,76 @@ const fileHolding = (name: string, text: string): string => {
   return path;
 };
 
-const check = (artifacts: ArtifactRef[], nodeInput: JsonValue = null) =>
-  checkFixResults({ run: "r", nodeRunId: "nr-1", output: null, artifacts, args: null, nodeInput });
+const check = (artifacts: ArtifactRef[], nodeInput: JsonValue = null, cwd = dir) =>
+  checkFixResults(
+    { run: "r", nodeRunId: "nr-1", output: null, artifacts, args: null, nodeInput },
+    { cwd },
+  );
+
+// A checkout whose run r is in its fix step nr-1, where a question was asked and answered.
+const checkoutAsked = async (answer: Readonly<{ autoAfterMinutes?: number }>): Promise<string> => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "fixes-run-")));
+  const runDir = join(cwd, ".yok", "r");
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(join(runDir, "workflow.yaml"), "name: quick\nnodes: []\n");
+  const id = `r-${randomUUID().slice(0, 8)}`;
+  const first = await createState({ runId: id, runDir, version: "1.0.0", eventHandlers: {} });
+  // The checkout is no git repo, so the state is given the commit createState could not read.
+  const git = { branch: "main", startSha: "0000000", baseBranch: "main" };
+  const repositories = { app: { path: cwd, git } };
+  const state = { ...first, workspace: { ...first.workspace, repositories } };
+  await withStorage(yokHome(), async (storage) => {
+    const project = { path: cwd, addedBy: { channel: "cli" }, addedAt: state.startedAt };
+    const added = await storage.projects.add(id, project);
+    if (!added.ok) throw new Error(added.error);
+    await storage.runs.addRun({
+      id,
+      project: id,
+      workflow: "quick",
+      workflowPath: join(cwd, "quick.yaml"),
+      inputs: {},
+      sessions: [],
+      name: null,
+      terminal: null,
+      config: null,
+      tiers: null,
+      createdAt: state.startedAt,
+    });
+    const named = await storage.runs.initRun(id, "r", state);
+    if (!named.ok) throw new Error(named.error);
+    const answers = [{ question: "Do refunds count?", answer: "Yes" }];
+    const events = [
+      {
+        type: "workflow.node.started",
+        source: "orchestrate",
+        nodeId: "fix",
+        nodeRunId: "nr-1",
+        payload: { nodeType: "agent" },
+      },
+      {
+        type: "agent.question.answered",
+        source: "hooks",
+        payload: { agent: "claude", sessionId: "s-1", answers, ...answer },
+      },
+    ];
+    for (const event of events) {
+      const stored = await appendRunEvent(storage, { id, cwd, name: "r" }, event);
+      if (!stored.ok) throw new Error(stored.error);
+    }
+  });
+  return cwd;
+};
 
 const resultIn = (name: string, items: readonly object[]) =>
   check([fixResult("review-2", fileHolding(name, JSON.stringify(items)))]);
 
 // A review-2 fix node handed `fixes`, with its result file at the path done resolves.
-const roundResult = (fixes: JsonValue[], items: readonly object[]) => {
+const roundResult = (fixes: JsonValue[], items: readonly object[], cwd?: string) => {
   const fixesDir = join(dir, "artifacts", "fixes");
   mkdirSync(fixesDir, { recursive: true });
   const path = join(fixesDir, "review-2.json");
   writeFileSync(path, JSON.stringify(items));
-  return check([fixResult("review-2", path)], { fixes, source: "review", round: 2 });
+  return check([fixResult("review-2", path)], { fixes, source: "review", round: 2 }, cwd);
 };
 
 const fixResult = (name: string, path: string): ArtifactRef => ({ type: "fix-result", name, path });
@@ -151,6 +210,35 @@ describe("checkFixResults", () => {
     ]);
   });
 
+  test.each([
+    ["closed", { ...closed, assumption: "the total counts refunds" }],
+    [
+      "left",
+      {
+        id: "a",
+        status: "left",
+        reason: "No one answered in 30 minutes, and the change drops a column",
+        assumption: "the column stays",
+      },
+    ],
+  ])(
+    "an askUser item %s on an assumption passes when nobody answered in time, and outside a run, but not when a person answered",
+    async (_, item) => {
+      const requested = [{ id: "a", askUser: true }];
+      const nobody = await checkoutAsked({ autoAfterMinutes: 30 });
+      const person = await checkoutAsked({});
+
+      expect((await roundResult(requested, [item], nobody)).findings).toEqual([]);
+      expect((await roundResult(requested, [item])).findings).toEqual([]);
+      expect((await roundResult(requested, [item], person)).findings).toMatchObject([
+        {
+          message:
+            "a has askUser: ask the user and record the answer as its decision, or its assumption when nobody answered in time",
+        },
+      ]);
+    },
+  );
+
   test("an askUser item recorded with no decision fails naming it", async () => {
     const leftUnasked = { id: "b", status: "left", reason: "intended" };
     const result = await roundResult(
@@ -159,7 +247,7 @@ describe("checkFixResults", () => {
     );
 
     expect(result.findings.map((finding) => finding.message)).toEqual([
-      "b has askUser: ask the user and record the answer as its decision",
+      "b has askUser: ask the user and record the answer as its decision, or its assumption when nobody answered in time",
     ]);
   });
 
@@ -172,7 +260,7 @@ describe("checkFixResults", () => {
 
     expect(result.findings.map((finding) => finding.message)).toEqual([
       "expected one entry per requested item, in order: a, b; got b, a",
-      "b has askUser: ask the user and record the answer as its decision",
+      "b has askUser: ask the user and record the answer as its decision, or its assumption when nobody answered in time",
     ]);
   });
 

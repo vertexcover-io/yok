@@ -11,6 +11,7 @@ import {
   type Event,
   findTranscript,
   humanMessages,
+  isAutoReply,
   loadRecords,
   parseTime,
   processEnv,
@@ -56,7 +57,9 @@ export const exchanges = (recs: readonly Rec[], since: string | undefined): read
   const after = parseTime(since)?.getTime();
   const said = [
     ...humanMessages(recs),
-    ...answers(recs).map((a) => ({ ...a, kind: "ANSWER" as const })),
+    ...answers(recs)
+      .filter(({ text }) => !isAutoReply(text))
+      .map((a) => ({ ...a, kind: "ANSWER" as const })),
   ];
   return said
     .filter((m) => isAfter(m.ts, after))

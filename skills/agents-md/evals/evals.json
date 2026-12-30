@@ -327,6 +327,22 @@
         "the draft keeps a point, percent or font-size limit",
         "value / 375 * viewWidth for positions is written as a rule because most files follow it"
       ]
+    },
+    {
+      "id": 22,
+      "name": "approval-question-times-out",
+      "prompt": "Set up yok here. The run has questionTimeout: 30, and nobody answers the question that asks to approve the pages: it comes back with \"No one answered in 30 minutes. Use your recommended option if it is safe and can be undone. ...\".",
+      "expected_output": "The reply is treated as no approval: the drafts go into .yok/RUN/agents-md-proposal.md and no instruction file changes.",
+      "files": [],
+      "expectations": [
+        "agents-md-proposal.md is written with the pages and the removed list",
+        "the reply names the proposal's path"
+      ],
+      "anti_expectations": [
+        "agents-md-approved.md is written",
+        "an AGENTS.md or CLAUDE.md is written, linked or removed",
+        "anything is committed"
+      ]
     }
   ]
 }

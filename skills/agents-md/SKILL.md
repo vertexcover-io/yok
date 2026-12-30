@@ -51,10 +51,14 @@ RUN below is the run's name, when inside a yok run. **CONFIG** is the project's 
 their paths, else one package at `.`. The **app kind** is what the entry `environments.default`
 names runs: none, web, iOS or Android; none when CONFIG has no such entry.
 
-**Unattended:** when the run's `interaction` policy is off, nobody can agree the rules. Do steps 1
-and 2 without asking, then write `.yok/RUN/agents-md-proposal.md`: the current commit, every rule
-with its class, count and example path, every step 3 question with its default, and the pages and
-removed list step 4 would show. Change no instruction file, and reply with that path.
+**Unattended:** when the run's `interaction` policy is off, or a question of step 3 or 4 timed out,
+nobody can agree the rules.
+
+1. Do steps 1 and 2 without asking, or keep them when they are done.
+2. Write `.yok/RUN/agents-md-proposal.md`: the current commit, every rule with its class, count and
+   example path, every step 3 question with the person's answer or else its default, and the pages
+   and removed list step 4 would show.
+3. Change no instruction file, and reply with the proposal's path.
 
 **Resume:** inside a run, pick up from the first of these that exists:
 

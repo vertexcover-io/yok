@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Event, EventSchema } from "@yok/sdk";
+import { writeAutoReply } from "@yok/sdk/internal";
 import { citeLines, extractMain, extractRun, findGateTime, readStages } from "./retro.ts";
 
 const at = (minute: number): string => `2026-10-03T10:${String(minute).padStart(2, "0")}:00Z`;
@@ -242,6 +243,23 @@ describe("the detector files", () => {
       "main-1.jsonl:3 @ 10-03 10:02:00 | interruptedMessageId = m-9",
     );
     expect(read(dir, "01-spine.txt")).toContain("===== TYPED UNREADABLE main-1.jsonl:4");
+  });
+
+  test("yok's reply to a question nobody answered in time is labelled as automatic, and the question still counts", async () => {
+    const reply = `Your questions have been answered: "Approve?"="${writeAutoReply(30)}".`;
+    const run = fixture([started([{ agent: "claude", sessionId: "A" }])], {
+      A: [
+        call(at(0), "q1", "AskUserQuestion", { questions: [{ question: "Approve?" }] }),
+        toolResult(at(31), "q1", reply),
+      ],
+    });
+    await extractRun({ ...run, zone: "UTC" });
+    const dir = join(run.out, "main-1");
+
+    expect(read(dir, "05-ask-user.txt")).toContain(
+      `===== AUTOMATIC REPLY main-1.jsonl:2 (asked main-1.jsonl:1)\n${reply}`,
+    );
+    expect(read(dir, "00-summary.txt")).toMatch(/AskUserQuestion\s+1\b/);
   });
 
   test("a key printed by an earlier stage is masked in every file the extractor writes", async () => {

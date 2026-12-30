@@ -88,7 +88,8 @@ reused.
 3. **The frames, where every frame of the screen agrees.** Cite the frame that shows it,
    `frame PATH`.
 4. **None of them.** It is an open item for the question round, with the answer you recommend and
-   what the frames show. The user's answer gives it the source `user, DATE`.
+   what the frames show. The user's answer gives it the source `user, DATE`; when yok answered because nobody did
+   in time, it is `assumed: REASON`.
 
 The `Layout` cells of the screen's `## Design Frames` rows name the same region as its
 `absorbs height` row.
@@ -98,8 +99,8 @@ The `Layout` cells of the screen's `## Design Frames` rows name the same region 
 `done` matches each entry to the built rows of `## Design Frames` by the text of their `Screen`
 cell up to the first comma. It names, in one pass: a screen with a built frame and no entry, an
 entry with no `Regions:` line, no `Reused:` line, no `absorbs height` row or no `keyboard up` row, an empty cell, a
-repeated id, a `Question` or `Source` outside the forms above, a `frames differ` row that neither the user nor an assumption settles, and an `assumed` source in a run whose
-`interaction` policy is on.
+repeated id, a `Question` or `Source` outside the forms above, a `frames differ` row that neither the user nor an assumption settles, and an `assumed` source in a run
+where a person answers: its `interaction` policy is on, and yok answered no question of this planning step for them.
 
 ## Frames that differ
 
