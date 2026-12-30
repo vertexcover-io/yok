@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # The repository variable TEST_RUNNER picks the machine, such as blacksmith-4vcpu-ubuntu-2604.
+    # Delete it to go back to GitHub's: Blacksmith never falls back once its free minutes run out.
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
