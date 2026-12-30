@@ -8,7 +8,8 @@ version="$1"
 shift
 
 for package in "$@"; do
-  pause=5
+  # At once, for a rerun of a release npm already serves; a new version takes minutes.
+  pause=30
   waited=0
   # Some npm versions exit 0 with no output for a missing version, so the output decides.
   until [ -n "$(npm view --prefer-online "$package@$version" version 2>/dev/null)" ]; do
@@ -18,7 +19,7 @@ for package in "$@"; do
     fi
     sleep "$pause"
     waited=$((waited + pause))
-    pause=$((pause * 2 < 60 ? pause * 2 : 60))
+    pause=60
   done
   echo "npm serves $package@$version (waited ${waited}s)"
 done
