@@ -89,9 +89,18 @@ When the design leaves a detail open, choose it yourself and write the choice in
 `## Assumptions`. When the gap is a new component, library, contract or stored data, or
 anything hard to undo, it is an open item for step 4. Code that disproves the design is step 3's.
 
-**With no `design.md` in a run, the task is the design.** The run skipped the design stage. Where a
-step below names the design's `Approach`, a decision or a `Done when` check, take it from what
-`task` asks for, and treat what `task` leaves open as a detail the design left open.
+**With no `design.md` in a run, the task is the design.** The run skipped the design stage. Before
+step 1, do what that stage would have done for the frames, then plan from the task:
+
+1. **Clean up the design frames.** When `.yok/RUN/artifacts/design/INDEX.md` exists, run
+   `yok orchestrate skill ref design.clean-frames` and follow it. Its widths are the ones the
+   steps and `done` use.
+2. **Choose the fidelity.** Write the `Fidelity:` line of plan.md's `## Design Frames` yourself, as
+   the **Screens** entry of `yok orchestrate skill ref design.design-doc` says. Where the project
+   sets no value, add an `## Assumptions` line saying it is your reading of the frames.
+3. **Take the shape from the task.** Where a step below names the design's `Approach`, a decision
+   or a `Done when` check, take it from what `task` asks for, and treat what `task` leaves open as
+   a detail the design left open.
 
 **Ask once.** An **open item** is anything a person must decide or supply. Write the plan on the
 answer you recommend for each, and hold them all for step 4, which asks them together in one
