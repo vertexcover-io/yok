@@ -407,15 +407,15 @@ export const leaveThreads = (): void => {
   shownView = null;
 };
 
-const readThreads = async (
+const readThreads = (
   runId: string,
   repo: string,
   isLatest: boolean,
 ): Promise<ThreadsBody | string> => {
   const url = `${pullRequestPath(runId, repo)}/threads${isLatest ? "?latest" : ""}`;
-  const res = await fetchSignedIn(url).catch(() => null);
-  if (res === null) return "the yok server did not answer";
-  return res.ok ? ((await res.json()) as ThreadsBody) : res.text();
+  return fetchSignedIn(url)
+    .then(async (res) => (res.ok ? ((await res.json()) as ThreadsBody) : await res.text()))
+    .catch(() => "the yok server did not answer");
 };
 
 // Reads as the run's page opens, on tab open, on Refresh, after a post and for an address that names a

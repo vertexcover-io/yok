@@ -161,12 +161,9 @@ describe("placeQuestions", () => {
   });
 });
 
-test("of two overlapping reads of a pull request's comments, the one started last is kept when the older one ends after it", async () => {
-  const older = Promise.withResolvers<Response>();
-  const fetches = spyOn(globalThis, "fetch")
-    .mockReturnValueOnce(older.promise)
-    .mockResolvedValueOnce(new Response("newer", { status: 502 }));
-  let shown: readonly (string | null)[] = [];
+// why each pull request's comments could not be read, as the panel was last told
+let shown: readonly (string | null)[] = [];
+const linkErrors = (): void => {
   const nothing = async (): Promise<void> => {};
   linkPanel({
     showTeam: (teams) => {
@@ -179,6 +176,32 @@ test("of two overlapping reads of a pull request's comments, the one started las
     placeChanged: () => {},
     pick: () => false,
   });
+};
+
+test("a reply that breaks off while it arrives reads as a server that did not answer, and a refusal keeps its own words", async () => {
+  const broken = new ReadableStream({
+    start: (controller) => controller.error(new Error("connection lost")),
+  });
+  const fetches = spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(broken))
+    .mockResolvedValueOnce(new Response("GitHub is resting", { status: 502 }));
+  linkErrors();
+  try {
+    await loadThreads("r-1", "app");
+    expect(shown).toEqual(["the yok server did not answer"]);
+    await loadThreads("r-1", "app");
+    expect(shown).toEqual(["GitHub is resting"]);
+  } finally {
+    fetches.mockRestore();
+  }
+});
+
+test("of two overlapping reads of a pull request's comments, the one started last is kept when the older one ends after it", async () => {
+  const older = Promise.withResolvers<Response>();
+  const fetches = spyOn(globalThis, "fetch")
+    .mockReturnValueOnce(older.promise)
+    .mockResolvedValueOnce(new Response("newer", { status: 502 }));
+  linkErrors();
   try {
     const first = loadThreads("r-1", "app");
     await loadThreads("r-1", "app");
