@@ -464,6 +464,43 @@ export const codeTab = {
   },
   openCode: () => page.locator('.pr-tab[data-tab="code"]').click(),
   openDescription: () => page.locator('.pr-tab[data-tab="description"]').click(),
+  openCommits: async (): Promise<void> => {
+    await page.locator('.pr-tab[data-tab="commits"]').click();
+    await codeTab.commits().waitFor();
+  },
+  // each part's button, with the count on it
+  parts: () => page.locator(".pr-tabs .pr-tab"),
+  commits: () => page.locator(".pr-commits"),
+  commitTitles: () => page.locator(".pr-commits .commit-title"),
+  commit: (title: string) =>
+    page
+      .locator(".pr-commits .commit")
+      .filter({ has: page.locator(".commit-title").getByText(title, { exact: true }) }),
+  noCommits: () => page.locator(".pr-commits .empty"),
+  // what stands in place of the code when the branch changes no file
+  noCode: () =>
+    page.locator(".pr-diffs").evaluate((box) => getComputedStyle(box, "::before").content),
+  // the line on the changed files that no commit holds
+  uncommitted: () => page.locator(".pr-commits .uncommitted"),
+  commitRange: () => page.locator(".pr-commits .pager span"),
+  turnCommits: (to: "Previous" | "Next") =>
+    codeTab.commits().getByRole("button", { name: to }).click(),
+  // where the list's header and its pager stand, in the pane that scrolls and in the window
+  commitsFrame: () =>
+    page.evaluate(() => {
+      const edges = (selector: string) => {
+        const { top = 0, bottom = 0 } =
+          document.querySelector(selector)?.getBoundingClientRect() ?? {};
+        return { top: Math.round(top), bottom: Math.round(bottom) };
+      };
+      return {
+        head: edges(".commits-head"),
+        pager: edges(".pr-commits .pager"),
+        pane: edges(".pr-body"),
+        tabs: edges("#runBar"),
+        menu: edges(".side-links"),
+      };
+    }),
   // the repository on screen, the part of its pull request that is open and the file marked in the list
   shown: async (): Promise<string> => {
     const repo = await page.locator('.pr-card[aria-selected="true"]').getAttribute("data-key");
@@ -517,8 +554,7 @@ export const codeTab = {
     await page.mouse.wheel(0, by);
   },
   // everything a person can do to a pull request, none of which stands over a worktree's changes
-  reviewControls: () =>
-    page.locator("#prCommentBtn, .pr-merge-main, .pr-checks, .file-comment, .pr-tabs"),
+  reviewControls: () => page.locator("#prCommentBtn, .pr-merge-main, .pr-checks, .file-comment"),
   // the mark of a comment under its line
   mark: (author: string) => page.locator(".diffbox .code-mark", { hasText: author }),
   mergeButton: () => page.locator(".pr-merge-main"),

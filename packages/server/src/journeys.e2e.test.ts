@@ -2302,7 +2302,7 @@ describe("a run's page", () => {
 
       await expectPage(codeTab.card("web")).toContainText("Its worktree is gone");
       await codeTab.show("web");
-      const gone = "The worktree of web is gone, so its changes cannot be shown.";
+      const gone = "The worktree of web is gone, so its changes and commits cannot be shown.";
       await codeTab.self().getByText(gone, { exact: true }).waitFor();
     },
     JOURNEY_MS,
@@ -2456,6 +2456,289 @@ describe("a run's page", () => {
       await standsAt("Artifacts plan.md");
       expect(await cards()).toBe(2);
       expect(await bar()).toBe("2 comments elsewhereOverview 1 · Code 1");
+    },
+    JOURNEY_MS,
+  );
+
+  const commitNumber = (folder: string, number: number, ...message: readonly string[]) => {
+    const said = message.flatMap((part) => ["-m", part]);
+    git(folder, "commit", "-q", "--allow-empty", "-m", `Commit ${number}`, ...said);
+  };
+  // Every row stands between the list's header and its pager, and those stay where they are.
+  const staysFramed = async (
+    scrollTo: (top: number) => Promise<unknown>,
+    wanted: Readonly<{ top: number; bottom: number }>,
+  ): Promise<void> => {
+    for (const top of [250, 420]) {
+      await scrollTo(top);
+      const { head, pager } = await codeTab.commitsFrame();
+      expect(pager.bottom).toBe(wanted.bottom);
+      // --bar-h is a few pixels more than the bar, which the header's shadow covers
+      expect(head.top - wanted.top).toBeGreaterThanOrEqual(0);
+      expect(head.top - wanted.top).toBeLessThanOrEqual(4);
+    }
+  };
+
+  test(
+    "before a pull request, a person reads the branch's commits a page at a time beside its code, with the header and the pager in place while the rows scroll, on a desktop, in a narrow window and on a phone; a new commit leaves them on their page at their row, and the address opens the list again",
+    async () => {
+      const app = await start();
+      const { run, api } = await addTwoRepoRun(app);
+      for (let i = 1; i <= 45; i++) {
+        commitNumber(
+          api.path,
+          i,
+          ...(i === 18 ? ["It was slow.", "Signed-off-by: A <a@x.io>"] : []),
+        );
+      }
+      writeTree(api.path, { "src/b.ts": "export const b = 2;\n", "new.md": "x\n" });
+      await page.setViewportSize({ width: 1400, height: 700 });
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+      await codeTab.line("src/b.ts", "b = 2").waitFor();
+      await expectPage(codeTab.parts()).toHaveText(["Code 2 files", "Commits 45"]);
+      await expectPage(codeTab.card("checkout-api")).toContainText(
+        "cards into main · 45 commits · 2 files, +2 −1",
+      );
+      await codeTab.openCommits();
+      await standsAt("Code checkout-api commits");
+      expect(runPage.address()).toBe("#code/checkout-api/commits");
+      await expectPage(codeTab.uncommitted()).toHaveText("2 changed files are not committed yet");
+      await expectPage(codeTab.commitTitles()).toHaveCount(20);
+      await expectPage(codeTab.commitTitles().first()).toHaveText("Commit 45");
+      await expectPage(codeTab.commitRange()).toHaveText("1 to 20 of 45");
+
+      await codeTab.scrollTo(300);
+      await codeTab.turnCommits("Next");
+      await expectPage(codeTab.commitRange()).toHaveText("21 to 40 of 45");
+      await becomes(() => codeTab.scrollTop(), 0);
+      // a row with nothing more to show does not open
+      await expectPage(codeTab.commit("Commit 25").getByRole("button")).toHaveCount(1);
+      const opened = codeTab.commit("Commit 18");
+      await opened.locator(".commit-title").click();
+      await expectPage(opened.locator(".commit-message")).toHaveText("It was slow.");
+      await expectPage(opened.getByRole("link")).toHaveCount(0);
+      const { pane } = await codeTab.commitsFrame();
+      await staysFramed(codeTab.scrollTo, pane);
+
+      const topOf = async () => (await opened.boundingBox())?.y ?? 0;
+      const place = await topOf();
+      // another window of yok leaves its own choice behind
+      await page.evaluate(() => localStorage.setItem("yok-viewer:pr-tab", "code"));
+      git(api.path, "add", "new.md");
+      git(api.path, "commit", "-qm", "Commit 46");
+      await expectPage(codeTab.commitRange()).toHaveText("21 to 40 of 46");
+      await expectPage(codeTab.uncommitted()).toHaveText("1 changed file is not committed yet");
+      await expectPage(opened.locator(".commit-message")).toBeVisible();
+      await comesTo(topOf, place, 1);
+
+      // an amended commit changes nothing on this page, and the page before it shows the new one
+      git(api.path, "commit", "-q", "--amend", "-m", "Commit 46 again");
+      writeTree(api.path, { "src/b.ts": "export const b = 2;\nexport const c = 3;\n" });
+      await expectPage(codeTab.card("checkout-api")).toContainText("46 commits · 2 files, +3 −1");
+      await codeTab.turnCommits("Previous");
+      await expectPage(codeTab.commitTitles().first()).toHaveText("Commit 46 again");
+
+      await standsAt("Code checkout-api commits");
+      await runPage.reload();
+      await standsAt("Code checkout-api commits");
+      await expectPage(codeTab.commitTitles().first()).toHaveText("Commit 46 again");
+      // a reader at the top of the list sees what comes in
+      await codeTab.scrollTo(0);
+      commitNumber(api.path, 47);
+      await expectPage(codeTab.commitTitles().first()).toHaveText("Commit 47");
+      await becomes(() => codeTab.scrollTop(), 0);
+      await codeTab.openCode();
+      await codeTab.line("src/b.ts", "b = 2").waitFor();
+      await runPage.back();
+      await standsAt("Code checkout-api commits");
+
+      // the page itself scrolls here, under the run's bar and over the phone's menu
+      for (const [width, height, newest] of [
+        [800, 700, 48],
+        [390, 844, 49],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        // past the two cards, which stand over each other on a phone
+        await runPage.scrollWindowTo(600);
+        const { tabs, menu } = await codeTab.commitsFrame();
+        const bottom = width > 760 ? height : menu.top;
+        await staysFramed((by) => runPage.scrollWindowTo(600 + by), { top: tabs.bottom, bottom });
+        const read = async () => (await codeTab.commit("Commit 38").boundingBox())?.y ?? 0;
+        const at = await read();
+        commitNumber(api.path, newest);
+        await expectPage(codeTab.commitRange()).toHaveText(`1 to 20 of ${newest}`);
+        await comesTo(read, at, 1);
+        await codeTab.turnCommits("Next");
+        await becomes(async () => {
+          const { head, tabs: bar } = await codeTab.commitsFrame();
+          const first = await codeTab.commitTitles().first().boundingBox();
+          return head.top >= bar.bottom && (first?.y ?? 0) > head.bottom;
+        }, true);
+        await codeTab.turnCommits("Previous");
+      }
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a link to the commits of a branch with nothing on it yet waits there: a changed file shows that none holds it, and commits that undo each other still show, beside code with no changes",
+    async () => {
+      const app = await start();
+      const { run, api } = await addTwoRepoRun(app);
+      await runPage.open(app.origin, run.id, "#code/checkout-api/commits");
+      await expectPage(codeTab.self().getByText("No changes yet", { exact: true })).toBeVisible();
+      await standsAt("Code checkout-api commits");
+      expect(runPage.address()).toBe("#code/checkout-api/commits");
+
+      writeTree(api.path, { "src/b.ts": "export const b = 2;\n" });
+      await expectPage(codeTab.noCommits()).toHaveText("No commits yet");
+      await expectPage(codeTab.uncommitted()).toHaveText("1 changed file is not committed yet");
+      await expectPage(codeTab.parts()).toHaveText(["Code 1 file", "Commits 0"]);
+      expect(runPage.address()).toBe("#code/checkout-api/commits");
+
+      git(api.path, "commit", "-qam", "Cache the balance");
+      git(api.path, "revert", "--no-edit", "HEAD");
+      await expectPage(codeTab.parts()).toHaveText(["Code 0 files", "Commits 2"]);
+      await expectPage(codeTab.commitTitles()).toHaveText([
+        'Revert "Cache the balance"',
+        "Cache the balance",
+      ]);
+      await codeTab.openCode();
+      await becomes(() => codeTab.noCode(), '"No changes"');
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "the commits a person has open stay open as their repository gets its pull request, which adds each one's link to GitHub; a press copies a commit's whole id and says whether it did; a press on a row closes it again, and one inside its message or a drag over its words does not",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const { run, api } = await addTwoRepoRun(app);
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      writeTree(api.path, { "src/b.ts": "export const b = 2;\n" });
+      git(api.path, "commit", "-qam", "Cache the balance", "-m", "It was slow.");
+      const sha = git(api.path, "rev-parse", "HEAD");
+      git(api.path, "commit", "-q", "--allow-empty", "-m", "Try again", "-m", "It timed out.");
+      const head = git(api.path, "rev-parse", "HEAD");
+      await runPage.open(app.origin, run.id, "#code/checkout-api/commits");
+      const opened = codeTab.commit("Cache the balance");
+      await opened.locator(".commit-title").click();
+      await expectPage(opened.locator(".commit-by")).toHaveText("t · just now");
+      await expectPage(codeTab.uncommitted()).toHaveCount(0);
+      await expectPage(opened.locator(".commit-id code")).toHaveText(sha.slice(0, 8));
+      const copy = opened.getByRole("button", { name: "Copy" });
+      await copy.click();
+      await expectPage(copy).toHaveAttribute("data-state", "copied");
+      await becomes(() => page.evaluate(() => navigator.clipboard.readText()), sha);
+      // as on a page served over plain http from another machine
+      await page.evaluate(() =>
+        Object.defineProperty(navigator, "clipboard", { value: undefined }),
+      );
+      await expectPage(copy).toHaveAttribute("data-tip", "Copy");
+      await copy.click();
+      await expectPage(copy).toHaveAttribute("data-state", "failed");
+
+      const message = opened.locator(".commit-message");
+      const by = opened.locator(".commit-by");
+      await by.click();
+      await expectPage(message).toHaveCount(0);
+      await by.click();
+      await expectPage(message).toBeVisible();
+      const selected = () => page.evaluate(() => getSelection()?.toString().trim());
+      const words = await by.boundingBox();
+      if (words === null) throw new Error("the commit's author is not on the page");
+      await page.mouse.move(words.x + 1, words.y + words.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(words.x + 60, words.y + words.height / 2, { steps: 5 });
+      await page.mouse.up();
+      await becomes(async () => (await selected()) !== "", true);
+      await expectPage(message).toBeVisible();
+      // words selected in one message leave it open, and do not keep another commit shut
+      await message.dblclick({ position: { x: 16, y: 8 } });
+      await becomes(selected, "It");
+      await expectPage(message).toBeVisible();
+      const other = codeTab.commit("Try again");
+      await other.locator(".commit-title").press("Enter");
+      await expectPage(other.locator(".commit-message")).toHaveText("It timed out.");
+
+      git(api.path, "push", "-q", "origin", "cards");
+      github.heads.set(API_URL, head);
+      await openPullRequest(app, run, ["checkout-api", API_URL]);
+      const link = opened.getByRole("link", { name: "Open on GitHub" });
+      await expectPage(link).toHaveAttribute(
+        "href",
+        API_URL.replace(/pull\/\d+$/, `commit/${sha}`),
+      );
+      await expectPage(opened.locator(".commit-message")).toContainText("It was slow.");
+      await expectPage(codeTab.parts()).toHaveText(["Description", "Code 1 file", "Commits 2"]);
+      await standsAt("Code checkout-api commits");
+      await codeTab.refresh();
+      await expectPage(link).toBeVisible();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "the Overview names a run's branch and worktree once it has them, a line for each of several repositories, copies each, and crosses out a worktree that was deleted; on a server with sign-in it says the folder is there",
+    async () => {
+      const app = await start();
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      const cwd = await addTestProject(app, "solo");
+      const cards = addWorktree("cards");
+      const workspace = (repositories: State["workspace"]["repositories"]) => ({
+        workspace: { type: "multi" as const, path: runDirOf(cwd, "x"), repositories },
+      });
+      const add = (name: string, repositories: State["workspace"]["repositories"]) =>
+        addTestRun(app, { name, project: "solo", cwd, live: true, state: workspace(repositories) });
+      await add("own-folder", { solo: { ...cards, path: cwd } });
+      await add("one", { cards });
+      const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+
+      await runPage.open(app.origin, "r-own-folder");
+      await expectPage(runPage.fact("Project")).toHaveText("solo");
+      for (const name of ["Branch", "Worktree"])
+        await expectPage(runPage.fact(name)).toHaveCount(0);
+
+      await runPage.open(app.origin, "r-one");
+      await expectPage(runPage.fact("Branch")).toHaveText("cardsfrom main");
+      await runPage.fact("Branch").getByRole("button", { name: "Copy branch" }).click();
+      await becomes(clipboard, "cards");
+      await expectPage(runPage.fact("Worktree")).toHaveText(cards.path);
+      await runPage.fact("Worktree").getByRole("button").click();
+      await becomes(clipboard, cards.path);
+
+      const { api, web } = await addTwoRepoRun(app);
+      await runPage.open(app.origin, "r-gift-cards");
+      await expectPage(runPage.fact("Branches").locator(".repo-line")).toHaveText([
+        "checkout-apicardsfrom main",
+        "checkout-webcardsfrom main",
+      ]);
+      const worktrees = runPage.fact("Worktrees").locator(".repo-line");
+      await expectPage(worktrees).toHaveText([
+        `checkout-api${api.path}`,
+        `checkout-web${web.path}`,
+      ]);
+      rmSync(web.path, { recursive: true });
+      await expectPage(worktrees.nth(1)).toHaveText(`checkout-web${web.path}deleted`);
+      await expectPage(worktrees.nth(1).getByRole("button")).toHaveCount(0);
+      await expectPage(worktrees.nth(1).locator("code")).toHaveCSS(
+        "text-decoration-line",
+        "line-through",
+      );
+      await expectPage(worktrees.first().getByRole("button")).toHaveCount(1);
+
+      const shared = await start({ gated: true });
+      const asha = await seedUser(shared.storage, {
+        name: "Asha",
+        github: { id: 1, login: "asha" },
+      });
+      await shared.signIn(asha);
+      const state = workspace({ cards });
+      await addTestRun(shared, { name: "one", project: "solo", cwd, live: true, state });
+      await runPage.open(shared.origin, "r-one");
+      await expectPage(runPage.fact("Worktree on the server")).toHaveText(cards.path);
     },
     JOURNEY_MS,
   );

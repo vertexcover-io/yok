@@ -18,11 +18,13 @@ import type { Vars } from "./api.ts";
 import { GITHUB_ONLY } from "./github-only.ts";
 import { type ReadyRun, requireReadyRun } from "./overview.ts";
 import {
+  type Commit,
   isFolder,
   listStoredPullRequests,
   type PullRequestEntry,
   type PullRequestFile,
   parseNumstat,
+  readCommits,
   runGit,
   type StoredPullRequest,
 } from "./pull-request-rows.ts";
@@ -45,6 +47,8 @@ export type PullRequestView = Readonly<{
   head: string;
   patch: string;
   files: readonly PullRequestFile[];
+  // the newest first
+  commits: readonly Commit[];
   checkout: boolean;
 }>;
 
@@ -412,13 +416,14 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
           head: pr.head,
           patch: "",
           files: [],
+          commits: [],
           checkout: false,
         };
         return c.json(shown);
       }
       const pin = await pinPullRequest(deps, found, pr);
       const range = [pin.mergeBase, pin.head];
-      const [patch, numstat] = await Promise.all([
+      const [patch, numstat, commits] = await Promise.all([
         runGit(deps.gitExec, found.entry.folder, [
           "diff",
           "--no-color",
@@ -428,6 +433,7 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
           ...range,
         ]),
         runGit(deps.gitExec, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
+        readCommits(found.entry.folder, { base: pin.mergeBase, head: pin.head }),
       ]);
       const files = parseNumstat(numstat);
       const shown: PullRequestView = {
@@ -437,6 +443,7 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
         head: pin.head,
         patch,
         files,
+        commits,
         checkout: true,
       };
       return c.json(shown);
