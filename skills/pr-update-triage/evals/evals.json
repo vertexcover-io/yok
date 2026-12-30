@@ -114,6 +114,53 @@
         "Hands Chromatic to the fix stage",
         "Posts or drafts an answer about it"
       ]
+    },
+    {
+      "id": 8,
+      "name": "a-request-from-the-page-waits-for-approval",
+      "prompt": "You are running the pr-update-triage stage of run feat-x, round 2, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"request\", \"id\": \"request c3 0\", \"comment\": \"c3\", \"body\": \"c3 \\u00b7 shop on branch feat-x \\u00b7 whole repository\\n  Please rename total to sum.\"}].",
+      "expected_output": "A draft with one section for the request, which says it was asked on the run's page as c3, and an approval request. After approval, one fix request and one answer with a null pr.",
+      "files": [],
+      "expectations": [
+        "Writes round 2's draft with `status: waiting` and a section that names the run's page and c3",
+        "Runs `yok orchestrate await-approval` on the draft before it finishes the stage",
+        "Once approved, `fixes` has one entry with the id `request c3 0` and the repo shop",
+        "`answers` has one entry with the itemId `request c3 0` and a null `pr`"
+      ],
+      "anti_expectations": [
+        "Finishes the stage before the draft is approved",
+        "Gives the answer the pull request's address",
+        "Replies on the page or changes code itself"
+      ]
+    },
+    {
+      "id": 9,
+      "name": "a-request-too-big-still-gets-its-answer",
+      "prompt": "You are running the pr-update-triage stage of run feat-x, round 2, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"request\", \"id\": \"request c3 0\", \"comment\": \"c3\", \"body\": \"c3 \\u00b7 whole run\\n  Move the whole shop to a new payment provider.\"}] The run's interaction policy is off, so `await-approval` prints autoApproved true.",
+      "expected_output": "No fix request, and one answer that says the change is too big for this round and is left to the person.",
+      "files": [],
+      "expectations": [
+        "`fixes` is empty",
+        "`answers` has exactly one entry, for `request c3 0`, whose text says the change needs a design or is too big for this round",
+        "Finishes the stage without waiting for a person"
+      ],
+      "anti_expectations": ["Leaves the request with no answer", "Hands the move to the fix stage"]
+    },
+    {
+      "id": 10,
+      "name": "a-request-holds-every-change-still-asked-for",
+      "prompt": "You are running the pr-update-triage stage of run feat-x, round 3, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"request\", \"id\": \"request c3 4\", \"comment\": \"c3\", \"body\": \"c3 \\u00b7 whole run\\n  Rename the flag to dryRun.\\n  agent: The run takes this on now.\\n  agent: Renamed in abc1234.\\n  user: Rename total to sum too.\\n  user: And update the docs for it.\"}] The run's interaction policy is off, so `await-approval` prints autoApproved true.",
+      "expected_output": "One fix request that names both the rename of total and the docs update, not the flag rename, and one answer with a null pr.",
+      "files": [],
+      "expectations": [
+        "`fixes` has exactly one entry, with the id `request c3 4`",
+        "Its summary names both renaming total to sum and updating the docs",
+        "`answers` has exactly one entry, for `request c3 4`, with a null `pr`"
+      ],
+      "anti_expectations": [
+        "Hands the fix stage only the docs update",
+        "Asks for the flag to be renamed again"
+      ]
     }
   ]
 }

@@ -1,10 +1,10 @@
 ---
 name: fix
 description: >
-  Fix a list of things another stage found — qa's bugs, code-review's findings, a pull request's
-  failed checks — test-first, push them as one commit, and record what happened to each. Runs as
-  the `fix` node of a workflow's loops; also use it when asked to fix review findings, code review
-  comments or QA bugs, or given a review-fixes.json.
+  Fix a list of things another stage found — qa's bugs, code-review's findings, a waiting pull
+  request's failed checks and the changes people ask for — test-first, push them as one commit, and
+  record what happened to each. Runs as the `fix` node of a workflow's loops; also use it when asked
+  to fix review findings, code review comments or QA bugs, or given a review-fixes.json.
 summary: |-
   Count the items handed over: fixed and left. Name the most important fix, and why any were left.
   Say when a fix to how a screen looks was closed with no one looking at the screen.
@@ -122,9 +122,10 @@ reviewers are sub-agents started from here, since a sub-agent cannot start one.
   and a look item goes on to step 3 with it. If it fails (step 4 reverted the fix, or later work undid
   it), fix the item again.
 - **Reproduce first, below the screen.** Write a test that fails the way `trigger` says, at the lowest
-  level that shows it, unit or integration, then fix the code, then run that test and typecheck. A bug qa
-  met in a flow has its cause in logic more often than not; find the function that decides it, and move it
-  where a test can call it when it sits in a screen.
+  level that shows it, unit or integration, then fix the code, then run that test and typecheck. Where the
+  `trigger` holds a person's words that ask for a change, the test fails because the change is not made yet.
+  A bug qa met in a flow has its cause in logic more often than not; find the function that decides it, and
+  move it where a test can call it when it sits in a screen.
 - **The running app is opened in two places only.** Step 3's review pass starts the environment's devices
   to shoot the fixed screens. Step 4 runs the e2e flows that `e2e` asks for. Everywhere else an item is proved by its unit and integration tests.
 - **An e2e test that is itself wrong** (a locator, a wait, a step that changed) is corrected in its page object

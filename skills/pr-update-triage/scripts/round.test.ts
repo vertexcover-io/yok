@@ -42,6 +42,13 @@ describe("the shapes of a round's triage", () => {
     expect(explain(PrUpdateTriageOutputSchema, output)).toBe("accepted");
   });
 
+  test("a change asked for on the run's page is taken as an item with no pull request, and its answer names none", () => {
+    const request = { type: "request", id: "request c3 2", comment: "c3", body: "c3 · whole run" };
+    expect(explain(PrUpdateTriageInputSchema, { ...input, items: [request] })).toBe("accepted");
+    const answer = { itemId: "request c3 2", pr: null, text: null };
+    expect(explain(PrUpdateTriageOutputSchema, { ...output, answers: [answer] })).toBe("accepted");
+  });
+
   test("SC9030: an input with no round is refused, naming round", () => {
     const { round: _, ...rest } = input;
     expect(explain(PrUpdateTriageInputSchema, rest)).toContain("at round");

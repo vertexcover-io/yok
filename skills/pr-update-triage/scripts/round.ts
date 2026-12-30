@@ -12,11 +12,12 @@ export const PrUpdateTriageOutputSchema = z.strictObject({
   // repos to merge the base into, by name, and the branch each merges
   conflicts: z.array(z.strictObject({ repo: NonEmptyStringSchema, base: NonEmptyStringSchema })),
   fixes: z.array(FixRequestSchema),
-  // what to post on the pull request
+  // what to post on the pull request, or on the run's page for a request made there
   answers: z.array(
     z.strictObject({
       itemId: NonEmptyStringSchema,
-      pr: z.url(),
+      // null for a request on the run's page
+      pr: z.url().nullable(),
       // the words to post, or null for what the fix step did with that item
       text: z.string().nullable(),
     }),

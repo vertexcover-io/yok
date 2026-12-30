@@ -31,7 +31,7 @@ Uses your app like a person would, films it, and writes a proof report. There is
 
 How to comment on them: [Comment and approve](./comment-and-approve.md).
 
-Later, when someone comments on the pull request, [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/README.md) shows you a draft of its changes and answers. **It waits for your approval.**
+Later, when someone comments on the pull request or asks for a change on the run's page, [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/README.md) shows you a draft of its changes and answers. **It waits for your approval.**
 
 ## Decide and plan
 
@@ -72,8 +72,8 @@ Later, when someone comments on the pull request, [pr-update-triage](https://git
 | [git-commit](https://github.com/vertexcover-io/yok/blob/main/skills/git-commit/README.md) | Groups a dirty tree into conventional commits with hunk-level staging |
 | [visual-pr](https://github.com/vertexcover-io/yok/blob/main/skills/visual-pr/README.md) | Creates or updates a PR with a visual change outline and validation evidence |
 | [pr-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-triage/README.md) | Reads an open pull request and turns the prompt into the work list pr-fix builds from |
-| [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/README.md) | Decides what to do about each failed check, conflict and comment on the pull request a run waits on, and waits for your approval of the answers to people |
-| [pr-reply](https://github.com/vertexcover-io/yok/blob/main/skills/pr-reply/README.md) | Answers each pull request comment the run worked on in its own thread, and posts one summary of the rest |
+| [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/README.md) | Decides what to do about each failed check, conflict and comment on the pull request a run waits on, and each change asked for on the run's page, and waits for your approval of the answers to people |
+| [pr-reply](https://github.com/vertexcover-io/yok/blob/main/skills/pr-reply/README.md) | Answers each pull request comment the run worked on in its own thread, each change asked for on the run's page there, and posts one summary of the rest |
 
 ## Learn
 

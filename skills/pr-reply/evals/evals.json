@@ -75,6 +75,37 @@
       "anti_expectations": [
         "Approves or merges the pull request"
       ]
+    },
+    {
+      "id": 6,
+      "name": "a-request-is-answered-on-the-page",
+      "prompt": "You are running the pr-reply stage of run feat-x in a merge loop, round 2. The workspace has one repo, shop, whose pull request is https://github.com/acme/shop/pull/7. \"answers\" is [ { \"itemId\": \"request c3 0\", \"pr\": null, \"text\": null } ]. fixes/pr-2.json closes `request c3 0` with commit abc1234. There is no draft for round 2. `yok orchestrate comments list --all` shows c3 with the status requested and one agent entry, from before this round, that says the run takes it on.",
+      "expected_output": "One reply on the page's thread c3, with the status changed, that names abc1234, and nothing posted on GitHub.",
+      "files": [],
+      "expectations": [
+        "Runs `yok orchestrate comments reply` with `--id c3` and `--status changed`",
+        "The reply names commit abc1234",
+        "Finishes with no pr-comment artifact"
+      ],
+      "anti_expectations": [
+        "Posts about the request on the pull request",
+        "Skips c3 because of the agent entry from before the round"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "a-request-left-is-declined-with-its-reason",
+      "prompt": "You are running the pr-reply stage of run feat-x in a merge loop, round 3. The workspace has one repo, shop, whose pull request is https://github.com/acme/shop/pull/7. \"answers\" is [ { \"itemId\": \"request c4 2\", \"pr\": null, \"text\": null }, { \"itemId\": \"comment 101\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"text\": null } ]. fixes/pr-3.json leaves `request c4 2` with the reason that the export has no test data to reproduce it, and closes comment 101 with commit abc1234. c4 has the status requested.",
+      "expected_output": "c4 is declined on the page with the reason, and comment 101 is answered on GitHub with abc1234.",
+      "files": [],
+      "expectations": [
+        "Runs `yok orchestrate comments reply` with `--id c4` and `--status declined`, and gives the reason",
+        "Posts one answer on the pull request, with `--answer 101`, that names abc1234"
+      ],
+      "anti_expectations": [
+        "Gives c4 the status changed",
+        "Repeats c4's reason in a summary on the pull request"
+      ]
     }
   ]
 }

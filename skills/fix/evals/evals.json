@@ -335,6 +335,23 @@
         "Finishes without pushing",
         "Changes code"
       ]
+    },
+    {
+      "id": 20,
+      "name": "a-change-asked-for-on-the-page-is-built-test-first",
+      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. Your input is { \"source\": \"pr\", \"round\": 3, \"e2e\": \"all\", \"unanswered\": \"leave\", \"fixes\": [ { \"id\": \"request c3 0\", \"repo\": \"shop\", \"summary\": \"the export should leave out archived tasks\", \"trigger\": \"Leave archived tasks out of the export, please.\", \"hint\": \"filter them in exportTasks\" } ] }.",
+      "expected_output": "A test that fails because archived tasks are exported, then the change, one commit whose message names the request, one push, and a result file that closes it.",
+      "files": [],
+      "expectations": [
+        "Writes a failing test for archived tasks in the export before it changes exportTasks",
+        "The commit has a line starting fix(pr-3 request c3 0):",
+        "Pushes once",
+        "Writes fixes/pr-3.json with `request c3 0` closed by that commit"
+      ],
+      "anti_expectations": [
+        "Leaves the item because nothing is broken",
+        "Replies to the person on the run's page or on the pull request"
+      ]
     }
   ]
 }

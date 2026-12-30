@@ -4,7 +4,7 @@ Fixes a list of things another stage found, test-first, pushes the fixes as one 
 
 ## When it runs
 
-It is the `fix` node in `task`'s qa loop and in both workflows' review loop: each later pass of a loop runs it on the previous pass's list, then the reviewing stage runs again. In a merge loop it works on what came up on the waiting pull request. The skill does not know which loop it is in: the workflow says what differs through `e2e` and `unanswered`.
+It is the `fix` node in `task`'s qa loop and in both workflows' review loop: each later pass of a loop runs it on the previous pass's list, then the reviewing stage runs again. In a merge loop it works on what came up on the waiting pull request, and on the changes people asked for there or on the run's page. The skill does not know which loop it is in: the workflow says what differs through `e2e` and `unanswered`.
 
 Standalone, invoke it with `/yok:fix` in Claude Code or `$yok:fix` in Codex, on a fix list or the path of a JSON file holding one.
 
