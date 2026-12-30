@@ -596,6 +596,12 @@ export const codeTab = {
   // the mark of a comment under its line
   mark: (author: string) => page.locator(".diffbox .code-mark", { hasText: author }),
   mergeButton: () => page.locator(".pr-merge-main"),
+  // what stands where the merge button does, and the box that asks before a merge or a run
+  mergePlace: () => page.locator(".pr-merge > :not(.pr-pop)"),
+  confirmBox: () => page.locator(".pr-confirm"),
+  confirmButton: () => page.locator(".pr-confirm .primary"),
+  resolveConflicts: () => codeTab.mergePlace().getByRole("button", { name: "Resolve conflicts" }),
+  refusal: () => page.locator('.pr-detail > [role="alert"]'),
   // On the whole pull request, for the team.
   comment: async (words: string): Promise<void> => {
     await page.locator('.pr-tab[data-tab="description"]').click();
@@ -608,6 +614,6 @@ export const codeTab = {
   merge: async (): Promise<void> => {
     await codeTab.mergeButton().click();
     await page.locator(".pr-confirm .primary").click();
-    await page.locator(".pr-merge.pr-outcome").waitFor();
+    await page.locator(".pr-merge .pr-outcome").waitFor();
   },
 };

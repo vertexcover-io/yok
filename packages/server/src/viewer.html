@@ -745,6 +745,8 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
 .pr-outcome[data-tone="pending"] { color: var(--info); }
 .pr-outcome[data-tone="muted"] { color: var(--muted); }
 .pr-outcome[data-tone="merged"] { color: var(--ok); }
+.pr-outcome[data-tone="failed"] { color: var(--del); }
+.pr-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .pr-split { display: flex; }
 .pr-split .button { min-height: 42px; font-weight: 600; }
 .pr-split .pr-merge-main { border-radius: 2px 0 0 2px; }
@@ -1118,7 +1120,7 @@ import { drawQuestionForm } from "/assets/question-form.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
   countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, isUndecided, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, nextPullRead, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   SAVED, STOPPABLE_STATUSES, save, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
@@ -3845,7 +3847,8 @@ const linkPull = ({ repo, number, url }) => {
   return link;
 };
 
-// Where each pull request stands on GitHub, by its url. A run on Bitbucket has none.
+// Where each pull request stands on GitHub, by its url, for the top of the page and the Code tab's
+// merge button. A run on Bitbucket has none.
 const pullStates = new Map();
 const isSettled = (url) => ["merged", "closed"].includes(pullStates.get(url)?.state);
 
@@ -3896,26 +3899,61 @@ $("#miniBtn").addEventListener("click", () => mainButton()?.click());
   addEventListener("resize", markStuck);
 }
 
-const PULLS_EVERY_MS = 60_000;
+const askPulls = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
 
-// One read at a time, or a slow answer from GitHub would land over a newer one.
+// counts the reads, so a slow answer from GitHub never lands over one that was asked for later
+let pullReads = 0;
+const landedReads = new Map();
+async function readPullState({ repo, url }) {
+  const read = ++pullReads;
+  const status = await askPulls(`/${encodeURIComponent(repo)}/status`);
+  if (status === null) return null;
+  if (read < (landedReads.get(url) ?? 0)) return pullStates.get(url);
+  landedReads.set(url, read);
+  pullStates.set(url, status);
+  renderHeadline();
+  renderRepos();
+  prModule?.showPullState(url);
+  return status;
+}
+
+let pullsTimer;
+// how many reads in a row found GitHub still working one out
+let undecidedReads = 0;
+// the reads the Code tab waits for; the page's own waits until they are in
+let tabReads = 0;
+function planPullRead() {
+  clearTimeout(pullsTimer);
+  if (tabReads > 0) return;
+  pullsTimer = setTimeout(() => {
+    if (document.visibilityState === "visible") void readPullStates();
+  }, nextPullRead(undecidedReads));
+}
+
 let readingPulls = false;
 async function readPullStates() {
   if (run === null || readingPulls || run.pullRequests.every(({ url }) => isSettled(url))) return;
   readingPulls = true;
-  const read = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
-  const { pullRequests = [] } = (await read("")) ?? {};
-  await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(async ({ repo, url }) => {
-    const status = await read(`/${encodeURIComponent(repo)}/status`);
-    if (status !== null) pullStates.set(url, status);
-  }));
+  const { pullRequests = [] } = (await askPulls("")) ?? {};
+  await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(readPullState));
   readingPulls = false;
-  renderHeadline();
-  renderRepos();
+  undecidedReads = [...pullStates.values()].some(isUndecided) ? undecidedReads + 1 : 0;
+  planPullRead();
 }
-setInterval(() => {
+document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") void readPullStates();
-}, PULLS_EVERY_MS);
+});
+
+// For the Code tab. One it leaves undecided is read again soon.
+async function readPullStateNow(pull) {
+  tabReads += 1;
+  clearTimeout(pullsTimer);
+  const status = await readPullState(pull);
+  tabReads -= 1;
+  if (status !== null && isUndecided(status)) undecidedReads = 1;
+  planPullRead();
+  return status;
+}
 // the Code tab says so after a merge
 document.addEventListener("yok:merged", () => void readPullStates());
 
@@ -4212,7 +4250,7 @@ function renderAbout() {
 function applySummary(body) {
   run = body;
   runStatus = run.status;
-  prModule?.setPullRequestLinks(run.pullRequests);
+  prModule?.followRun(run);
   renderTab();
   renderAbout();
   renderNow();
@@ -5203,7 +5241,8 @@ function loadPrModule() {
       });
       loaded.setAgentRefusal(askRefusal);
       loaded.showAgentComments({ comments, you, people });
-      loaded.setPullRequestLinks(run?.pullRequests ?? []);
+      loaded.linkPullStates({ find: (url) => pullStates.get(url), read: readPullStateNow });
+      if (run !== null) loaded.followRun(run);
       void loaded.followChanges(changes?.etag);
       return loaded;
     })

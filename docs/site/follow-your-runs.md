@@ -56,7 +56,7 @@ The status is one of these:
 | **Merged** | it is finished, and its pull requests are in |
 | **Done** | it is finished, with no pull request to follow |
 
-Beside each open pull request stands what holds it back: a check that failed or still runs, a conflict, a missing review. When nothing does, it says **Ready to merge**. yok asks GitHub for this once a minute; for Bitbucket, you get the link alone.
+Beside each open pull request stands what holds it back: a check that failed or still runs, a conflict, a missing review. When nothing does, it says **Ready to merge**. yok asks GitHub for this once a minute, and again as you come back to the page; for Bitbucket, you get the link alone.
 
 Below that are its tabs:
 
@@ -86,6 +86,12 @@ The comments panel stands beside every tab: your comments and the agent's answer
 **Commits**, beside the code, lists the commits of the run's branch, the newest first, 20 to a page. An arrow marks a commit with more to its message: press it to read the rest. The button beside a commit's id copies the whole id. Until there is a pull request, a line on top says how many changed files are not committed yet.
 
 Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, commits, checks and comments, and a button to merge it. Each commit with more to its message then also has a link to GitHub. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request.
+
+### Merge a pull request
+
+Press the merge button on the **Code** tab. yok asks GitHub at that moment whether the pull request can go in. When it cannot, the box says why: a missing review, requested changes, a branch behind its base, or a rule of the repository. GitHub needs a few seconds after the base branch changed; until then the box says **Checking…**. If GitHub gives no answer in 20 seconds, you can try anyway.
+
+A pull request with conflicts has no merge button. In its place, **Resolve conflicts** starts a [pr-fix](./ask-for-changes.md#many-comments-or-a-conflict) run that merges the base branch, resolves the conflicts, runs the checks and pushes as you. It leaves out pr-fix's design, planning, review and qa. While that run works, a link to it stands there, and the merge button comes back once the conflicts are gone. You cannot start it while the run whose page you are on still works, since both would change one branch.
 
 ## Inside the agent
 

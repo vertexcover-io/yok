@@ -63,6 +63,7 @@ import { websocket } from "hono/bun";
 import * as z from "zod";
 import { createApi } from "./app.ts";
 import { createYokClient } from "./client.ts";
+import { conflictFix } from "./conflict-fix.ts";
 import { type DispatchDeps, dispatchCommand } from "./dispatch.ts";
 import {
   EMPTY_BOX,
@@ -353,6 +354,70 @@ describe("POST /runs", () => {
       expect((await deps.storage.runs.listRuns()).map((run) => run.source)).toEqual([source]);
     },
   );
+
+  test("the page starts one run at a time to resolve a pull request's conflicts, counting a start still in its checks, and holds up no other pull request and no other way of starting", async () => {
+    const checked = Promise.withResolvers<void>();
+    const checking = Promise.withResolvers<void>();
+    const deps = {
+      ...(await buildDeps(launchesOk)),
+      checkCheckout: (async (input) => {
+        checking.resolve();
+        await checked.promise;
+        return readyCheckout(input);
+      }) satisfies CheckCheckout,
+    };
+    await tempWorkspace(deps.storage);
+    const app = createApi(deps);
+    const startFix = (number: number | string, source = "web") =>
+      app.request("/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-yok-source": source },
+        body: JSON.stringify(
+          conflictFix({ project: "demo", pr: `https://github.com/o/alpha/pull/${number}` }),
+        ),
+      });
+
+    const first = startFix(7);
+    await checking.promise;
+    expect((await startFix(7)).status).toBe(409);
+    expect((await startFix("7/files")).status).toBe(409);
+    checked.resolve();
+    expect((await first).status).toBe(201);
+    expect((await startFix(7)).status).toBe(409);
+    expect((await startFix(8)).status).toBe(201);
+    expect((await startFix(7, "pr-comment")).status).toBe(201);
+
+    const [run] = (await deps.storage.runs.listRuns()).filter(({ source }) => source === "web");
+    expect(run?.skips).toEqual(conflictFix({ project: "demo", pr: "" }).skip);
+  });
+
+  test("a start its checks refuse leaves the pull request free for the next one", async () => {
+    const refused = summarize([
+      { name: "git-host", status: "fail", optional: false, detail: "gh is missing", fix: [] },
+    ]);
+    let checks = 0;
+    const deps = {
+      ...(await buildDeps(launchesOk)),
+      checkCheckout: (async (input) => {
+        checks += 1;
+        const ready = await readyCheckout(input);
+        return checks === 1 ? { ...ready, report: refused } : ready;
+      }) satisfies CheckCheckout,
+    };
+    await tempWorkspace(deps.storage);
+    const app = createApi(deps);
+    const startFix = () =>
+      app.request("/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-yok-source": "web" },
+        body: JSON.stringify(
+          conflictFix({ project: "demo", pr: "https://github.com/o/alpha/pull/7" }),
+        ),
+      });
+
+    expect((await startFix()).status).toBe(400);
+    expect((await startFix()).status).toBe(201);
+  });
 
   test("SC302, SC2013: a doctor that blocks refuses the run with its report, records nothing and leaves the projects unchanged and the project ready", async () => {
     let launched = false;

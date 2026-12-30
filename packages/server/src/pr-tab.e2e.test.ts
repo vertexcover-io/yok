@@ -1537,6 +1537,10 @@ if (args[0] === "pr" && args[1] === "merge") {
   save();
   process.exit(0);
 }
+if (args.some((arg) => arg.includes("mergeStateStatus"))) {
+  const { state: open, isDraft } = state.pr;
+  say({ state: open, isDraft, mergeStateStatus: isDraft ? "DRAFT" : "CLEAN", reviewDecision: "", statusCheckRollup: state.checks });
+}
 if (args.includes("statusCheckRollup")) say({ statusCheckRollup: state.checks });
 if (args[0] === "pr") {
   if (!args.includes("comments,reviews")) say(state.pr);
@@ -2614,14 +2618,16 @@ describe("posting on the PR tab in a browser", () => {
 
   test("CI checks that cannot be fetched say so instead of reading for good", async () => {
     seedGitHub();
-    await page.route("**/pull-requests/alpha/checks", (route) => route.abort());
+    for (const read of ["status", "checks"]) {
+      await page.route(`**/pull-requests/alpha/${read}`, (route) => route.abort());
+    }
     try {
       await openTab();
       const sum = page.locator(".pr-checks-sum");
       await sum.filter({ hasText: "could not be read" }).waitFor();
       await expectPage(sum).toHaveText(/^CI checks could not be read: /);
     } finally {
-      await page.unroute("**/pull-requests/alpha/checks");
+      await page.unrouteAll();
     }
   }, 30000);
 
@@ -2631,7 +2637,7 @@ describe("posting on the PR tab in a browser", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await page.route("**/pull-requests/alpha/checks", async (route) => {
+    await page.route("**/pull-requests/alpha/status", async (route) => {
       await held;
       await route.continue();
     });
@@ -2645,7 +2651,7 @@ describe("posting on the PR tab in a browser", () => {
       await expectPage(mergeMain()).toHaveAttribute("class", /primary/);
     } finally {
       release();
-      await page.unroute("**/pull-requests/alpha/checks");
+      await page.unroute("**/pull-requests/alpha/status");
     }
   }, 30000);
 
