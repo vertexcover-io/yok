@@ -3841,6 +3841,7 @@ describe("a run's page", () => {
       await questionForm.main().click();
       await notices.notice("already answered").waitFor();
       expect(await readSubmitted(app, run)).toEqual([sentByMaya]);
+      await expectPage(questionForm.self()).toHaveAttribute("inert", "");
       await answerQuestion(app, run, sentByMaya);
       await expectPage(runPage.justAnswered()).toHaveText(["Two"]);
       await runPage.openTab("Activity");
