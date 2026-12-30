@@ -78,7 +78,7 @@ It prints a summary and writes `00-run.txt` and `09-stages.txt` at the top of `-
 | `02-assistant.txt` | Every assistant prose block |
 | `03-tool-calls.txt` | One line per tool call |
 | `04-tool-errors.txt` | Failed results joined to the call that caused them |
-| `05-ask-user.txt` | Each question with its answer |
+| `05-ask-user.txt` | Each question with its answer: `ANSWER` for one a person gave, `AUTOMATIC REPLY` for what yok sent when nobody answered in time |
 | `06-subagents.txt` | Per agent: job, span, tool counts, errors, final message, death flag |
 | `07-timeline.txt` | Stage boundaries and every gap over 5 minutes |
 | `08-incidents.txt` | Interrupts, permission blocks, API faults, hook stops, PR links |
@@ -124,7 +124,7 @@ into an issue or a written drop.
 | # | Detector | Where | Signal |
 |---|----------|-------|--------|
 | D1 | Unsolicited human text | `01-spine.txt` | A message that is not the kickoff and not an answer to a pending question. Every `QUEUED` message is one by definition. **Every post-gate message is an issue** — see The plan gate |
-| D2 | Question audit | `05-ask-user.txt` | Every question asked after the plan gate is an issue. Before it, flag answers that correct rather than select |
+| D2 | Question audit | `05-ask-user.txt` | Every question asked after the plan gate is an issue. Before it, flag answers that correct rather than select. An `AUTOMATIC REPLY` is no answer: the question still counts, and what to check is that the agent recorded an assumption, not a decision |
 | D2b | Document was unreadable | `01-spine.txt` | A human message asking what a document meant — "explain this", "not clear", "what does this mean", "rewrite this". The document failed. Pre-gate trigger 1 |
 | D2c | Repeated instruction | `01-spine.txt` | The same ask from the human two or more times, or the same ground covered twice. Pre-gate triggers 2 and 3 |
 | D3 | Error clusters | `04-tool-errors.txt`, `00-summary.txt` | Three or more failures in one command family is a lead |

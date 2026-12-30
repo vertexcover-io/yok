@@ -9,6 +9,7 @@ import {
   type Event,
   findTranscript,
   humanMessages,
+  isAutoReply,
   loadRecords,
   type Message,
   parseTime,
@@ -206,7 +207,8 @@ const dumpQuestions = (s: Session, out: string): number => {
   const answered = answers(s.recs)
     .map((a) => {
       const from = a.call ? ` (asked ${cite(s, a.call.line)})` : "";
-      return `===== ANSWER ${cite(s, a.line)}${from}\n${a.text.slice(0, 2000)}\n\n`;
+      const label = isAutoReply(a.text) ? "AUTOMATIC REPLY" : "ANSWER";
+      return `===== ${label} ${cite(s, a.line)}${from}\n${a.text.slice(0, 2000)}\n\n`;
     })
     .join("");
   writeOut(out, "05-ask-user.txt", asked + answered);

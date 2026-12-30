@@ -11,10 +11,12 @@ import {
   readDesignFrames,
   readPlanText,
   readPolicies,
+  readRunEvents,
   readState,
   resolveRun,
   type VerifierInput,
   type VerifierResult,
+  wasAutoAnswered,
 } from "@yok/sdk";
 import {
   builtParts,
@@ -410,16 +412,18 @@ const planSection = (plan: string, heading: string): string | undefined =>
   plan.split(new RegExp(`^## ${heading}[ \\t]*$`, "m"))[1]?.split(/^## /m)[0];
 
 // What the two checks below read of the run: its checkouts, and whether a person answers in it.
-// Outside a run the checkout is CWD, and the policy is unknown, so nothing is judged by it.
-type RunFacts = Readonly<{ checkouts: readonly string[]; interaction: boolean | undefined }>;
+// Nobody does once yok had to answer a question of this planning step itself. Outside a run the
+// checkout is the current folder, and nothing is judged by who answers.
+type RunFacts = Readonly<{ checkouts: readonly string[]; hasPerson: boolean }>;
 
-const readRunFacts = async (run: string, cwd: string): Promise<RunFacts> => {
+const readRunFacts = async ({ run, nodeRunId }: VerifierInput, cwd: string): Promise<RunFacts> => {
   const ref = await resolveRun({ root: cwd, name: run });
   const state = ref.ok ? await readState(ref.value) : null;
-  if (state === null) return { checkouts: [cwd], interaction: undefined };
+  if (!ref.ok || state === null) return { checkouts: [cwd], hasPerson: false };
+  const events = await readRunEvents(ref.value);
   return {
     checkouts: Object.values(state.workspace.repositories).map(({ path }) => path),
-    interaction: readPolicies(state.policies).interaction,
+    hasPerson: readPolicies(state.policies).interaction && !wasAutoAnswered(events, nodeRunId),
   };
 };
 
@@ -462,13 +466,9 @@ const builtScreens = (plan: string): readonly Readonly<{ frame: string; screen: 
 
 // What a Source cell gets wrong: an assumption made where a person answers, or none of the five
 // forms.
-const sourceFaults = (
-  label: string,
-  source: string,
-  interaction: boolean | undefined,
-): string[] => {
+const sourceFaults = (label: string, source: string, hasPerson: boolean): string[] => {
   if (/^assumed:\s*\S/.test(source)) {
-    return interaction === true
+    return hasPerson
       ? [
           `${label}'s Source is assumed, but this run's interaction policy is on: ask the user in the question round, then write "user, DATE"`,
         ]
@@ -488,7 +488,7 @@ const OWED_QUESTIONS = ["absorbs height", "keyboard up"] as const;
 const decisionRowFaults = (
   screen: string,
   { id, question, answer, source }: DecisionRow,
-  interaction: boolean | undefined,
+  hasPerson: boolean,
 ): string[] => {
   const label = id === "" ? `a row of "${screen}"` : id;
   const cells = [
@@ -512,7 +512,7 @@ const decisionRowFaults = (
       : [
           `${label}'s Question is "${question}": it opens with absorbs height, picture: NAME, keyboard up or frames differ: WHAT`,
         ]),
-    ...(source === "" ? [] : sourceFaults(label, source, interaction)),
+    ...(source === "" ? [] : sourceFaults(label, source, hasPerson)),
     ...(question.startsWith("frames differ:") && !/^(user,|assumed:|$)/.test(source)
       ? [
           `${label} is settled by "${source}", but a person decides which side of a disagreement wins: ask in the question round, then write "user, DATE"`,
@@ -533,7 +533,7 @@ export const checkScreenDecisions = async (
   if (plan === undefined) return { pass: true, findings: [] };
   const planText = await readFile(plan.path, "utf8").catch(() => "");
   const entries = screenEntries(planSection(planText, "Screen Decisions") ?? "");
-  const { interaction } = await readRunFacts(input.run, context.cwd);
+  const { hasPerson } = await readRunFacts(input, context.cwd);
   const built = builtScreens(planText);
   const ids = entries.flatMap(({ rows }) => rows.map(({ id }) => id)).filter((id) => id !== "");
   const messages = [
@@ -559,7 +559,7 @@ export const checkScreenDecisions = async (
       ...OWED_QUESTIONS.filter(
         (opening) => !rows.some(({ question }) => question.startsWith(opening)),
       ).map((opening) => `"${screen}" has no "${opening}" row`),
-      ...rows.flatMap((row) => decisionRowFaults(screen, row, interaction)),
+      ...rows.flatMap((row) => decisionRowFaults(screen, row, hasPerson)),
     ]),
     ...repeated(ids).map((id) => `${id} is the id of more than one Screen Decisions row`),
   ];
@@ -597,7 +597,7 @@ export const checkQaAccess = async (
   if (rows.length === 0) {
     return failing(plan.path, ['## QA Access holds no row and no "None needed: REASON" line']);
   }
-  const { interaction } = await readRunFacts(input.run, context.cwd);
+  const { hasPerson } = await readRunFacts(input, context.cwd);
   const decisions = (planSection(planText, "Decisions") ?? "").toLowerCase();
   const messages = rows.flatMap((cell) => {
     const name = cell("Name");
@@ -615,7 +615,7 @@ export const checkQaAccess = async (
       ...(result === "works" || fails
         ? []
         : [`${name}'s Result is "${result}": it is works or "fails: ERROR"`]),
-      ...(fails && interaction === true && !decisions.includes(name.toLowerCase())
+      ...(fails && hasPerson && !decisions.includes(name.toLowerCase())
         ? [
             `${name} fails, and no answer of the user's settles it: ask in the question round, then record the answer under ## Decisions, naming "${name}"`,
           ]

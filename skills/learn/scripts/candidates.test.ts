@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Event, EventSchema, type Rec, runDirOf } from "@yok/sdk";
-import { withStorage } from "@yok/sdk/internal";
+import { withStorage, writeAutoReply } from "@yok/sdk/internal";
 import { seedEvents } from "../../../packages/cli/src/test-runs.ts";
 import { exchanges, lastReviewedAt, listRun, main } from "./candidates.ts";
 
@@ -169,6 +169,15 @@ describe("exchanges", () => {
         user: '"Approve?"="Revise" notes: use the shared logger',
       },
     ]);
+  });
+
+  test("leaves out the reply yok gave itself when nobody answered, since the user said none of it", () => {
+    const reply = writeAutoReply(30);
+    const rows = recs([
+      asked(at(1), "q1"),
+      answered(at(31), "q1", `"Which table?"="${reply}", "Ship it?"="${reply}"`),
+    ]);
+    expect(exchanges(rows, undefined)).toEqual([]);
   });
 
   test("cuts long messages and agent replies, so a pasted log does not flood the list", () => {
