@@ -23,7 +23,7 @@
 
 /* Focus scrolls a run clear of the column names over it, and of the pager and the phone's menu under it. */
 #list * { scroll-margin: 72px 0 calc(var(--menu-h) + 110px); }
-.pager { position: sticky; bottom: var(--menu-h); z-index: 1; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); background: var(--bg); color: var(--muted); }
+.pager { border-top: 1px solid var(--line); }
 .empty { margin: 0; padding: 32px 16px; color: var(--muted); text-align: center; }
 .empty .button { margin-left: 14px; }
 .empty code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
@@ -136,25 +136,18 @@
   </div>
   <fieldset class="tabs" id="tabs" aria-label="Status"></fieldset>
   <div class="table" id="list"><p class="empty">Loading runs…</p></div>
-  <nav class="pager" id="pager" aria-label="Pages of runs" hidden>
-    <span id="range"></span>
-    <button class="button" type="button" id="previous">Previous</button>
-    <button class="button" type="button" id="next">Next</button>
-  </nav>
 </main>
 </div>
 
 <script type="module">
 import {
-  checkSignedIn, classifyRun, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed,
+  checkSignedIn, classifyRun, createPager, cutPage, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed,
   filterRuns, formatAgo, iconSvg, keepScroll, labelRun, listPeople,
   mountFrame, mountProjectMenu, nameStarter, opensOnSaved, personLabel, pullLink, readBlockerError, readRefusal, readSaved, readTops, relaunchRunRequest, replaceIfChanged,
-  SAVED, STOPPABLE_STATUSES, save, showBadge, showTops, sortRuns, statusMark, stopQuestion, stopRunRequest,
+  SAVED, STOPPABLE_STATUSES, save, showBadge, showTops, sortRuns, statusMark, stopQuestion, stopRunRequest, updatePager,
 } from "/assets/shared.js";
 
 const TABS = [["all", "All"], ["active", "Active"], ["needs", "Blocked"], ["failed", "Failed"], ["done", "Done"], ["cancelled", "Cancelled"]];
-
-const RUNS_A_PAGE = 20;
 
 // the sort's name in the address and in the menu
 const SORTS = {
@@ -391,18 +384,12 @@ const redrawList = (children) => {
   (row?.querySelector(`[data-act="${held.dataset.act}"]:enabled`) ?? row?.querySelector(".open"))?.focus({ preventScroll: true });
 };
 
-// Where the page's rows start and end among TOTAL. A page past the end, after a run was deleted, is
-// the last one.
+// Where the page's rows start and end among TOTAL.
 const renderPager = (total) => {
-  const last = Math.max(1, Math.ceil(total / RUNS_A_PAGE));
-  if (view.page > last) setPage(last);
-  const start = (view.page - 1) * RUNS_A_PAGE;
-  const end = Math.min(start + RUNS_A_PAGE, total);
-  $("pager").hidden = last === 1;
-  $("range").textContent = `${start + 1} to ${end} of ${total}`;
-  $("previous").disabled = view.page === 1;
-  $("next").disabled = view.page === last;
-  return [start, end];
+  const shown = cutPage(total, view.page);
+  if (view.page !== shown.page) setPage(shown.page);
+  updatePager($("pager"), shown);
+  return [shown.start, shown.end];
 };
 
 // The address holds the page, the sort and the filters, each left out while it is the first one, so
@@ -474,8 +461,7 @@ const load = (scroll) => {
 };
 
 $("tabs").append(...tabs.map(({ button }) => button));
-$("previous").addEventListener("click", () => turnTo(view.page - 1));
-$("next").addEventListener("click", () => turnTo(view.page + 1));
+$("list").after(createPager("Pages of runs", (by) => turnTo(view.page + by)));
 $("search").addEventListener("input", (event) => filterBy({ query: event.target.value }));
 $("sort").addEventListener("change", (event) => sortBy(event.target.value));
 $("who").addEventListener("change", (event) => {

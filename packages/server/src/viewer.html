@@ -103,6 +103,16 @@ html { scroll-padding-top: var(--bar-h); }
 .run-facts > div { display: contents; }
 .run-facts dt { color: var(--muted); }
 .run-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* a repository's branch or folder, with the button that copies it */
+.repo-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.repo-line .who { min-width: 104px; color: var(--muted); }
+/* flows as text, so the button follows the end of a long path */
+.repo-line .what { flex: 1 1 200px; min-width: 0; }
+.repo-line code { font-family: var(--mono); font-size: 13.5px; }
+.repo-line :is(.note, .copy) { margin-left: 8px; }
+.repo-line .copy { vertical-align: middle; }
+.repo-line .is-gone { color: var(--faint); text-decoration: line-through; }
+.repo-line .note { color: var(--muted); }
 /* whole on one line, and pressing it copies the command that brings the agent back in a terminal */
 .run-id { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .run-id:hover { color: var(--fg); text-decoration: underline; }
@@ -731,12 +741,32 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
 .add { color: var(--ok); }
 .rem { color: var(--del); }
 .pr-body { min-width: 0; max-height: var(--pane-h); overflow: auto; }
-.pr-layout.no-files, .pr-pane[data-tab="description"] .pr-layout { grid-template-columns: minmax(0, 1fr); }
-.pr-layout.no-files :is(.pr-files, .pr-grip), .pr-pane[data-tab="description"] :is(.pr-code-only, .pr-files, .pr-grip, .pr-diffs), .pr-pane[data-tab="code"] .pr-desc-pane { display: none; }
+.pr-layout.no-files, .pr-pane:not([data-tab="code"]) .pr-layout { grid-template-columns: minmax(0, 1fr); }
+.pr-layout.no-files :is(.pr-files, .pr-grip), .pr-pane:not([data-tab="code"]) :is(.pr-code-only, .pr-files, .pr-grip, .pr-diffs), .pr-pane:not([data-tab="description"]) .pr-desc-pane, .pr-pane:not([data-tab="commits"]) .pr-commits { display: none; }
+/* commits that undo each other leave no change to show */
+.pr-diffs:empty::before { content: "No changes"; color: var(--muted); }
 .pr-desc-pane { max-width: 740px; }
 .pr-desc-pane > .button { margin: 14px 0; }
 .pr-about { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
 .doc.pr-desc-body { padding: 0; }
+/* the branch's commits: the page draws them again itself where the reader is, so the browser does not also move them */
+.pr-commits { overflow-anchor: none; }
+.uncommitted { margin: 0 0 14px; padding: 10px 16px; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 2px; background: var(--panel); }
+.commits-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 14px; color: var(--muted); }
+.table .commits-head + .commit { border-top: 0; }
+.commit { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 11px 16px; }
+.commit.can-open { cursor: pointer; }
+.commit.can-open:hover { background: var(--panel); }
+.commit :is(.commit-arrow, .commit-title) { align-self: baseline; }
+.commit-title { grid-area: 1 / 2; padding: 0; border: 0; background: none; color: var(--fg); font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.commit-arrow { grid-area: 1 / 1; color: var(--faint); font-size: 12px; }
+.commit-by { grid-area: 2 / 2; font-size: 14px; color: var(--muted); }
+.commit-id { grid-area: 1 / 3 / 3; display: flex; align-items: center; gap: 4px; margin-left: 8px; }
+.commit-id code { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+/* over its button, where the pager does not cover it */
+.commit [data-tip]::after { top: auto; bottom: calc(100% + 6px); }
+.commit-message { grid-area: 3 / 2 / 4 / 4; margin: 8px 0 2px; padding-left: 12px; border-left: 2px solid var(--line); font-size: 15px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; cursor: auto; }
+.commit-message .link { display: table; margin-top: 8px; }
 .pr-detail > .empty { border: 1px solid var(--line); border-radius: 2px; }
 @container work (max-width: 660px) {
   .pr-layout { grid-template-columns: minmax(0, 1fr); }
@@ -801,6 +831,12 @@ button.folder:hover { color: var(--fg); }
   .whole-foot { padding: 12px 18px 14px; }
   .doc-head { position: static; }
   .files, .doc-pane, .sessions-pane, .ses-rail, .pr-files, .pr-body { max-height: none; }
+  /* a box that could scroll would keep the header and the pager to itself */
+  .pr-pane[data-tab="commits"] .pr-body { overflow: visible; }
+  /* the bar is a few pixels less than --bar-h: no row shows between the two */
+  .commits-head { top: var(--bar-h); box-shadow: 0 -4px var(--bg); }
+  /* clear of the Comments button, which floats over the page's right corner */
+  .pr-commits .pager { flex-wrap: wrap; justify-content: flex-start; gap: 6px 12px; padding-right: 150px; }
   .terminal-pane { height: max(420px, calc(100vh - 230px)); }
 }
 @keyframes sheet-in { from { transform: translateY(60px); opacity: 0; } }
@@ -819,6 +855,7 @@ button.folder:hover { color: var(--fg); }
   .ses-calls :is(td.ses-sum, td.ses-because) { grid-column: 1 / -1; order: 1; width: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .pr-split .button { min-height: 44px; }
   .pr-split .pr-merge-arrow { width: 44px; }
+  .pr-commits .pager span { flex: 1 0 100%; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
 }
 /* With room for it the page stands still: one line for the run, its tabs, and boxes that scroll alone. */
@@ -1032,7 +1069,7 @@ button.folder:hover { color: var(--fg); }
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
-  countDone, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
+  countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
   formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   SAVED, STOPPABLE_STATUSES, save, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
@@ -3788,6 +3825,35 @@ setInterval(() => {
 // the Code tab says so after a merge
 document.addEventListener("yok:merged", () => void readPullStates());
 
+// The branch and worktree rows as last drawn. They are drawn again only when they say something else,
+// so that a press on Copy can show its answer.
+let drawnPlaces = { from: "", facts: [] };
+
+const listPlaceFacts = () => {
+  const places = run.worktrees.map((worktree) => ({
+    ...worktree,
+    isGone: changes?.repos.some(({ repo, gone }) => repo === worktree.repo && gone) ?? false,
+  }));
+  // only a server with sign-in knows who I am, and its folders are not on my machine
+  const isShared = me !== null;
+  const from = JSON.stringify([places, isShared]);
+  if (drawnPlaces.from === from) return drawnPlaces.facts;
+  const isSeveral = places.length > 1;
+  const lines = (draw) => box("", ...places.map((place) => {
+    const what = el("span", "what");
+    what.append(...draw(place));
+    return box("repo-line", ...(isSeveral ? [el("span", "who", place.repo)] : []), what);
+  }));
+  const facts = places.length === 0 ? [] : [
+    [isSeveral ? "Branches" : "Branch", lines(({ branch, base }) =>
+      [el("code", "", branch), el("span", "note", `from ${base}`), createCopyButton(branch, "branch")])],
+    [`${isSeveral ? "Worktrees" : "Worktree"}${isShared ? " on the server" : ""}`, lines(({ path, shownPath, isGone }) =>
+      [el("code", isGone ? "is-gone" : "", shownPath), isGone ? el("span", "note", "deleted") : createCopyButton(path, "worktree")])],
+  ];
+  drawnPlaces = { from, facts };
+  return facts;
+};
+
 // What the run is, for the first tab. Cost comes from the sessions, which Codex records none for.
 function renderFacts() {
   if (run === null) return;
@@ -3798,6 +3864,7 @@ function renderFacts() {
   const facts = [
     ["Workflow", run.workflow],
     ["Project", describeProject(run)],
+    ...listPlaceFacts(),
     ["Started", formatFullMoment(new Date(run.startedAt))],
     ...(starter === "" ? [] : [["Started by", starter]]),
     ["Asks questions", run.policies.values.interaction ? "Yes" : "No"],
@@ -3811,9 +3878,9 @@ function renderFacts() {
     return box("", el("dt", "", name), about);
   });
   runIdBtn.title = `Copy ${relaunchCommand(run)}`;
-  const focused = document.activeElement === runIdBtn;
+  const focused = $("#runFacts").contains(document.activeElement) ? document.activeElement : null;
   $("#runFacts").replaceChildren(...rows);
-  if (focused) runIdBtn.focus({ preventScroll: true });
+  if (focused?.isConnected) focused.focus({ preventScroll: true });
   const policies = Object.entries(run.policies.values)
     .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`);
   $("#runFacts").title = `Policies: ${joinWords(policies)}`;
@@ -3999,6 +4066,7 @@ setInterval(() => {
 function applyChanges(body) {
   changes = body;
   renderRepos();
+  renderFacts();
 }
 
 function syncPromptButton() {

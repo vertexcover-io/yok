@@ -62,7 +62,7 @@ Below that are its tabs:
 
 | Tab | What it shows |
 |---|---|
-| **Overview** | the step the run is on, how long ago the agent last did something, the step that ended last, and what the run changed in each repository, which leaves out what a pull request held before the run. Press a repository to see its code. Once the run is over, it shows what came of it, or why it stopped. Below are its prompt, who started it and what it cost. |
+| **Overview** | the step the run is on, how long ago the agent last did something, the step that ended last, and what the run changed in each repository, which leaves out what a pull request held before the run. Press a repository to see its code. Once the run is over, it shows what came of it, or why it stopped. Below are its prompt, its branch and [worktree](./what-a-run-can-touch.md), who started it and what it cost. Press the button beside the branch or the worktree to copy it. A worktree that was deleted is crossed out. |
 | **Activity** | the run's story, live. Each step is a box with its time and summary, and a loop has one for each round. Press a box to see what happened in it: what the agent said of its progress, questions and answers, comments, model changes, usage limits, and work yok sent back. The steps still to come stand at the end. |
 | **Terminal** | the agent's own screen, while its session is open |
 | **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md). The main ones are on top; **Internal files** holds the rest, by step. **1 open** marks a file with a comment that waits for an answer. |
@@ -75,7 +75,9 @@ The comments panel stands beside every tab: your comments and the agent's answer
 
 **Code** shows every change in the run's own copy of your code, while the agent makes it, one repository at a time. yok looks for new changes every 30 seconds while the run's page is open; press **Refresh** to see them at once. You can only read the code here. To ask for something else, [tell the agent](./ask-for-changes.md#while-it-is-building).
 
-Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, checks and comments, and a button to merge it. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request.
+**Commits**, beside the code, lists the commits of the run's branch, the newest first, 20 to a page. An arrow marks a commit with more to its message: press it to read the rest. The button beside a commit's id copies the whole id. Until there is a pull request, a line on top says how many changed files are not committed yet.
+
+Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, commits, checks and comments, and a button to merge it. Each commit with more to its message then also has a link to GitHub. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request.
 
 ## Inside the agent
 

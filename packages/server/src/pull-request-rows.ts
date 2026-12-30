@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import type { ArtifactRow, Exec, IStorage, Repository } from "@yok/sdk";
-import { createGit, pullRequestRepo, remoteRepo } from "@yok/sdk";
+import { createGit, execWithTimeout, pullRequestRepo, remoteRepo } from "@yok/sdk";
 import {
   type PullRequestCommits,
   PullRequestCommitsSchema,
@@ -27,7 +27,32 @@ export type PullRequestFile = Readonly<{
   deletions: number;
 }>;
 
+// One commit of the run's branch. message is what follows the title, without the trailers a tool adds.
+export type Commit = Readonly<{
+  sha: string;
+  author: string;
+  // when it was committed, which a rebase moves, so that the newest is always the first
+  at: string;
+  title: string;
+  message: string;
+}>;
+
 const git = createGit();
+
+export const GIT_TIMEOUT_MS = 60_000;
+// The agent writes the worktree's git config, which can name programs for git to run, and these
+// reads run as the server. Its hooks and its file monitor stay off, DIFF (worktree-changes.ts) turns
+// off its diff programs and LOG its signature checker. A clean filter still runs: without it, every
+// Git LFS file would show as changed.
+export const GIT_ENV = {
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "core.hooksPath",
+  GIT_CONFIG_VALUE_0: "/dev/null",
+  GIT_CONFIG_KEY_1: "core.fsmonitor",
+  GIT_CONFIG_VALUE_1: "false",
+} as const;
+export const plainGit = execWithTimeout(GIT_TIMEOUT_MS, GIT_ENV);
 
 const isSameRepo = (a: string | null | undefined, b: string): boolean =>
   a?.toLowerCase() === b.toLowerCase();
@@ -108,6 +133,37 @@ export const parseNumstat = (output: string): readonly PullRequestFile[] => {
   }
   return files;
 };
+
+// Each commit ends its five fields with a NUL, which no commit can hold.
+const LOG = [
+  "log",
+  "--no-show-signature",
+  "--no-color",
+  "--encoding=UTF-8",
+  "-z",
+  "--format=%H%x00%an%x00%cI%x00%s%x00%b",
+] as const;
+// a line that starts with a space or a tab goes on with the trailer over it
+const TRAILER = /^(?:co-authored-by|signed-off-by|claude-session):.*(?:\n[ \t].*)*$/gim;
+
+export const parseCommits = (output: string): readonly Commit[] => {
+  const fields = output.split("\0");
+  return Array.from({ length: Math.floor(fields.length / 5) }, (_, index) => {
+    const [sha = "", author = "", at = "", title = "", body = ""] = fields.slice(index * 5);
+    const message = body
+      .replace(TRAILER, "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    return { sha, author, at, title, message };
+  });
+};
+
+// What HEAD holds and BASE does not, the newest first.
+export const readCommits = async (
+  folder: string,
+  { base, head }: Readonly<{ base: string; head: string }>,
+): Promise<readonly Commit[]> =>
+  parseCommits(await runGit(plainGit, folder, [...LOG, `${base}..${head}`, "--"]));
 
 const PR_NUMBER = /\/pull\/(\d+)/;
 
