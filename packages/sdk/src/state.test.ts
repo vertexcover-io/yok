@@ -272,6 +272,21 @@ describe("emitRunEvent", () => {
     expect(result.ok ? "" : result.error).toStartWith(type);
     expect(await storage.runs.readEvents(run.id)).toHaveLength(0);
   });
+
+  const call = { agent: "claude", sessionId: "s1", toolUseId: "tu1" };
+  const answers = [{ question: "Ship it?", answer: "Yes" }];
+  test.each([
+    ["agent.question.waiting", { ...call, pid: 1 }],
+    ["agent.question.submitted", { toolUseId: "tu1", answers }],
+    ["agent.question.answered", { ...call, answers, userId: "u1" }],
+  ])("SC3: an agent's %s is refused, and nothing is stored", async (type, payload) => {
+    const { run, storage } = await runWithHandlers({});
+
+    const result = await emitRunEvent(run, { type, source: "ext", payload }, storage);
+
+    expect(result.ok).toBe(false);
+    expect(await storage.runs.readEvents(run.id)).toEqual([]);
+  });
 });
 
 describe("emitRunEvent with extension handlers", () => {

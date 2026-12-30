@@ -147,6 +147,7 @@ const RUN: RunSummary = {
   tier: null,
   model: null,
   blocker: null,
+  answering: null,
   startedAt: since,
   completedAt: null,
   pr: null,

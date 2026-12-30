@@ -122,7 +122,7 @@ Then:
 1. It mints a run id, `r-` plus eight hex characters, for example `r-1a2b3c4d`.
 2. It adds the run to `yok.db` in [run.ts](https://github.com/vertexcover-io/yok/blob/main/packages/server/src/run.ts). The name is still `null`. The agent will pick one.
 3. It builds the session's environment at [run.ts:116](https://github.com/vertexcover-io/yok/blob/main/packages/server/src/run.ts): `YOK_RUN_ID=r-1a2b3c4d`, `YOK_HOME`, and a `PATH` whose first entry is a shim folder, so that plain `yok` inside the session means the same program that launched it. That is [ADR 0004](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0004-skills-call-plain-yok-a-per-program-path-shim-picks-the-program.md).
-4. It launches Claude in a new tmux session. The launch args, built by [claudeArgs](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/agents/claude.ts), carry a `--settings` JSON that registers Yok's hooks: SessionStart, Stop, StopFailure, PreToolUse, PostToolUse, and the status line. Every hook is just `yok orchestrate hook …` run as a subprocess.
+4. It launches Claude in a new tmux session. The launch args, built by [claudeArgs](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/agents/claude.ts), carry a `--settings` JSON that registers Yok's hooks: SessionStart, Stop, StopFailure, PreToolUse, PostToolUse, PermissionRequest, and the status line. Every hook is just `yok orchestrate hook …` run as a subprocess.
 5. The first message to Claude is the orchestrate skill with its arguments, from [run.ts:115](https://github.com/vertexcover-io/yok/blob/main/packages/server/src/run.ts):
 
 ```

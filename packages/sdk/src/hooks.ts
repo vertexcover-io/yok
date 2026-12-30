@@ -1,6 +1,5 @@
 import type { AgentType } from "./agent.ts";
-import type { AskedQuestion } from "./contracts.ts";
-import type { AnsweredQuestion } from "./events.ts";
+import type { AnsweredQuestion, AskedQuestion } from "./contracts.ts";
 import type { ILogger } from "./logger.ts";
 import type { IStorage } from "./repositories.ts";
 
@@ -23,6 +22,11 @@ export type AgentAdapter = Readonly<{
   preToolUse?: (stdin: string, deps: HookDeps, handler: PreToolUseHandler) => Promise<string>;
   postToolUse?: (stdin: string, deps: HookDeps, handler: PostToolUseHandler) => Promise<string>;
   stopFailure?: (stdin: string, deps: HookDeps, handler: StopFailureHandler) => Promise<string>;
+  permissionRequest?: (
+    stdin: string,
+    deps: HookDeps,
+    handler: PermissionRequestHandler,
+  ) => Promise<string>;
 }>;
 
 export type HookReply =
@@ -135,4 +139,21 @@ export type PostToolUseInput = Readonly<{
 export type PostToolUseHandler = Readonly<{
   name: string;
   run: (input: PostToolUseInput, deps: HookDeps) => Promise<void>;
+}>;
+
+// A question the agent is about to show the person in its own menu.
+export type PermissionRequestInput = Readonly<{
+  agent: AgentType;
+  sessionId: string;
+  questions: readonly AskedQuestion[];
+}>;
+
+// Runs beside the agent's menu, for as long as it likes. Answers go to the agent and close the menu;
+// undefined leaves the question to the menu.
+export type PermissionRequestHandler = Readonly<{
+  name: string;
+  run: (
+    input: PermissionRequestInput,
+    deps: HookDeps,
+  ) => Promise<readonly AnsweredQuestion[] | undefined>;
 }>;

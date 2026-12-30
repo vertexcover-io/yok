@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
-import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import {
   type AgentType,
@@ -27,7 +26,7 @@ import {
   appendRunEvent,
   foldModelSwitch,
   type IRunRepository,
-  isProcessAlive,
+  isStillRunning,
   pickTierModel,
   runLockPath,
   selfArgv,
@@ -329,17 +328,14 @@ const claimLock = async (run: RunRef, name: string): Promise<boolean> => {
 
 const SWITCH_LOCK = /^(model|context)-.+\.lock$/;
 
-// A lock written before the last boot is dead even when its pid is alive: the reboot can have
-// handed that pid to another process.
 const hasLiveOwner = async (path: string): Promise<boolean> => {
   const [text, info] = await Promise.all([
     readFile(path, "utf8").catch(() => ""),
     stat(path).catch(() => null),
   ]);
   const pid = Number(text.trim());
-  const bootedAt = Date.now() - uptime() * 1000;
-  if (info === null || info.mtimeMs < bootedAt) return false;
-  return Number.isInteger(pid) && pid > 0 && isProcessAlive(pid);
+  if (info === null || !Number.isInteger(pid) || pid <= 0) return false;
+  return isStillRunning(pid, info.mtimeMs);
 };
 
 // A helper keeps its lock after its step ends, so only the lock of a step still open can belong

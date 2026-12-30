@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, uptime } from "node:os";
 import { join } from "node:path";
-import { importModule, parseFrontmatter, runScriptFile } from "./files.ts";
+import { importModule, isStillRunning, parseFrontmatter, runScriptFile } from "./files.ts";
 
 describe("parseFrontmatter", () => {
   test("WS25 — a frontmatter block parses to its mapping", () => {
@@ -21,6 +21,24 @@ describe("parseFrontmatter", () => {
     if (result.ok) throw new Error("expected a failure");
     expect(result.error).toContain("/skills/demo/SKILL.md");
     expect(result.error).toContain(message);
+  });
+});
+
+describe("isStillRunning", () => {
+  test("SC4: a process counts as running only while it is the one that had the pid at that time", async () => {
+    const ended = Bun.spawn(["true"]);
+    await ended.exited;
+    const bootedAt = Date.now() - uptime() * 1000;
+
+    expect([
+      ["this process, now", isStillRunning(process.pid, Date.now())],
+      ["a process that ended", isStillRunning(ended.pid, Date.now())],
+      ["this pid, from before the boot", isStillRunning(process.pid, bootedAt - 60_000)],
+    ]).toEqual([
+      ["this process, now", true],
+      ["a process that ended", false],
+      ["this pid, from before the boot", false],
+    ]);
   });
 });
 

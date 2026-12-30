@@ -52,6 +52,7 @@ import {
   WorkflowRunSchema,
 } from "@yok/sdk";
 import {
+  appendRunEvent,
   type EventDraft,
   memorySessionStore,
   memoryStorage,
@@ -1624,6 +1625,40 @@ describe("createRoot caller gate", () => {
     expect(payloads).toEqual([
       { comments: [expect.objectContaining({ id: "c1", userId })] },
       expect.objectContaining({ id: "c1", by: "user", userId }),
+    ]);
+  });
+
+  test("SC13: on a gated server a signed-out caller's answer to the agent's question gets 401 and nothing is stored, and the signed-in person's is taken", async () => {
+    const { app, deps, cookie, userId } = await gatedRoot();
+    const { storage } = deps;
+    const run = await storage.runs.findRun("r-1");
+    if (run === undefined) throw new Error("no run r-1");
+    await storage.runs.removeRun("r-1");
+    await storeRun(storage, run, seedState(runDirOf(run.cwd, "named"), {}));
+    const asker = { agent: "claude", sessionId: "s1", toolUseId: "tu1" };
+    const asked = { ...asker, questions: [{ question: "Ship it?", options: ["Yes"] }] };
+    for (const [type, payload] of [
+      ["agent.question.asked", asked],
+      ["agent.question.waiting", { ...asker, pid: process.pid }],
+    ] as const) {
+      const ref = { id: "r-1", cwd: run.cwd, name: "named" };
+      await appendRunEvent(storage, ref, { type, source: "test", payload });
+    }
+    const answer = async (signedIn: Record<string, string>) => {
+      const res = await app.request("/runs/r-1/questions/tu1/answers", {
+        method: "POST",
+        headers: { ...SIGNED_IN, ...signedIn, "content-type": "application/json" },
+        body: JSON.stringify({ answers: ["Yes"] }),
+      });
+      const events = await storage.runs.readEvents("r-1");
+      const sent = events.filter((e) => e.type === "agent.question.submitted");
+      return [res.status, sent.map((e) => e.payload)];
+    };
+
+    expect(await answer({})).toEqual([401, []]);
+    expect(await answer(cookie)).toEqual([
+      201,
+      [{ toolUseId: "tu1", answers: [{ question: "Ship it?", answer: "Yes" }], userId }],
     ]);
   });
 
