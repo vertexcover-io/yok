@@ -293,8 +293,9 @@ const listWorktrees = ({ workspace }: State, cwd: string): readonly RunWorktree[
       shownPath: shortenHome(path),
     }));
 
-// The agent confirms an answer in well under a second; past this it never got it.
-const CONFIRM_MS = 5000;
+// The hook looks for an answer once a second, and the agent then starts a process that records it,
+// which can wait seconds for the database on a busy machine.
+const CONFIRM_MS = 15_000;
 
 // open: a hook waits for an answer. sent: somebody answered, and the agent is being told. lost: the
 // hook died before the agent had it.

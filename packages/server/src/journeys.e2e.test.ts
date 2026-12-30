@@ -3866,7 +3866,9 @@ describe("a run's page", () => {
       await questionForm.main().click();
       await becomes(async () => (await readSubmitted(app, run)).length, 2);
       await endHook(second);
-      await expectPage(runPage.now()).toContainText("The answer did not reach the agent");
+      await expectPage(runPage.now()).toContainText("The answer did not reach the agent", {
+        timeout: 20_000,
+      });
       await expectPage(questionForm.self()).toBeHidden();
       await runPage.now().getByRole("button", { name: "Answer in terminal" }).waitFor();
     },
