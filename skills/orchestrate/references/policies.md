@@ -36,8 +36,8 @@ waits for that answer.
   and waits for the answer.
 - The learn stage after planning finishes without writing, logging or marking anything: its
   corrections wait for a learn session after the PR.
-- When `await-approval` prints `autoApproved: true`, the file is approved. Finish the stage at
-  once; do not end the turn to wait.
+- When `await-approval` prints `autoApproved: true`, the file is approved. Go on with what the
+  stage does after an approval, in the same turn; do not end the turn to wait.
 
 ## learning: false
 

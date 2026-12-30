@@ -205,6 +205,9 @@ or the git history already said.
 
 ### Post-gate messages
 
+Post-gate here means after the plan gate and before `merge-loop` starts; the table above covers the
+loop's own messages.
+
 **Every post-gate human message is an issue.** Not because the human was slow, and not because
 the question was unreasonable. Because in an unattended run nobody is there to answer it. Whatever
 that message corrected, an unattended run ships wrong.
@@ -390,7 +393,7 @@ they are labels, not sentences.
 | Started | local time, with the timezone named |
 | Total time | human-readable, such as `31h 12m` |
 | Waiting on human | human-readable. Blocked time only |
-| Waiting after the plan gate | human-readable, and the message count. This number should be `0m` |
+| Waiting after the plan gate | human-readable, and the message count, up to the start of `merge-loop`. This number should be `0m` |
 | Issues | `N major, M minor` |
 | Result | shipped or not, then every PR as an embedded markdown link |
 

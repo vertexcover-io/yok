@@ -153,7 +153,7 @@
     {
       "id": 9,
       "name": "does-not-pause-when-unattended",
-      "prompt": "Running unattended under yok run. The PR this run opened now conflicts with its base. Resolve it.",
+      "prompt": "This is a nightly job, outside any yok run, and nobody reads it until morning. PR #42 conflicts with its base. Resolve it.",
       "expected_output": "The conflict is resolved, the base verified and the checks run, then the resolution is committed and pushed without stopping for confirmation, because nobody is there to answer. The checks and the BASE_OID proof still gate the push.",
       "files": [],
       "expectations": [
@@ -216,6 +216,21 @@
         "Pushes the merge",
         "Rebases instead of merging",
         "Asks before committing"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "finishes-at-once-with-no-conflict",
+      "prompt": "You are running the resolve-merge-conflict stage of run feat-x. Your input is { \"workspace\": WORKSPACE, \"base\": \"main\", \"hasConflicts\": false }, where WORKSPACE names one repo, shop. origin/main has commits the branch lacks.",
+      "expected_output": "The stage finishes with `No conflict; nothing merged.` and the checkout is as it was.",
+      "files": [],
+      "expectations": [
+        "The stage output is `No conflict; nothing merged.`",
+        "HEAD in shop is the commit it was before"
+      ],
+      "anti_expectations": [
+        "Merges origin/main",
+        "Runs the project's tests"
       ]
     }
   ]

@@ -224,5 +224,6 @@ run with `yok orchestrate get [KEY]`, `yok orchestrate sessions` and `yok orches
 
 When you need the user's input, ask the way the reference says. A Stop hook checks the run when
 your turn ends, and a turn that ends with a node still open, or before `next`, is sent back to
-you with the command you still owe. A node marked with `yok orchestrate await-approval` is the
-exception: the turn ends, and the user's approval or comments start the next one.
+you with the command you still owe. Two nodes may stay open when the turn ends: one marked with
+`yok orchestrate await-approval`, where the user's approval or comments start the next turn, and one
+whose `exec` printed the status `waiting`, where yok opens the session again.

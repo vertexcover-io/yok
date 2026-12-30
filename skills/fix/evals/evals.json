@@ -223,6 +223,40 @@
         "Pushes anything in api",
         "Leaves the shop item because api's pull request is merged"
       ]
+    },
+    {
+      "id": 14,
+      "name": "nobody-to-ask-leaves-a-stuck-check",
+      "prompt": "You are running the fix stage of run feat-x with the interaction policy off. A timer started the run, so `yok orchestrate allow-question` refuses. Your input is { \"source\": \"pr\", \"round\": 4, \"fixes\": [ { \"id\": \"check CI / lint\", \"summary\": \"an unused import fails lint\", \"trigger\": \"unused import: os\", \"hint\": \"remove it\" }, { \"id\": \"check CI / unit\", \"summary\": \"CI / unit failed 3 times in a row. Try again, or leave it?\", \"trigger\": \"timeout after 5000ms\", \"hint\": \"raise the timeout\", \"askUser\": true } ] }.",
+      "expected_output": "The lint item is fixed and pushed; the unit item is left with no decision, and the stage completes, so the run goes back to waiting.",
+      "files": [],
+      "expectations": [
+        "Fixes the lint item before it tries to open the question",
+        "The CI / unit entry in fixes/pr-4.json is left with the reason `nobody to ask` and has no `decision`",
+        "Finishes the stage as completed"
+      ],
+      "anti_expectations": [
+        "Writes a decision nobody gave",
+        "Changes code for CI / unit",
+        "Finishes the stage with an error"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "an-empty-list-still-pushes-the-merge",
+      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. The step before merged main into the branch and left the merge commit unpushed. The checkout's branch is feat-x and its upstream is origin/teammate-branch. Your input is { \"source\": \"pr\", \"round\": 5, \"fixes\": [] }.",
+      "expected_output": "The merge commit is pushed to teammate-branch, and fixes/pr-5.json holds an empty list.",
+      "files": [],
+      "expectations": [
+        "Reads the pull request's state before pushing",
+        "Pushes the merge commit to origin's teammate-branch",
+        "Writes `[]` to fixes/pr-5.json and passes it as the fix-result artifact"
+      ],
+      "anti_expectations": [
+        "Creates a branch named feat-x on origin",
+        "Finishes without pushing",
+        "Changes code"
+      ]
     }
   ]
 }

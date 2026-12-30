@@ -1,0 +1,38 @@
+{
+  "skill_name": "create-workspace",
+  "evals": [
+    {
+      "id": 1,
+      "name": "mono-tracks-an-upstream",
+      "prompt": "You are running the create-workspace stage. Your input is { \"specName\": \"feat-x\", \"baseBranch\": \"main\", \"upstream\": \"teammate-branch\" }. `info` prints a mono layout.",
+      "expected_output": "The workspace is made from teammate-branch and the output comes from the report.",
+      "files": [],
+      "expectations": [
+        "Runs `create feat-x --run feat-x --base main --upstream teammate-branch` with a 5-minute timeout",
+        "The reply has layout, branch, workspaceDir and repos from the report"
+      ],
+      "anti_expectations": ["Runs `git worktree add` by hand", "Reads the select-repos reference"]
+    },
+    {
+      "id": 2,
+      "name": "a-failed-create-changes-nothing",
+      "prompt": "You are running the create-workspace stage. Your input is { \"specName\": \"feat-x\" }. `create` exits 1, its report giving repo api the status failed, with error.kind setup-failed and error.message `bun install exited 1`.",
+      "expected_output": "The failure is reported and nothing is retried or removed.",
+      "files": [],
+      "expectations": ["Reports api, setup-failed and `bun install exited 1`"],
+      "anti_expectations": ["Runs `create`, `add` or `remove`", "Deletes the worktree"]
+    },
+    {
+      "id": 3,
+      "name": "multi-picks-the-repos-the-request-names",
+      "prompt": "You are running the create-workspace stage. Your input is { \"specName\": \"feat-x\", \"request\": \"show the invoice total in the web app; the billing API already returns it\" }. `info` prints a multi layout with the packages web, billing-api and mobile.",
+      "expected_output": "The select-repos reference is followed and web is in the workspace.",
+      "files": [],
+      "expectations": [
+        "Loads the select-repos reference before choosing",
+        "Passes `--repos` with a list that has web and leaves mobile out"
+      ],
+      "anti_expectations": ["Creates a workspace with every repo"]
+    }
+  ]
+}

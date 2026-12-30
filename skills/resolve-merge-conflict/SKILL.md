@@ -35,7 +35,7 @@ forms. BASE below is the branch to merge.
    `git fetch origin BASE` and `git merge origin/BASE`. Merge, never rebase: the branch belongs to
    an open pull request.
 3. **Resolve.** Follow the steps below, from **See the current state** to **Finish the merge**.
-   The run is unattended for this stage: commit without asking. A check that failed before the
+   Commit without asking: nobody watches this stage. A check that failed before the
    merge too is a later stage's work: leave it.
 4. **Finish.** Leave the merge commit unpushed: a later stage pushes it together with its own
    work, so CI runs once. Finish the stage with the Reporting lines below as the output, adding
@@ -59,7 +59,7 @@ Nothing has stopped locally yet, so bring the conflict here first, then run the 
 4. **Prove the base is current.** Once **Finish the merge/rebase** below is done,
    `git merge-base --is-ancestor BASE_OID HEAD` must exit 0. Anything else means a stale copy
    was merged; fetch from the right remote and merge again.
-5. **Push.** Show the resolution and ask before pushing, unless the run is unattended. Then
+5. **Push.** Show the resolution and ask before pushing, unless nobody is there to answer. Then
    `git push`. If a rebase was asked for, `git push --force-with-lease`, never `--force`. If the
    push is refused, stop and report it.
 6. **Confirm it merges.** Run `yok orchestrate pr view NUMBER --discussion`; it is done when
@@ -94,7 +94,7 @@ Nothing has stopped locally yet, so bring the conflict here first, then run the 
 5. **Finish the merge/rebase.** Stage everything and commit. If rebasing, continue the rebase
    process until all commits are rebased. The concluding commit is the merge's own, not a change of
    yours — but where the project asks to be consulted before committing, show the resolution and
-   wait, unless the run is unattended.
+   wait, unless this is a stage of a run or nobody is there to answer.
 
 ## Reporting
 
