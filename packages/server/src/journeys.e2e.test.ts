@@ -1353,6 +1353,15 @@ describe("a run's page", () => {
       await openAnswer();
       await agentPanel.scrollTo(500);
       await becomes(() => gapUnder(tabsEnd), 0);
+
+      // a comment from someone else draws the panel anew
+      await expectPage(asked).toBeVisible();
+      await app.storage.comments.add(run.id, [{ ...more, text: "Another", audience: "team" }], {
+        userId: asha,
+        runState: "running",
+      });
+      await expectPage(agentPanel.tab("team")).toContainText("2");
+      await expectPage(asked).toBeVisible();
       await agentPanel.thread("Why small?").click();
       await becomes(() => gapUnder(tabsEnd, card), 0);
 
