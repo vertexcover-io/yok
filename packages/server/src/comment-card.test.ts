@@ -684,6 +684,21 @@ describe("a card drawn in a browser", () => {
       await becomes(async () => [await isOpen(), await box.inputValue()], [true, "half typed"]);
     }));
 
+  test("an open thread drawn while the panel is hidden does not take its question for one that scrolled away", () =>
+    onPage(async (page) => {
+      await openCard(page, "t");
+      const hide = (isHidden: boolean) =>
+        page.evaluate((hidden) => {
+          document.body.hidden = hidden;
+        }, isHidden);
+      await hide(true);
+      await drawPanel(page, { agent: [agentThread("t", 1)] }, "agent");
+      await hide(false);
+      const { card, isOpen } = cardOn(page, "t");
+      expect(await isOpen()).toBe(true);
+      await expectPage(card).not.toHaveClass(/stuck/);
+    }));
+
   test("closing a thread puts its empty reply box away", () =>
     onPage(async (page) => {
       const { line, arrow, reply, box, isOpen } = cardOn(page, "t");

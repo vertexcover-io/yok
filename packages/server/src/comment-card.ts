@@ -1105,12 +1105,14 @@ const syncWhole = (known: readonly CardThread[], actions: CardActions): void => 
   else drawWhole(whole, thread, actions);
 };
 
-// An open thread's header shows the question once the question itself has scrolled out under it.
+// An open thread's header shows the question once the question itself has scrolled out under it. In a
+// panel that is hidden everything measures 0.
 const markStuck = (within: ParentNode): void => {
   const stuck = [...within.querySelectorAll<HTMLElement>(".card.open")].map((card) => {
     const head = card.querySelector(".card-head")?.getBoundingClientRect();
     const question = card.querySelector(".msg")?.getBoundingClientRect();
-    return [card, head && question && question.bottom <= head.bottom] as const;
+    const isOut = head && question && question.height > 0 && question.bottom <= head.bottom;
+    return [card, isOut] as const;
   });
   for (const [card, isStuck] of stuck) card.classList.toggle("stuck", isStuck);
 };
