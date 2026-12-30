@@ -316,7 +316,9 @@ const ENGINE_OWNED: readonly (readonly [prefix: string, reason: string])[] = [
   ["hooks.", "is written only by the agent's hooks"],
   ["subscriber.", "is written only by the run's subscribers"],
   ["policy.", "is written only by the engine and the agent's hooks, as a policy applies"],
+  ["agent.question.waiting", "is written only by the agent's hooks"],
   ["agent.question.submitted", "is written only by the yok server, as a person sends an answer"],
+  ["agent.question.answered", "is written only by the agent's hooks"],
   ["artifact.updated", "is written only by the yok server, as it changes an artifacts row"],
 ];
 
