@@ -99,6 +99,8 @@ const PUBLIC_RUNTIME_NAMES = [
   "PullRequestSchema",
   "QuestionAnsweredEvent",
   "QuestionAskedEvent",
+  "QuestionSubmittedEvent",
+  "QuestionWaitingEvent",
   "RepositorySchema",
   "ResolvedTiersSchema",
   "SAMSKARA_SUBSCRIBER",

@@ -104,6 +104,9 @@ export const AskedQuestionSchema = z.strictObject({
   question: NonEmptyStringSchema,
   header: z.string().optional(),
   options: z.array(z.string()),
+  // what each option means, in the order of options; "" for one the agent did not describe
+  descriptions: z.array(z.string()).exactOptional(),
+  multiSelect: z.boolean().exactOptional(),
 });
 export type AskedQuestion = z.infer<typeof AskedQuestionSchema>;
 
@@ -111,13 +114,33 @@ export type AskedQuestion = z.infer<typeof AskedQuestionSchema>;
 export const TriggerKindSchema = z.enum(["pull-request"]);
 export type TriggerKind = z.infer<typeof TriggerKindSchema>;
 
+export const AnsweredQuestionSchema = z.strictObject({
+  question: NonEmptyStringSchema,
+  answer: z.string(),
+  notes: z.string().optional(),
+});
+export type AnsweredQuestion = z.infer<typeof AnsweredQuestionSchema>;
+
 // Why a running run waits on the person. node is the step that was running, when one was.
 const blockerFields = { node: NonEmptyStringSchema.optional(), since: z.iso.datetime() };
 export const BlockerSchema = z.discriminatedUnion("reason", [
   z.strictObject({
     ...blockerFields,
     reason: z.literal("question"),
-    details: z.strictObject({ questions: z.array(AskedQuestionSchema).min(1) }),
+    details: z.strictObject({
+      questions: z.array(AskedQuestionSchema).min(1),
+      toolUseId: NonEmptyStringSchema.optional(),
+      // the hook process that takes an answer sent to yok, and when it began to wait
+      waiting: z.strictObject({ pid: z.int().positive(), since: z.iso.datetime() }).optional(),
+      // what a person sent, which the agent has not confirmed yet
+      submitted: z
+        .strictObject({
+          answers: z.array(AnsweredQuestionSchema).min(1),
+          userId: NonEmptyStringSchema.optional(),
+          at: z.iso.datetime(),
+        })
+        .optional(),
+    }),
   }),
   z.strictObject({
     ...blockerFields,

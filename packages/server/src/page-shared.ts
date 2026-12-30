@@ -853,7 +853,7 @@ const MERGE_WORDS = {
 
 export type Said = Readonly<{ state: RunState | "none"; text: string }>;
 
-// The one thing to know about a pull request: that it is in, else what holds it back.
+// What to know about a pull request: that it is in, else what holds it back.
 export const describePullRequest = ({ state, draft, merge, checks }: PRStatus): Said => {
   if (state === "merged") return { state: "done", text: "Merged" };
   if (state === "closed") return { state: "cancelled", text: "Closed" };
@@ -861,16 +861,52 @@ export const describePullRequest = ({ state, draft, merge, checks }: PRStatus): 
   const count = (wanted: PRCheck["state"]): number =>
     checks.filter((check) => check.state === wanted).length;
   const [failed, pending] = [count("failed"), count("pending")];
-  if (failed > 0) {
-    return { state: "failed", text: `${failed} ${failed === 1 ? "check" : "checks"} failed` };
-  }
-  if (merge === "conflicts") return { state: "failed", text: MERGE_WORDS.conflicts[1] };
+  const stops = [
+    ...(merge === "conflicts" ? [MERGE_WORDS.conflicts[1]] : []),
+    ...(failed > 0 ? [`${failed} ${failed === 1 ? "check" : "checks"} failed`] : []),
+  ];
+  if (stops.length > 0) return { state: "failed", text: stops.join(", ") };
   if (pending > 0) {
     return { state: "running", text: `${pending} of ${checks.length} checks still running` };
   }
   const [mark, text] = MERGE_WORDS[merge];
   return { state: mark, text };
 };
+
+// Whether GitHub still works out if an open pull request can be merged. It never does for a draft.
+export const isUndecided = ({ state, draft, merge }: PRStatus): boolean =>
+  state === "open" && !draft && merge === "unknown";
+
+// What the box that confirms a merge says. ready: it can go out. unsure: GitHub gave no answer in
+// time, so the person may try.
+export type MergeAnswer = Readonly<
+  { kind: "ready" } | { kind: "held" | "checking" | "unsure"; text: string }
+>;
+
+export const describeConflict = (base: string): string => `Conflicts with ${base}`;
+
+// status is null when it could not be read. isLate: it was asked for long enough.
+export const answerMerge = (
+  status: PRStatus | null,
+  { base, isLate }: Readonly<{ base: string; isLate: boolean }>,
+): MergeAnswer => {
+  const merge = status?.merge ?? "unknown";
+  if (merge === "ready") return { kind: "ready" };
+  if (merge === "conflicts") return { kind: "held", text: describeConflict(base) };
+  if (merge !== "unknown") return { kind: "held", text: MERGE_WORDS[merge][1] };
+  if (!isLate) return { kind: "checking", text: "Checking…" };
+  return { kind: "unsure", text: "Could not tell whether it can be merged" };
+};
+
+const PULLS_EVERY_MS = 60_000;
+const UNDECIDED_AGAIN_MS = 5_000;
+
+// How long until the pull requests are read again, after UNDECIDED reads in a row that found GitHub
+// still working one out. It can stay so for good, so each wait is longer.
+export const nextPullRead = (undecided: number): number =>
+  undecided === 0
+    ? PULLS_EVERY_MS
+    : Math.min(UNDECIDED_AGAIN_MS * 2 ** (undecided - 1), PULLS_EVERY_MS);
 
 export const describeNeed = (blocker: Blocker): string =>
   blocker.reason === "approval"

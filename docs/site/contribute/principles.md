@@ -60,7 +60,7 @@ The Stop hook sends an agent back when it ends a turn with work owed. The auto-r
 
 ## 8. The engine knows nothing about software.
 
-`next` and `done` know nodes, dependencies, expressions, artifacts, and events. They do not know what a plan is, what a test is, or what a PR is. All of that lives in skills and in the workflow file. There is one exception: a `wait` step can name the trigger `pull-request`. `next` and `done` still see only a wait with a trigger; what a pull request is stays in `trigger-wait.ts` and the server's `pr-watch.ts` ([ADR 0061](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0061-a-run-waits-on-its-pull-request-with-its-session-closed-and-the-server-polls-github.md)).
+`next` and `done` know nodes, dependencies, expressions, artifacts, and events. They do not know what a plan is, what a test is, or what a PR is. All of that lives in skills and in the workflow file. There is one exception: a `wait` step can name the trigger `pull-request`. `next` and `done` still see only a wait with a trigger; what a pull request is stays in `trigger-wait.ts` and the server's `pr-watch.ts` ([ADR 0062](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0062-a-run-waits-on-its-pull-request-with-its-session-closed-and-the-server-polls-github.md)).
 
 **Why.** Version one hard-coded the pipeline into a skill, so changing it for one ticket or one project meant editing prose and hoping. A workflow file you can edit per task is the whole point of the rewrite.
 

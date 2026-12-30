@@ -267,7 +267,7 @@ A note a person leaves on a run's artifact, which yok types into the agent's ses
 _Avoid_: Review comment (for PR review comments)
 
 **Question**:
-Something the agent asks the person and waits on.
+Something the agent asks the person and waits on. The person answers in the agent's own menu or, for Claude, in the form on the run's Overview; the first answer counts.
 
 **Notifier**:
 The built-in subscriber that posts a run's progress to a chat thread.

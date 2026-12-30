@@ -236,6 +236,8 @@ export const runPage = {
   toLatest: () => page.getByRole("button", { name: "Jump to latest" }),
   // what the run needs, with the button that goes there
   now: () => page.locator("#nowBox"),
+  // what was just answered, on the Overview
+  justAnswered: () => page.locator("#answeredRows .answered-row > :last-child"),
   // the Overview's box on the step at hand, its line on how the agent moves, and the step before it
   atWork: () => page.locator("#atNow"),
   active: () => page.locator("#atNow .active"),
@@ -305,6 +307,23 @@ export const runPage = {
       OPEN_MS,
     ),
   sessionReads: (words: string) => page.locator("#sesPanel", { hasText: words }).waitFor(),
+};
+
+// The form on a run's Overview that answers the agent's question. What it reads and picks is of the
+// question that is open.
+export const questionForm = {
+  self: () => page.locator("#askPart form"),
+  tabs: () => questionForm.self().getByRole("tab"),
+  tab: (name: string) => questionForm.self().getByRole("tab", { name }),
+  choice: (label: string) =>
+    page
+      .locator("#askPart fieldset:not([hidden]) .ask-option", { hasText: label })
+      .locator("input"),
+  picked: () => questionForm.self().locator("input:checked"),
+  ownWords: () => page.locator("#askPart fieldset:not([hidden]) textarea"),
+  // goes to the next open question, and sends once there is none
+  main: () => questionForm.self().locator("button[type=submit]"),
+  waited: () => questionForm.self().locator(".ask-waited"),
 };
 
 // The Sessions tab: each session's log, and its subagents' logs.
@@ -577,6 +596,12 @@ export const codeTab = {
   // the mark of a comment under its line
   mark: (author: string) => page.locator(".diffbox .code-mark", { hasText: author }),
   mergeButton: () => page.locator(".pr-merge-main"),
+  // what stands where the merge button does, and the box that asks before a merge or a run
+  mergePlace: () => page.locator(".pr-merge > :not(.pr-pop)"),
+  confirmBox: () => page.locator(".pr-confirm"),
+  confirmButton: () => page.locator(".pr-confirm .primary"),
+  resolveConflicts: () => codeTab.mergePlace().getByRole("button", { name: "Resolve conflicts" }),
+  refusal: () => page.locator('.pr-detail > [role="alert"]'),
   // On the whole pull request, for the team.
   comment: async (words: string): Promise<void> => {
     await page.locator('.pr-tab[data-tab="description"]').click();
@@ -589,6 +614,6 @@ export const codeTab = {
   merge: async (): Promise<void> => {
     await codeTab.mergeButton().click();
     await page.locator(".pr-confirm .primary").click();
-    await page.locator(".pr-merge.pr-outcome").waitFor();
+    await page.locator(".pr-merge .pr-outcome").waitFor();
   },
 };

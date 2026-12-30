@@ -113,6 +113,7 @@ nodes:
             input:
               workspace: "{{ inputs.workspace }}"
               conflicts: "{{ nodes.triage.output.conflicts }}"
+              push: false
 
           # Pushes the round's one commit, and the merge above it.
           - id: fix

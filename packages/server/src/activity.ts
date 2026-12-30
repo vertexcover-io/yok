@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { Event } from "@yok/sdk";
+import type { AnsweredQuestion, Event } from "@yok/sdk";
 import { EVENT_SCHEMAS, nodePath } from "@yok/sdk/internal";
 import * as z from "zod";
 import { PR_NUMBER, skipReason } from "./overview.ts";
@@ -140,6 +140,35 @@ const findQuestion = ({ raw, events }: Around, toolUseId: string | undefined) =>
     return read("agent.question.asked", e)?.payload.toolUseId === toolUseId;
   });
   return asked === undefined ? undefined : { at: asked.ts, ...read("agent.question.asked", asked) };
+};
+
+const RUN_ENDS: ReadonlySet<string> = new Set([
+  "workflow.completed",
+  "workflow.failed",
+  "workflow.cancelled",
+]);
+
+const isRunOver = (events: readonly Event[]): boolean =>
+  RUN_ENDS.has(
+    events.findLast(({ type }) => RUN_ENDS.has(type) || type === "workflow.resumed")?.type ?? "",
+  );
+
+const ENDS_JUST_ANSWERED: ReadonlySet<string> = new Set([
+  "agent.question.asked",
+  "workflow.node.completed",
+  "workflow.node.failed",
+  "workflow.node.cancelled",
+  "workflow.node.interrupted",
+]);
+
+// What a person last answered, until a step ends or the agent asks again. A run that is over shows
+// none, since nothing after its end would clear it.
+export const listJustAnswered = (events: readonly Event[]): readonly AnsweredQuestion[] => {
+  const at = events.findLastIndex(({ type }) => type === "agent.question.answered");
+  const answered = events[at];
+  if (answered === undefined || isRunOver(events)) return [];
+  if (events.slice(at + 1).some(({ type }) => ENDS_JUST_ANSWERED.has(type))) return [];
+  return read("agent.question.answered", answered)?.payload.answers ?? [];
 };
 
 const findLimitEnd = ({ raw, events }: Around): string | null =>
@@ -337,8 +366,10 @@ const WRITERS: Writers = {
     const asked = findQuestion(around, payload.toolUseId);
     const titleOf = (question: string): string | null =>
       asked?.payload?.questions.find((q) => q.question === question)?.header ?? null;
+    const { userId } = payload;
     return {
-      line: say(around, "person", "Answered", {
+      line: say(around, "person", userId === undefined ? "Answered" : "answered", {
+        by: userId === undefined ? null : { userId },
         tookMs: asked === undefined ? null : msBetween(asked.at, around.raw.ts),
         details: payload.answers.map(({ question, answer }) => ({
           label: titleOf(question),
@@ -610,12 +641,6 @@ const findRound = (
 const isSkippedByPerson = (event: Event): boolean =>
   read("workflow.node.skipped", event)?.payload.skip.reason === "user-skipped";
 
-const RUN_ENDS: ReadonlySet<string> = new Set([
-  "workflow.completed",
-  "workflow.failed",
-  "workflow.cancelled",
-]);
-
 // The run's story from its log: a box for each step, in the order they started, with the lines about
 // the whole run between them. What happens while no step is open gets the next one ready, so it goes
 // into that step's box.
@@ -692,3 +717,15 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
   flush();
   return items.map(closeItem);
 };
+
+const ActorsSchema = z.object({
+  userId: z.string().optional(),
+  comments: z.array(z.object({ userId: z.string().optional() })).optional(),
+});
+
+// The user ids of the people a run's events name.
+export const listActors = (events: readonly Event[]): readonly string[] =>
+  events.flatMap(({ payload }) => {
+    const { userId, comments = [] } = ActorsSchema.safeParse(payload).data ?? {};
+    return [userId, ...comments.map((comment) => comment.userId)].filter((id) => id !== undefined);
+  });

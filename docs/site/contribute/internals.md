@@ -31,7 +31,7 @@ allowed-tools: [Agent, Bash, Read, Write, …]
 tier: deep
 inputs:  { description: …, schema: planning.input.v1 }
 outputs: { description: …, schema: planning.output.v1, module: scripts/plan.ts }
-consumes: [{ artifact: design }]
+consumes: [{ artifact: design, optional: true }]
 produces: [{ artifact: plan }]
 references:
   plan-format: { path: references/plan-sections.md, description: … }
@@ -42,7 +42,7 @@ variables:
 ```
 
 - `outputs.schema` names a key in the `schemas` object the `module` file exports. `done` parses the output with it.
-- `produces` and `consumes` are artifact names. A required produced artifact must be passed to `done`. A consumed one must exist before `next` will start the stage. `done` saves `internal` with each file, and a `files` entry as one `artifacts` row of type `files` whose path is the pattern; the run page lists its files from that table, never by searching the folder.
+- `produces` and `consumes` are artifact names. A required produced artifact must be passed to `done`. A required consumed one must exist before `next` will start the stage. `done` saves `internal` with each file, and a `files` entry as one `artifacts` row of type `files` whose path is the pattern; the run page lists its files from that table, never by searching the folder.
 - `references` are files the agent loads on demand with `yok orchestrate skill ref STAGE.REF`, never by path, so a project's extension applies. A reference that is a script runs with `yok orchestrate skill run STAGE.REF ARGS`.
 - `verifiers` run inside `done`. Each is a function (`module` + `functionName`) or a script (`runtime` + `script`) and must return `{ pass, findings }`.
 - `variables` are named values the workflow's node can set, handed to the skill with the card.
@@ -85,7 +85,7 @@ A run's `status` is `running`, `blocked`, `completed`, `failed` or `cancelled`. 
 
 ## Agent hook
 
-A point in the agent's own session where it calls out and waits for an answer. Yok registers five for Claude through `--settings` at launch, each answered by `yok orchestrate hook NAME --handler HANDLER`:
+A point in the agent's own session where it calls out and waits for an answer. Yok registers six for Claude through `--settings` at launch, each answered by `yok orchestrate hook NAME --handler HANDLER`:
 
 | Hook | Handler | What it does |
 |---|---|---|
@@ -93,7 +93,10 @@ A point in the agent's own session where it calls out and waits for an answer. Y
 | Stop | `continue-workflow` | sends the agent back when it ends a turn with work owed, unless the open node waits for approval; closes the terminal when the run has finished or waits on a trigger |
 | StopFailure | `resume-after-limit`, `record-agent-error` | on a usage limit, or an API error that may pass (`server_error`, `unknown`), pauses and resumes the run; otherwise records the error |
 | PreToolUse | `record-guard`, `record-resumed`, `bash-antipatterns`, `question-notice` | refuses writes to the run's records, records `agent.resumed` for the main agent's Bash call or file edit on a run blocked on anything but an approval or a trigger, flags risky shell, records a question being asked |
-| PostToolUse | `answer-notice` | records the person's answers to questions |
+| PostToolUse | `answer-notice` | records the person's answers to questions, and who sent them when they came from the run's page |
+| PermissionRequest | `answer-wait` | runs beside Claude's question menu, for up to a week, and hands Claude an answer sent from the run's page |
+
+An answer from the run's page goes through the run's events. `answer-wait` records `agent.question.waiting` with its process id, which goes on the `question` blocker, and then looks for new events once a second. The page shows its form while that process is alive. Sending the form records `agent.question.submitted`, which the server refuses once the question is closed, is already answered, or no hook waits for it. The hook gives Claude the answers, Claude closes its menu, and `answer-notice` records `agent.question.answered`, as it does for an answer in the terminal. The hook also ends when the run stops waiting on the question or Claude's process is gone. Claude never runs it in `dontAsk` mode, where it refuses the question itself.
 
 Agent hooks are about the session. Subscribers are about the run. They are different things with the same English word. The handlers live in [packages/core/src/hooks](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks).
 
@@ -123,7 +126,7 @@ The server's 15-second trigger loop does the watching, side by side with startin
 
 To wake a run, the server stores `workflow.trigger.fired`, ends the step with that event's payload as its output, and only then opens the session through the code behind `yok resume`. In the other order the agent would start the wait again. A pull request closed without a merge cancels the run and opens nothing. A session that cannot open is logged and left for `yok resume`. When each run is checked next is kept only in memory, so a server that has just started checks every waiting run at once.
 
-What to do about the items is the workflow's business: the `merge-loop` in `task.yaml` and `quick.yaml` runs [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/SKILL.md), `resolve-merge-conflict`, `fix` and `pr-reply`, then waits again. [ADR 0061](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0061-a-run-waits-on-its-pull-request-with-its-session-closed-and-the-server-polls-github.md).
+What to do about the items is the workflow's business: the `merge-loop` in `task.yaml` and `quick.yaml` runs [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/SKILL.md), `resolve-merge-conflict`, `fix` and `pr-reply`, then waits again. [ADR 0062](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0062-a-run-waits-on-its-pull-request-with-its-session-closed-and-the-server-polls-github.md).
 
 ## Comment
 

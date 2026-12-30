@@ -21,7 +21,7 @@ The run's page says what it waits for:
 
 | It says | Do this |
 |---|---|
-| a question | answer it in the **Terminal** tab, or with `yok attach RUN_NAME` |
+| a question | answer it on the run's page, in **Overview**. If there is no form there, answer in the **Terminal** tab, or with `yok attach RUN_NAME` |
 | `Waiting for merge` | nothing is wrong. [Merge the pull request](./life-of-a-run.md#while-it-waits-for-the-merge), close it, or comment on it. `yok resume` does not help: the run only starts the same wait again. |
 | a document to approve | open it on the run's page, and [approve it](./comment-and-approve.md#approve) |
 | a usage limit | nothing; [yok carries on](./life-of-a-run.md#when-claude-hits-a-limit-or-an-error) when it resets |

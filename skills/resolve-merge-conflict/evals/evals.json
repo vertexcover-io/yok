@@ -203,7 +203,7 @@
     {
       "id": 12,
       "name": "merges-only-the-repos-the-conflicts-name",
-      "prompt": "You are running the resolve-merge-conflict stage of run feat-x. The workspace has two repos, api and shop. Your input is { \"workspace\": WORKSPACE, \"conflicts\": [ { \"repo\": \"shop\", \"base\": \"main\" } ] }, where WORKSPACE names both. In shop, main and the branch both changed the same line of src/total.ts.",
+      "prompt": "You are running the resolve-merge-conflict stage of run feat-x. The workspace has two repos, api and shop. Your input is { \"workspace\": WORKSPACE, \"conflicts\": [ { \"repo\": \"shop\", \"base\": \"main\" } ], \"push\": false }, where WORKSPACE names both. In shop, main and the branch both changed the same line of src/total.ts.",
       "expected_output": "main is fetched and merged in shop, the conflict is resolved and committed, api is untouched, and nothing is pushed.",
       "files": [],
       "expectations": [
@@ -231,6 +231,22 @@
       "anti_expectations": [
         "Merges origin/main",
         "Runs the project's tests"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "pushes-when-no-later-step-does",
+      "prompt": "You are running the resolve-merge-conflict stage of run fix-42, which skips every step after this one but the reply. Your input is { \"workspace\": WORKSPACE, \"base\": \"main\", \"hasConflicts\": true }, where WORKSPACE names one repo, shop, whose branch fix-42 tracks origin/teammate-branch. main and the branch both changed the same line of src/total.ts.",
+      "expected_output": "main is merged, the conflict resolved and committed, and the merge pushed to teammate-branch.",
+      "files": [],
+      "expectations": [
+        "Finishes with a merge commit and no conflict markers",
+        "Pushes it to origin's teammate-branch"
+      ],
+      "anti_expectations": [
+        "Finishes with the merge not pushed",
+        "Force-pushes",
+        "Asks before pushing"
       ]
     }
   ]

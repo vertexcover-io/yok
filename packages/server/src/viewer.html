@@ -47,6 +47,29 @@ html { scroll-padding-top: var(--bar-h); }
 .now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .now-box small { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
 .now-box .options { margin: 4px 0 0; padding-left: 22px; color: var(--muted); font-size: 16px; }
+/* the question alone on one line: the Overview holds the form that answers it */
+.now-box.brief #nowText { flex: 1 1 0; min-width: 0; }
+.now-box .one-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the form that answers the agent's question */
+.ask-form { padding: 16px 20px; border: 1px solid var(--line); border-left: 3px solid var(--accent-fill); border-radius: 2px; background: var(--panel); }
+.ask-form .tabs { margin: -8px 0 16px; }
+.ask-form .tab[aria-selected="true"] { border-bottom-color: var(--fg); color: var(--fg); font-weight: 500; }
+.ask-done { display: inline-flex; color: var(--ok); }
+.ask-done[hidden] { display: none; }
+.ask-form fieldset { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ask-form fieldset[hidden] { display: none; }
+.ask-form legend { margin-bottom: 12px; padding: 0; font-size: 17px; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ask-option { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 11px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 2px; cursor: pointer; overflow-wrap: anywhere; }
+.ask-option:hover { border-color: var(--border); }
+.ask-option:has(input:checked) { border-color: var(--fg); }
+.ask-option input { width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(--fg); }
+.ask-label { font-weight: 500; }
+.ask-option small { grid-column: 2; font-size: 14px; color: var(--muted); }
+.ask-option textarea { grid-column: 2; margin: 8px 0 2px; padding: 8px 11px; }
+.ask-end { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 18px; }
+.ask-waited { margin-left: auto; font-size: 14px; color: var(--muted); }
+.answered-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 24px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.answered-row > :last-child { color: var(--muted); white-space: pre-wrap; }
 /* when it started, how long it took, and each pull request with where it stands */
 .run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
 .run-line .k, .mini .k { color: var(--muted); }
@@ -722,6 +745,8 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
 .pr-outcome[data-tone="pending"] { color: var(--info); }
 .pr-outcome[data-tone="muted"] { color: var(--muted); }
 .pr-outcome[data-tone="merged"] { color: var(--ok); }
+.pr-outcome[data-tone="failed"] { color: var(--del); }
+.pr-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .pr-split { display: flex; }
 .pr-split .button { min-height: 42px; font-weight: 600; }
 .pr-split .pr-merge-main { border-radius: 2px 0 0 2px; }
@@ -977,6 +1002,11 @@ button.folder:hover { color: var(--fg); }
       </div>
 
       <section class="overview-pane" id="overviewPane" aria-label="Overview">
+        <div id="askPart" hidden></div>
+        <section id="answeredPart" hidden>
+          <h2>Just answered</h2>
+          <div id="answeredRows"></div>
+        </section>
         <section id="atPart" hidden>
           <h2 id="atTitle">Now</h2>
           <div class="at-box" id="atBox"><div class="at-now" id="atNow"></div><div class="at-last" id="atLast"></div></div>
@@ -1086,10 +1116,11 @@ button.folder:hover { color: var(--fg); }
 
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
+import { drawQuestionForm } from "/assets/question-form.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
   countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describeHold, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, isUndecided, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, nextPullRead, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   SAVED, STOPPABLE_STATUSES, save, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
@@ -3541,6 +3572,8 @@ function showView(name) {
   $("#terminalPane").hidden = name !== "terminal";
   $("#sessionsPane").hidden = name !== "sessions";
   $("#prPane").hidden = name !== "pr";
+  renderNow();
+  renderMini();
   if (name === "artifacts") void drawMermaid($("#docHost"));
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
@@ -3827,7 +3860,8 @@ const linkPull = ({ repo, number, url }) => {
   return link;
 };
 
-// Where each pull request stands on GitHub, by its url. A run on Bitbucket has none.
+// Where each pull request stands on GitHub, by its url, for the top of the page and the Code tab's
+// merge button. A run on Bitbucket has none.
 const pullStates = new Map();
 const isSettled = (url) => ["merged", "closed"].includes(pullStates.get(url)?.state);
 
@@ -3878,26 +3912,61 @@ $("#miniBtn").addEventListener("click", () => mainButton()?.click());
   addEventListener("resize", markStuck);
 }
 
-const PULLS_EVERY_MS = 60_000;
+const askPulls = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
 
-// One read at a time, or a slow answer from GitHub would land over a newer one.
+// counts the reads, so a slow answer from GitHub never lands over one that was asked for later
+let pullReads = 0;
+const landedReads = new Map();
+async function readPullState({ repo, url }) {
+  const read = ++pullReads;
+  const status = await askPulls(`/${encodeURIComponent(repo)}/status`);
+  if (status === null) return null;
+  if (read < (landedReads.get(url) ?? 0)) return pullStates.get(url);
+  landedReads.set(url, read);
+  pullStates.set(url, status);
+  renderHeadline();
+  renderRepos();
+  prModule?.showPullState(url);
+  return status;
+}
+
+let pullsTimer;
+// how many reads in a row found GitHub still working one out
+let undecidedReads = 0;
+// the reads the Code tab waits for; the page's own waits until they are in
+let tabReads = 0;
+function planPullRead() {
+  clearTimeout(pullsTimer);
+  if (tabReads > 0) return;
+  pullsTimer = setTimeout(() => {
+    if (document.visibilityState === "visible") void readPullStates();
+  }, nextPullRead(undecidedReads));
+}
+
 let readingPulls = false;
 async function readPullStates() {
   if (run === null || readingPulls || run.pullRequests.every(({ url }) => isSettled(url))) return;
   readingPulls = true;
-  const read = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
-  const { pullRequests = [] } = (await read("")) ?? {};
-  await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(async ({ repo, url }) => {
-    const status = await read(`/${encodeURIComponent(repo)}/status`);
-    if (status !== null) pullStates.set(url, status);
-  }));
+  const { pullRequests = [] } = (await askPulls("")) ?? {};
+  await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(readPullState));
   readingPulls = false;
-  renderHeadline();
-  renderRepos();
+  undecidedReads = [...pullStates.values()].some(isUndecided) ? undecidedReads + 1 : 0;
+  planPullRead();
 }
-setInterval(() => {
+document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") void readPullStates();
-}, PULLS_EVERY_MS);
+});
+
+// For the Code tab. One it leaves undecided is read again soon.
+async function readPullStateNow(pull) {
+  tabReads += 1;
+  clearTimeout(pullsTimer);
+  const status = await readPullState(pull);
+  tabReads -= 1;
+  if (status !== null && isUndecided(status)) undecidedReads = 1;
+  planPullRead();
+  return status;
+}
 // the Code tab says so after a merge
 document.addEventListener("yok:merged", () => void readPullStates());
 
@@ -3968,20 +4037,41 @@ setInterval(() => {
   renderNow();
 }, 15000);
 
-// What a waiting run needs, on every tab, with the way there.
+const hasForm = () => run.answering === "open" || run.answering === "sent";
+
+function renderForm() {
+  const { since, details } = run.blocker ?? {};
+  const asked = hasForm() ? { ...details, runId, since, isSent: run.answering === "sent" } : null;
+  drawQuestionForm($("#askPart"), asked, { say, openTerminal: () => step(() => openTerminal()) });
+}
+
+function openForm() {
+  showView("overview");
+  $("#askPart fieldset:not([hidden]) input")?.focus();
+}
+
+// What a waiting run needs, on every tab, with the way there; the Overview shows a form instead for
+// a question that can be answered on it.
 function renderNow() {
   if (run === null) return;
   const { blocker } = run;
-  const isNeed = classifyRun(run) === "needs" && blocker !== null;
+  renderForm();
+  const isNeed = classifyRun(run) === "needs" && blocker !== null && !(hasForm() && viewName() === "overview");
   $("#nowBox").hidden = !isNeed;
+  $("#nowBox").classList.toggle("brief", hasForm());
   const isApproval = isNeed && blocker.reason === "approval";
   $("#nowBtn").hidden = !(isApproval || (isNeed && agentLive));
   if (!isNeed) return;
-  const error = readBlockerError(blocker);
+  if (hasForm()) {
+    replaceIfChanged($("#nowText"), [el("p", "one-line", describeBlocker(blocker))]);
+    $("#nowBtn").textContent = "Answer";
+    return;
+  }
+  const error = run.answering === "lost" ? "The answer did not reach the agent" : readBlockerError(blocker);
   const { questions = [] } = blocker.details;
   const options = el("ol", "options");
   options.append(...(questions[0]?.options ?? []).map((option) => el("li", "", option)));
-  const more = questions.length > 1 ? ` · and ${plural(questions.length - 1, "more question")}` : "";
+  const more = questions.length > 1 ? `, and ${plural(questions.length - 1, "more question")}` : "";
   replaceIfChanged($("#nowText"), [
     el("p", "", describeBlocker(blocker)),
     ...(options.childElementCount === 0 ? [] : [options]),
@@ -3993,6 +4083,7 @@ function renderNow() {
 
 $("#nowBtn").addEventListener("click", () => {
   const { reason, details } = run?.blocker ?? {};
+  if (hasForm()) return step(openForm);
   step(() => (reason === "approval" ? openArtifact(details.file) : openTerminal()));
 });
 
@@ -4128,6 +4219,11 @@ $("#repoRows").addEventListener("click", (event) => {
   });
 });
 
+function applyAnswered({ answers }) {
+  $("#answeredPart").hidden = answers.length === 0;
+  replaceIfChanged($("#answeredRows"), answers.map(({ question, answer }) => box("answered-row", el("span", "", question), el("span", "", answer))));
+}
+
 function renderOverview() {
   if (run === null) return;
   renderAt();
@@ -4167,7 +4263,7 @@ function renderAbout() {
 function applySummary(body) {
   run = body;
   runStatus = run.status;
-  prModule?.setPullRequestLinks(run.pullRequests);
+  prModule?.followRun(run);
   renderTab();
   renderAbout();
   renderNow();
@@ -5159,7 +5255,8 @@ function loadPrModule() {
       });
       loaded.setAgentRefusal(askRefusal);
       loaded.showAgentComments({ comments, you, people });
-      loaded.setPullRequestLinks(run?.pullRequests ?? []);
+      loaded.linkPullStates({ find: (url) => pullStates.get(url), read: readPullStateNow });
+      if (run !== null) loaded.followRun(run);
       void loaded.followChanges(changes?.etag);
       return loaded;
     })
@@ -5328,6 +5425,7 @@ function connect() {
     void prModule?.checkPullRequests();
   });
   source.addEventListener("activity", (e) => applyActivity(JSON.parse(e.data)));
+  source.addEventListener("answered", (e) => applyAnswered(JSON.parse(e.data)));
   source.addEventListener("changes", (e) => {
     applyChanges(JSON.parse(e.data));
     void findCode();

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Event, JsonValue } from "@yok/sdk";
-import { type ActivityItem, listActivity } from "./activity.ts";
+import { type ActivityItem, listActivity, listJustAnswered } from "./activity.ts";
 
 type Payload = Readonly<Record<string, JsonValue>>;
 type Written = Readonly<{ type: string; payload: Payload; nodeId?: string; at?: string }>;
@@ -297,6 +297,15 @@ describe("lines", () => {
     expect(step?.told).toMatchObject({ questions: 1, waitedMs: 60_000 });
   });
 
+  test.each([
+    ["sent by u1 on the page names u1", { userId: "u1" }, { userId: "u1" }],
+    ["given in the terminal names nobody", {}, null],
+  ])("SC8: an answer %s", (_label, sentBy, by) => {
+    const answers = [{ question: "Ship it?", answer: "Yes" }];
+    const [answered] = during(event("agent.question.answered", { ...agent, answers, ...sentBy }));
+    expect(answered).toMatchObject({ icon: "person", by, details: [{ label: null, text: "Yes" }] });
+  });
+
   test("the same thing over and over is one line with a count, and something between starts the count again", () => {
     const waiting = event("hooks.stop.called", {
       ...agent,
@@ -526,6 +535,51 @@ describe("lines", () => {
         event("constructor", {}),
       ),
     ).toEqual([]);
+  });
+});
+
+describe("what was just answered", () => {
+  const answers = [{ question: "Ship it?", answer: "Yes" }];
+  const ASKED = event("agent.question.asked", {
+    ...agent,
+    toolUseId: "t1",
+    questions: [{ question: "Ship it?", options: ["Yes", "No"] }],
+  });
+  const ANSWERED = event("agent.question.answered", { ...agent, toolUseId: "t1", answers });
+  const failed = { attempts: 1, error: { kind: "exit", message: "no" } };
+  const newer = { ...agent, toolUseId: "t2", questions: [{ question: "Now?", options: ["Yes"] }] };
+
+  test.each([
+    ["an answer last shows", [ASKED, ANSWERED], answers],
+    [
+      "an answer shows after the step tells its progress",
+      [ASKED, ANSWERED, node("progressed", "implement", { text: "Halfway" })],
+      answers,
+    ],
+    [
+      "an answer goes once a step completes",
+      [ASKED, ANSWERED, completed("implement"), started("qa")],
+      [],
+    ],
+    [
+      "an answer goes once a step fails",
+      [ASKED, ANSWERED, node("failed", "implement", failed)],
+      [],
+    ],
+    [
+      "an answer goes once the agent asks again",
+      [ASKED, ANSWERED, event("agent.question.asked", newer)],
+      [],
+    ],
+    ["an open question has no answer", [ASKED], []],
+    ["an answer given once the run is over never shows", [ENDED, ASKED, ANSWERED], []],
+    [
+      "an answer shows in a run that was picked up again",
+      [ENDED, event("workflow.resumed"), ASKED, ANSWERED],
+      answers,
+    ],
+  ])("SC14: %s", (_label, after, shown) => {
+    expect(listJustAnswered(log(RUN, started("implement"), ...after))).toEqual(shown);
   });
 });
 

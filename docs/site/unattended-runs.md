@@ -17,7 +17,7 @@ Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#s
 
 | Where it stops | What you see | What to do |
 |---|---|---|
-| review, QA or fix, except on Codex or a [schedule](./schedules.md) | `blocked`, with one question | answer it in the **Terminal** tab |
+| review, QA or fix, except on Codex or a [schedule](./schedules.md) | `blocked`, with its question | answer it on the run's page, in **Overview** or in the **Terminal** tab |
 | any other step | `failed`, with the questions listed | settle them, then `yok retry RUN_NAME --answered` |
 
 A check that failed three times in a row on the waiting pull request is such a question. On Codex or a schedule, the run leaves the check, says so on the pull request, and goes on waiting.

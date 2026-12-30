@@ -106,7 +106,10 @@ export const QuestionInputSchema = z.looseObject({
       z.looseObject({
         question: NonEmptyStringSchema,
         header: z.string().optional(),
-        options: z.array(z.looseObject({ label: z.string() })).default([]),
+        options: z
+          .array(z.looseObject({ label: z.string(), description: z.string().optional() }))
+          .default([]),
+        multiSelect: z.boolean().optional(),
       }),
     )
     .min(1),
@@ -115,10 +118,14 @@ export const QuestionInputSchema = z.looseObject({
 export const parseQuestionCall = (toolInput: Readonly<Record<string, unknown>>): ToolCall => {
   const parsed = QuestionInputSchema.safeParse(toolInput);
   if (!parsed.success) return OTHER_TOOL;
-  const questions = parsed.data.questions.map(({ question, header, options }) => ({
+  const questions = parsed.data.questions.map(({ question, header, options, multiSelect }) => ({
     question,
     ...(header === undefined ? {} : { header }),
     options: options.map((option) => option.label),
+    ...(options.some((option) => option.description)
+      ? { descriptions: options.map((option) => option.description ?? "") }
+      : {}),
+    ...(multiSelect === true ? { multiSelect } : {}),
   }));
   return { kind: "question", questions };
 };

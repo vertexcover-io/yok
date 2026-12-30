@@ -1252,6 +1252,95 @@ describe("blocker", () => {
     expect(project([designRunning, allowed(2), ended]).questionAllowed).toEqual(gate);
   });
 
+  describe("answering a question on Overview", () => {
+    const database = {
+      question: "Which databases should the cards go in?",
+      header: "Database",
+      options: ["Postgres", "SQLite"],
+      descriptions: ["One server", ""],
+      multiSelect: true,
+    };
+    const answers = [{ question: database.question, answer: "Postgres, SQLite" }];
+    const askedBy = (toolUseId: string) =>
+      runEvent(2, "agent.question.asked", { ...session, toolUseId, questions: [database] });
+    const waitingFor = (toolUseId: string) =>
+      runEvent(3, "agent.question.waiting", { ...session, toolUseId, pid: 4242 });
+    const submittedFor = (toolUseId: string) =>
+      runEvent(4, "agent.question.submitted", { toolUseId, answers, userId: "u1" });
+    const answeredFor = (ids: Readonly<{ toolUseId?: string }>) =>
+      runEvent(5, "agent.question.answered", { ...session, ...ids, answers, userId: "u1" });
+    const blocker = (extra: object) => ({
+      reason: "question",
+      node: "design",
+      since: at(2),
+      details: { questions: [database], toolUseId: "tu1", ...extra },
+    });
+    const opened = [designRunning, askedBy("tu1")];
+    const waiting = { pid: 4242, since: at(3) };
+    const submitted = { answers, userId: "u1", at: at(4) };
+
+    test("SC1: call tu1's question holds its descriptions and choice of several, then its waiting hook, then the answers u1 sent", () => {
+      const steps = [
+        opened,
+        [...opened, waitingFor("tu1")],
+        [...opened, waitingFor("tu1"), submittedFor("tu1")],
+      ].map(project);
+
+      expect(steps.map((state): unknown => state.blockers)).toEqual([
+        [blocker({})],
+        [blocker({ waiting })],
+        [blocker({ waiting, submitted })],
+      ]);
+      expect(steps.map((state) => StateSchema.safeParse(state).success)).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    });
+
+    test.each([
+      ["call tu1", { toolUseId: "tu1" }],
+      ["no call id", {}],
+    ])("SC1: an answer for %s puts the run that waits on tu1 back to running", (_label, ids) => {
+      const sent = [...opened, waitingFor("tu1"), submittedFor("tu1")];
+      expect(project(sent).status).toBe("blocked");
+      unblockedState(project([...sent, answeredFor(ids)]));
+    });
+
+    test.each([
+      ["waiting", waitingFor("tu2")],
+      ["submitted", submittedFor("tu2")],
+      ["answered", answeredFor({ toolUseId: "tu2" })],
+    ])("SC1: a %s event for call tu2 leaves tu1's question as it was", (_label, event) => {
+      const { status, blockers } = project([...opened, event]);
+      expect<unknown>([status, blockers]).toEqual(["blocked", [blocker({})]]);
+    });
+
+    test("SC2: a question and its answer stored before calls were kept on the blocker still block the run and unblock it", () => {
+      const stored = runEvent(2, "agent.question.asked", {
+        ...session,
+        toolUseId: "tu1",
+        questions: [question],
+      });
+      const answer = runEvent(3, "agent.question.answered", {
+        ...session,
+        toolUseId: "tu1",
+        answers: [{ question: question.question, answer: "Approve" }],
+      });
+      expect(project([designRunning, stored]).status).toBe("blocked");
+      unblockedState(project([designRunning, stored, answer]));
+
+      const savedBlocked = StateSchema.parse({
+        ...project([designRunning]),
+        status: "blocked",
+        blockers: [{ ...onDesign, reason: "question", details: { questions: [question] } }],
+      });
+      unblockedState(
+        projectEvents({ state: savedBlocked, events: [answer], handlers: builtInHandlers }),
+      );
+    });
+  });
+
   const file = "artifacts/design.md";
   const approvalRequested = (seq: number) =>
     runEvent(seq, "artifact.approval.requested", { path: file }, design);

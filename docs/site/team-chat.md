@@ -39,7 +39,7 @@ Each run has one thread.
 | waiting for a usage limit | yes |
 | a step started or finished, with a summary | no |
 
-The files a step makes, such as the plan and the proof report, are posted in the thread too. You answer and approve in yok, not in Slack: use the run's page or its terminal.
+The files a step makes, such as the plan and the proof report, are posted in the thread too. You answer and approve in yok, not in Slack, on the [run's page](./follow-your-runs.md#answer-the-agent-s-question) or in its terminal.
 
 To keep a step out of the thread, set `notify: false` on it in the [workflow](./workflow-file.md).
 

@@ -27,6 +27,7 @@ import type {
 } from "@yok/sdk";
 import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
 import {
+  appendRunEventIf,
   type Comment,
   type CommentAuthor,
   type CommentDraft,
@@ -34,6 +35,7 @@ import {
   commentRepliedEvent,
   commentResolvedEvent,
   commentsAddedEvent,
+  findQuestion,
   type ISessionStore,
   listApprovals,
   type SessionDetail,
@@ -44,7 +46,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import * as z from "zod";
-import { listActivity } from "./activity.ts";
+import { listActivity, listActors, listJustAnswered } from "./activity.ts";
 import type { Vars } from "./api.ts";
 import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
 import { findAfterRunRefusal } from "./chat.ts";
@@ -69,6 +71,8 @@ import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
 import HIGHLIGHT_WORKER_JS from "./generated/highlight-worker.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import QUESTION_FORM_JS from "./generated/question-form.js" with { type: "text" };
 import HOME_HTML from "./home.html" with { type: "text" };
 import {
   findViewedRun,
@@ -78,6 +82,7 @@ import {
   type ReadyRun,
   type RoundsByLoop,
   type RunFiles,
+  readAnswering,
   readRunFiles,
   requireReadyRun,
   type Step,
@@ -500,6 +505,19 @@ const findAskRefusal = (page: ReadyRun, state: State | null): string | null => {
   return readPolicies(page.run.policies ?? state?.policies).interaction ? null : INTERACTION_OFF;
 };
 
+const ALREADY_ANSWERED = "This question was already answered.";
+
+// Why this call's question takes no answer here now, or null.
+const findAnswerRefusal = (state: State | null, toolUseId: string): string | null => {
+  const question = state === null ? undefined : findQuestion(state, toolUseId);
+  if (question === undefined) return "This question is no longer open.";
+  const answering = readAnswering(question);
+  if (answering === "open") return null;
+  return answering === "sent"
+    ? ALREADY_ANSWERED
+    : "This question now takes an answer only in the terminal.";
+};
+
 // The signed-in person, on a server with sign-in, and whether the run was going as they wrote.
 const readAuthor = (c: Context<{ Variables: Vars }>, state: State | null): CommentAuthor => ({
   userId: c.get("caller")?.userId,
@@ -541,6 +559,8 @@ const placeDrafts = async (
 const BatchSchema = z.strictObject({ comments: z.array(CommentDraftSchema).min(1).max(50) });
 const FollowUpSchema = z.strictObject({ text: z.string().trim().min(1) });
 const ResolveSchema = z.strictObject({ resolved: z.boolean() });
+// one answer for each question of the call, in its order
+const AnswersSchema = z.strictObject({ answers: z.array(z.string().trim().min(1)).min(1) });
 const OpenSchema = z.strictObject({
   path: NonEmptyStringSchema,
   line: z.number().int().positive().optional(),
@@ -578,7 +598,8 @@ type FilesBody = Readonly<{
   files: readonly ArtifactEntry[];
 }>;
 // askRefusal: why the run takes no agent comment now, or null; the page shows it on Ask agent
-// you: the caller's user id, or null with no sign-in; people: each author's GitHub login, else name
+// you: the caller's user id, or null with no sign-in; people: the name of each comment's author, and
+// of each person the activity tells of
 type CommentsBody = Readonly<{
   comments: readonly PlacedComment[];
   delivery: unknown;
@@ -607,21 +628,31 @@ const stepsBody = (
 };
 
 // A user removed since is left out, and the page shows their words as a teammate's.
-const namePeople = (comments: readonly Comment[], users: UsersById): Record<string, string> =>
+const namePeople = (
+  comments: readonly Comment[],
+  events: readonly Event[],
+  users: UsersById,
+): Record<string, string> =>
   Object.fromEntries(
-    comments
-      .flatMap((c) => [c.userId, ...c.thread.map((entry) => entry.userId)])
-      .flatMap((id) => {
-        const user = id === undefined ? undefined : users[id];
-        return id === undefined || user === undefined ? [] : [[id, user.name] as const];
-      }),
+    [
+      ...comments.flatMap((c) => [c.userId, ...c.thread.map((entry) => entry.userId)]),
+      ...listActors(events),
+    ].flatMap((id) => {
+      const user = id === undefined ? undefined : users[id];
+      return id === undefined || user === undefined ? [] : [[id, user.name] as const];
+    }),
   );
+
+type CommentReaders = Readonly<{
+  you: string | null;
+  users: UsersById;
+  events: readonly Event[];
+}>;
 
 const commentsBody = async (
   deps: ViewerDeps,
   page: Exclude<ViewedRun, { kind: "missing" }>,
-  you: string | null,
-  users: UsersById,
+  { you, users, events }: CommentReaders,
 ): Promise<CommentsBody> => {
   if (page.kind === "starting") {
     return { comments: [], delivery: null, askRefusal: "run has no name yet", you, people: {} };
@@ -636,7 +667,7 @@ const commentsBody = async (
     delivery: lastDelivery(page.run.id) ?? null,
     askRefusal: findAskRefusal(page, state),
     you,
-    people: namePeople(comments, users),
+    people: namePeople(comments, events, users),
   };
 };
 
@@ -765,6 +796,7 @@ const streamRun = async (
       await sendChanged(stream, sent, "steps", stepsBody(runFiles, rounds.byLoop));
       if (fresh.length > 0 || !sent.has("activity")) {
         await sendChanged(stream, sent, "activity", { items: listActivity(events) });
+        await sendChanged(stream, sent, "answered", { answers: listJustAnswered(events) });
       }
     }
     const users = await usersById(deps.storage);
@@ -773,7 +805,7 @@ const streamRun = async (
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
     await sendChanged(stream, sent, "sessions", { sessions: await deps.sessions.listForRun(id) });
     // compared before rendering, so an unchanged run's replies are not rendered again every poll
-    const comments = await commentsBody(deps, page, you, users);
+    const comments = await commentsBody(deps, page, { you, users, events });
     const plain = JSON.stringify(comments);
     if (sent.get("plain comments") !== plain) {
       sent.set("plain comments", plain);
@@ -821,6 +853,11 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     )
     .get("/assets/comment-card.js", (c) =>
       c.body(COMMENT_CARD_JS as string, 200, {
+        "content-type": "text/javascript; charset=utf-8",
+      }),
+    )
+    .get("/assets/question-form.js", (c) =>
+      c.body(QUESTION_FORM_JS as string, 200, {
         "content-type": "text/javascript; charset=utf-8",
       }),
     )
@@ -884,7 +921,8 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       if (page instanceof Response) return page;
       const you = c.get("caller")?.userId ?? null;
       const users = await usersById(deps.storage);
-      return c.json(withEntryHtml(await commentsBody(deps, page, you, users)));
+      const events = await deps.storage.runs.readEvents(page.run.id);
+      return c.json(withEntryHtml(await commentsBody(deps, page, { you, users, events })));
     })
     .post("/runs/:id/comments", async (c) => {
       const id = c.req.param("id");
@@ -916,6 +954,37 @@ export const viewerRoutes = (deps: ViewerDeps) =>
         if (toAgent) void scheduleDelivery(id, deps);
         return c.json({ comments: added }, 201);
       });
+    })
+    .post("/runs/:id/questions/:toolUseId/answers", async (c) => {
+      const page = await requireReadyRun(c, deps);
+      if (page instanceof Response) return page;
+      const body = AnswersSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) return c.text("invalid answers", 400);
+      const { answers } = body.data;
+      const { id, cwd } = page.run;
+      const toolUseId = c.req.param("toolUseId");
+      const state = await readStateOrNull(deps.storage, id);
+      const refusal = findAnswerRefusal(state, toolUseId);
+      if (state === null || refusal !== null) return c.text(refusal ?? ALREADY_ANSWERED, 409);
+      const questions = findQuestion(state, toolUseId)?.details.questions ?? [];
+      if (questions.length !== answers.length) return c.text("invalid answers", 400);
+      const userId = c.get("caller")?.userId;
+      const payload = {
+        toolUseId,
+        answers: questions.map(({ question }, i) => ({ question, answer: answers[i] ?? "" })),
+        ...(userId === undefined ? {} : { userId }),
+      };
+      const stored = await appendRunEventIf(
+        deps.storage,
+        { id, cwd, name: basename(page.runDir) },
+        { type: "agent.question.submitted", source: "viewer", payload },
+        // the terminal, or somebody else, may have answered since the read above
+        (latest) => findAnswerRefusal(latest, toolUseId) === null,
+      );
+      if (stored.ok) return c.json({ sent: true }, 201);
+      if (stored.error === "condition-failed") return c.text(ALREADY_ANSWERED, 409);
+      deps.log.error({ runId: id, error: stored.error }, "an answer was not stored");
+      return c.text("the answer was not stored; the server log has the reason", 500);
     })
     .post("/runs/:id/open", async (c) => {
       const page = await requireReadyRun(c, deps);

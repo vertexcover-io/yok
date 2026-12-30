@@ -51,6 +51,7 @@ import {
   WorkflowRunSchema,
 } from "@yok/sdk";
 import {
+  appendRunEvent,
   type EventDraft,
   memorySessionStore,
   memoryStorage,
@@ -61,6 +62,7 @@ import { websocket } from "hono/bun";
 import * as z from "zod";
 import { createApi } from "./app.ts";
 import { createYokClient } from "./client.ts";
+import { conflictFix } from "./conflict-fix.ts";
 import { type DispatchDeps, dispatchCommand } from "./dispatch.ts";
 import {
   EMPTY_BOX,
@@ -352,6 +354,70 @@ describe("POST /runs", () => {
       expect((await deps.storage.runs.listRuns()).map((run) => run.source)).toEqual([source]);
     },
   );
+
+  test("the page starts one run at a time to resolve a pull request's conflicts, counting a start still in its checks, and holds up no other pull request and no other way of starting", async () => {
+    const checked = Promise.withResolvers<void>();
+    const checking = Promise.withResolvers<void>();
+    const deps = {
+      ...(await buildDeps(launchesOk)),
+      checkCheckout: (async (input) => {
+        checking.resolve();
+        await checked.promise;
+        return readyCheckout(input);
+      }) satisfies CheckCheckout,
+    };
+    await tempWorkspace(deps.storage);
+    const app = createApi(deps);
+    const startFix = (number: number | string, source = "web") =>
+      app.request("/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-yok-source": source },
+        body: JSON.stringify(
+          conflictFix({ project: "demo", pr: `https://github.com/o/alpha/pull/${number}` }),
+        ),
+      });
+
+    const first = startFix(7);
+    await checking.promise;
+    expect((await startFix(7)).status).toBe(409);
+    expect((await startFix("7/files")).status).toBe(409);
+    checked.resolve();
+    expect((await first).status).toBe(201);
+    expect((await startFix(7)).status).toBe(409);
+    expect((await startFix(8)).status).toBe(201);
+    expect((await startFix(7, "pr-comment")).status).toBe(201);
+
+    const [run] = (await deps.storage.runs.listRuns()).filter(({ source }) => source === "web");
+    expect(run?.skips).toEqual(conflictFix({ project: "demo", pr: "" }).skip);
+  });
+
+  test("a start its checks refuse leaves the pull request free for the next one", async () => {
+    const refused = summarize([
+      { name: "git-host", status: "fail", optional: false, detail: "gh is missing", fix: [] },
+    ]);
+    let checks = 0;
+    const deps = {
+      ...(await buildDeps(launchesOk)),
+      checkCheckout: (async (input) => {
+        checks += 1;
+        const ready = await readyCheckout(input);
+        return checks === 1 ? { ...ready, report: refused } : ready;
+      }) satisfies CheckCheckout,
+    };
+    await tempWorkspace(deps.storage);
+    const app = createApi(deps);
+    const startFix = () =>
+      app.request("/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-yok-source": "web" },
+        body: JSON.stringify(
+          conflictFix({ project: "demo", pr: "https://github.com/o/alpha/pull/7" }),
+        ),
+      });
+
+    expect((await startFix()).status).toBe(400);
+    expect((await startFix()).status).toBe(201);
+  });
 
   test("SC302, SC2013: a doctor that blocks refuses the run with its report, records nothing and leaves the projects unchanged and the project ready", async () => {
     let launched = false;
@@ -1676,6 +1742,40 @@ describe("createRoot caller gate", () => {
     expect(payloads).toEqual([
       { comments: [expect.objectContaining({ id: "c1", userId })] },
       expect.objectContaining({ id: "c1", by: "user", userId }),
+    ]);
+  });
+
+  test("SC13: on a gated server a signed-out caller's answer to the agent's question gets 401 and nothing is stored, and the signed-in person's is taken", async () => {
+    const { app, deps, cookie, userId } = await gatedRoot();
+    const { storage } = deps;
+    const run = await storage.runs.findRun("r-1");
+    if (run === undefined) throw new Error("no run r-1");
+    await storage.runs.removeRun("r-1");
+    await storeRun(storage, run, seedState(runDirOf(run.cwd, "named"), {}));
+    const asker = { agent: "claude", sessionId: "s1", toolUseId: "tu1" };
+    const asked = { ...asker, questions: [{ question: "Ship it?", options: ["Yes"] }] };
+    for (const [type, payload] of [
+      ["agent.question.asked", asked],
+      ["agent.question.waiting", { ...asker, pid: process.pid }],
+    ] as const) {
+      const ref = { id: "r-1", cwd: run.cwd, name: "named" };
+      await appendRunEvent(storage, ref, { type, source: "test", payload });
+    }
+    const answer = async (signedIn: Record<string, string>) => {
+      const res = await app.request("/runs/r-1/questions/tu1/answers", {
+        method: "POST",
+        headers: { ...SIGNED_IN, ...signedIn, "content-type": "application/json" },
+        body: JSON.stringify({ answers: ["Yes"] }),
+      });
+      const events = await storage.runs.readEvents("r-1");
+      const sent = events.filter((e) => e.type === "agent.question.submitted");
+      return [res.status, sent.map((e) => e.payload)];
+    };
+
+    expect(await answer({})).toEqual([401, []]);
+    expect(await answer(cookie)).toEqual([
+      201,
+      [{ toolUseId: "tu1", answers: [{ question: "Ship it?", answer: "Yes" }], userId }],
     ]);
   });
 

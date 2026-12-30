@@ -69,6 +69,7 @@ import {
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
+import { CONFLICT_WORKFLOW, findGoingFix, pullRequestKey } from "./conflict-fix.ts";
 import { isAgentAlive, readStateOrNull, scheduleDelivery } from "./delivery.ts";
 import { checkGitHubConnected, type GitHubCalls } from "./identity.ts";
 import { forgetFinishedRun, listRunSummaries, ownerMatches } from "./overview.ts";
@@ -463,16 +464,57 @@ const isOnGitHub = async (deps: RunDeps, body: StartRunBody): Promise<boolean> =
   return loaded.ok && loaded.value.config.gitHost === "github";
 };
 
+// The pull requests a page is starting a pr-fix run on. The checks before a start take seconds, in
+// which the run is not stored yet.
+const startingFixes = new Set<string>();
+
+// Two agents that resolve the same conflicts would push over each other.
+const startConflictFix = async (
+  c: Context<{ Variables: Vars }>,
+  deps: RunDeps,
+  pr: string,
+  start: () => ReturnType<typeof startCheckedRun>,
+) => {
+  const key = pullRequestKey(pr);
+  if (startingFixes.has(key)) {
+    return errorResponse(c, 409, "conflict", "a run on this pull request is already starting");
+  }
+  startingFixes.add(key);
+  try {
+    const going = findGoingFix(await listRunSummaries(deps.storage, deps.host), pr);
+    if (going === undefined) return await start();
+    const message = `run ${going.name ?? going.id} already works on this pull request`;
+    return errorResponse(c, 409, "conflict", message);
+  } finally {
+    startingFixes.delete(key);
+  }
+};
+
 const startRun = async (
   c: Context<{ Variables: Vars }>,
   deps: RunDeps & GitDeps & GitHubCalls,
   body: StartRunBody,
 ) => {
   const caller = c.get("caller");
-  const user = caller?.userId;
   // A browser that signed in is on the web whatever its header says, or it would get the server's login.
   const claimed = StartSourceSchema.safeParse(c.req.header(SOURCE_HEADER)).data ?? "api";
   const source = caller?.via === "cookie" ? "web" : claimed;
+  const { pr } = body.inputs;
+  const start = () => startCheckedRun(c, deps, body, source);
+  if (source !== "web" || body.workflow !== CONFLICT_WORKFLOW || typeof pr !== "string") {
+    return start();
+  }
+  return startConflictFix(c, deps, pr, start);
+};
+
+const startCheckedRun = async (
+  c: Context<{ Variables: Vars }>,
+  deps: RunDeps & GitDeps & GitHubCalls,
+  body: StartRunBody,
+  source: RunSource,
+) => {
+  const caller = c.get("caller");
+  const user = caller?.userId;
   // A web run pushes with its starter's GitHub, as a Slack run does.
   const note =
     source === "web" && caller !== undefined && (await isOnGitHub(deps, body))

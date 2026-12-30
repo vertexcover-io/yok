@@ -1,6 +1,6 @@
 ---
 name: resolve-merge-conflict
-description: "Resolves git merge, rebase, cherry-pick and stash-pop conflicts, stopped locally or reported on an open pull request, by recovering the intent behind each conflicting change, then finishing the merge. Use when git stops on conflicts, when a pull request says it cannot merge because of them, or when the user asks to resolve a conflict or which side to keep. Handles conflicts only: git-commit writes ordinary commits. Outside a run it pushes only to return an open PR's resolution, and asks first; in a run a later stage pushes."
+description: "Resolves git merge, rebase, cherry-pick and stash-pop conflicts, stopped locally or reported on an open pull request, by recovering the intent behind each conflicting change, then finishing the merge. Use when git stops on conflicts, when a pull request says it cannot merge because of them, or when the user asks to resolve a conflict or which side to keep. Handles conflicts only: git-commit writes ordinary commits. Outside a run it pushes only to return an open PR's resolution, and asks first."
 summary: |-
   Say whether the base was merged and how many files conflicted. Then say, for each clash that
   mattered, what was kept.
@@ -29,6 +29,8 @@ forms. BASE below is the branch to merge.
 | `conflicts`, a list of `repo` and `base` | each entry's `repo`, by its `name` in `workspace` | that entry's `base` |
 | `base` and `hasConflicts` | every repo in `workspace` when `hasConflicts` is true, else none | `base` |
 
+`push` is `false` when a later step pushes this step's work with its own; without it, this step pushes.
+
 1. **Finish at once when nothing conflicts.** Finish the stage with the output
    `No conflict; nothing merged.` and change nothing.
 2. **Merge the base.** In each repo that conflicts, work in its `worktreeDir`: run
@@ -37,9 +39,10 @@ forms. BASE below is the branch to merge.
 3. **Resolve.** Follow the steps below, from **See the current state** to **Finish the merge**.
    Commit without asking: nobody watches this stage. A check that failed before the
    merge too is a later stage's work: leave it.
-4. **Finish.** Leave the merge commit unpushed: a later stage pushes it together with its own
-   work, so CI runs once. Finish the stage with the Reporting lines below as the output, adding
-   that the merge is not pushed yet.
+4. **Push**, unless `push` is `false`, as the Push section of
+   `yok orchestrate skill ref implement.working-instructions` says.
+5. **Finish.** Finish the stage with the Reporting lines below as the output, adding, when `push` is
+   `false`, that the merge is not pushed yet.
 
 ## When the conflict is on an open PR
 

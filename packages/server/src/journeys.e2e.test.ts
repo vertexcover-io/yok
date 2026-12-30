@@ -6,6 +6,7 @@ import type {
   IPullRequests,
   JsonValue,
   NodeRun,
+  PRCheck,
   PRComment,
   PRDiscussion,
   PRStatus,
@@ -21,10 +22,21 @@ import {
   addTestProject,
   addTestRun,
   addTestSession,
+  answerQuestion,
+  askQuestion,
+  emitOn,
   startTestApp,
   type TestApp,
 } from "./test-app.ts";
-import { becomes, DESIGN, expectPage, openBrowser, page, waitFor } from "./test-browser.ts";
+import {
+  becomes,
+  DESIGN,
+  expectPage,
+  openBrowser,
+  openPhone,
+  page,
+  waitFor,
+} from "./test-browser.ts";
 import {
   agentPanel,
   automationsPage,
@@ -33,6 +45,7 @@ import {
   filePage,
   homePage,
   notices,
+  questionForm,
   runPage,
   runsPage,
   sessionsTab,
@@ -53,6 +66,21 @@ const start = async (given: Parameters<typeof startTestApp>[0] = {}): Promise<Te
 afterEach(async () => {
   stopDeliveries();
   for (const app of apps.splice(0)) await app.stop();
+});
+
+// Stands in for the hook that waits beside the agent's menu, until the test ends it.
+const hooks: Bun.Subprocess[] = [];
+const startHook = (): Bun.Subprocess => {
+  const hook = Bun.spawn(["sleep", "600"]);
+  hooks.push(hook);
+  return hook;
+};
+const endHook = async (hook: Bun.Subprocess): Promise<void> => {
+  hook.kill();
+  await hook.exited;
+};
+afterEach(async () => {
+  for (const hook of hooks.splice(0)) await endHook(hook);
 });
 
 const blockedOn = (blocker: Blocker): Partial<State> => ({
@@ -2142,19 +2170,6 @@ describe("a run's page", () => {
     JOURNEY_MS,
   );
 
-  const emitOn = async (
-    app: TestApp,
-    { id, cwd, name }: Pick<WorkflowRun, "id" | "cwd" | "name">,
-    type: string,
-    payload: Record<string, JsonValue>,
-    nodeId?: string,
-  ) => {
-    const node = nodeId === undefined ? {} : { nodeId, nodeRunId: `n-${nodeId}` };
-    const event = { type, source: "test", payload, ...node };
-    const added = await appendRunEvent(app.storage, { id, cwd, name: name ?? "" }, event);
-    if (!added.ok) throw new Error(added.error);
-  };
-
   test(
     "a finished step is closed to its summary, line by line, and opens to its log, whose file opens",
     async () => {
@@ -2409,6 +2424,19 @@ describe("a run's page", () => {
     const posted: (readonly [string, string])[] = [];
     const merged: (readonly [string, string])[] = [];
     const heads = new Map<string, string>();
+    // what GitHub says of merging each one, ready when not given, how often it was asked, and its
+    // answer to a merge it refuses
+    const standing = new Map<string, PRStatus["merge"]>();
+    const asked: string[] = [];
+    const refusals = new Map<string, () => string>();
+    // the ones with a merge queue, which a merge only joins
+    const queues = new Set<string>();
+    // the ones whose lint check failed
+    const failing = new Set<string>();
+    const checksOf = (url: string): readonly PRCheck[] => [
+      { name: "lint", state: failing.has(url) ? "failed" : "passed", url: null, tookMs: 22_000 },
+      { name: "tests", state: url === API_URL ? "passed" : "pending", url: null, tookMs: null },
+    ];
     const discuss = (url: string): PRDiscussion => ({
       threads: [],
       reviews: [],
@@ -2444,28 +2472,29 @@ describe("a run's page", () => {
       ...fakePullRequests([]),
       view: async (url) => ({ ok: true, value: view(url) }),
       status: async (url) => {
+        asked.push(url);
         const { state, draft } = view(url);
-        return { ok: true, value: { state, draft, merge: "ready", checks: [] } };
+        const merge = standing.get(url) ?? "ready";
+        return { ok: true, value: { state, draft, merge, checks: checksOf(url) } };
       },
       discussion: async (url) => ({ ok: true, value: discuss(url) }),
-      checks: async (url) => ({
-        ok: true,
-        value: [
-          { name: "lint", state: "passed", url: null, tookMs: 22_000 },
-          { name: "tests", state: url === API_URL ? "passed" : "pending", url: null, tookMs: null },
-        ],
-      }),
+      checks: async (url) => ({ ok: true, value: checksOf(url) }),
       post: async (url, body) => {
         posted.push([url, body]);
         const comment = discuss(url).comments.at(-1);
         return comment === undefined ? { ok: false, error: "lost" } : { ok: true, value: comment };
       },
-      merge: async (url, method) => {
-        merged.push([url, method]);
+      merge: async (url, method, head) => {
+        const refuse = refusals.get(url);
+        if (refuse !== undefined) return { ok: false, error: refuse() };
+        if (head !== heads.get(url)) {
+          return { ok: false, error: "gh pr failed: GraphQL: Head branch was modified." };
+        }
+        if (!queues.has(url)) merged.push([url, method]);
         return { ok: true, value: undefined };
       },
     };
-    return { host, posted, merged, heads };
+    return { host, posted, merged, heads, standing, asked, refusals, queues, failing };
   };
 
   // NAME's worktree on branch cards, checked out from its own origin.
@@ -2496,7 +2525,11 @@ describe("a run's page", () => {
   };
 
   // A run on two repositories, each in its own worktree, with nothing changed yet.
-  const addTwoRepoRun = async (app: TestApp, files: Readonly<Record<string, string>> = {}) => {
+  const addTwoRepoRun = async (
+    app: TestApp,
+    files: Readonly<Record<string, string>> = {},
+    workflow = "task",
+  ) => {
     const cwd = await addTestProject(app, "shop");
     const [api, web] = [addWorktree("checkout-api"), addWorktree("checkout-web")];
     const run = await addTestRun(app, {
@@ -2505,6 +2538,7 @@ describe("a run's page", () => {
       cwd,
       live: true,
       files,
+      run: { workflow },
       state: {
         workspace: {
           type: "multi",
@@ -2532,7 +2566,7 @@ describe("a run's page", () => {
       github.heads.set(url, git(path, "rev-parse", "HEAD"));
       await openPullRequest(app, run, [repo, url]);
     }
-    return { app, run };
+    return { app, run, github };
   };
   const slowly = (ms: number) => async (route: Route) => {
     await Bun.sleep(ms);
@@ -2583,6 +2617,35 @@ describe("a run's page", () => {
       await runPage.openTab("Overview");
       await runPage.openRepo("checkout-web");
       await standsAt("Code checkout-web code");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a merge GitHub refuses once another pull request is on screen leaves that one as it was",
+    async () => {
+      const { app, run, github } = await openTwoPullRequests();
+      github.refusals.set(API_URL, () => {
+        github.standing.set(API_URL, "conflicts");
+        return "gh pr failed: Pull request #418 is not mergeable: the merge commit cannot be cleanly created.";
+      });
+      const answered = Promise.withResolvers<void>();
+      await page.route("**/pull-requests/checkout-api/merge", async (route) => {
+        await answered.promise;
+        await route.continue();
+      });
+      await runPage.open(app.origin, run.id, "#code/checkout-api");
+      await codeTab.mergeButton().click();
+      await codeTab.confirmButton().and(page.locator(":enabled")).click();
+      await codeTab.show("checkout-web");
+      await expectPage(codeTab.mergeButton()).toContainText("#207");
+
+      const read = page.waitForResponse("**/pull-requests/checkout-api/status");
+      answered.resolve();
+      await read;
+      await page.waitForTimeout(300);
+      await expectPage(codeTab.mergeButton()).toContainText("#207");
+      await expectPage(codeTab.refusal()).toHaveText("");
     },
     JOURNEY_MS,
   );
@@ -2654,6 +2717,417 @@ describe("a run's page", () => {
     },
     JOURNEY_MS,
   );
+
+  describe("whether a pull request can be merged", () => {
+    const { conflicts, unknown, ready } = {
+      conflicts: "conflicts",
+      unknown: "unknown",
+      ready: "ready",
+    } as const;
+
+    // The Code tab of a run with one pull request that GitHub says MERGE of. The page's clock can be
+    // moved on. isGoing: the run still works.
+    const openCodeTab = async (
+      merge: PRStatus["merge"],
+      {
+        isGoing = false,
+        workflow,
+        ...given
+      }: { isGoing?: boolean; workflow?: string } & Parameters<typeof startTestApp>[0] = {},
+    ) => {
+      const github = fakeGitHub();
+      github.standing.set(API_URL, merge);
+      const app = await start({ gitHost: github.host, ...given });
+      const { run, api } = await addTwoRepoRun(app, {}, workflow);
+      writeTree(api.path, { "src/b.ts": "// b\n" });
+      git(api.path, "add", ".");
+      git(api.path, "commit", "-qm", "Work");
+      git(api.path, "push", "-q", "origin", "cards");
+      github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, ["checkout-api", API_URL]);
+      if (!isGoing) await emitOn(app, run, "workflow.completed", {});
+      await page.clock.install();
+      await runPage.open(app.origin, run.id, "#code/checkout-api");
+      await codeTab.mergePlace().waitFor();
+      // the top of the page and the tab each ask as they open; what a test changes comes after both
+      await waitFor(() => github.asked.length >= 2);
+      return { app, run, api, github };
+    };
+    const top = () => runPage.line().locator(".pull-line .mark");
+
+    test(
+      "conflicts take the merge button's place until they are gone, and the top of the page says the same",
+      async () => {
+        const { github } = await openCodeTab(conflicts);
+        await codeTab.resolveConflicts().waitFor();
+        await expectPage(codeTab.mergePlace()).toContainText("Conflicts with main");
+        await expectPage(codeTab.mergeButton()).toHaveCount(0);
+        await expectPage(top()).toHaveText("Has conflicts");
+
+        github.standing.set(API_URL, ready);
+        await page.clock.fastForward(61_000);
+        await codeTab.mergeButton().waitFor();
+        await expectPage(codeTab.resolveConflicts()).toHaveCount(0);
+        await expectPage(top()).toHaveText("Ready to merge");
+
+        // a page that was hidden is told as it shows again
+        github.standing.set(API_URL, conflicts);
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await codeTab.resolveConflicts().waitFor();
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "a page opened while GitHub still works the state out reads it again within seconds",
+      async () => {
+        const { github } = await openCodeTab(unknown);
+        await expectPage(top()).toHaveText("Open");
+        github.standing.set(API_URL, ready);
+        await page.clock.fastForward(6_000);
+        await expectPage(top()).toHaveText("Ready to merge");
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "a push that resolves the conflicts is drawn by itself, so the merge that follows goes out, and words being typed stay",
+      async () => {
+        const { api, github } = await openCodeTab(conflicts);
+        await codeTab.resolveConflicts().waitFor();
+        const count = codeTab.parts().filter({ hasText: "Code" });
+        await expectPage(count).toContainText("1 file");
+        await codeTab.openDescription();
+        await page.locator("#prCommentBtn").click();
+        await filePage.words().fill("Is this still needed?");
+
+        writeTree(api.path, { "src/c.ts": "// c\n" });
+        git(api.path, "add", ".");
+        git(api.path, "commit", "-qm", "Merge main");
+        git(api.path, "push", "-q", "origin", "cards");
+        github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+        github.standing.set(API_URL, ready);
+        await page.clock.fastForward(61_000);
+        await expectPage(count).toContainText("2 files");
+        await expectPage(filePage.words()).toHaveValue("Is this still needed?");
+
+        await page.locator("#composerCancel").click();
+        await codeTab.mergeButton().click();
+        await codeTab.confirmButton().and(page.locator(":enabled")).click();
+        await expectPage(codeTab.mergePlace()).toHaveText("Merged into main");
+        expect(github.merged).toEqual([[API_URL, "squash"]]);
+      },
+      JOURNEY_MS,
+    );
+
+    test.each([conflicts, "review", "changes-requested", "behind", "blocked"] as const)(
+      "%s, found as the merge button is pressed, leaves no way to merge",
+      async (found) => {
+        const { github } = await openCodeTab(ready);
+        await expectPage(top()).toHaveText("Ready to merge");
+        github.standing.set(API_URL, found);
+        await codeTab.mergeButton().click();
+
+        await expectPage(codeTab.confirmButton()).toBeHidden();
+        await codeTab.confirmBox().waitFor();
+        await expectPage(top()).not.toHaveText("Ready to merge");
+        const words = found === conflicts ? "Conflicts with main" : await top().innerText();
+        await expectPage(codeTab.confirmBox()).toContainText(words);
+        if (found !== conflicts) return;
+        await codeTab.resolveConflicts().waitFor();
+        await expectPage(codeTab.mergeButton()).toHaveCount(0);
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "a state GitHub still works out holds the merge back until it is ready",
+      async () => {
+        const { github } = await openCodeTab(ready);
+        github.standing.set(API_URL, unknown);
+        await codeTab.mergeButton().click();
+        await expectPage(codeTab.confirmBox()).toContainText("Checking…");
+        await expectPage(codeTab.confirmButton()).toBeDisabled();
+
+        github.standing.set(API_URL, ready);
+        await codeTab.confirmButton().and(page.locator(":enabled")).click();
+        await expectPage(codeTab.mergePlace()).toHaveText("Merged into main");
+        expect(github.merged).toEqual([[API_URL, "squash"]]);
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "an answer that comes after a newer one changes neither the merge button nor the top of the page",
+      async () => {
+        const { github } = await openCodeTab(ready);
+        await expectPage(top()).toHaveText("Ready to merge");
+        const late = Promise.withResolvers<void>();
+        const delivered = Promise.withResolvers<void>();
+        const before = github.asked.length;
+        let asks = 0;
+        await page.route("**/status", async (route) => {
+          asks += 1;
+          const isFirst = asks === 1;
+          const response = await route.fetch();
+          if (isFirst) await late.promise;
+          await route.fulfill({ response });
+          if (isFirst) delivered.resolve();
+        });
+        await codeTab.refresh();
+        await waitFor(() => github.asked.length > before);
+        github.failing.add(API_URL);
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await expectPage(top()).toHaveText("1 check failed");
+
+        late.resolve();
+        await delivered.promise;
+        await page.waitForTimeout(300);
+        await expectPage(top()).toHaveText("1 check failed");
+        await expectPage(codeTab.mergeButton()).toHaveText("Merge anyway #418");
+      },
+      JOURNEY_MS,
+    );
+
+    test.each([
+      ["never works out", async () => {}],
+      ["does not answer", () => page.route("**/status", (route) => route.abort())],
+    ] as const)(
+      "a state GitHub %s is left to the person after 20 seconds, and closing the box stops the asking",
+      async (_label, lose) => {
+        const { github } = await openCodeTab(ready);
+        github.standing.set(API_URL, unknown);
+        await lose();
+        const asks: string[] = [];
+        page.on("request", (request) => {
+          if (request.url().endsWith("/status")) asks.push(request.url());
+        });
+        await codeTab.mergeButton().click();
+        await expectPage(codeTab.confirmButton()).toBeDisabled();
+        await becomes(() => asks.length >= 2, true);
+        await page.clock.fastForward(20_000);
+        await expectPage(codeTab.confirmButton()).toBeEnabled();
+        await expectPage(codeTab.confirmBox()).not.toContainText("Checking…");
+
+        await codeTab.mergeButton().click();
+        await expectPage(codeTab.confirmBox()).toHaveCount(0);
+        await codeTab.mergeButton().click();
+        await expectPage(codeTab.confirmButton()).toBeDisabled();
+        await page.keyboard.press("Escape");
+        await expectPage(codeTab.confirmBox()).toHaveCount(0);
+        // the page's own reads start with the list, and are not the box's
+        await page.route("**/pull-requests", (route) => route.abort());
+        const before = asks.length;
+        await page.waitForTimeout(5_000);
+        // the read that was out as the box closed
+        expect(asks.length - before).toBeLessThanOrEqual(1);
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "a queued pull request says so until it conflicts, and gets its merge button back once that is resolved",
+      async () => {
+        const { github } = await openCodeTab(ready);
+        github.queues.add(API_URL);
+        await codeTab.mergeButton().click();
+        await codeTab.confirmButton().and(page.locator(":enabled")).click();
+        await expectPage(codeTab.mergePlace()).toContainText("Queued");
+        const say = async (merge: PRStatus["merge"], words: string): Promise<void> => {
+          github.standing.set(API_URL, merge);
+          await page.clock.fastForward(61_000);
+          await expectPage(top()).toHaveText(words);
+        };
+        await say("blocked", "Can't be merged yet");
+        await expectPage(codeTab.mergePlace()).toContainText("Queued");
+
+        await say(conflicts, "Has conflicts");
+        await codeTab.resolveConflicts().waitFor();
+        await say(ready, "Ready to merge");
+        await codeTab.mergeButton().waitFor();
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "while the confirm box waits for GitHub the page asks nothing else, and goes on by itself after an answer that failed",
+      async () => {
+        const { github } = await openCodeTab(ready);
+        github.standing.set(API_URL, unknown);
+        const lost = Promise.withResolvers<void>();
+        let asks = 0;
+        await page.route("**/status", async (route) => {
+          asks += 1;
+          if (asks === 2) {
+            await lost.promise;
+            await route.abort();
+            return;
+          }
+          await route.continue();
+        });
+        await codeTab.mergeButton().click();
+        await waitFor(() => asks === 2);
+        // past the read the first answer had the page plan
+        await page.clock.fastForward(10_000);
+        await page.waitForTimeout(500);
+        expect(asks).toBe(2);
+
+        await page.keyboard.press("Escape");
+        lost.resolve();
+        await page.waitForTimeout(300);
+        github.standing.set(API_URL, "blocked");
+        await page.clock.fastForward(61_000);
+        await expectPage(top()).toHaveText("Can't be merged yet");
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "a merge GitHub refuses for a conflict that came meanwhile says so, in the button's place and at the top too",
+      async () => {
+        const { github } = await openCodeTab(ready);
+        github.refusals.set(API_URL, () => {
+          github.standing.set(API_URL, conflicts);
+          return "gh pr failed: Pull request #418 is not mergeable: the merge commit cannot be cleanly created.";
+        });
+        await codeTab.mergeButton().click();
+        await codeTab.confirmButton().and(page.locator(":enabled")).click();
+
+        await expectPage(codeTab.refusal()).toHaveText("Not merged. This now conflicts with main.");
+        await codeTab.resolveConflicts().waitFor();
+        await expectPage(codeTab.confirmBox()).toHaveCount(0);
+        await expectPage(top()).toHaveText("Has conflicts");
+      },
+      JOURNEY_MS,
+    );
+
+    test.each([
+      ["keeps GitHub's words", ready, "Not merged. Squash merges are not allowed."],
+      ["is told as the conflict", unknown, "Not merged. This now conflicts with main."],
+    ] as const)(
+      "a refused merge %s when it was %s right after and conflicts later",
+      async (_label, after, words) => {
+        const { github } = await openCodeTab(ready);
+        github.refusals.set(API_URL, () => {
+          github.standing.set(API_URL, after);
+          return "gh pr failed: Squash merges are not allowed.";
+        });
+        await codeTab.mergeButton().click();
+        await codeTab.confirmButton().and(page.locator(":enabled")).click();
+        await expectPage(codeTab.refusal()).toHaveText(
+          "Not merged. Squash merges are not allowed.",
+        );
+
+        github.standing.set(API_URL, conflicts);
+        await page.clock.fastForward(61_000);
+        await codeTab.resolveConflicts().waitFor();
+        await expectPage(codeTab.refusal()).toHaveText(words);
+        if (after === unknown) return;
+        github.standing.set(API_URL, ready);
+        await page.clock.fastForward(61_000);
+        await codeTab.mergeButton().waitFor();
+        await expectPage(codeTab.refusal()).toHaveText(words);
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "Resolve conflicts starts one pr-fix run on the pull request, which stands in the button's place after a reload too",
+      async () => {
+        const { app } = await openCodeTab(conflicts);
+        await codeTab.resolveConflicts().click();
+        await codeTab.confirmBox().getByRole("button", { name: "Cancel" }).click();
+        await codeTab.resolveConflicts().click();
+        await codeTab.confirmButton().click();
+        const link = codeTab.mergePlace().getByRole("link");
+        await link.waitFor();
+        await expectPage(codeTab.resolveConflicts()).toHaveCount(0);
+
+        const fixes = (await app.storage.runs.listRuns()).filter(
+          ({ workflow }) => workflow === "pr-fix",
+        );
+        expect(fixes).toMatchObject([{ source: "web", project: "shop", inputs: { pr: API_URL } }]);
+        await expectPage(link).toHaveAttribute("href", `/runs/${fixes[0]?.id}`);
+
+        await runPage.reload();
+        await link.waitFor();
+        await expectPage(codeTab.resolveConflicts()).toHaveCount(0);
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "a run whose start was answered only in part is still found and linked",
+      async () => {
+        await openCodeTab(conflicts);
+        await page.route("**/api/runs", async (route) => {
+          const status = (await route.fetch()).status();
+          await route.fulfill({ status, body: "{" });
+        });
+        await codeTab.resolveConflicts().click();
+        await codeTab.confirmButton().click();
+        await codeTab.mergePlace().getByRole("link").waitFor();
+        await expectPage(codeTab.refusal()).toHaveText("");
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "no second agent is offered until the runs could be read",
+      async () => {
+        await page.route("**/api/runs?*", (route) => route.abort());
+        const lost = page.waitForEvent("requestfailed", (request) =>
+          request.url().includes("/api/runs?"),
+        );
+        await openCodeTab(conflicts);
+        await lost;
+        await page.waitForTimeout(300);
+        await expectPage(codeTab.mergePlace()).toHaveText("Conflicts with main");
+
+        await page.unroute("**/api/runs?*");
+        await page.clock.fastForward(61_000);
+        await codeTab.resolveConflicts().waitFor();
+      },
+      JOURNEY_MS,
+    );
+
+    test(
+      "a start that is refused says why and gives the button back, until the conflicts are gone",
+      async () => {
+        const { github } = await openCodeTab(conflicts, {
+          checks: [
+            { name: "git-host", status: "fail", optional: false, detail: "gh is missing", fix: [] },
+          ],
+        });
+        await codeTab.resolveConflicts().click();
+        await codeTab.confirmButton().click();
+        await expectPage(codeTab.refusal()).toContainText("gh is missing");
+        await expectPage(codeTab.resolveConflicts()).toBeEnabled();
+
+        github.standing.set(API_URL, ready);
+        await page.clock.fastForward(61_000);
+        await codeTab.mergeButton().waitFor();
+        await expectPage(codeTab.refusal()).toHaveText("");
+      },
+      JOURNEY_MS,
+    );
+
+    test.each(["task", "pr-fix"])(
+      "conflicts while the page's own %s run still works offer no second agent until it ends",
+      async (workflow) => {
+        const runs = page.waitForResponse("**/api/runs?*");
+        const { app, run } = await openCodeTab(conflicts, { isGoing: true, workflow });
+        await runs;
+        await page.waitForTimeout(300);
+        await expectPage(codeTab.mergePlace()).toContainText("This run is still working");
+        await expectPage(codeTab.mergePlace().getByRole("link")).toHaveCount(0);
+        await expectPage(codeTab.resolveConflicts()).toHaveCount(0);
+        await emitOn(app, run, "workflow.completed", {});
+        await codeTab.resolveConflicts().waitFor();
+      },
+      JOURNEY_MS,
+    );
+  });
 
   test(
     "a pull request's status is read again after one answer that broke off",
@@ -3656,5 +4130,219 @@ describe("a run's page", () => {
       await comesTo(runPage.windowTop, at);
     },
     2 * JOURNEY_MS,
+  );
+
+  const readSubmitted = async (app: TestApp, run: WorkflowRun): Promise<readonly JsonValue[]> =>
+    (await app.storage.runs.readEvents(run.id))
+      .filter(({ type }) => type === "agent.question.submitted")
+      .map(({ payload }) => payload);
+
+  // Presses Tab until CONTROL has the focus.
+  const tabTo = async (control: Locator): Promise<void> => {
+    for (let presses = 0; presses < 80; presses++) {
+      if (await control.evaluate((node) => node === document.activeElement)) return;
+      await page.keyboard.press("Tab");
+    }
+    await expectPage(control).toBeFocused();
+  };
+
+  const addAskingRun = async (app: TestApp): Promise<WorkflowRun> => {
+    const run = await addTestRun(app, {
+      name: "comment-links",
+      project: "shop",
+      cwd: await addTestProject(app, "shop"),
+      live: true,
+    });
+    await emitOn(app, run, "workflow.node.started", { nodeType: "agent" }, "implement");
+    return run;
+  };
+
+  test(
+    "SC15: from Home a person answers three questions with the keyboard, changes one after the page redraws and another tab was open, sends them once, and on a phone answers the next by touch",
+    async () => {
+      const app = await start();
+      const run = await addAskingRun(app);
+      const [reload, kinds, icon] = ["What does a reload do?", "Which kinds?", "Where does it go?"];
+      await askQuestion(app, run, {
+        toolUseId: "t1",
+        questions: [
+          { question: reload, header: "Reload", options: ["Open it again", "Open the tab only"] },
+          {
+            question: kinds,
+            header: "Kinds",
+            options: ["Yok comments", "Review threads", "Whole pull request"],
+            multiSelect: true,
+          },
+          { question: icon, options: ["Before the arrow", "In a menu"] },
+        ],
+      });
+      await page.clock.install();
+      await homePage.open(app.origin);
+      await expectPage(homePage.waiting("comment-links").locator("a.button")).toHaveText("Answer");
+      await homePage.openWaiting("comment-links");
+
+      await expectPage(questionForm.tabs()).toHaveCount(3);
+      await expectPage(questionForm.tab("Question 3")).toBeVisible();
+      await tabTo(questionForm.choice("Open it again"));
+      await page.keyboard.press("ArrowDown");
+      await expectPage(questionForm.choice("Open the tab only")).toBeChecked();
+      await tabTo(questionForm.main());
+      await page.keyboard.press("Enter");
+      await expectPage(questionForm.choice("Yok comments")).toBeFocused();
+      await page.keyboard.press("Space");
+      await tabTo(questionForm.choice("Whole pull request"));
+      await page.keyboard.press("Space");
+      await tabTo(questionForm.main());
+      await page.keyboard.press("Enter");
+      await expectPage(questionForm.choice("Before the arrow")).toBeFocused();
+      await page.keyboard.press("ArrowUp");
+      await expectPage(questionForm.ownWords()).toBeFocused();
+      await page.keyboard.type("Beside the");
+
+      const waited = (await questionForm.waited().textContent()) ?? "";
+      await page.clock.fastForward("01:00");
+      await expectPage(questionForm.waited()).not.toHaveText(waited);
+      const [workspaceDir, startSha] = [join(run.cwd, "links"), "a".repeat(40)];
+      const repository = { name: "shop", worktreeDir: workspaceDir, checkoutDir: run.cwd };
+      await emitOn(app, run, "workspace.created", {
+        layout: "mono",
+        branch: "links",
+        workspaceDir,
+        repositories: { shop: { ...repository, baseBranch: "main", startSha } },
+      });
+      await expectPage(runPage.fact("Branch")).toContainText("links");
+      const [terminal = ""] = app.alive;
+      app.alive.delete(terminal);
+      await expectPage(questionForm.self()).toBeHidden();
+      app.alive.add(terminal);
+      await expectPage(questionForm.self()).toBeVisible();
+      await questionForm.ownWords().focus();
+      await page.keyboard.type(" title");
+      await questionForm.tab("Question 3").focus();
+      await page.keyboard.press("ArrowRight");
+      await expectPage(questionForm.tab("Reload")).toBeFocused();
+      await expectPage(questionForm.choice("Open the tab only")).toBeChecked();
+      await questionForm.choice("Open it again").check();
+
+      await runPage.openTab("Activity");
+      await expectPage(runPage.now()).toContainText(reload);
+      await runPage.needs().click();
+      await expectPage(questionForm.choice("Open it again")).toBeFocused();
+      await expectPage(questionForm.choice("Open it again")).toBeChecked();
+      await expectPage(runPage.now()).toBeHidden();
+      expect(await readSubmitted(app, run)).toEqual([]);
+
+      await page.route("**/questions/t1/answers", (route) => route.abort(), { times: 1 });
+      const unsent = page.waitForEvent("requestfailed");
+      await questionForm.main().click();
+      await unsent;
+      await expectPage(questionForm.main()).toBeEnabled();
+      await expectPage(questionForm.choice("Open it again")).toBeChecked();
+      expect(await readSubmitted(app, run)).toEqual([]);
+
+      await questionForm.main().click();
+      const answers = [
+        { question: reload, answer: "Open it again" },
+        { question: kinds, answer: "Yok comments, Whole pull request" },
+        { question: icon, answer: "Beside the title" },
+      ];
+      await becomes(() => readSubmitted(app, run), [{ toolUseId: "t1", answers }]);
+      await answerQuestion(app, run, { toolUseId: "t1", answers });
+      await expectPage(questionForm.self()).toBeHidden();
+      await expectPage(runPage.justAnswered()).toHaveText(answers.map(({ answer }) => answer));
+      await expectPage(runPage.justAnswered().first()).toBeVisible();
+
+      const ship = "Ship it today?";
+      const questions = [{ question: ship, options: ["Yes", "No"] }];
+      await askQuestion(app, run, { toolUseId: "t2", questions });
+      await openPhone();
+      await runPage.open(app.origin, run.id);
+      await expectPage(questionForm.self()).toBeVisible();
+      await expectPage(questionForm.tabs()).toHaveCount(0);
+      await questionForm.choice("Yes").tap();
+      await questionForm.main().tap();
+      const shipped = [{ question: ship, answer: "Yes" }];
+      await becomes(
+        async () => (await readSubmitted(app, run)).slice(1),
+        [{ toolUseId: "t2", answers: shipped }],
+      );
+      await answerQuestion(app, run, { toolUseId: "t2", answers: shipped });
+      await expectPage(runPage.justAnswered()).toHaveText(["Yes"]);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "SC16: the form goes when the terminal answers, a late press is told why it does not count and the next question starts with no picks, and a hook that dies leaves the terminal, also when it had an answer in hand",
+    async () => {
+      const app = await start({ gated: true });
+      const asha = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      const maya = await seedUser(app.storage, { name: "Maya", github: { id: 2, login: "maya" } });
+      const run = await addAskingRun(app);
+      const tables = [{ question: "One table or two?", options: ["One", "Two"] }];
+      const keep = [{ question: "Keep the old route?", options: ["Keep it", "Drop it"] }];
+      await app.signIn(asha);
+
+      await askQuestion(app, run, { toolUseId: "t1", questions: [...tables, ...keep] });
+      await runPage.open(app.origin, run.id);
+      await questionForm.choice("Two").check();
+      const inTerminal = [
+        { question: "One table or two?", answer: "One" },
+        { question: "Keep the old route?", answer: "Drop it" },
+      ];
+      await answerQuestion(app, run, { toolUseId: "t1", answers: inTerminal });
+      await expectPage(questionForm.self()).toBeHidden();
+      await expectPage(runPage.justAnswered()).toHaveText(["One", "Drop it"]);
+
+      await askQuestion(app, run, { toolUseId: "t2", questions: tables });
+      await expectPage(questionForm.self()).toBeVisible();
+      await expectPage(questionForm.picked()).toHaveCount(0);
+      const mayas = [{ question: "One table or two?", answer: "Two" }];
+      const sentByMaya = { toolUseId: "t2", answers: mayas, userId: maya };
+      // Maya's answer reaches the server while this person's is on its way
+      await page.route("**/questions/t2/answers", async (route) => {
+        await emitOn(app, run, "agent.question.submitted", sentByMaya);
+        await route.continue();
+      });
+      await questionForm.choice("One").check();
+      await questionForm.main().click();
+      await notices.notice("already answered").waitFor();
+      expect(await readSubmitted(app, run)).toEqual([sentByMaya]);
+      await expectPage(questionForm.self()).toHaveAttribute("inert", "");
+      await answerQuestion(app, run, sentByMaya);
+      await expectPage(runPage.justAnswered()).toHaveText(["Two"]);
+      await runPage.openTab("Activity");
+      await expectPage(runPage.activityStep("implement")).toContainText("Maya answered");
+
+      const first = startHook();
+      await askQuestion(app, run, { toolUseId: "t3", questions: keep, hook: first.pid });
+      await expectPage(runPage.needs()).toHaveText("Answer");
+      await runPage.needs().click();
+      await expectPage(questionForm.self()).toBeVisible();
+      await expectPage(questionForm.picked()).toHaveCount(0);
+      expect(await readSubmitted(app, run)).toHaveLength(1);
+      await endHook(first);
+      await expectPage(questionForm.self()).toBeHidden();
+      await runPage.now().getByRole("button", { name: "Answer in terminal" }).waitFor();
+      const kept = [{ question: "Keep the old route?", answer: "Keep it" }];
+      await answerQuestion(app, run, { toolUseId: "t3", answers: kept });
+      await expectPage(runPage.justAnswered()).toHaveText(["Keep it"]);
+
+      const second = startHook();
+      await askQuestion(app, run, { toolUseId: "t4", questions: tables, hook: second.pid });
+      await questionForm.choice("One").check();
+      await questionForm.main().click();
+      await becomes(async () => (await readSubmitted(app, run)).length, 2);
+      await endHook(second);
+      await expectPage(runPage.now()).toContainText("The answer did not reach the agent", {
+        timeout: 20_000,
+      });
+      await expectPage(questionForm.self()).toBeHidden();
+      await runPage.now().getByRole("button", { name: "Answer in terminal" }).waitFor();
+    },
+    JOURNEY_MS,
   );
 });

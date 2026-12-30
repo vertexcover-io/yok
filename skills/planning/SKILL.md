@@ -19,6 +19,7 @@ allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Ski
 tier: deep
 consumes:
   - artifact: design
+    optional: true
   - artifact: design-refs
     optional: true
 produces:
@@ -73,20 +74,43 @@ references:
 
 # Planning
 
-Turn the approved design into a plan a coder can build from, then get it approved.
+Turn the approved design, or the task when the run has no design, into a plan a coder can build
+from, then get it approved.
 
 The input holds `task`, the same text the design stage had, and may hold `workspace`, the
 create-workspace stage's output. Read code in each repo's `worktreeDir` when it is there, and in
 the current checkout otherwise. When the plan changes a repo the `workspace` lacks, add it before
 writing the plan: `yok orchestrate skill run create-workspace.workspace add RUN --repos NAME
 --run RUN`, then use the `worktreeDir` it prints. RUN below is the run's spec name. The stage
-reads `.yok/RUN/artifacts/design.md` and writes `.yok/RUN/artifacts/plan.md` and
-`.yok/RUN/artifacts/phases/phase-N.md`, one per phase.
+reads `.yok/RUN/artifacts/design.md`, when the run has one, and writes `.yok/RUN/artifacts/plan.md`
+and `.yok/RUN/artifacts/phases/phase-N.md`, one per phase.
+
+**Set aside a draft design.** A design stage that was interrupted before the run skipped it leaves
+an unapproved file. In a run where `design.md` exists, run `yok orchestrate get skips --run RUN`
+first. It prints the paths the run skips, or exits 1 when it skips none. A path that names a block
+in the run's `workflow.yaml` covers every stage in it. When the design stage is skipped, move
+`design.md` from `artifacts/` up into `.yok/RUN/`, where no later stage reads it.
 
 **The design is decided.** Build what it says, and take each decision it records as settled.
 When the design leaves a detail open, choose it yourself and write the choice in plan.md's
 `## Assumptions`. When the gap is a new component, library, contract or stored data, or
 anything hard to undo, it is an open item for step 4. Code that disproves the design is step 3's.
+
+**In a run with no `design.md`, the task is the design.** Before step 1:
+
+1. **Clean up the design frames.** When `.yok/RUN/artifacts/design/INDEX.md` exists, run
+   `yok orchestrate skill ref design.clean-frames` and follow it. Its widths are the ones the
+   steps and `done` use.
+2. **Choose the fidelity.** Write the `Fidelity:` line of plan.md's `## Design Frames` yourself, as
+   the **Screens** entry of `yok orchestrate skill ref design.design-doc` says. Where the project
+   sets no value, add an `## Assumptions` line saying it is your reading of the frames.
+
+Then, in every step and reference of this skill:
+
+- **Read the task for the design.** The design's `Approach`, its decisions and its `Done when`
+  checks are what `task` asks for. What `task` leaves open is a detail the design left open.
+- **Keep every correction in the plan.** Write an answer in plan.md's `## Decisions` alone. Never
+  create a `design.md`, and pass over an instruction to copy from it or correct it.
 
 **Ask once.** An **open item** is anything a person must decide or supply. Write the plan on the
 answer you recommend for each, and hold them all for step 4, which asks them together in one
@@ -130,9 +154,9 @@ people.
    do what its Brief says.`, where FILE is what `yok orchestrate skill ref --path planning.icon-reuse`
    prints. It writes `.yok/RUN/artifacts/icon-reuse.md`. Go straight on to item 2; step 5 collects it. An agent with no
    background sub-agents follows the brief itself, after step 3.
-2. Read `design.md` in full, then `task` and every file it names. It must exist with
-   `status: approved`. In a run, otherwise finish the stage with that error; standalone, run
-   the `design` skill first.
+2. Read `design.md` in full, then `task` and every file it names. A `design.md` that
+   is there without `status: approved` ends a run's stage with that error. Standalone, with no
+   approved `design.md`, run the `design` skill first.
 3. Dispatch in parallel on a fast model (`sonnet`):
    - one **Explore** agent per repo the design touches: for each component and contract the
      design names, where it lands, its call sites, the conventions and tests around it, and what

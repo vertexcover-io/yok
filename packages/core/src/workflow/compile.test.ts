@@ -1791,10 +1791,6 @@ describe("checkSkips", () => {
     expect(unknown).toContain('task has no stage "nope"');
     expect(unknown).toContain("ticket-fetcher, create-workspace, prep, implement");
 
-    expect(checkSkips(task, ["prep.plan.design"])).toContain(
-      "prep.plan.design is skippable: false",
-    );
-    expect(checkSkips(task, ["prep"])).toContain("prep.plan.design is skippable: false");
     expect(checkSkips(task, ["qa-loop", "nope"])).toContain('no stage "nope"');
 
     expect(checkSkips(task, ["create-workspace"])).toContain(
@@ -1805,6 +1801,35 @@ describe("checkSkips", () => {
     );
     expect(checkSkips(regression, ["find-factors"])).toContain(
       'write-scenarios needs artifact "factors"',
+    );
+  });
+
+  test.each([
+    [["prep.plan.design"]],
+    [["prep.plan.planning"]],
+    [["prep.plan.design", "prep.plan.planning"]],
+    [["prep.plan.design", "prep.plan.planning", "qa-loop"]],
+    [["prep"]],
+  ])("the shipped task workflow accepts skipping %j", async (paths) => {
+    expect(checkSkips(await compileWorkflow(shipped("task")), paths)).toBeUndefined();
+  });
+
+  test("a skippable: false step is refused, and so is the block around it, while its sibling can be skipped", async () => {
+    const plan = await compile(`name: test
+nodes:
+  - id: checks
+    type: group
+    nodes:
+      - { id: lint, type: exec, runtime: sh, script: "true", input: {} }
+      - { id: audit, type: exec, runtime: sh, script: "true", input: {}, skippable: false }
+`);
+
+    expect(checkSkips(plan, ["checks.lint"])).toBeUndefined();
+    expect(checkSkips(plan, ["checks.audit"])).toBe(
+      "checks.audit is skippable: false, so checks.audit cannot be skipped",
+    );
+    expect(checkSkips(plan, ["checks"])).toBe(
+      "checks.audit is skippable: false, so checks cannot be skipped",
     );
   });
 

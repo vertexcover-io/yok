@@ -49,8 +49,9 @@ export const shortTime = (iso: string): string => iso.slice(5, 16).replace("T", 
 // than RunSummary's.
 export type RunRow = Pick<
   RunSummary,
-  "id" | "name" | "project" | "workflow" | "status" | "blocker" | "steps" | "startedAt"
->;
+  "id" | "name" | "project" | "workflow" | "status" | "steps" | "startedAt"
+> &
+  Readonly<{ blocker: Pick<NonNullable<RunSummary["blocker"]>, "reason"> | null }>;
 export type RunList = Readonly<{ runs: readonly RunRow[]; total: number }>;
 // The flags a run list was asked with, as typed.
 export type RunFlags = Readonly<{ project: string | undefined; status: string | undefined }>;

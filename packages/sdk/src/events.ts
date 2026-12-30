@@ -5,6 +5,7 @@ import {
   AbsolutePathSchema,
   AgentModeSchema,
   AgentStateSchema,
+  AnsweredQuestionSchema,
   type ArtifactRef,
   ArtifactRefSchema,
   ArtifactUpdateSchema,
@@ -299,16 +300,33 @@ export const QuestionAskedEvent = z.object({
   payload: z.strictObject({ ...questionCall, questions: z.array(AskedQuestionSchema).min(1) }),
 });
 
-export const AnsweredQuestionSchema = z.strictObject({
-  question: NonEmptyStringSchema,
-  answer: z.string(),
-  notes: z.string().optional(),
+// An agent hook waits beside the agent's own menu to hand over an answer sent to yok.
+export const QuestionWaitingEvent = z.object({
+  payload: z.strictObject({
+    ...questionCall,
+    toolUseId: NonEmptyStringSchema,
+    pid: z.int().positive(),
+  }),
 });
-export type AnsweredQuestion = z.infer<typeof AnsweredQuestionSchema>;
 
-// The person answered the agent's questions.
+// A person sent answers to yok. The agent has them only once agent.question.answered says so.
+export const QuestionSubmittedEvent = z.object({
+  payload: z.strictObject({
+    toolUseId: NonEmptyStringSchema,
+    answers: z.array(AnsweredQuestionSchema).min(1),
+    // absent on a server with no sign-in
+    userId: NonEmptyStringSchema.optional(),
+  }),
+});
+
+// The agent has the person's answers, from its own menu or from yok.
 export const QuestionAnsweredEvent = z.object({
-  payload: z.strictObject({ ...questionCall, answers: z.array(AnsweredQuestionSchema).min(1) }),
+  payload: z.strictObject({
+    ...questionCall,
+    answers: z.array(AnsweredQuestionSchema).min(1),
+    // who sent them to yok, where the server knew the person
+    userId: NonEmptyStringSchema.optional(),
+  }),
 });
 
 // A turn an API error ended that waiting will not clear, such as authentication or billing, or
@@ -809,6 +827,8 @@ export const EVENT_SCHEMAS = {
   "agent.error.waiting": ApiErrorWaitingEvent,
   "agent.error.resumed": ApiErrorResumedEvent,
   "agent.question.asked": QuestionAskedEvent,
+  "agent.question.waiting": QuestionWaitingEvent,
+  "agent.question.submitted": QuestionSubmittedEvent,
   "agent.question.answered": QuestionAnsweredEvent,
   "agent.stopped": AgentStoppedEvent,
   "agent.stuck": AgentStuckEvent,
@@ -1374,8 +1394,58 @@ export const findTriggerWait = (state: State): TriggerBlocker | undefined =>
 const onQuestionAsked: EventHandler = (state, event) => {
   const parsed = QuestionAskedEvent.safeParse(event);
   if (!parsed.success) return state;
-  const { questions } = parsed.data.payload;
-  return block(state, { ...blockerBase(state, event), reason: "question", details: { questions } });
+  const { questions, toolUseId } = parsed.data.payload;
+  const details = { questions, ...(toolUseId === undefined ? {} : { toolUseId }) };
+  return block(state, { ...blockerBase(state, event), reason: "question", details });
+};
+
+type QuestionBlocker = Extract<Blocker, { reason: "question" }>;
+
+// The question the run waits on, when it is the one that call asked.
+export const findQuestion = (state: State, toolUseId: string): QuestionBlocker | undefined =>
+  state.blockers
+    .flatMap((b) => (b.reason === "question" ? [b] : []))
+    .find((b) => b.details.toolUseId === toolUseId);
+
+const updateQuestion = (
+  state: State,
+  toolUseId: string,
+  fields: Pick<QuestionBlocker["details"], "waiting" | "submitted">,
+): State => ({
+  ...state,
+  blockers: state.blockers.map((b) =>
+    b.reason === "question" && b.details.toolUseId === toolUseId
+      ? { ...b, details: { ...b.details, ...fields } }
+      : b,
+  ),
+});
+
+const onQuestionWaiting: EventHandler = (state, event) => {
+  const parsed = QuestionWaitingEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { toolUseId, pid } = parsed.data.payload;
+  return updateQuestion(state, toolUseId, { waiting: { pid, since: event.ts } });
+};
+
+const onQuestionSubmitted: EventHandler = (state, event) => {
+  const parsed = QuestionSubmittedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { toolUseId, ...sent } = parsed.data.payload;
+  return updateQuestion(state, toolUseId, { submitted: { ...sent, at: event.ts } });
+};
+
+// An answer to one call leaves another call's question open.
+const onQuestionAnswered: EventHandler = (state, event) => {
+  const parsed = QuestionAnsweredEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { toolUseId } = parsed.data.payload;
+  const answered = dropBlockers(
+    state,
+    (b) =>
+      b.reason === "question" &&
+      (toolUseId === undefined || [undefined, toolUseId].includes(b.details.toolUseId)),
+  );
+  return withoutQuestionGate(answered);
 };
 
 const onQuestionAllowed: EventHandler = (state, event) => {
@@ -1441,7 +1511,9 @@ export const builtInHandlers: EventHandlers = {
   "workflow.node.retried": onRetried,
   "workflow.node.iterated": onIterated,
   "agent.question.asked": onQuestionAsked,
-  "agent.question.answered": (state) => withoutQuestionGate(unblock(state, "question")),
+  "agent.question.waiting": onQuestionWaiting,
+  "agent.question.submitted": onQuestionSubmitted,
+  "agent.question.answered": onQuestionAnswered,
   "orchestrate.question.allowed": onQuestionAllowed,
   "agent.limit.waiting": onLimitWaiting,
   "agent.limit.resumed": (state) => unblock(state, "usage-limit"),
