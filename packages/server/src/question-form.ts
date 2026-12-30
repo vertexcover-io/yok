@@ -202,19 +202,16 @@ const drawForm = (asked: FormQuestion, { openTerminal, say }: FormActions): HTML
 };
 
 // Draws the form once for each question the agent asks, so what a person picked and typed stays;
-// later calls change only the wait it tells and whether an answer is on its way. Null takes the
-// form away, with whatever was not sent.
+// later calls change only the wait it tells and whether an answer is on its way. Null hides the form
+// and keeps it, since the run can look gone for a moment; another question's form takes its place.
 export const drawQuestionForm = (
   host: HTMLElement,
   asked: FormQuestion | null,
   actions: FormActions,
 ): void => {
   host.hidden = asked === null;
+  if (asked === null) return;
   const shown = host.querySelector<HTMLFormElement>("form");
-  if (asked === null) {
-    shown?.remove();
-    return;
-  }
   const isSame = shown?.dataset.call === asked.toolUseId;
   const form = shown !== null && isSame ? shown : drawForm(asked, actions);
   if (form !== shown) host.replaceChildren(form);

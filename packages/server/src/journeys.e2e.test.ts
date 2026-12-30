@@ -3751,6 +3751,12 @@ describe("a run's page", () => {
         repositories: { shop: { ...repository, baseBranch: "main", startSha } },
       });
       await expectPage(runPage.fact("Branch")).toContainText("links");
+      const [terminal = ""] = app.alive;
+      app.alive.delete(terminal);
+      await expectPage(questionForm.self()).toBeHidden();
+      app.alive.add(terminal);
+      await expectPage(questionForm.self()).toBeVisible();
+      await questionForm.ownWords().focus();
       await page.keyboard.type(" title");
       await questionForm.tab("Reload").click();
       await expectPage(questionForm.choice("Open the tab only")).toBeChecked();
@@ -3772,7 +3778,7 @@ describe("a run's page", () => {
       ];
       await becomes(() => readSubmitted(app, run), [{ toolUseId: "t1", answers }]);
       await answerQuestion(app, run, { toolUseId: "t1", answers });
-      await expectPage(questionForm.self()).toHaveCount(0);
+      await expectPage(questionForm.self()).toBeHidden();
       await expectPage(runPage.justAnswered()).toHaveText(answers.map(({ answer }) => answer));
       await expectPage(runPage.justAnswered().first()).toBeVisible();
 
@@ -3818,7 +3824,7 @@ describe("a run's page", () => {
         { question: "Keep the old route?", answer: "Drop it" },
       ];
       await answerQuestion(app, run, { toolUseId: "t1", answers: inTerminal });
-      await expectPage(questionForm.self()).toHaveCount(0);
+      await expectPage(questionForm.self()).toBeHidden();
       await expectPage(runPage.justAnswered()).toHaveText(["One", "Drop it"]);
 
       await askQuestion(app, run, { toolUseId: "t2", questions: tables });
@@ -3848,7 +3854,7 @@ describe("a run's page", () => {
       await expectPage(questionForm.picked()).toHaveCount(0);
       expect(await readSubmitted(app, run)).toHaveLength(1);
       await endHook(first);
-      await expectPage(questionForm.self()).toHaveCount(0);
+      await expectPage(questionForm.self()).toBeHidden();
       await runPage.now().getByRole("button", { name: "Answer in terminal" }).waitFor();
       const kept = [{ question: "Keep the old route?", answer: "Keep it" }];
       await answerQuestion(app, run, { toolUseId: "t3", answers: kept });
@@ -3861,7 +3867,7 @@ describe("a run's page", () => {
       await becomes(async () => (await readSubmitted(app, run)).length, 2);
       await endHook(second);
       await expectPage(runPage.now()).toContainText("The answer did not reach the agent");
-      await expectPage(questionForm.self()).toHaveCount(0);
+      await expectPage(questionForm.self()).toBeHidden();
       await runPage.now().getByRole("button", { name: "Answer in terminal" }).waitFor();
     },
     JOURNEY_MS,
