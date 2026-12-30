@@ -3770,6 +3770,14 @@ describe("a run's page", () => {
       await expectPage(runPage.now()).toBeHidden();
       expect(await readSubmitted(app, run)).toEqual([]);
 
+      await page.route("**/questions/t1/answers", (route) => route.abort(), { times: 1 });
+      const unsent = page.waitForEvent("requestfailed");
+      await questionForm.main().click();
+      await unsent;
+      await expectPage(questionForm.main()).toBeEnabled();
+      await expectPage(questionForm.choice("Open it again")).toBeChecked();
+      expect(await readSubmitted(app, run)).toEqual([]);
+
       await questionForm.main().click();
       const answers = [
         { question: reload, answer: "Open it again" },
