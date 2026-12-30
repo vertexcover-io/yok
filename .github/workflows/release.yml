@@ -241,13 +241,13 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   # Trusted publishing (id-token) means no NPM_TOKEN secret. Each package's trusted publisher on
-  # npmjs.com must name this repo and release.yml. Platform packages go first, so the launcher
-  # never lands with a dependency npm cannot find.
+  # npmjs.com must name this repo and release.yml. The launcher goes out only once npm serves every
+  # platform package: npm skips a missing one without an error, and yok then cannot start.
   npm:
     needs: [cut, release]
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -281,14 +281,19 @@ jobs:
           version="${TAG#v}"
           flags="--access public"
           case "$TAG" in *-*) flags="$flags --tag next" ;; esac
-          for name in yok-darwin-arm64 yok-darwin-x64 yok-linux-x64 yok-linux-arm64 yok; do
+          publish() {
             # Some npm versions exit 0 with no output for a missing version, so the output decides.
-            if [ -n "$(npm view "@vertexcover/$name@$version" version 2>/dev/null)" ]; then
-              echo "@vertexcover/$name@$version is already on npm, skipping"
-              continue
+            if [ -n "$(npm view "@vertexcover/$1@$version" version 2>/dev/null)" ]; then
+              echo "@vertexcover/$1@$version is already on npm, skipping"
+              return
             fi
-            npm publish "./npm/$name" $flags
-          done
+            npm publish "./npm/$1" $flags
+          }
+          platforms="yok-darwin-arm64 yok-darwin-x64 yok-linux-x64 yok-linux-arm64"
+          for name in $platforms; do publish "$name"; done
+          bash scripts/wait-for-npm.sh "$version" $(printf '@vertexcover/%s ' $platforms)
+          publish yok
+          bash scripts/wait-for-npm.sh "$version" @vertexcover/yok
 
   # Installs the published packages with the README's commands, on each kind of machine.
   npm-smoke:
@@ -307,15 +312,16 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      # npm can take a few minutes to serve a version it has just accepted. The binary is an optional
-      # dependency, which npm skips without an error while it is missing, so yok must also run.
+      # The npm job saw every package served, but another machine can still be given an older answer.
+      # The binary is an optional dependency, which npm skips without an error while it is missing,
+      # so yok must also run. The pauses double from 5 seconds to a minute, for 8 minutes in all.
       - name: Install from npm
         run: |
           package="@vertexcover/yok"
           case "$TAG" in *-*) package="$package@next" ;; esac
-          for _ in $(seq 30); do
+          for pause in 5 10 20 40 60 60 60 60 60 60 60; do
             if npm install -g --prefer-online "$package" && [ "$(yok --version)" = "${TAG#v}" ]; then exit 0; fi
-            sleep 10
+            sleep "$pause"
           done
           echo "npm install -g $package did not give a working yok ${TAG#v}" >&2
           exit 1
