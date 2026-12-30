@@ -29,16 +29,26 @@ import { GITHUB_ONLY } from "./github-only.ts";
 import type { RunPullRequest } from "./overview.ts";
 import {
   buildFileTree,
+  type CodePart,
+  createCopyButton,
+  createPager,
+  cutPage,
   describeChecks,
   type FileTree,
   fetchSignedIn,
+  formatAgo,
   formatDuration,
+  formatFullMoment,
   isLinkFor,
   lineIcon,
   listTreeFiles,
   type RunState,
+  readSaved,
   replaceIfChanged,
+  SAVED,
+  save,
   statusMark,
+  updatePager,
 } from "./page-shared.ts";
 import { bundledLanguages } from "./pr-page-languages.ts";
 import {
@@ -48,6 +58,7 @@ import {
   createThreadsView,
   findThreadId,
   goToMark,
+  joinThreads,
   leaveThreads,
   loadThreads,
   pickForAgent,
@@ -61,13 +72,13 @@ import {
   tellPlaceChanged,
 } from "./pr-threads.ts";
 import type { PullRequestView } from "./pull-request-routes.ts";
-import type { PullRequestEntry, PullRequestFile } from "./pull-request-rows.ts";
+import type { Commit, PullRequestEntry, PullRequestFile } from "./pull-request-rows.ts";
 import type { RepoChanges } from "./worktree-changes.ts";
 
 // viewer.html hands the tab the run's comments, why its agent takes none, and the agent panel.
 export {
+  joinThreads,
   linkPanel,
-  loadThreads,
   setAgentRefusal,
   showAgentComments,
 } from "./pr-threads.ts";
@@ -123,10 +134,9 @@ type Facts = Readonly<{
 }>;
 const UNREAD: Facts = { view: null, checks: null };
 
-const DIFF_STYLE_KEY = "yok-viewer:diff-style";
-const pickedKey = (runId: string): string => `yok-viewer:pull-request:${runId}`;
+const pickedKey = (runId: string) => `yok-viewer:pull-request:${runId}` as const;
 const readDiffStyle = (): DiffStyle =>
-  localStorage.getItem(DIFF_STYLE_KEY) === "split" ? "split" : "unified";
+  readSaved(SAVED.diffStyle) === "split" ? "split" : "unified";
 
 type Mounted = Readonly<{
   root: HTMLElement;
@@ -882,7 +892,7 @@ const styleButtons = (view: CodeView): HTMLElement => {
     button.setAttribute("aria-pressed", String(style === view.diffStyle));
     button.addEventListener("click", () => {
       view.diffStyle = style;
-      localStorage.setItem(DIFF_STYLE_KEY, style);
+      save(SAVED.diffStyle, style);
       for (const other of group.querySelectorAll<HTMLElement>("[data-style]")) {
         other.setAttribute("aria-pressed", String(other.dataset.style === style));
       }
@@ -930,8 +940,6 @@ const drawTools = (view: CodeView, layout: HTMLElement): void => {
   );
 };
 
-const FILES_WIDTH_KEY = "yok-viewer:files-width";
-
 // The list of files on the left and the code on the right, with an edge between them to drag. A
 // double-click puts back the width it starts with.
 const drawLayout = (files: HTMLElement, body: HTMLElement): HTMLElement => {
@@ -940,7 +948,7 @@ const drawLayout = (files: HTMLElement, body: HTMLElement): HTMLElement => {
   grip.setAttribute("aria-label", "Resize the list of files");
   grip.title = "Drag to resize · double-click to reset";
   const layout = el("div", "pr-layout", files, body, grip);
-  const saved = Number(localStorage.getItem(FILES_WIDTH_KEY));
+  const saved = Number(readSaved(SAVED.filesWidth));
   if (saved > 0) layout.style.setProperty("--files-w", `${saved}px`);
   grip.addEventListener("pointerdown", (event) => grip.setPointerCapture(event.pointerId));
   grip.addEventListener("pointermove", (event) => {
@@ -948,11 +956,11 @@ const drawLayout = (files: HTMLElement, body: HTMLElement): HTMLElement => {
     const box = layout.getBoundingClientRect();
     const width = Math.round(Math.min(Math.max(event.clientX - box.left, 180), box.width * 0.45));
     layout.style.setProperty("--files-w", `${width}px`);
-    localStorage.setItem(FILES_WIDTH_KEY, String(width));
+    save(SAVED.filesWidth, String(width));
   });
   grip.addEventListener("dblclick", () => {
     layout.style.removeProperty("--files-w");
-    localStorage.removeItem(FILES_WIDTH_KEY);
+    save(SAVED.filesWidth, null);
   });
   return layout;
 };
@@ -980,16 +988,16 @@ const markMerge = (pr: PullRequestView["pr"]): HTMLElement => {
   return mark;
 };
 
-// Reads "yok/gift-cards into main · 9 files, +412 −38".
+// Reads "yok/gift-cards into main · 3 commits · 9 files, +412 −38".
 const describeCode = (
   branch: string,
   base: string,
-  files: readonly PullRequestFile[] | null,
+  held: Readonly<{ commits: readonly Commit[]; files: readonly PullRequestFile[] }> | null,
 ): HTMLElement => {
   const counts =
-    files === null
+    held === null
       ? ""
-      : ` · ${plural(files.length, "file")}, +${sumLines(files, "additions")} −${sumLines(files, "deletions")}`;
+      : ` · ${plural(held.commits.length, "commit")} · ${plural(held.files.length, "file")}, +${sumLines(held.files, "additions")} −${sumLines(held.files, "deletions")}`;
   return el("span", "pr-branch", el("code", "", branch), " into ", el("code", "", base), counts);
 };
 
@@ -1014,13 +1022,13 @@ const pullRequestLines = ({ url, branch, base }: PullRequestEntry): readonly HTM
       describeCode(branch, base, null),
     ];
   }
-  const { pr, files, checkout } = view;
+  const { pr, checkout } = view;
   // Checks of a merged or closed pull request are never shown, so they are not read.
   const running = pr.state === "open" ? [markChecks(checks)] : [];
   for (const mark of running) mark.classList.add("pr-checks-sum");
   return [
     el("span", "", pr.title),
-    describeCode(pr.branch, pr.base, checkout ? files : null),
+    describeCode(pr.branch, pr.base, checkout ? view : null),
     el("span", "pr-facts", ...running, markMerge(pr)),
   ];
 };
@@ -1028,11 +1036,11 @@ const pullRequestLines = ({ url, branch, base }: PullRequestEntry): readonly HTM
 const cardLines = (card: RepoCard): readonly HTMLElement[] => {
   if (card.kind === "pull-request") return pullRequestLines(card.entry);
   if (card.kind === "link") return [el("span", "", "This pull request is on Bitbucket.")];
-  const { branch, base, gone, error, files } = card.changes;
+  const { branch, base, gone, error } = card.changes;
   const unread = error === null ? "No pull request yet" : `Its changes could not be read: ${error}`;
   return [
     el("span", error === null ? "" : "pr-card-error", gone ? "Its worktree is gone" : unread),
-    describeCode(branch, base, gone ? null : files),
+    describeCode(branch, base, gone ? null : card.changes),
   ];
 };
 
@@ -1093,10 +1101,6 @@ const drawStrip = (): void => {
 
 // ---- the header: the tabs, checks and merging
 
-type PrTab = "description" | "code";
-
-const TAB_KEY = "yok-viewer:pr-tab";
-const METHOD_KEY = "yok-viewer:merge-method";
 const MERGE_MARKS = {
   open: ["none", "Not merged"],
   draft: ["none", "Draft"],
@@ -1212,7 +1216,7 @@ const drawChecks = (number: number, reading: Reading): readonly HTMLElement[] =>
 ];
 
 const savedMethod = (): MergeMethod => {
-  const saved = localStorage.getItem(METHOD_KEY);
+  const saved = readSaved(SAVED.mergeMethod);
   return MERGES.find((merge) => merge.method === saved)?.method ?? SQUASH.method;
 };
 
@@ -1322,7 +1326,7 @@ const mergeControl = (
         item.type = "button";
         item.setAttribute("aria-pressed", String(merge.method === chosenMerge().method));
         item.onclick = () => {
-          localStorage.setItem(METHOD_KEY, merge.method);
+          save(SAVED.mergeMethod, merge.method);
           tuneMerge(wrap, tab.entry);
           closePops();
         };
@@ -1362,33 +1366,46 @@ const commentButton = (tab: Tab): HTMLButtonElement => {
 
 // ---- the tabs
 
-const showTab = (root: HTMLElement, which: PrTab): void => {
+const showTab = (root: HTMLElement, which: CodePart): void => {
   root.dataset.tab = which;
-  localStorage.setItem(TAB_KEY, which);
+  save(SAVED.prTab, which);
   for (const button of root.querySelectorAll<HTMLElement>(".pr-tabs [data-tab]")) {
     button.setAttribute("aria-selected", String(button.dataset.tab === which));
   }
 };
 
-const savedTab = (): PrTab => (localStorage.getItem(TAB_KEY) === "code" ? "code" : "description");
+const readTab = (root: HTMLElement): CodePart => {
+  const { tab } = root.dataset;
+  return tab === "code" || tab === "commits" ? tab : "description";
+};
+const savedTab = (): CodePart => {
+  const saved = readSaved(SAVED.prTab);
+  return saved === "code" || saved === "commits" ? saved : "description";
+};
 
-const drawTabs = ({ root, entry, shown }: Tab): HTMLElement => {
-  const tabButton = (which: PrTab, ...children: (string | HTMLElement)[]): HTMLButtonElement => {
-    const button = el("button", "pr-tab", ...children);
+const PART_NAMES = { description: "Description", code: "Code", commits: "Commits" } as const;
+type PartTab = Readonly<{ part: CodePart; count?: string }>;
+
+const drawTabs = (root: HTMLElement, label: string, parts: readonly PartTab[]): HTMLElement => {
+  const buttons = parts.map(({ part, count }) => {
+    const counted = count === undefined ? [] : [" ", el("span", "pr-counts", count)];
+    const button = el("button", "pr-tab", PART_NAMES[part], ...counted);
     button.type = "button";
     button.setAttribute("role", "tab");
-    button.dataset.tab = which;
-    button.onclick = () => takeStep(() => showTab(root, which));
+    button.setAttribute("aria-selected", String(readTab(root) === part));
+    button.dataset.tab = part;
+    button.dataset.key = part;
+    button.onclick = () =>
+      takeStep(() => {
+        showTab(root, part);
+        // the parts share one pane, and a list is read from its top
+        if (part === "commits") findBody(root)?.scrollTo(0, 0);
+      });
     return button;
-  };
-  const list = el(
-    "div",
-    "pr-tabs",
-    tabButton("description", "Description"),
-    tabButton("code", "Code ", el("span", "pr-counts", plural(shown.files.length, "file"))),
-  );
+  });
+  const list = el("div", "pr-tabs", ...buttons);
   list.setAttribute("role", "tablist");
-  list.setAttribute("aria-label", `${entry.repo} #${entry.number}`);
+  list.setAttribute("aria-label", label);
   return list;
 };
 
@@ -1398,8 +1415,147 @@ const drawBar = (tab: Tab, queued: boolean): readonly HTMLElement[] => {
   const again = (isQueued: boolean): Promise<void> => showRepo(tab.entry.repo, isQueued);
   const merge = mergeOutcome(tab, queued) ?? mergeControl(tab, error, again);
   merge.classList.add("pr-merge");
-  return [el("div", "pr-bar", drawTabs(tab), el("div", "pr-actions", merge)), error];
+  const { root, entry, shown } = tab;
+  const tabs = drawTabs(root, `${entry.repo} #${entry.number}`, [
+    { part: "description" },
+    { part: "code", count: plural(shown.files.length, "file") },
+    { part: "commits", ...(shown.checkout ? { count: String(shown.commits.length) } : {}) },
+  ]);
+  return [el("div", "pr-bar", tabs, el("div", "pr-actions", merge)), error];
 };
+
+// ---- the commits
+
+// The commits of REPO's branch. pr is its pull request's address: only what GitHub has gets a link.
+type CommitList = Readonly<{
+  repo: string;
+  commits: readonly Commit[];
+  uncommitted: number;
+  pr: string | null;
+}>;
+
+// A repository's newest commits, the page of them the reader is on and which ones they opened, by
+// repo. Kept apart from what is drawn: a redraw that changes nothing leaves the old rows and buttons
+// there, and a press on them still draws the newest list.
+type CommitsPlace = { list: CommitList; page: number; readonly open: Set<string> };
+const commitsPlaces = new Map<string, CommitsPlace>();
+
+const keepCommits = (list: CommitList): CommitsPlace => {
+  const place = commitsPlaces.get(list.repo) ?? { list, page: 1, open: new Set<string>() };
+  place.list = list;
+  commitsPlaces.set(list.repo, place);
+  return place;
+};
+
+const describeAge = (at: string): string => formatAgo(Date.now() - Date.parse(at));
+
+const commitTitle = ({ sha, title }: Commit, isOpen: boolean | null): readonly HTMLElement[] => {
+  if (isOpen === null) return [el("span", "commit-title", title)];
+  const button = el("button", "commit-title", title);
+  button.type = "button";
+  button.dataset.key = sha;
+  button.setAttribute("aria-expanded", String(isOpen));
+  const arrow = el("span", "commit-arrow", isOpen ? "▾" : "▸");
+  arrow.setAttribute("aria-hidden", "true");
+  return [arrow, button];
+};
+
+const commitMessage = ({ sha, message }: Commit, pr: string | null): HTMLElement => {
+  const said = el("div", "commit-message", message);
+  if (pr === null) return said;
+  const link = el("a", "link", "Open on GitHub ↗");
+  const href = pr.replace(/\/pull\/\d+$/, `/commit/${sha}`);
+  said.append(Object.assign(link, { href, target: "_blank", rel: "noreferrer" }));
+  return said;
+};
+
+const commitRow = (
+  commit: Commit,
+  { open }: CommitsPlace,
+  { pr, toggle }: Readonly<{ pr: string | null; toggle: () => void }>,
+): HTMLLIElement => {
+  const { sha, author, at, message } = commit;
+  const isOpen = message === "" ? null : open.has(sha);
+  const age = el("span", "commit-age", describeAge(at));
+  age.dataset.at = at;
+  age.title = formatFullMoment(new Date(at));
+  const copy = createCopyButton(sha, "commit id");
+  copy.dataset.key = `copy ${sha}`;
+  const row = el(
+    "li",
+    "commit",
+    ...commitTitle(commit, isOpen),
+    el("div", "commit-by", `${author} · `, age),
+    el("div", "commit-id", el("code", "", sha.slice(0, 8)), copy),
+    ...(isOpen === true ? [commitMessage(commit, pr)] : []),
+  );
+  row.dataset.sha = sha;
+  if (isOpen === null) return row;
+  row.classList.add("can-open");
+  // a press anywhere on the row; its message, link and copy button keep their own, and so does a
+  // drag that selects the row's text
+  row.addEventListener("click", ({ target }) => {
+    if (!(target instanceof Element) || target.closest(".commit-message, .copy") !== null) return;
+    const selection = getSelection();
+    const isDragged = selection?.isCollapsed === false && selection.containsNode(row, true);
+    if (isDragged && target.closest(".commit-title") === null) return;
+    if (!open.delete(sha)) open.add(sha);
+    toggle();
+  });
+  return row;
+};
+
+const drawCommits = (pane: HTMLElement, list: CommitList): void => {
+  const { commits, uncommitted, pr } = list;
+  const place = keepCommits(list);
+  const shown = cutPage(commits.length, place.page);
+  place.page = shown.page;
+  const again = (): void => drawCommits(pane, place.list);
+  const pager = createPager("Pages of commits", (by) => {
+    place.page += by;
+    again();
+    // the pane goes back to its top, or the page to where the tabs still show
+    pane.closest(".pr-body")?.scrollTo(0, 0);
+    pane.closest(".pr-detail")?.querySelector(".pr-bar")?.scrollIntoView({ block: "nearest" });
+  });
+  updatePager(pager, shown);
+  const loose = `${plural(uncommitted, "changed file")} ${uncommitted === 1 ? "is" : "are"} not committed yet`;
+  const head = el("li", "commits-head", el("span", "", "Commit"), el("span", "", "Id"));
+  // each row says these itself
+  head.setAttribute("aria-hidden", "true");
+  const rows = commits
+    .slice(shown.start, shown.end)
+    .map((commit) => commitRow(commit, place, { pr, toggle: again }));
+  redrawButtons(pane, [
+    ...(uncommitted === 0 ? [] : [el("p", "uncommitted", loose)]),
+    commits.length === 0
+      ? el("p", "empty", "No commits yet")
+      : el("div", "table", el("ul", "", head, ...rows)),
+    pager,
+  ]);
+};
+
+// Draws the list after a live update. New commits come in on top, so the row under the header is
+// brought back to where it was; a reader still at the top of the list sees the new ones.
+const updateCommits = (pane: HTMLElement, list: CommitList): void => {
+  const topOf = (row: Element | null | undefined): number => row?.getBoundingClientRect().top ?? 0;
+  const edge = pane.querySelector(".commits-head")?.getBoundingClientRect().bottom ?? 0;
+  const rows = [...pane.querySelectorAll<HTMLElement>(".commit")];
+  const reading = rows.find((row) => row.getBoundingClientRect().bottom > edge);
+  const before = topOf(reading);
+  drawCommits(pane, list);
+  if (reading === undefined || (reading === rows[0] && before >= edge)) return;
+  const now = pane.querySelector(`[data-sha="${reading.dataset.sha}"]`);
+  if (now !== null) scrollCode(pane, topOf(now) - before);
+};
+
+// a list left open goes on counting
+setInterval(() => {
+  for (const age of document.querySelectorAll<HTMLElement>(".commit-age")) {
+    const words = describeAge(age.dataset.at ?? "");
+    if (age.textContent !== words) age.textContent = words;
+  }
+}, 60_000);
 
 // ---- the tab
 
@@ -1464,18 +1620,25 @@ const drawPullRequest = (
   const description = el("div", "pr-desc-pane", ...drawBody(shown), commentButton(tab));
   const files = el("nav", "pr-files", ...drawFiles(tab, shown.files));
   files.setAttribute("aria-label", "Files changed");
-  const layout = drawLayout(files, el("div", "pr-body", description, diffs));
+  const commits = el("section", "pr-commits");
+  const layout = drawLayout(files, el("div", "pr-body", description, diffs, commits));
   const checks = shown.pr.state === "open" ? [el("section", "pr-checks")] : [];
   detail.replaceChildren(...drawBar(tab, queued), ...checks, layout);
   drawPicked(tab);
   drawTools(tab, layout);
   showTab(root, savedTab());
   if (!hasDiff || shown.mergeBase === null) {
-    diffs.append(
-      el("p", "empty", `The checkout of ${entry.repo} is gone, so its changes cannot be shown.`),
-    );
+    const gone = `The checkout of ${entry.repo} is gone, so its`;
+    diffs.append(el("p", "empty", `${gone} changes cannot be shown.`));
+    commits.append(el("p", "empty", `${gone} commits cannot be shown.`));
     return tab;
   }
+  drawCommits(commits, {
+    repo: entry.repo,
+    commits: shown.commits,
+    uncommitted: 0,
+    pr: entry.url,
+  });
   followScroll(tab, diffs);
   for (const file of inListOrder(splitPatch(shown.patch), shown.files)) {
     drawPullRequestFile(tab, shown.mergeBase, file, diffs);
@@ -1564,44 +1727,54 @@ const updateFiles = (
   }
 };
 
-const showChanges = (page: Mounted, { repo, gone, error, files, patch }: RepoChanges): void => {
+const drawChangesTabs = (root: HTMLElement, { repo, files, commits }: RepoChanges): HTMLElement =>
+  drawTabs(root, repo, [
+    { part: "code", count: plural(files.length, "file") },
+    { part: "commits", count: String(commits.length) },
+  ]);
+
+const showChanges = (page: Mounted, shown: RepoChanges): void => {
   const { root, detail } = page;
-  root.dataset.tab = "code";
+  const { repo, gone, error, files, patch, commits } = shown;
+  const layout = detail.querySelector<HTMLElement>(`[data-changes="${CSS.escape(repo)}"]`);
+  // a live update leaves the open tab alone, whatever another window saved meanwhile
+  if (layout === null) root.dataset.tab = savedTab() === "commits" ? "commits" : "code";
   if (gone) {
-    showNote(page, `The worktree of ${repo} is gone, so its changes cannot be shown.`);
+    showNote(page, `The worktree of ${repo} is gone, so its changes and commits cannot be shown.`);
     return;
   }
-  if (files.length === 0) {
+  if (files.length === 0 && commits.length === 0) {
     const unread = `The changes of ${repo} could not be read: ${error}`;
     showNote(page, error === null ? "No changes yet" : unread);
     return;
   }
-  const layout = detail.querySelector<HTMLElement>(`[data-changes="${CSS.escape(repo)}"]`);
   if (layout === null || code === null) {
-    drawChanges(root, detail, { repo, files, patch });
+    drawChanges(root, detail, shown);
     return;
   }
-  const [tree, diffs] = [".pr-files", ".pr-diffs"].map((part) =>
+  const bar = detail.querySelector<HTMLElement>(".pr-bar");
+  const [tree, diffs, list] = [".pr-files", ".pr-diffs", ".pr-commits"].map((part) =>
     layout.querySelector<HTMLElement>(part),
   );
+  if (bar) redrawButtons(bar, [drawChangesTabs(root, shown)]);
   if (tree) redrawButtons(tree, drawFiles(code, files));
   if (diffs) updateFiles(code, { patch, files }, diffs);
+  if (list) updateCommits(list, { ...shown, pr: null });
 };
 
-const drawChanges = (
-  root: HTMLElement,
-  detail: HTMLElement,
-  { repo, files, patch }: Pick<RepoChanges, "repo" | "files" | "patch">,
-): void => {
+const drawChanges = (root: HTMLElement, detail: HTMLElement, shown: RepoChanges): void => {
+  const { repo, files, patch } = shown;
   cleanUp();
   const view = newCodeView(root, () => []);
   code = view;
   const tree = el("nav", "pr-files", ...drawFiles(view, files));
   tree.setAttribute("aria-label", "Files changed");
   const diffs = el("div", "pr-diffs");
-  const layout = drawLayout(tree, el("div", "pr-body", diffs));
+  const commits = el("section", "pr-commits");
+  drawCommits(commits, { ...shown, pr: null });
+  const layout = drawLayout(tree, el("div", "pr-body", diffs, commits));
   layout.dataset.changes = repo;
-  detail.replaceChildren(layout);
+  detail.replaceChildren(el("div", "pr-bar", drawChangesTabs(root, shown)), layout);
   drawTools(view, layout);
   followScroll(view, diffs);
   updateFiles(view, { patch, files }, diffs);
@@ -1628,7 +1801,7 @@ const drawRepo = async (repo: string, queued: boolean): Promise<void> => {
   const card = cards.find((item) => item.repo === repo);
   if (mounted === null || card === undefined) return;
   picked = repo;
-  localStorage.setItem(pickedKey(mounted.runId), repo);
+  save(pickedKey(mounted.runId), repo);
   tellPlaceChanged();
   if (card.kind === "pull-request") return showPullRequest(mounted, card.entry, queued);
   // a pull request still being read must not draw over this
@@ -1705,6 +1878,16 @@ const listPullRequests = (runId: string): ReturnType<typeof readPullRequests> =>
 
 let listed: Listed = { entries: [], isGitHub: true };
 
+// Reads the comments of each of the run's pull requests; answers why the pull requests themselves
+// could not be read, or null.
+export const loadEveryThread = async (runId: string): Promise<string | null> => {
+  const found = await listPullRequests(runId);
+  if ("error" in found) return found.error;
+  const isLatest = mounted === null;
+  await Promise.all(found.entries.map(({ repo }) => joinThreads(runId, repo, { isLatest })));
+  return null;
+};
+
 const readOtherCards = (runId: string, known: ReadonlySet<string>): void => {
   for (const card of cards) {
     if (card.kind !== "pull-request" || card.repo === picked || known.has(card.entry.url)) continue;
@@ -1715,11 +1898,11 @@ const readOtherCards = (runId: string, known: ReadonlySet<string>): void => {
 // Reads the run's pull requests and worktrees again and draws the picked one into the mounted root.
 // IS_ANEW has the server ask git, not hand back its latest reading.
 export const refreshPullRequestTab = (isAnew = false): Promise<void> => {
-  loading = readTab(isAnew);
+  loading = readAll(isAnew);
   return loading;
 };
 
-const readTab = async (isAnew: boolean): Promise<void> => {
+const readAll = async (isAnew: boolean): Promise<void> => {
   if (mounted === null) return;
   const { root, runId, title, tools, cardList, detail } = mounted;
   const load = ++loads;
@@ -1732,7 +1915,7 @@ const readTab = async (isAnew: boolean): Promise<void> => {
   if ("error" in found) return showNote(mounted, found.error);
   listed = found;
   cards = buildCards(found.entries, found.isGitHub);
-  const saved = localStorage.getItem(pickedKey(runId));
+  const saved = readSaved(pickedKey(runId));
   const card = cards.find(({ repo }) => repo === saved) ?? cards[0];
   if (card === undefined) {
     if (changesError !== null) {
@@ -1764,8 +1947,8 @@ export const checkPullRequests = async (): Promise<void> => {
   if (cards.every((card) => before.get(card.repo) === card.kind)) return;
   readOtherCards(runId, known);
   if (before.get(shown.repo) === shown.kind) return drawStrip();
-  // the person was reading this code, so its pull request opens on its code too
-  localStorage.setItem(TAB_KEY, "code");
+  // the person was reading this code or its commits, so its pull request opens on them too
+  save(SAVED.prTab, readTab(mounted.root));
   await showRepo(shown.repo);
 };
 
@@ -1811,7 +1994,7 @@ export const mountPullRequestTab = async (
   runId: string,
   repo: string | null,
 ): Promise<void> => {
-  if (repo !== null) localStorage.setItem(pickedKey(runId), repo);
+  if (repo !== null) save(pickedKey(runId), repo);
   const cardList = el("div", "pr-cards");
   cardList.setAttribute("role", "tablist");
   cardList.setAttribute("aria-label", "Repositories of this run");
@@ -1827,14 +2010,13 @@ export const mountPullRequestTab = async (
 };
 
 // Where the reader stands in the tab, which the page's address names.
-export type ReaderPlace = Readonly<{ repo: string | null; tab: PrTab; path: string | null }>;
+export type ReaderPlace = Readonly<{ repo: string | null; tab: CodePart; path: string | null }>;
 
 const findBody = (root: HTMLElement): HTMLElement | null => root.querySelector(".pr-body");
 
 export const readCodePlace = (): ReaderPlace | null => {
   if (mounted === null || picked === null) return null;
-  const tab = mounted.root.dataset.tab === "code" ? "code" : "description";
-  return { repo: picked, tab, path: code?.openPath ?? null };
+  return { repo: picked, tab: readTab(mounted.root), path: code?.openPath ?? null };
 };
 
 // Shows REPO and answers whether the reader is still there: IS_CURRENT says no once they pressed
@@ -1856,7 +2038,10 @@ export const showCodePlace = async (
   { toFile, isCurrent }: Readonly<{ toFile: boolean; isCurrent: () => boolean }>,
 ): Promise<void> => {
   if (place.repo === null || !(await openRepo(place.repo, isCurrent)) || mounted === null) return;
-  if (current !== null) showTab(mounted.root, place.tab);
+  // a worktree's changes have no description
+  const isChanges = cards.some(({ repo, kind }) => repo === picked && kind === "changes");
+  // kept while there is nothing to draw yet, so what comes later opens on the part that was asked for
+  showTab(mounted.root, isChanges && place.tab === "description" ? "code" : place.tab);
   if (code === null) return;
   const path = place.path !== null && code.files.has(place.path) ? place.path : null;
   if (path !== null && toFile) return openTreeFile(code, path);

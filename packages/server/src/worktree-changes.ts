@@ -8,10 +8,15 @@ import type { SSEStreamingApi } from "hono/streaming";
 import { hasRunEnded, readStateOrNull } from "./delivery.ts";
 import { findViewedRun, type ReadyRun, requireReadyRun } from "./overview.ts";
 import {
+  type Commit,
+  GIT_ENV,
+  GIT_TIMEOUT_MS,
   isFolder,
   listStoredPullRequests,
   type PullRequestFile,
   parseNumstat,
+  plainGit,
+  readCommits,
   runGit,
   type StoredPullRequest,
 } from "./pull-request-rows.ts";
@@ -30,6 +35,10 @@ export type RepoChanges = Readonly<{
   error: string | null;
   files: readonly PullRequestFile[];
   patch: string;
+  // the branch's own, the newest first
+  commits: readonly Commit[];
+  // how many changed files no commit holds yet
+  uncommitted: number;
 }>;
 
 type Counts = Readonly<{ files: number; additions: number; deletions: number }>;
@@ -47,21 +56,8 @@ type ChangesDeps = Pick<ViewerDeps, "storage" | "log">;
 
 const COPY_PREFIX = "yok-changes-";
 const COPY_FOLDER = new RegExp(`\\S*${COPY_PREFIX}[^/]+/`, "g");
-const GIT_TIMEOUT_MS = 60_000;
 const CHANGES_EVERY_MS = 30_000;
 const LOOK_EVERY_MS = 1000;
-// The agent writes the worktree's git config, which can name programs for git to run, and these
-// reads run as the server. Its hooks and its file monitor stay off, and DIFF turns off its diff
-// programs. A clean filter still runs: without it, every Git LFS file would show as changed.
-const GIT_ENV = {
-  GIT_OPTIONAL_LOCKS: "0",
-  GIT_CONFIG_COUNT: "2",
-  GIT_CONFIG_KEY_0: "core.hooksPath",
-  GIT_CONFIG_VALUE_0: "/dev/null",
-  GIT_CONFIG_KEY_1: "core.fsmonitor",
-  GIT_CONFIG_VALUE_1: "false",
-} as const;
-const plainGit = execWithTimeout(GIT_TIMEOUT_MS, GIT_ENV);
 
 // A new git repository with no commit yet, which git can neither add nor diff.
 const listEmptyRepositories = async (git: Exec, folder: string): Promise<readonly string[]> => {
@@ -135,14 +131,19 @@ const classifyFolder = async (path: string): Promise<"worktree" | "checkout" | "
 const readPatch = (
   path: string,
   at: Repository["git"],
-): Promise<Pick<RepoChanges, "files" | "patch">> =>
+): Promise<Pick<RepoChanges, "files" | "patch" | "commits" | "uncommitted">> =>
   withIndexCopy(path, async (git) => {
     const base = await findBase(path, at);
-    const [patch, numstat] = await Promise.all([
+    const commits = await readCommits(path, { base, head: "HEAD" });
+    const [patch, numstat, sinceHead] = await Promise.all([
       runGit(git, path, [...DIFF, base]),
       runGit(git, path, [...DIFF, "--numstat", "-z", base]),
+      // with no commit of its own the branch is still at its base, whose diff says it already
+      commits.length === 0 ? null : runGit(git, path, [...DIFF, "--numstat", "-z", "HEAD"]),
     ]);
-    return { files: parseNumstat(numstat), patch };
+    const files = parseNumstat(numstat);
+    const uncommitted = sinceHead === null ? files.length : parseNumstat(sinceHead).length;
+    return { files, patch, commits, uncommitted };
   });
 
 // Null for a repository the run works on in the project's own folder, a linked worktree or not: that
@@ -161,6 +162,8 @@ const readChanges = async (
     error: null,
     files: [],
     patch: "",
+    commits: [],
+    uncommitted: 0,
   };
   try {
     const kind = await classifyFolder(path);

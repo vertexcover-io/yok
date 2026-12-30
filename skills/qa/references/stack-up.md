@@ -23,19 +23,16 @@ from the config's `environments` block, and again at teardown.
    - every account a scenario signs in as;
    - a signed-in session on each third party's screen a scenario reads;
    - every device the entry names.
-2. **Match each need to what you already hold.** Look in the environment entry, the project's env files, the
-   shell's environment, the stack skill and `CLAUDE.md` for keys and accounts. Check that each key is set
-   without printing its value. Check each saved sign-in still holds, as item 1 of the
-   sign-in steps in `driving-the-browser.md` says.
-3. **Ask the user once for everything still missing**, in one message: name each missing item and the
-   scenarios that wait on it. A key or a password is never pasted into the chat; ask the user to put it where
-   the stack reads it, naming the variable and the file, and to reply once it is there. For a third party's
-   sign-in, ask whether they will sign in when Step 2 shows them the browser. Ask through your own question tool
-   when you have one; running as a subagent, send the question to the agent that started you, and wait for its
-   answer. With the run's `interaction` policy off, ask only for what a person alone can supply, and only
-   once: first run `yok orchestrate allow-question --run RUN --reason TEXT`, the reason naming each missing
-   item, then ask in one question call. Running as a subagent, send the question to the agent that started you;
-   it opens the question. What you can settle without a person, settle in SKILL.md's Step 1, item 4.
+2. **Match each need to plan.md's `## QA Access`, then to what you hold.** Its rows name each account, key and
+   device, with how planning tried it and whether it worked. A plan without the section tells you nothing, so look in
+   the environment entry, the project's env files, the shell's environment, the stack skill and `CLAUDE.md`. Check that
+   each key is set without printing its value, and that each saved sign-in still holds, as item 1 of the sign-in
+   steps in `driving-the-browser.md` says.
+3. **Use what works, and ask nobody about the rest.** For a need nothing meets, a row whose `Result` is `fails: ERROR`,
+   or one that worked in planning and no longer does:
+   - a tool, or a key the stack cannot start without, ends the round `BLOCKED`;
+   - anything else makes each scenario that waits on it `NOT VERIFIED`, its `gaps[]` entry naming the need and the
+     error as it was printed, with no password, token or key in it.
 
 ## Pick the entry
 

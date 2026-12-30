@@ -1471,7 +1471,14 @@ describe("the shipped task workflow", () => {
       "qa-loop",
       "publish",
       "retro",
+      "learn-after-qa",
     ]);
+    expect(plan.nodes.find((node) => node.id === "learn-after-qa")).toMatchObject({
+      stage: { ref: "learn" },
+      allowFailure: true,
+      when: "{{ (nodes.qa-loop.output.needsRule.0.id ?? '') != '' }}",
+      input: { needsRule: "{{ nodes.qa-loop.output.needsRule ?? null }}" },
+    });
     expect(plan.nodes.find((node) => node.id === "prep")).toMatchObject({
       type: "parallel",
       nodes: [{ id: "baseline" }, { id: "plan", type: "group" }],
@@ -1536,13 +1543,15 @@ describe("the shipped task workflow", () => {
           { id: "frame-routes", kind: "function" },
           { id: "icon-coverage", kind: "function" },
           { id: "spec-coverage", kind: "function" },
+          { id: "screen-decisions", kind: "function" },
+          { id: "qa-access", kind: "function" },
         ],
         consumes: expect.arrayContaining([{ artifact: "design-refs", optional: true }]),
       },
     });
   });
 
-  test("SC19 (design): the qa stage inside qa-loop loads the design-coverage and report-shape function verifiers and consumes design-refs as optional", async () => {
+  test("SC19 (design): the qa stage inside qa-loop loads the design-coverage, report-shape and bug-files function verifiers and consumes design-refs as optional", async () => {
     const plan = await compileWorkflow(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
     );
@@ -1555,6 +1564,7 @@ describe("the shipped task workflow", () => {
             verifiers: [
               expect.objectContaining({ id: "design-coverage", kind: "function" }),
               expect.objectContaining({ id: "report-shape", kind: "function" }),
+              expect.objectContaining({ id: "bug-files", kind: "function" }),
             ],
             consumes: expect.arrayContaining([{ artifact: "design-refs", optional: true }]),
           }),

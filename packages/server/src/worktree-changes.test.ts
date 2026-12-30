@@ -143,6 +143,43 @@ describe("GET /runs/:id/changes", () => {
       expect(first?.patch).toContain(line);
     }
     expect(second?.files.map((file) => file.path)).toEqual(["page.css"]);
+    // the renamed, staged, edited, new and deleted files
+    expect([first?.uncommitted, second?.uncommitted]).toEqual([5, 1]);
+    expect(first?.commits.map(({ title }) => title)).toEqual(["work"]);
+    expect(second?.commits).toEqual([]);
+  });
+
+  test("the branch's own commits come newest first with their ids and messages, without main's that were merged in, and a commit that changes no file still changes the ETag", async () => {
+    const { clone, worktree } = checkoutWithWorktree("commits");
+    const commit = (day: number, ...args: readonly string[]): string => {
+      const env = { ...process.env, GIT_COMMITTER_DATE: `2026-03-0${day}T10:00:00Z` };
+      const named = ["-c", "user.name=Asha", "-c", "user.email=a@x.io"];
+      const ran = Bun.spawnSync(["git", ...named, ...args], { cwd: worktree, env });
+      expect(ran.exitCode).toBe(0);
+      return git(worktree, "rev-parse", "HEAD");
+    };
+    const empty = ["commit", "-q", "--allow-empty", "-m"] as const;
+    const first = commit(1, ...empty, "Add a table");
+    git(clone, "commit", "-q", "--allow-empty", "-m", "on main");
+    git(clone, "push", "-q", "origin", "main");
+    const merge = commit(2, "merge", "-q", "--no-ff", "-m", "Merge main", "origin/main");
+    const last = commit(3, ...empty, "Cache it\n\nIt was slow.\n\nCo-Authored-By: C <c@x.io>");
+
+    const app = await appOver({ alpha: worktree });
+    const read = await app.request("/runs/r-1/changes");
+    const [shown] = await readRepos(read.clone());
+    expect(shown?.commits.map(({ sha, title }) => [sha, title])).toEqual([
+      [last, "Cache it"],
+      [merge, "Merge main"],
+      [first, "Add a table"],
+    ]);
+    expect(shown?.commits[0]).toMatchObject({ author: "Asha", message: "It was slow." });
+    expect(new Date(shown?.commits[0]?.at ?? "").toISOString()).toBe("2026-03-03T10:00:00.000Z");
+    expect([shown?.files, shown?.uncommitted]).toEqual([[], 0]);
+
+    commit(4, ...empty, "Say no more");
+    const next = await app.request("/runs/r-1/changes");
+    expect(next.headers.get("etag")).not.toBe(read.headers.get("etag"));
   });
 
   test("SC15: a clean worktree has no files, and one that was deleted, or removed with a folder left behind in the checkout, is gone with none of the checkout's own edits", async () => {
@@ -155,6 +192,8 @@ describe("GET /runs/:id/changes", () => {
       error: null,
       files: [],
       patch: "",
+      commits: [],
+      uncommitted: 0,
     };
     expect(await changesIn(clean.worktree)).toEqual([{ ...none, gone: false }]);
 
@@ -209,7 +248,7 @@ describe("GET /runs/:id/changes", () => {
     expect(shown?.files.map((file) => file.path)).toContain("src/edited.ts");
   });
 
-  test("a hook, a file monitor, a diff program or a text converter named in the worktree's git config, or in a repository inside it, does not run, and a clean filter still does", async () => {
+  test("a hook, a file monitor, a diff program, a text converter or a signature checker named in the worktree's git config, or in a repository inside it, does not run, and a clean filter still does", async () => {
     const { clone, worktree } = checkoutWithWorktree("hostile");
     const marker = join(tempDir("marker"), "ran");
     const hooks = tempDir("hooks");
@@ -228,6 +267,14 @@ describe("GET /runs/:id/changes", () => {
     git(worktree, "-c", "advice.addEmbeddedRepo=false", "add", "vendor/known");
     git(worktree, "commit", "-qm", "vendor");
     git(worktree, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const signature = "-----BEGIN PGP SIGNATURE-----\n\nx\n-----END PGP SIGNATURE-----";
+    const signer = `${touch}cat >/dev/null\necho "${signature}"\necho "[GNUPG:] SIG_CREATED " >&2\n`;
+    writeFileSync(join(hooks, "gpg"), signer, { mode: 0o755 });
+    git(clone, "config", "gpg.program", join(hooks, "gpg"));
+    git(clone, "config", "log.showSignature", "true");
+    git(worktree, "commit", "-q", "--allow-empty", "-S", "-m", "signed");
+    // signing ran it, and git checks a signature with the same program
+    rmSync(marker);
     for (const nested of [known, added]) writeTree(nested, { "a.ts": "y\n" });
     writeTree(worktree, {
       ".gitattributes": "*.big filter=short\n*.ts diff=words\n",
@@ -250,6 +297,7 @@ describe("GET /runs/:id/changes", () => {
     expect(shown?.patch).not.toContain("-dirty");
     expect(shown?.patch).toContain("+pointer");
     expect(shown?.patch).not.toContain("a very long movie");
+    expect(shown?.commits.map(({ title }) => title)).toEqual(["signed"]);
   });
 
   test("SC15: a run working in the checkout itself has no worktree to show", async () => {

@@ -181,18 +181,29 @@ page.getByLabel('Email address')
 page.getByText('Order confirmed')
 ```
 
-**4. Use smart waits, never hard-coded delays.**
+**4. Let the assertion wait for the screen.**
 
-Wait for a specific condition — a fixed `sleep` either waits too long or not long enough:
+Assert with the framework's retrying assertion: it looks again until the screen matches or its time
+runs out. A value read from the page first is read once, so it fails whenever the screen is slower
+than the test, which is most often in CI. A fixed `sleep` is either too short or too long.
 
 ```python
-# Bad
+# BAD: each looks once
 time.sleep(5)
 assert page.locator(".result").is_visible()
+assert page.locator(".result").count() == 2
 
-# Good
+# GOOD: each looks until it holds
 expect(page.get_by_text("Order confirmed")).to_be_visible(timeout=10_000)
+expect(page.locator(".result")).to_have_count(2)
 ```
+
+In TypeScript, write `await expect(locator).toHaveCount(2)`, not
+`expect(await locator.count()).toBe(2)`. Under a runner other than Playwright's own, import this
+`expect` from `playwright/test`.
+
+**To assert that something is absent,** first wait for something that shows the screen is ready, then
+assert the absence. An empty page that is still loading passes it at once.
 
 **5. Capture failure artifacts.**
 

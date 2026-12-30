@@ -103,6 +103,16 @@ html { scroll-padding-top: var(--bar-h); }
 .run-facts > div { display: contents; }
 .run-facts dt { color: var(--muted); }
 .run-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* a repository's branch or folder, with the button that copies it */
+.repo-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.repo-line .who { min-width: 104px; color: var(--muted); }
+/* flows as text, so the button follows the end of a long path */
+.repo-line .what { flex: 1 1 200px; min-width: 0; }
+.repo-line code { font-family: var(--mono); font-size: 13.5px; }
+.repo-line :is(.note, .copy) { margin-left: 8px; }
+.repo-line .copy { vertical-align: middle; }
+.repo-line .is-gone { color: var(--faint); text-decoration: line-through; }
+.repo-line .note { color: var(--muted); }
 /* whole on one line, and pressing it copies the command that brings the agent back in a terminal */
 .run-id { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .run-id:hover { color: var(--fg); text-decoration: underline; }
@@ -331,8 +341,8 @@ mark.hl.is-done { background: transparent; }
 /* a short bar in the middle of the edge, so it reads as something to drag */
 .threads-grip::before { content: ""; position: absolute; top: calc(50% - 22px); left: 1px; width: 5px; height: 44px; border-radius: 3px; background: var(--border); }
 :is(.threads-grip:hover, .app.resizing .threads-grip)::before { background: var(--fg); }
-.panel-close, .card-open, .whole-close { place-items: center; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--muted); }
-:is(.panel-close, .card-open, .whole-close):hover { background: var(--panel-2); color: var(--fg); }
+.panel-close, .card-copy, .card-open, .card-fold, .whole-close { place-items: center; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--muted); }
+:is(.panel-close, .card-copy, .card-open, .card-fold, .whole-close):hover { background: var(--panel-2); color: var(--fg); }
 .panel-close { position: absolute; top: 6px; right: 6px; z-index: 4; width: 32px; height: 32px; display: grid; }
 .panel-close .icon { width: 18px; height: 18px; }
 .panel-close .icon:last-child { display: none; }
@@ -355,7 +365,7 @@ mark.hl.is-done { background: transparent; }
 }
 #threadsPanel { flex: 0 1 auto; min-height: 0; overflow: auto; }
 #threadsPanel > .send-error { padding: 14px 16px; }
-.threads-tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); background: var(--bg); }
+.threads-tabs { position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); background: var(--bg); }
 .threads-tabs button { display: flex; justify-content: center; align-items: center; gap: 8px; min-height: 44px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); }
 .threads-tabs button:hover { color: var(--fg); }
 .threads-tabs button[aria-selected="true"] { border-bottom-color: var(--fg); color: var(--fg); font-weight: 500; }
@@ -382,22 +392,40 @@ mark.hl.is-done { background: transparent; }
 .panel-way .words { flex: 1; min-width: 0; font-weight: 500; }
 .panel-way .places { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
 .panel-way .icon { flex: none; color: var(--muted); }
-.panel-way::after { content: ""; flex: none; width: 7px; height: 7px; margin: 4px 3px 0; border: solid var(--muted); border-width: 1.5px 0 0 1.5px; transform: rotate(45deg); }
-.panel-way[aria-expanded="true"]::after { margin-top: -4px; transform: rotate(225deg); }
-.panel-group { position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 16px; background: var(--panel); color: var(--muted); font-size: 13px; font-weight: 500; }
-.threads-tabs + .threads-body .panel-group { top: 45px; }
+:is(.panel-way, .card-fold)::after { content: ""; flex: none; width: 7px; height: 7px; margin: 4px 3px 0; border: solid var(--muted); border-width: 1.5px 0 0 1.5px; transform: rotate(45deg); }
+:is(.panel-way[aria-expanded="true"], .card-fold[aria-expanded="false"])::after { margin-top: -4px; transform: rotate(225deg); }
+/* what sticks at the top of the panel stands under what sticks over it: the tabs, then the heading of
+   a group, then the header of an open thread */
+.threads-tabs + .threads-body { --tabs-h: 45px; }
+.panel-group ~ .card { --group-h: 36px; }
+.threads-body .card { scroll-margin-top: calc(var(--tabs-h, 0px) + var(--group-h, 0px)); }
+.panel-group { position: sticky; top: var(--tabs-h, 0px); z-index: 2; height: 36px; margin: 0; padding: 8px 16px; background: var(--panel); color: var(--muted); font-size: 13px; font-weight: 500; }
 #askNote { flex: 1 1 120px; font-size: 14px; color: var(--warn); }
 #askNote:empty { display: none; }
 
 /* one comment card, in the panel, in a document and in a pull request */
 .card { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 16px 14px; }
-.card.thread.focus { box-shadow: inset 2px 0 0 var(--accent); }
-.card-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 0; border: 0; background: none; text-align: left; }
+.card.thread.focus { --ring: inset 2px 0 0 var(--accent); box-shadow: var(--ring); }
+.card-head { display: flex; align-items: center; }
+.card-names { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 10px; padding: 0; border: 0; background: none; text-align: left; }
+.card.panel { padding-top: 0; }
+.card.panel > .card-head { margin: 0 -16px; padding: 0 10px 0 16px; background: var(--bg); box-shadow: var(--ring, 0 0 transparent); }
+.card.panel .card-names { padding: 7px 0; }
 /* opens the conversation large, where there is more of it than the card shows */
-.card-open { position: absolute; top: 7px; right: 10px; width: 30px; height: 30px; display: none; }
-.card-open .icon { width: 16px; height: 16px; }
-.card:is(.has-replies, :has(.clip-btn:not([hidden]))) > .card-open { display: grid; }
-.card:is(.has-replies, :has(.clip-btn:not([hidden]))) > .card-head { padding-right: 32px; }
+.card-copy, .card-open, .card-fold { flex: none; width: 32px; height: 32px; margin: 7px 0; }
+.card-open { display: none; }
+.card-copy, .card-fold { display: grid; }
+.card-copy.done { color: var(--ok); }
+:is(.card-copy, .card-open) .icon { width: 16px; height: 16px; }
+.card:is(.has-replies, :has(.clip-btn:not([hidden]))) .card-open { display: grid; }
+.card.open > .card-head { position: sticky; top: calc(var(--tabs-h, 0px) + var(--group-h, 0px)); z-index: 1; }
+/* the question in one line. It hangs from the header over the answer, so nothing under it moves. */
+.card-asked { position: absolute; top: calc(100% - 7px); right: 0; left: 0; display: none; padding: 0 16px 7px; overflow: hidden; background: var(--bg); box-shadow: var(--ring, 0 0 transparent), 0 1px 0 var(--line), 0 5px 8px -5px rgb(0 0 0 / .28); color: var(--fg); font-size: 14px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.card.stuck .card-asked { display: block; }
+/* a phone's taller buttons reach down over that line */
+.card.stuck > .card-head > button { position: relative; z-index: 1; }
+/* what the page scrolls to, or the keyboard reaches, comes clear of that header */
+.card.open :is(.msg, .card-context, .card-more :is(a, button, input, textarea)) { scroll-margin-top: calc(var(--tabs-h, 0px) + var(--group-h, 0px) + 80px); }
 .card-more { display: flex; flex-direction: column; gap: 8px; }
 .chip { align-self: flex-start; font-size: 14px; color: var(--accent); }
 .msg { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
@@ -407,7 +435,7 @@ mark.hl.is-done { background: transparent; }
 .clip-btn { align-self: flex-start; padding: 2px 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .clip-btn:hover { color: var(--fg); }
 .replies { display: flex; flex-direction: column; gap: 14px; margin: 4px 0; padding-left: 12px; border-left: 2px solid var(--border); }
-.fold-line { position: relative; padding: 0; border: 0; background: none; text-align: left; }
+.fold-line { position: relative; align-self: flex-start; padding: 0; border: 0; background: none; text-align: left; }
 .fold-line::after { content: ""; position: absolute; inset: -8px 0; }
 .fold-count { color: var(--fg); font-weight: 500; }
 .byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; min-width: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
@@ -433,7 +461,7 @@ mark.hl.is-done { background: transparent; }
 .drafts-foot { padding: 14px 16px; }
 .draft-ways .quiet { border-color: var(--line); color: var(--muted); }
 .card-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.status { flex: none; max-width: 60%; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.status { flex: none; max-width: 100%; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .status .mark { align-items: baseline; font-weight: 400; }
 .status .mark svg { align-self: center; }
 .s-waiting { color: var(--warn); }
@@ -731,12 +759,32 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
 .add { color: var(--ok); }
 .rem { color: var(--del); }
 .pr-body { min-width: 0; max-height: var(--pane-h); overflow: auto; }
-.pr-layout.no-files, .pr-pane[data-tab="description"] .pr-layout { grid-template-columns: minmax(0, 1fr); }
-.pr-layout.no-files :is(.pr-files, .pr-grip), .pr-pane[data-tab="description"] :is(.pr-code-only, .pr-files, .pr-grip, .pr-diffs), .pr-pane[data-tab="code"] .pr-desc-pane { display: none; }
+.pr-layout.no-files, .pr-pane:not([data-tab="code"]) .pr-layout { grid-template-columns: minmax(0, 1fr); }
+.pr-layout.no-files :is(.pr-files, .pr-grip), .pr-pane:not([data-tab="code"]) :is(.pr-code-only, .pr-files, .pr-grip, .pr-diffs), .pr-pane:not([data-tab="description"]) .pr-desc-pane, .pr-pane:not([data-tab="commits"]) .pr-commits { display: none; }
+/* commits that undo each other leave no change to show */
+.pr-diffs:empty::before { content: "No changes"; color: var(--muted); }
 .pr-desc-pane { max-width: 740px; }
 .pr-desc-pane > .button { margin: 14px 0; }
 .pr-about { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
 .doc.pr-desc-body { padding: 0; }
+/* the branch's commits: the page draws them again itself where the reader is, so the browser does not also move them */
+.pr-commits { overflow-anchor: none; }
+.uncommitted { margin: 0 0 14px; padding: 10px 16px; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 2px; background: var(--panel); }
+.commits-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 14px; color: var(--muted); }
+.table .commits-head + .commit { border-top: 0; }
+.commit { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 11px 16px; }
+.commit.can-open { cursor: pointer; }
+.commit.can-open:hover { background: var(--panel); }
+.commit :is(.commit-arrow, .commit-title) { align-self: baseline; }
+.commit-title { grid-area: 1 / 2; padding: 0; border: 0; background: none; color: var(--fg); font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.commit-arrow { grid-area: 1 / 1; color: var(--faint); font-size: 12px; }
+.commit-by { grid-area: 2 / 2; font-size: 14px; color: var(--muted); }
+.commit-id { grid-area: 1 / 3 / 3; display: flex; align-items: center; gap: 4px; margin-left: 8px; }
+.commit-id code { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+/* over its button, where the pager does not cover it */
+.commit [data-tip]::after { top: auto; bottom: calc(100% + 6px); }
+.commit-message { grid-area: 3 / 2 / 4 / 4; margin: 8px 0 2px; padding-left: 12px; border-left: 2px solid var(--line); font-size: 15px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; cursor: auto; }
+.commit-message .link { display: table; margin-top: 8px; }
 .pr-detail > .empty { border: 1px solid var(--line); border-radius: 2px; }
 @container work (max-width: 660px) {
   .pr-layout { grid-template-columns: minmax(0, 1fr); }
@@ -793,7 +841,8 @@ button.folder:hover { color: var(--fg); }
   .panel-close { top: 0; right: 0; width: 44px; height: 44px; }
   .panel-close .icon:first-child { display: none; }
   .panel-close .icon:last-child { display: block; }
-  .card-open { top: 0; right: 4px; width: 44px; height: 44px; }
+  .card.panel > .card-head { padding-right: 4px; }
+  .card-copy, .card-open, .card-fold { width: 44px; height: 44px; margin: 1px 0; }
   html:has(.has-sheet) { overflow: hidden; }
   .whole { top: var(--view-top, 0px); bottom: auto; width: 100vw; height: var(--view-h, 100dvh); max-height: none; margin: 0; border: 0; border-radius: 0; }
   .whole-close { top: 4px; right: 4px; width: 44px; height: 44px; }
@@ -801,6 +850,12 @@ button.folder:hover { color: var(--fg); }
   .whole-foot { padding: 12px 18px 14px; }
   .doc-head { position: static; }
   .files, .doc-pane, .sessions-pane, .ses-rail, .pr-files, .pr-body { max-height: none; }
+  /* a box that could scroll would keep the header and the pager to itself */
+  .pr-pane[data-tab="commits"] .pr-body { overflow: visible; }
+  /* the bar is a few pixels less than --bar-h: no row shows between the two */
+  .commits-head { top: var(--bar-h); box-shadow: 0 -4px var(--bg); }
+  /* clear of the Comments button, which floats over the page's right corner */
+  .pr-commits .pager { flex-wrap: wrap; justify-content: flex-start; gap: 6px 12px; padding-right: 150px; }
   .terminal-pane { height: max(420px, calc(100vh - 230px)); }
 }
 @keyframes sheet-in { from { transform: translateY(60px); opacity: 0; } }
@@ -819,6 +874,7 @@ button.folder:hover { color: var(--fg); }
   .ses-calls :is(td.ses-sum, td.ses-because) { grid-column: 1 / -1; order: 1; width: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .pr-split .button { min-height: 44px; }
   .pr-split .pr-merge-arrow { width: 44px; }
+  .pr-commits .pager span { flex: 1 0 100%; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
 }
 /* With room for it the page stands still: one line for the run, its tabs, and boxes that scroll alone. */
@@ -1032,9 +1088,9 @@ button.folder:hover { color: var(--fg); }
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
-  countDone, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describeHold, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
-  STOPPABLE_STATUSES, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
+  countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describeHold, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
+  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  SAVED, STOPPABLE_STATUSES, save, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
@@ -1672,7 +1728,6 @@ for (const scroller of [$("#docPane"), window]) {
   }, { passive: true });
 }
 
-const FILES_KEY = "yok-viewer:files";
 function showFiles(isShown) {
   $("#artifactsPane").classList.toggle("files-hidden", !isShown);
   $("#filesBtn").setAttribute("aria-expanded", String(isShown));
@@ -1681,10 +1736,10 @@ function showFiles(isShown) {
 }
 $("#filesBtn").addEventListener("click", () => {
   const isShown = $("#artifactsPane").classList.contains("files-hidden");
-  localStorage.setItem(FILES_KEY, isShown ? "shown" : "hidden");
+  save(SAVED.files, isShown ? "shown" : "hidden");
   showFiles(isShown);
 });
-showFiles(localStorage.getItem(FILES_KEY) !== "hidden");
+showFiles(readSaved(SAVED.files) !== "hidden");
 
 const docRoot = () => {
   const article = $("#docRoot");
@@ -1953,7 +2008,9 @@ async function openPlace({ id, goLabel }) {
 function bringToFront(id) {
   const panel = $("#threadsPanel");
   const card = panel.querySelector(`.card[data-cid="${id}"]`);
-  if (card) panel.scrollTop += card.getBoundingClientRect().top - panel.getBoundingClientRect().top - 60;
+  if (!card) return;
+  const under = Number.parseFloat(getComputedStyle(card).scrollMarginTop) + 15;
+  panel.scrollTop += card.getBoundingClientRect().top - panel.getBoundingClientRect().top - under;
 }
 
 // Opens what the comment is on: its text in Artifacts, or its line in the pull request.
@@ -1983,25 +2040,48 @@ async function openPlaceOf(c) {
   pulse(mark);
 }
 
-// Opens the place of the comment ID with its thread in the panel, wherever the reader is.
-async function openComment(id) {
-  const c = comments.find((x) => x.id === id);
-  if (c === undefined) {
-    showView("overview");
-    return say("That comment is not on this run");
-  }
+// The pull request that holds a comment written on GitHub; each is read again for one not read yet.
+// Without it, why not every one could be read, or null.
+async function findHosted(id) {
+  if (findTeam(id)) return { team: findTeam(id), error: null };
+  const error = await loadPrModule()
+    .then((loaded) => loaded.loadEveryThread(runId))
+    .catch(() => "the page could not load its code. Reload the page to retry.");
+  return { team: findTeam(id), error: error ?? teams.find((team) => team.error !== null)?.error ?? null };
+}
+
+// One on the whole pull request, or on lines that are gone, has no line there to go to.
+async function openHostedPlace({ repo }, id) {
   const turn = turns;
+  await openPullRequest(repo);
+  await prModule?.showThread(repo, id, () => turn === turns);
+}
+
+// Opens the place of the comment ID with its thread in the panel, wherever the reader is. Answers
+// whether the address may go on naming it: one that is nowhere, no; after a failed read a reload may
+// find it.
+async function openComment(id) {
+  const turn = turns;
+  const c = comments.find((x) => x.id === id);
+  const { team, error } = c === undefined ? await findHosted(id) : {};
+  if (turn !== turns) return false;
+  if (c === undefined && team === undefined) {
+    showView("overview");
+    say(error === null ? "That comment is not on this run" : `Could not read the comments on GitHub: ${error}`);
+    return error !== null;
+  }
   cards.closeWhole();
-  await openPlaceOf(c);
-  if (turn !== turns) return;
-  threadsTab = tabFor(c);
+  await (c ? openPlaceOf(c) : openHostedPlace(team, id));
+  if (turn !== turns) return false;
+  threadsTab = c ? tabFor(c) : "team";
   // its file is gone, so it stands among the comments from elsewhere
-  allFrom = isOnScreen(c) ? null : readPlace().key;
+  allFrom = isOnScreen(c ?? { file: team.url }) ? null : readPlace().key;
   focusId = id;
   cards.openCard(id);
   showPanel(true);
   renderThreads();
   bringToFront(id);
+  return true;
 }
 
 // A link to a comment of this run, such as a notice's, is one step like any other press here.
@@ -2104,7 +2184,14 @@ function draftOf(d) {
   };
 }
 
-const cardActions = { changed: ({ id }) => (findTeam(id)?.changed ?? refreshComments)(), go: openPlace };
+async function copyLink({ id }) {
+  const link = `${location.origin}${location.pathname}${formatRunAddress({ view: "comment", id })}`;
+  const isCopied = await (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(() => true, () => false);
+  say(isCopied ? "Link copied" : "Could not copy the link");
+  return isCopied;
+}
+
+const cardActions = { changed: ({ id }) => (findTeam(id)?.changed ?? refreshComments)(), go: openPlace, copyLink };
 
 const sendButton = (words) => {
   const send = el("button", "button");
@@ -2126,7 +2213,7 @@ function draftCard(d) {
   });
   // a ticked box has nothing more to open
   for (const more of node.querySelectorAll(".card-more")) more.remove();
-  node.querySelector(".card-head").disabled = true;
+  node.querySelector(".card-names").disabled = true;
   const ways = el("div", "draft-ways");
   ways.append(...(drafts.length === 1 ? [sendButton("Send to agent")] : []), discard);
   node.classList.add("draft");
@@ -2439,7 +2526,9 @@ function isAnswerInView(id) {
   const answer = [...card.querySelectorAll(".msg.agent:not(.awaited)")].at(-1) ?? card.querySelector(".fold-line") ?? card;
   const [at, list] = [answer, panel].map((node) => node.getBoundingClientRect());
   const tabs = panel.querySelector(".threads-tabs")?.offsetHeight ?? 0;
-  const [top, bottom] = [Math.max(list.top + tabs, 0), Math.min(list.bottom, innerHeight)];
+  // an open thread's header covers what scrolls under it, as does the question that hangs from it
+  const heads = [...card.querySelectorAll(".card-head, .card-asked")].map((node) => node.getBoundingClientRect().bottom);
+  const [top, bottom] = [Math.max(list.top + tabs, ...heads, 0), Math.min(list.bottom, innerHeight)];
   // its first line at least
   return at.height > 0 && at.top + 20 <= bottom && at.bottom - 20 >= top;
 }
@@ -3314,10 +3403,13 @@ let runStatus = null;
 // The address names the place the reader stands at: a tab, a file and its section, a session's log,
 // a repository's code. Whatever the page shows rewrites the address of the step it is in; a press that
 // leads to another place runs through step(), which makes it one step back however many places it
-// passes on its way. Back, Forward, a reload and a pasted address all open what the address names.
+// passes on its way. Back, Forward, a reload and a pasted address all open what the address names. The
+// address of a comment stays until the reader leaves the place it opened.
 const PANES = ["#overviewPane", "#activityPane", "#docPane", "#sessionsPane", ".pr-body"];
 // the place the address asks for, until what it names has loaded and shows
 let asked = parseRunAddress(location.hash);
+// the comment the address names, and the address of the place it opened
+let openedComment = null;
 // where the reader had scrolled at this step, for when its place shows
 let arriving = history.state?.scroll ?? null;
 // where the reader has scrolled at the place a press is leaving, until the address moves
@@ -3341,7 +3433,10 @@ const shownPlace = () => {
 const readAddress = () => formatRunAddress(parseRunAddress(location.hash));
 
 function syncAddress() {
-  const hash = formatRunAddress(asked ?? shownPlace());
+  const shown = formatRunAddress(shownPlace());
+  if (openedComment?.on !== shown) openedComment = null;
+  const place = asked ?? openedComment?.place;
+  const hash = place ? formatRunAddress(place) : shown;
   const from = readAddress();
   if (hash === from) return;
   const url = `${location.pathname}${location.search}${hash}`;
@@ -3364,6 +3459,7 @@ async function step(jump) {
   arriving = null;
   syncAddress();
   leaving = readScroll();
+  openedComment = null;
   const arrived = jump();
   // a place the press names at once is a step at once, while it still loads
   syncAddress();
@@ -3400,8 +3496,10 @@ async function openAskedComment() {
   if (asked?.view !== "comment" || !hasComments || !cards) return;
   const place = asked;
   arriving = null;
-  await openComment(place.id);
-  if (asked === place) settle();
+  const isKept = await openComment(place.id);
+  if (asked !== place) return;
+  openedComment = isKept ? { place, on: formatRunAddress(shownPlace()) } : null;
+  settle();
 }
 
 // After Back or Forward, or an address written over this one.
@@ -3410,6 +3508,7 @@ async function openAddress() {
   if (isPhone()) showPanel(false);
   turns += 1;
   leaving = null;
+  openedComment = null;
   asked = parseRunAddress(location.hash);
   arriving = history.state?.scroll ?? null;
   const { view, log } = asked;
@@ -3802,6 +3901,35 @@ setInterval(() => {
 // the Code tab says so after a merge
 document.addEventListener("yok:merged", () => void readPullStates());
 
+// The branch and worktree rows as last drawn. They are drawn again only when they say something else,
+// so that a press on Copy can show its answer.
+let drawnPlaces = { from: "", facts: [] };
+
+const listPlaceFacts = () => {
+  const places = run.worktrees.map((worktree) => ({
+    ...worktree,
+    isGone: changes?.repos.some(({ repo, gone }) => repo === worktree.repo && gone) ?? false,
+  }));
+  // only a server with sign-in knows who I am, and its folders are not on my machine
+  const isShared = me !== null;
+  const from = JSON.stringify([places, isShared]);
+  if (drawnPlaces.from === from) return drawnPlaces.facts;
+  const isSeveral = places.length > 1;
+  const lines = (draw) => box("", ...places.map((place) => {
+    const what = el("span", "what");
+    what.append(...draw(place));
+    return box("repo-line", ...(isSeveral ? [el("span", "who", place.repo)] : []), what);
+  }));
+  const facts = places.length === 0 ? [] : [
+    [isSeveral ? "Branches" : "Branch", lines(({ branch, base }) =>
+      [el("code", "", branch), el("span", "note", `from ${base}`), createCopyButton(branch, "branch")])],
+    [`${isSeveral ? "Worktrees" : "Worktree"}${isShared ? " on the server" : ""}`, lines(({ path, shownPath, isGone }) =>
+      [el("code", isGone ? "is-gone" : "", shownPath), isGone ? el("span", "note", "deleted") : createCopyButton(path, "worktree")])],
+  ];
+  drawnPlaces = { from, facts };
+  return facts;
+};
+
 // What the run is, for the first tab. Cost comes from the sessions, which Codex records none for.
 function renderFacts() {
   if (run === null) return;
@@ -3812,6 +3940,7 @@ function renderFacts() {
   const facts = [
     ["Workflow", run.workflow],
     ["Project", describeProject(run)],
+    ...listPlaceFacts(),
     ["Started", formatFullMoment(new Date(run.startedAt))],
     ...(starter === "" ? [] : [["Started by", starter]]),
     ["Asks questions", run.policies.values.interaction ? "Yes" : "No"],
@@ -3825,9 +3954,9 @@ function renderFacts() {
     return box("", el("dt", "", name), about);
   });
   runIdBtn.title = `Copy ${relaunchCommand(run)}`;
-  const focused = document.activeElement === runIdBtn;
+  const focused = $("#runFacts").contains(document.activeElement) ? document.activeElement : null;
   $("#runFacts").replaceChildren(...rows);
-  if (focused) runIdBtn.focus({ preventScroll: true });
+  if (focused?.isConnected) focused.focus({ preventScroll: true });
   const policies = Object.entries(run.policies.values)
     .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`);
   $("#runFacts").title = `Policies: ${joinWords(policies)}`;
@@ -4013,6 +4142,7 @@ setInterval(() => {
 function applyChanges(body) {
   changes = body;
   renderRepos();
+  renderFacts();
 }
 
 function syncPromptButton() {
@@ -4338,14 +4468,9 @@ function applySessions(body) {
     }));
   };
 
-  const TOOLS_KEY = "yok-viewer:session-tools";
   // Off until the person turns it on: what was said reads as one conversation.
   function readShowTools() {
-    try {
-      return localStorage.getItem(TOOLS_KEY) === "shown";
-    } catch {
-      return false;
-    }
+    return readSaved(SAVED.sessionTools) === "shown";
   }
 
   let logs = [];
@@ -4466,9 +4591,7 @@ function applySessions(body) {
     if ($("#sesToolsT")) $("#sesToolsT").onchange = (e) => {
       state.showTools = e.target.checked;
       state.start = null;
-      try {
-        localStorage.setItem(TOOLS_KEY, state.showTools ? "shown" : "hidden");
-      } catch {}
+      save(SAVED.sessionTools, state.showTools ? "shown" : "hidden");
       renderPanel();
     };
     if ($("#sesClips")) $("#sesClips").onclick = () => {
@@ -5013,7 +5136,7 @@ async function findCode() {
   if (pullRequests.length === 0) return;
   const loaded = await loadPrModule().catch(() => null);
   // an open tab reads them itself
-  if (pullRequestTab === null) for (const { repo } of pullRequests) void loaded?.loadThreads(runId, repo, { isLatest: true });
+  if (pullRequestTab === null) for (const { repo } of pullRequests) void loaded?.joinThreads(runId, repo, { isLatest: true });
 }
 
 let prModuleLoad = null;
@@ -5074,7 +5197,6 @@ $("#reattachBtn").addEventListener("click", () => attach());
 
 /* ---------- the comments panel: open or closed, what came meanwhile, and its width ---------- */
 
-const PANEL_KEY = "yok-viewer:panel";
 const isPhone = () => matchMedia("(max-width: 860px)").matches;
 const isSheetOpen = () => $(".app").classList.contains("has-sheet");
 const isPanelOpen = () => (isPhone() ? isSheetOpen() : !$(".app").classList.contains("no-panel"));
@@ -5105,9 +5227,7 @@ function pressPanel(isShown) {
   showPanel(isShown);
   $(isShown ? "#panelClose" : "#panelOpen").focus({ preventScroll: true });
   if (isPhone()) return;
-  try {
-    localStorage.setItem(PANEL_KEY, isShown ? "shown" : "hidden");
-  } catch {}
+  save(SAVED.panel, isShown ? "shown" : "hidden");
 }
 $("#panelOpen").addEventListener("click", () => pressPanel(true));
 $("#panelClose").addEventListener("click", () => pressPanel(false));
@@ -5154,12 +5274,9 @@ function renderNews() {
   if ($("#panelNews").textContent !== said) $("#panelNews").textContent = said;
 }
 
-try {
-  $(".app").classList.toggle("no-panel", localStorage.getItem(PANEL_KEY) === "hidden");
-} catch {}
+$(".app").classList.toggle("no-panel", readSaved(SAVED.panel) === "hidden");
 
 {
-  const WIDTH_KEY = "yok-viewer:comments-width";
   const grip = $("#threadsGrip");
   const app = $(".app");
   // null puts back the layout's own share
@@ -5167,17 +5284,10 @@ try {
     if (px === null) app.style.removeProperty("--threads-w");
     else app.style.setProperty("--threads-w", `${px}px`);
   };
-  const writeWidth = (px) => {
-    try {
-      if (px === null) localStorage.removeItem(WIDTH_KEY);
-      else localStorage.setItem(WIDTH_KEY, String(px));
-    } catch {}
-  };
-  try {
-    const saved = Number(localStorage.getItem(WIDTH_KEY));
-    // the grid caps it by the room there is, so a window widened later gets the saved width back
-    if (saved > 0) applyWidth(Math.max(saved, 280));
-  } catch {}
+  const writeWidth = (px) => save(SAVED.commentsWidth, px === null ? null : String(px));
+  const saved = Number(readSaved(SAVED.commentsWidth));
+  // the grid caps it by the room there is, so a window widened later gets the saved width back
+  if (saved > 0) applyWidth(Math.max(saved, 280));
 
   grip.addEventListener("pointerdown", (e) => {
     grip.setPointerCapture(e.pointerId);

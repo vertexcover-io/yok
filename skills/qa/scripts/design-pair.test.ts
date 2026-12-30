@@ -1,25 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { bandSpans, inPoints, pairFilter } from "./design-pair.ts";
+import { inPoints, pairFilter } from "./design-pair.ts";
 import { changeIn, drawDefect, KINDS, type Picture, plant, randomFrom } from "./seed-defect.ts";
 
 describe("design-pair", () => {
-  test("the bands cover a screen from top to bottom, each overlapping the next", () => {
-    const spans = bandSpans(812);
-    const last = spans.at(-1);
-
-    expect(spans.length).toBeGreaterThan(2);
-    expect(spans[0]?.top).toBe(0);
-    expect((last?.top ?? 0) + (last?.height ?? 0)).toBeCloseTo(1);
-    spans.slice(1).forEach((span, i) => {
-      const before = spans[i];
-      expect(span.top).toBeLessThan((before?.top ?? 0) + (before?.height ?? 0));
-    });
-  });
-
-  test("a short screen is one band", () => {
-    expect(bandSpans(120)).toEqual([{ top: 0, height: 1 }]);
-  });
-
   test("a picture saved at two pixels a point is half its pixel size in points", () => {
     expect(inPoints({ width: 750, height: 1624 }, 375)).toEqual({ width: 375, height: 812 });
     expect(inPoints({ width: 402, height: 874 }, undefined)).toEqual({ width: 402, height: 874 });

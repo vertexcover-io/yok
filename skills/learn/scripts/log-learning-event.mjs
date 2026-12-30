@@ -13,7 +13,7 @@ import { readRunSessions, requireRun } from "@yok/sdk";
 import { PLUGIN, readPlugin } from "./plugin.mjs";
 import { parseRecords } from "./transcript.mjs";
 
-// What the skill may send. Every field is text unless it is a list.
+// What the skill may send. Every field is text unless it is a list or the item from QA.
 const FIELDS = {
   trigger: { required: true, oneOf: ["manual", "auto"] },
   whyTriggered: { required: true },
@@ -22,20 +22,30 @@ const FIELDS = {
   optionsShown: { list: true },
   proposedLearning: { required: true },
   optionUserPicked: {},
-  outcome: { required: true, oneOf: ["new", "occurrence", "lint", "rejected"] },
+  outcome: {
+    required: true,
+    oneOf: ["new", "occurrence", "lint", "rejected", "rule", "answered", "open"],
+  },
   status: { required: true },
   finalLearning: {},
   rejectionReason: {},
   learningFile: {},
   replaces: {},
+  qaItem: { item: true },
 };
-// Which statuses each outcome can have: the table in SKILL.md step 7, enforced.
+// Which statuses each outcome can have: the tables in SKILL.md step 7 and
+// references/qa-items.md, enforced.
 const STATUSES_BY_OUTCOME = {
   new: ["accepted", "edited"],
   occurrence: ["existing"],
   lint: ["accepted", "rejected"],
   rejected: ["rejected"],
+  rule: ["accepted", "edited"],
+  answered: ["accepted", "edited"],
+  open: ["open"],
 };
+// What only an item from QA can end as.
+const QA_OUTCOMES = ["rule", "answered", "open"];
 
 // Events sit beside the plugin's other artifacts: in .<plugin>/ at the git top level.
 export const eventsDir = (cwd) => {
@@ -141,10 +151,16 @@ export const resolveEvidence = (messages, from = "", to = "") => {
   };
 };
 
+const isFilledText = (value) => typeof value === "string" && value !== "";
+
 const fieldErrors = (event, key, rule) => {
   const value = event[key];
   if (value === undefined) return rule.required ? [`${key} is required`] : [];
   if (rule.list) return Array.isArray(value) ? [] : [`${key} must be a list`];
+  if (rule.item)
+    return isFilledText(value?.id) && isFilledText(value?.question)
+      ? []
+      : [`${key} must be the item from QA, with its id and question`];
   if (typeof value !== "string") return [`${key} must be text`];
   if (rule.required && value === "") return [`${key} is required`];
   if (rule.oneOf && !rule.oneOf.includes(value))
@@ -167,6 +183,16 @@ export const validate = (event) => {
       ? [
           `status for outcome ${event.outcome} must be one of ${STATUSES_BY_OUTCOME[event.outcome].join(", ")}`,
         ]
+      : []),
+    // An item from QA is evidence of its own: nothing the user said in the session lies behind it,
+    // so a quote on its event could only be made up.
+    ...(event.qaItem !== undefined && (event.evidenceFrom || event.evidenceTo)
+      ? [
+          "evidenceFrom and evidenceTo are not for an item from QA: no message of the session holds it",
+        ]
+      : []),
+    ...(QA_OUTCOMES.includes(event.outcome) && event.qaItem === undefined
+      ? [`outcome ${event.outcome} is only for an item from QA (qaItem)`]
       : []),
     ...(event.status === "edited" && !event.finalLearning
       ? ["finalLearning is required when status is edited"]

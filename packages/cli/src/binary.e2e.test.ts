@@ -18,6 +18,7 @@ import { DoctorJsonSchema } from "@yok/core";
 import type { WorkflowRun } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { chromium } from "playwright";
+import { expect as expectPage } from "playwright/test";
 import {
   isLaunch,
   makeEnv,
@@ -535,7 +536,7 @@ describe("the compiled yok binary", () => {
         "/assets/highlight-worker.js",
       );
       await box("lib/tool.rb").locator(added).first().waitFor();
-      expect(await box("lib/tool.rb").locator(`[data-line] ${token}`).count()).toBe(0);
+      await expectPage(box("lib/tool.rb").locator(`[data-line] ${token}`)).toHaveCount(0);
       // the run page's own web fonts come from Google; nothing else leaves the binary's origin
       expect(
         leaving.filter((at) => !/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(at)),

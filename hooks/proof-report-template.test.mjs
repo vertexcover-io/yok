@@ -65,10 +65,10 @@ test("the renderer and the scaffold agree on the design key, and the page shows 
 });
 
 // The design page reads the keys the scaffold writes: the pair or the frame, the
-// screen it groups by, the bugs that fail it, and the polish listed per screen.
-test("the design scaffold demonstrates every documented field of a frame, a bug, polish and an approval", () => {
+// screen it groups by, the bugs that fail it, and what differs, listed per screen.
+test("the design scaffold demonstrates every documented field of a frame, a bug, what differs, an approval, a dropped bug and an open question", () => {
   const d = island().design;
-  assert.deepEqual(Object.keys(d), ["round", "fidelity", "frames", "bugs", "polish", "approved"]);
+  assert.deepEqual(Object.keys(d), ["round", "fidelity", "frames", "bugs", "differs", "approved", "dropped", "needsRule"]);
   assert.deepEqual(Object.keys(d.frames[0]), [
     "frame",
     "device",
@@ -90,10 +90,12 @@ test("the design scaffold demonstrates every documented field of a frame, a bug,
   ]);
   assert.deepEqual(Object.keys(d.bugs[0]), ["id", "summary", "trigger", "hint", "frames", "covers", "devices"]);
   assert.deepEqual(Object.keys(d.bugs[0].devices), ["seenOn", "mustHoldOn"]);
-  assert.deepEqual(Object.keys(d.polish[0]), ["screen", "items"]);
+  assert.deepEqual(Object.keys(d.differs[0]), ["screen", "items"]);
   assert.deepEqual(Object.keys(d.bugs[0].covers[0]), ["frame", "device", "differences"]);
   assert.deepEqual(Object.keys(d.approved[0]), ["text", "approvedBy", "covers"]);
-  for (const key of ["f.pair", "f.frame", "f.device", "f.screen", "f.bugs", "DESIGN.bugs", "f.stopped", "DESIGN.polish", "DESIGN.approved"])
+  assert.deepEqual(Object.keys(d.dropped[0]), ["id", "summary", "reason", "covers"]);
+  assert.deepEqual(Object.keys(d.needsRule[0]), ["id", "screen", "region", "question", "saw", "checked", "covers"]);
+  for (const key of ["f.pair", "f.frame", "f.device", "f.screen", "f.bugs", "DESIGN.bugs", "f.stopped", "DESIGN.differs", "DESIGN.approved", "DESIGN.dropped", "QUESTIONS"])
     assert.ok(TEMPLATE.includes(key), key);
 });
 

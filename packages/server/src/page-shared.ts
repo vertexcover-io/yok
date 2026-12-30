@@ -51,6 +51,10 @@ export const fetchWhenUp = async (path: string, waitMs = 1000): Promise<Response
 export const checkSignedIn = (): Promise<unknown> =>
   fetchSignedIn("/api/me").catch(() => undefined);
 
+// What the Code tab shows of a repository. Only a pull request has a description.
+export type CodePart = "description" | "code" | "commits";
+const PART_WORDS: Readonly<Record<string, CodePart>> = { files: "code", commits: "commits" };
+
 // Where a reader stands on a run's page, which its address names so that a reload, a shared link and
 // Back all open the same place. `log` is a session's id, with a subagent's id after a slash.
 export type RunPlace = Readonly<
@@ -59,8 +63,8 @@ export type RunPlace = Readonly<
   | { view: "terminal" }
   | { view: "artifacts"; file: string | null; section: string }
   | { view: "sessions"; log: string | null }
-  | { view: "pr"; repo: string | null; tab: "description" | "code"; path: string | null }
-  // a comment, wherever it is; once it is open the address names that place
+  | { view: "pr"; repo: string | null; tab: CodePart; path: string | null }
+  // a comment, wherever it is
   | { view: "comment"; id: string }
 >;
 
@@ -93,11 +97,11 @@ export const parseRunAddress = (hash: string): RunPlace => {
     return id === null ? { view: "overview" } : { view: "comment", id };
   }
   if (word === "code") {
-    const [repo = "", files, ...file] = rest;
+    const [repo = "", part = "", ...file] = rest;
     return {
       view: "pr",
       repo: repo === "" ? null : decodePart(repo),
-      tab: files === "files" ? "code" : "description",
+      tab: PART_WORDS[part] ?? "description",
       path: decodePath(file),
     };
   }
@@ -115,8 +119,10 @@ export const formatRunAddress = (place: RunPlace): string => {
   }
   if (place.view === "pr") {
     if (place.repo === null) return "#code";
-    const files = place.path === null ? "/files" : `/files/${encodePath(place.path)}`;
-    return `#code/${encodeURIComponent(place.repo)}${place.tab === "code" ? files : ""}`;
+    const repo = `#code/${encodeURIComponent(place.repo)}`;
+    if (place.tab === "description") return repo;
+    if (place.tab === "commits") return `${repo}/commits`;
+    return place.path === null ? `${repo}/files` : `${repo}/files/${encodePath(place.path)}`;
   }
   if (place.file === null) return "#artifacts";
   const section = place.section === "" ? "" : `#${encodeURIComponent(place.section)}`;
@@ -981,6 +987,49 @@ export const formatAgo = (ms: number): string => {
   return `${count} ${word}${count === 1 ? "" : "s"} ago`;
 };
 
+const ROWS_A_PAGE = 20;
+// Which of TOTAL rows page ASKED shows. A page past the end, after rows went away, is the last one.
+export const cutPage = (
+  total: number,
+  asked: number,
+): Readonly<{ page: number; last: number; start: number; end: number; words: string }> => {
+  const last = Math.max(1, Math.ceil(total / ROWS_A_PAGE));
+  const page = Math.min(asked, last);
+  const start = (page - 1) * ROWS_A_PAGE;
+  const end = Math.min(start + ROWS_A_PAGE, total);
+  return { page, last, start, end, words: `${start + 1} to ${end} of ${total}` };
+};
+
+// The line under a list cut into pages: which of its rows show, and the buttons to the page before
+// and the one after. TURN gets how many pages to go.
+export const createPager = (label: string, turn: (by: -1 | 1) => void): HTMLElement => {
+  const createButton = (name: string, by: -1 | 1): HTMLButtonElement => {
+    const button = document.createElement("button");
+    Object.assign(button, { type: "button", className: "button", id: name.toLowerCase() });
+    button.textContent = name;
+    button.dataset.key = name;
+    button.addEventListener("click", () => turn(by));
+    return button;
+  };
+  const range = Object.assign(document.createElement("span"), { id: "range" });
+  const pager = document.createElement("nav");
+  Object.assign(pager, { id: "pager", className: "pager", hidden: true });
+  pager.setAttribute("aria-label", label);
+  pager.append(range, createButton("Previous", -1), createButton("Next", 1));
+  return pager;
+};
+
+export const updatePager = (
+  pager: HTMLElement,
+  { page, last, words }: ReturnType<typeof cutPage>,
+): void => {
+  const [range, previous, next] = pager.children;
+  pager.hidden = last === 1;
+  if (range !== undefined) range.textContent = words;
+  previous?.toggleAttribute("disabled", page === 1);
+  next?.toggleAttribute("disabled", page === last);
+};
+
 type SteppedRun = Pick<RunSummary, "status" | "blocker" | "steps" | "current">;
 export type StepCell = "done" | "now" | "todo";
 
@@ -1083,11 +1132,14 @@ export const listTreeFiles = <T>({ folders, files }: FileTree<T>): readonly T[] 
 const ICONS = {
   arrow: '<path d="M6 9l6 6 6-6"/>',
   ask: '<path d="M4 12l16-8-6 16-3-7z"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   comment: '<path d="M4 5h16v11H9l-5 4z"/>',
+  copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="1.5"/><path d="M15.5 8.5V4a.5.5 0 0 0-.5-.5H4a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5h4.5"/>',
   delete: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
   folder: '<path d="M3 6.5h6l2 2.5h10V19H3z"/>',
   large: '<path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/>',
+  link: '<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.3 1.3M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.3-1.3"/>',
   pull: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M6 8.2v7.6M18 15.8V10a3 3 0 0 0-3-3h-3"/>',
   resume: '<path d="M8 5.5l10 6.5-10 6.5z"/>',
   retry: '<path d="M4.5 12a7.5 7.5 0 1 0 2.6-5.7M4.5 4v4.5H9"/>',
@@ -1105,6 +1157,31 @@ export const lineIcon = (name: IconName): DocumentFragment => {
   const template = document.createElement("template");
   template.innerHTML = iconSvg(name);
   return template.content;
+};
+
+// Copies TEXT, which LABEL names for a screen reader, and says beside itself whether it did. A page
+// served over plain http from another machine has no clipboard to write to.
+export const createCopyButton = (text: string, label: string): HTMLButtonElement => {
+  const button = document.createElement("button");
+  const clear = (): void => {
+    button.dataset.tip = "Copy";
+    delete button.dataset.state;
+  };
+  Object.assign(button, { type: "button", className: "copy", innerHTML: iconSvg("copy") });
+  button.setAttribute("aria-label", `Copy ${label}`);
+  clear();
+  button.addEventListener("click", async () => {
+    const written =
+      navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"));
+    const isCopied = await written.then(
+      () => true,
+      () => false,
+    );
+    button.dataset.tip = isCopied ? "Copied" : "Could not copy";
+    button.dataset.state = isCopied ? "copied" : "failed";
+    setTimeout(clear, 1500);
+  });
+  return button;
 };
 
 // A pull request's link; the number alone where its repository is plain.
@@ -1296,13 +1373,93 @@ export const notify = (notice: Notice): void => {
   if (duration !== "until-handled") removeLater(drawn, duration);
 };
 
-// Fills a Project menu and keeps the choice in the page's address, so it survives a reload and can
-// be shared. onChange also gets the first choice; an empty string is every project, which a name
-// that is not a project counts as.
+// What the pages remember in this browser. Each choice has a key of its own, so two tabs do not
+// write over each other's and one bad value spoils one choice.
+export const SAVED = {
+  start: "yok:start",
+  project: "yok:project",
+  person: "yok:person",
+  files: "yok-viewer:files",
+  sessionTools: "yok-viewer:session-tools",
+  panel: "yok-viewer:panel",
+  commentsWidth: "yok-viewer:comments-width",
+  diffStyle: "yok-viewer:diff-style",
+  filesWidth: "yok-viewer:files-width",
+  prTab: "yok-viewer:pr-tab",
+  mergeMethod: "yok-viewer:merge-method",
+} as const;
+type SavedKey = (typeof SAVED)[keyof typeof SAVED] | `yok-viewer:pull-request:${string}`;
+
+// A browser can block storage, and then nothing is saved.
+export const readSaved = (key: SavedKey): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+export const save = (key: SavedKey, value: string | null): void => {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {}
+};
+
+// The choices of the last run started on Home, with the last workflow of each project.
+export type SavedStart = Readonly<{
+  project: string;
+  workflows: Readonly<Record<string, string>>;
+  interaction: boolean;
+}>;
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isSavedStart = (value: unknown): value is SavedStart =>
+  isRecord(value) &&
+  typeof value.project === "string" &&
+  typeof value.interaction === "boolean" &&
+  isRecord(value.workflows) &&
+  Object.values(value.workflows).every((workflow) => typeof workflow === "string");
+
+export const parseStart = (text: string | null): SavedStart | null => {
+  try {
+    const start: unknown = JSON.parse(text ?? "null");
+    return isSavedStart(start) ? start : null;
+  } catch {
+    return null;
+  }
+};
+
+// Whether the page opens on the saved choices: only when its address holds none of FILTERS. One that
+// does marks its history entry, or clearing its filters and reloading would bring the saved ones in.
+export const opensOnSaved = (filters: readonly string[]): boolean => {
+  if (history.state?.hasOwnFilters === true) return false;
+  const given = new URLSearchParams(location.search);
+  if (!filters.some((name) => given.has(name))) return true;
+  history.replaceState({ ...history.state, hasOwnFilters: true }, "");
+  return false;
+};
+
+const writeProject = (project: string): void => {
+  const url = new URL(location.href);
+  if (project === "") url.searchParams.delete("project");
+  else url.searchParams.set("project", project);
+  history.replaceState(history.state, "", url);
+};
+
+// Fills a Project menu, on the saved project when isOnSaved and else on the address's own. It keeps
+// the choice in the page's address, so it survives a reload and can be shared. onChange also gets the
+// first choice; an empty string is every project, which a name that is not a project counts as.
 export const mountProjectMenu = async (
   select: HTMLSelectElement,
+  isOnSaved: boolean,
   onChange: (project: string) => void,
 ): Promise<void> => {
+  const asked = isOnSaved
+    ? readSaved(SAVED.project)
+    : new URLSearchParams(location.search).get("project");
   const res = await fetchWhenUp("/api/projects");
   const { projects }: Readonly<{ projects: readonly Readonly<{ name: string }>[] }> = res.ok
     ? await res.json()
@@ -1312,13 +1469,11 @@ export const mountProjectMenu = async (
     new Option("All projects", ""),
     ...names.map((name) => new Option(name, name)),
   );
-  const asked = new URLSearchParams(location.search).get("project") ?? "";
-  select.value = names.includes(asked) ? asked : "";
+  select.value = asked !== null && names.includes(asked) ? asked : "";
+  if (isOnSaved) writeProject(select.value);
   select.addEventListener("change", () => {
-    const url = new URL(location.href);
-    if (select.value === "") url.searchParams.delete("project");
-    else url.searchParams.set("project", select.value);
-    history.replaceState(history.state, "", url);
+    save(SAVED.project, select.value || null);
+    writeProject(select.value);
     onChange(select.value);
   });
   onChange(select.value);

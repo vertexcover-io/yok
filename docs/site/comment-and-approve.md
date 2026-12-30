@@ -13,9 +13,9 @@ Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. 
 3. Pick who it is for: **Agent** or **Team**.
 4. Press **Send**. Your comment shows in the panel on the right.
 
-The agent replies under your comment and updates the document. A comment with replies shows how many it has: press that line to read them, and again to close them. Reply to go on, or press **Resolve** when it is settled. A long message shows its first lines; press **Show more** for the rest.
+The agent replies under your comment and updates the document. A comment with replies shows how many it has: press that line, or the arrow at the top right, to read them. Its header stays at the top while you scroll through them. Press the arrow again to close them. Reply to go on, or press **Resolve** when it is settled. A long message shows its first lines; press **Show more** for the rest.
 
-To read a long answer in comfort, press the two arrows at the top right of its comment. The whole conversation opens large in the middle of the page, and you can reply and resolve there too. Press `Esc` to close it.
+To read a long answer in comfort, press **Open large**, the two small arrows at the top right of its comment. The whole conversation opens large in the middle of the page, and you can reply and resolve there too. Press `Esc` to close it.
 
 A comment on a diagram, a picture or a video is on the whole of it, so name the part you mean.
 
@@ -58,7 +58,7 @@ To leave a note for people, pick **Team** in the comment box. The agent does not
 
 The panel lists the comments on what you have open, in the order they were begun, so the newest is just above the box. A reply does not move a comment. In a document, the number beside the words is the number on the comment. The bar under them counts the run's comments elsewhere: press it to list those too. Under the writer's name, each one says what it is on. Press that to go there.
 
-Every comment has an address you can share: the run's address with `#comments/ID` after it, such as `#comments/c3`. It opens the comment with what it is on. Comments written on GitHub have none here.
+Every comment has an address you can share. Press **Copy link** at the top of its card to copy it: the run's address with `#comments/ID` after it, such as `#comments/c3`. It opens what the comment is on, with its replies beside it. Comments written on GitHub have one too.
 
 A comment moves to **Outdated** when its words leave the file, or when the first or last line of its code changes. This is GitHub's own rule for code. A comment you resolve moves to **Resolved**. The number on **Agent** and **Team** counts every comment that is not resolved.
 

@@ -1,7 +1,14 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { ShownComment } from "./comment-card.ts";
 import type { CodeNow } from "./comment-places.ts";
-import { linkPanel, loadThreads, placeLabel, placeQuestions, placeThreads } from "./pr-threads.ts";
+import {
+  joinThreads,
+  linkPanel,
+  loadThreads,
+  placeLabel,
+  placeQuestions,
+  placeThreads,
+} from "./pr-threads.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
 type Thread = ThreadsBody["threads"][number];
@@ -161,12 +168,9 @@ describe("placeQuestions", () => {
   });
 });
 
-test("of two overlapping reads of a pull request's comments, the one started last is kept when the older one ends after it", async () => {
-  const older = Promise.withResolvers<Response>();
-  const fetches = spyOn(globalThis, "fetch")
-    .mockReturnValueOnce(older.promise)
-    .mockResolvedValueOnce(new Response("newer", { status: 502 }));
-  let shown: readonly (string | null)[] = [];
+// why each pull request's comments could not be read, as the panel was last told
+let shown: readonly (string | null)[] = [];
+const linkErrors = (): void => {
   const nothing = async (): Promise<void> => {};
   linkPanel({
     showTeam: (teams) => {
@@ -179,12 +183,70 @@ test("of two overlapping reads of a pull request's comments, the one started las
     placeChanged: () => {},
     pick: () => false,
   });
+};
+
+test("a reply that breaks off while it arrives reads as a server that did not answer, and a refusal keeps its own words", async () => {
+  const broken = new ReadableStream({
+    start: (controller) => controller.error(new Error("connection lost")),
+  });
+  const fetches = spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(broken))
+    .mockResolvedValueOnce(new Response("GitHub is resting", { status: 502 }));
+  linkErrors();
+  try {
+    await loadThreads("r-1", "app");
+    expect(shown).toEqual(["the yok server did not answer"]);
+    await loadThreads("r-1", "app");
+    expect(shown).toEqual(["GitHub is resting"]);
+  } finally {
+    fetches.mockRestore();
+  }
+});
+
+test("a comment link joins a read of the pull request's comments under way, and starts one of its own once that has ended", async () => {
+  const underWay = Promise.withResolvers<Response>();
+  const fetches = spyOn(globalThis, "fetch")
+    .mockReturnValueOnce(underWay.promise)
+    .mockResolvedValueOnce(new Response("a second read", { status: 502 }));
+  linkErrors();
+  try {
+    const first = loadThreads("r-1", "app");
+    const joined = joinThreads("r-1", "app").then(() => shown);
+    underWay.resolve(new Response("the first read", { status: 502 }));
+    expect(await joined).toEqual(["the first read"]);
+    await first;
+    expect(fetches).toHaveBeenCalledTimes(1);
+
+    await joinThreads("r-1", "app");
+    expect(shown).toEqual(["a second read"]);
+  } finally {
+    fetches.mockRestore();
+  }
+});
+
+test("of two overlapping reads of a pull request's comments, the one started last is kept when the older one ends after it", async () => {
+  const older = Promise.withResolvers<Response>();
+  const fetches = spyOn(globalThis, "fetch")
+    .mockReturnValueOnce(older.promise)
+    .mockResolvedValueOnce(new Response("newer", { status: 502 }));
+  linkErrors();
   try {
     const first = loadThreads("r-1", "app");
     await loadThreads("r-1", "app");
     older.resolve(new Response("older", { status: 502 }));
     await first;
     expect(shown).toEqual(["newer"]);
+
+    // one that is overtaken ends once the newer one is shown
+    const newest = Promise.withResolvers<Response>();
+    fetches
+      .mockResolvedValueOnce(new Response("overtaken", { status: 502 }))
+      .mockReturnValueOnce(newest.promise);
+    const overtaken = loadThreads("r-1", "app").then(() => shown);
+    const last = loadThreads("r-1", "app");
+    setTimeout(() => newest.resolve(new Response("newest", { status: 502 })), 20);
+    expect(await overtaken).toEqual(["newest"]);
+    await last;
   } finally {
     fetches.mockRestore();
   }

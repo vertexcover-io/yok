@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Workflow, WorkflowSchema } from "@yok/core";
 import type {
@@ -629,6 +629,41 @@ describe("summarizeRun round", () => {
   ])("a run $given reads loop $loop and round $round", ({ state, loop, round }) => {
     const summary = summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {});
     expect(summary).toMatchObject({ loop, round });
+  });
+});
+
+describe("summarizeRun worktrees", () => {
+  const checkout = (path: string, branch = "cards", baseBranch = "main") => ({
+    path,
+    git: { branch, baseBranch, startSha: "abc" },
+  });
+  const worktreesOf = (repositories: State["workspace"]["repositories"]) => {
+    const state = stateOf({ workspace: { type: "multi", path: "/x/acme", repositories } });
+    const files = { state, workflow: null, hasRunDir: true };
+    return summarizeRun(runRecord(), files, true, {}).worktrees;
+  };
+
+  test("each repository's worktree comes with its branch, the branch it left and its path, with ~ for the home folder alone", () => {
+    const inHome = join(homedir(), "shop", ".worktrees", "cards", "api");
+    const besideHome = `${homedir()}-old/web`;
+    expect(
+      worktreesOf({ api: checkout(inHome), web: checkout(besideHome, "cards", "develop") }),
+    ).toEqual([
+      {
+        repo: "api",
+        branch: "cards",
+        base: "main",
+        path: inHome,
+        shownPath: "~/shop/.worktrees/cards/api",
+      },
+      { repo: "web", branch: "cards", base: "develop", path: besideHome, shownPath: besideHome },
+    ]);
+  });
+
+  test("a run that works in the project's own folder, as every run does before it has a workspace, has none", () => {
+    expect(worktreesOf({ acme: checkout("/x/acme", "main") })).toEqual([]);
+    const none = { state: null, workflow: null, hasRunDir: false };
+    expect(summarizeRun(runRecord({ name: null }), none, null, {}).worktrees).toEqual([]);
   });
 });
 

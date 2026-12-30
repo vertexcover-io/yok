@@ -188,8 +188,8 @@ esac
   `xcodebuild test-without-building` on that device, each with the flags above and its device in the
   destination.
 - **A variable reaches a UI test only with the prefix `TEST_RUNNER_`**, which `xcodebuild` strips. `e2e-run`
-  exports `TEST_RUNNER_YOK_SHOTS_OUT="$YOK_SHOTS_OUT"` and `TEST_RUNNER_YOK_SHOTS_FRAMES="$YOK_SHOTS_FRAMES"`,
-  each only when it is set; without them `capture` saves nothing and no test fails.
+  exports `TEST_RUNNER_YOK_SHOTS_OUT="$YOK_SHOTS_OUT"`, `TEST_RUNNER_YOK_SHOTS_FRAMES="$YOK_SHOTS_FRAMES"` and
+  `TEST_RUNNER_YOK_SHOTS_FLOWS="$YOK_SHOTS_FLOWS"`, each only when it is set; without them `capture` saves nothing and no test fails.
 - **One file, one type of the same name.** The one-file command selects tests by type name.
 - The deadline covers the build too. Set `DEADLINE_SECONDS` to about three times a run that starts from
   a clean build, and set the package's `timeoutSeconds` above it.

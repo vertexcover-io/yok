@@ -1155,17 +1155,10 @@ describe("SC26: the samskara upload", () => {
   }, 30_000);
 });
 
-const MIXED = `name: mixed
+const SWITCH_TO_CHILD = `name: picks
 inputs:
   prompt: { type: string, required: true }
 nodes:
-  - id: fix
-    type: loop
-    until: "{{ iteration.index >= 3 }}"
-    maxIterations: 5
-    input: {}
-    nodes:
-      - { id: test, type: exec, runtime: sh, script: cat, input: "pass {{ iteration.index }}" }
   - id: decide
     type: switch
     expression: "{{ inputs.prompt }}"
@@ -1174,15 +1167,7 @@ nodes:
       - id: hello
         value: hi
         nodes:
-          - { id: greet, type: exec, runtime: sh, script: echo hello-case, input: {} }
-    default:
-      - { id: greet, type: exec, runtime: sh, script: echo default-case, input: {} }
-  - { id: sub, type: include, workflow: child.yaml, input: {} }
-  - id: last
-    type: exec
-    runtime: sh
-    script: cat
-    input: "{{ nodes.sub.output }} / {{ nodes.fix.output }}"
+          - { id: sub, type: include, workflow: child.yaml, input: {} }
 `;
 
 const CHILD = `name: child
@@ -1218,32 +1203,22 @@ nodes:
     expect(nodes.tidy).not.toHaveProperty("summary");
   });
 
-  test("IW28 — next and exec run a workflow mixing a loop, a switch and an include to finished", async () => {
+  test("IW28 — next and exec run a step of a workflow included in a switch's case, and its output becomes the include's and the switch's", async () => {
     const { repo, home } = await startedRun(
-      MIXED,
+      SWITCH_TO_CHILD,
       undefined,
       {},
       { files: { "child.yaml": CHILD } },
     );
-    const handedOut = ["test", "test", "test", "greet", "say", "last"].map((nodeId) => {
-      const reply = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
-      expect(reply).toMatchObject({ kind: "exec", nodeId });
-      const exec = orchestrate(repo, home, ["exec", reply.nodeRunId, "--run", "feat-x"]);
-      expect(JSON.parse(exec.stdout)).toMatchObject({ nodeId, status: "completed" });
-      return reply.nodeRunId;
-    });
+    const say = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
+    expect(say).toMatchObject({ kind: "exec", nodeId: "say" });
+    const exec = orchestrate(repo, home, ["exec", say.nodeRunId, "--run", "feat-x"]);
+    expect(JSON.parse(exec.stdout)).toMatchObject({ nodeId: "say", status: "completed" });
     const last = orchestrate(repo, home, ["next", "--run", "feat-x"]);
     expect(parseStep(last.stdout)).toEqual({ kind: "finished", status: "completed" });
-    const nodes = (await stateIn(home)).nodeRuns;
-    expect(nodes.decide?.nodes?.greet).toMatchObject({ nodeRunId: handedOut[3] });
-    expect(nodes.decide).toMatchObject({
-      output: "hello-case\n",
-      nodes: { greet: { output: "hello-case\n" } },
-    });
-    expect(nodes.fix).toMatchObject({ iteration: 3, output: '"pass 3"' });
-    expect(nodes.sub?.output).toBe('"hi"');
-    expect(nodes.last?.input).toBe('"hi" / "pass 3"');
-  }, 30_000);
+    const { decide } = (await stateIn(home)).nodeRuns;
+    expect(decide).toMatchObject({ output: '"hi"', nodes: { sub: { output: '"hi"' } } });
+  });
 });
 
 const ONE_EXEC = `name: one

@@ -45,6 +45,15 @@ export const homePage = {
   },
   startButton: () => page.locator("#startBtn"),
   pickProject: (name: string) => page.locator("#project").selectOption(name),
+  // what the start box is set to, once the picked project's workflows are in
+  choices: async (): Promise<StartChoices> => {
+    await page.locator("#startBtn:enabled").waitFor();
+    return {
+      project: await page.locator("#project").inputValue(),
+      workflow: await page.locator("#workflow").inputValue(),
+      asks: await page.locator("#interaction").isChecked(),
+    };
+  },
   offeredWorkflows: () =>
     page
       .locator("#workflow option")
@@ -73,6 +82,8 @@ const projectMenu = {
   project: () => page.locator("#project").inputValue(),
   pickProject: (name: string) => page.locator("#project").selectOption(name),
   projectInAddress: () => new URL(page.url()).searchParams.get("project"),
+  // the part of the address after ?
+  query: () => new URL(page.url()).search,
 };
 
 export const runsPage = {
@@ -86,6 +97,8 @@ export const runsPage = {
     await page.reload();
     await runsPage.isOpen();
   },
+  person: () => page.locator("#who").inputValue(),
+  pickPerson: (name: string) => page.locator("#who").selectOption({ label: name }),
   names: () => texts("#list .item a.open"),
   row: (run: string) => page.locator("#list .item", { hasText: run }),
   empty: () => page.locator("#list .empty"),
@@ -135,8 +148,8 @@ export const runsPage = {
 
 export const automationsPage = {
   ...projectMenu,
-  open: async (origin: string): Promise<void> => {
-    await page.goto(`${origin}/automations`);
+  open: async (origin: string, query = ""): Promise<void> => {
+    await page.goto(`${origin}/automations${query}`);
     await automationsPage.isOpen();
   },
   isOpen: () => waitOpen("Automations", page.locator("#list .item")),
@@ -148,20 +161,6 @@ export const automationsPage = {
   row: (schedule: string) => page.locator("#list .item", { hasText: schedule }),
   lastRun: (schedule: string) => automationsPage.row(schedule).locator(".last"),
   runNow: (schedule: string) => automationsPage.row(schedule).locator(".run-now").click(),
-};
-
-// Where a person signs in.
-export const loginPage = {
-  open: async (origin: string, query: string): Promise<void> => {
-    await page.goto(`${origin}/login${query}`);
-    await waitOpen("the sign-in page", loginPage.start());
-  },
-  start: () => page.locator("a.button.primary"),
-  // the page the sign-in comes back to
-  comesBackTo: async (): Promise<string | null> => {
-    const start = (await loginPage.start().getAttribute("href")) ?? "";
-    return new URL(start, page.url()).searchParams.get("next");
-  },
 };
 
 export const settingsPage = {
@@ -345,8 +344,14 @@ export const agentPanel = {
   askPlace: () => page.locator("#askPlace"),
   askQuote: () => page.locator("#askQuote"),
   askOfWhole: () => page.locator("#askDrop"),
-  // the line that opens and closes a comment's replies
-  thread: (words: string) => agentPanel.card(words).locator(".fold-line"),
+  // the arrow that opens and closes a comment's replies
+  thread: (words: string) => agentPanel.card(words).locator(".card-fold"),
+  // the line of a closed one that says how many it has, and opens it
+  replies: (words: string) => agentPanel.card(words).locator(".fold-line"),
+  header: (words: string) => agentPanel.card(words).locator(".card-head"),
+  copyLink: (words: string) => agentPanel.card(words).getByRole("button", { name: "Copy link" }),
+  // the question, which the header of an open one shows once it has scrolled away
+  askedInHeader: (words: string) => agentPanel.card(words).locator(".card-asked"),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
   // how long a question has waited, on its card
   waited: (words: string) => agentPanel.card(words).getByRole("timer"),
@@ -478,6 +483,43 @@ export const codeTab = {
   },
   openCode: () => page.locator('.pr-tab[data-tab="code"]').click(),
   openDescription: () => page.locator('.pr-tab[data-tab="description"]').click(),
+  openCommits: async (): Promise<void> => {
+    await page.locator('.pr-tab[data-tab="commits"]').click();
+    await codeTab.commits().waitFor();
+  },
+  // each part's button, with the count on it
+  parts: () => page.locator(".pr-tabs .pr-tab"),
+  commits: () => page.locator(".pr-commits"),
+  commitTitles: () => page.locator(".pr-commits .commit-title"),
+  commit: (title: string) =>
+    page
+      .locator(".pr-commits .commit")
+      .filter({ has: page.locator(".commit-title").getByText(title, { exact: true }) }),
+  noCommits: () => page.locator(".pr-commits .empty"),
+  // what stands in place of the code when the branch changes no file
+  noCode: () =>
+    page.locator(".pr-diffs").evaluate((box) => getComputedStyle(box, "::before").content),
+  // the line on the changed files that no commit holds
+  uncommitted: () => page.locator(".pr-commits .uncommitted"),
+  commitRange: () => page.locator(".pr-commits .pager span"),
+  turnCommits: (to: "Previous" | "Next") =>
+    codeTab.commits().getByRole("button", { name: to }).click(),
+  // where the list's header and its pager stand, in the pane that scrolls and in the window
+  commitsFrame: () =>
+    page.evaluate(() => {
+      const edges = (selector: string) => {
+        const { top = 0, bottom = 0 } =
+          document.querySelector(selector)?.getBoundingClientRect() ?? {};
+        return { top: Math.round(top), bottom: Math.round(bottom) };
+      };
+      return {
+        head: edges(".commits-head"),
+        pager: edges(".pr-commits .pager"),
+        pane: edges(".pr-body"),
+        tabs: edges("#runBar"),
+        menu: edges(".side-links"),
+      };
+    }),
   // the repository on screen, the part of its pull request that is open and the file marked in the list
   shown: async (): Promise<string> => {
     const repo = await page.locator('.pr-card[aria-selected="true"]').getAttribute("data-key");
@@ -531,8 +573,7 @@ export const codeTab = {
     await page.mouse.wheel(0, by);
   },
   // everything a person can do to a pull request, none of which stands over a worktree's changes
-  reviewControls: () =>
-    page.locator("#prCommentBtn, .pr-merge-main, .pr-checks, .file-comment, .pr-tabs"),
+  reviewControls: () => page.locator("#prCommentBtn, .pr-merge-main, .pr-checks, .file-comment"),
   // the mark of a comment under its line
   mark: (author: string) => page.locator(".diffbox .code-mark", { hasText: author }),
   mergeButton: () => page.locator(".pr-merge-main"),

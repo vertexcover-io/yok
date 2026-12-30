@@ -124,25 +124,32 @@ const locateRun = (
   return undefined;
 };
 
+type Ending = Readonly<{
+  status: "completed" | "failed" | "interrupted";
+  extra?: Readonly<Record<string, JsonValue>>;
+}>;
+
 // What `orchestrate exec` records when a leaf ends, or `orchestrate resume` when it interrupts one.
-const end = (
-  state: State,
-  nodeRunId: string,
-  status: "completed" | "failed" | "interrupted",
-  extra: Readonly<Record<string, JsonValue>> = {},
-): State => {
+const endEvent = (state: State, nodeRunId: string, { status, extra }: Ending): EmitInput => {
   const where = locateRun(state.nodeRuns, nodeRunId);
   if (where === undefined) throw new Error(`no node run ${nodeRunId}`);
   const parents = where.parents.length === 0 ? {} : { parents: [...where.parents] };
   const payload = { nodeType: "exec", attempts: 1, ...parents, ...extra };
-  return apply(state, {
+  return {
     type: `workflow.node.${status}`,
     source: "test",
     nodeId: where.nodeId,
     nodeRunId,
     payload,
-  });
+  };
 };
+
+const end = (
+  state: State,
+  nodeRunId: string,
+  status: Ending["status"],
+  extra: Ending["extra"] = {},
+): State => apply(state, endEvent(state, nodeRunId, { status, extra }));
 
 const expectSteps = (stop: Stop): readonly StartedLeaf[] => {
   if (stop.kind !== "steps") throw new Error(`expected steps, got ${stop.kind}`);
@@ -173,6 +180,39 @@ const findRun = (state: State, ...ids: readonly string[]): NodeRun | undefined =
   ids.reduce<NodeRun | undefined>(
     (run, id, depth) => (depth === 0 ? state.nodeRuns[id] : run?.nodes?.[id]),
     undefined,
+  );
+
+// Runs PLAN until `next` hands out no more steps, with doStep standing in for whoever does them: it
+// gets each step and returns its output. Gives back every event in the order it was stored.
+const runWorkflow = async (
+  plan: WorkflowPlan,
+  {
+    inputs = {},
+    doStep,
+  }: Readonly<{ inputs?: JsonObject; doStep: (step: StartedLeaf) => JsonValue }>,
+): Promise<Advanced> => {
+  const events: EmitInput[] = [];
+  let state = start(inputs);
+  // the engine awaits nothing real here, so a test's time limit could not stop an endless run
+  for (let round = 0; round < 100; round += 1) {
+    const next = await advance(plan, state);
+    events.push(...next.events);
+    state = next.state;
+    if (next.stop.kind !== "steps") return { state, stop: next.stop, events };
+    for (const step of next.stop.steps) {
+      const extra = { output: doStep(step) };
+      const ended = endEvent(state, step.nodeRunId, { status: "completed", extra });
+      events.push(ended);
+      state = apply(state, ended);
+    }
+  }
+  throw new Error("the workflow still hands out steps after 100 rounds");
+};
+
+// One line per event: "started fix".
+const readEvents = (events: readonly EmitInput[]): readonly string[] =>
+  events.map(({ type, nodeId }) =>
+    [type.replace(/^workflow\.(node\.)?/, ""), nodeId].filter(Boolean).join(" "),
   );
 
 const exec = (id: string, extra = ""): string => `
@@ -1302,6 +1342,79 @@ nodes:
     const done = await advance(bad, start());
     expect(done.stop).toEqual({ kind: "finished", status: "failed" });
     expect(findRun(done.state, "sub", "say")).toBeUndefined();
+  });
+
+  test("a workflow mixing a loop, a switch and an include runs its steps in order, each container around its own, and hands every result on", async () => {
+    const plan = await compilePlan(
+      `name: mixed
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - id: fix
+    type: loop
+    until: "{{ iteration.index >= 3 }}"
+    maxIterations: 5
+    input: {}
+    nodes:
+      - { id: test, type: exec, runtime: sh, script: "true", input: "pass {{ iteration.index }}" }
+  - id: decide
+    type: switch
+    expression: "{{ inputs.prompt }}"
+    input: {}
+    cases:
+      - id: hello
+        value: hi
+        nodes:
+          - { id: greet-hi, type: exec, runtime: sh, script: "true", input: hello }
+    default:
+      - { id: greet-other, type: exec, runtime: sh, script: "true", input: other }
+  - { id: sub, type: include, workflow: child.yml, input: {} }
+  - id: last
+    type: exec
+    runtime: sh
+    script: "true"
+    input: "{{ nodes.sub.output }} / {{ nodes.decide.output }} / {{ nodes.fix.output }}"
+`,
+      {
+        "child.yml": `name: child
+inputs:
+  word: { type: string, default: hi }
+nodes:
+  - { id: say, type: exec, runtime: sh, script: "true", input: "{{ inputs.word }}" }
+`,
+      },
+    );
+
+    const { state, stop, events } = await runWorkflow(plan, {
+      inputs: { prompt: "hi" },
+      doStep: ({ input }) => input,
+    });
+
+    expect(stop).toEqual({ kind: "finished", status: "completed" });
+    expect(readEvents(events)).toEqual([
+      "started fix",
+      "started test",
+      "completed test",
+      "iterated fix",
+      "started test",
+      "completed test",
+      "iterated fix",
+      "started test",
+      "completed test",
+      "completed fix",
+      "started decide",
+      "started greet-hi",
+      "completed greet-hi",
+      "completed decide",
+      "started sub",
+      "started say",
+      "completed say",
+      "completed sub",
+      "started last",
+      "completed last",
+      "completed",
+    ]);
+    expect(findRun(state, "last")?.input).toBe("hi / hello / pass 3");
   });
 
   test("an include with no input hands the included workflow only the parent inputs it declares", async () => {

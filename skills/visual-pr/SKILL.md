@@ -61,7 +61,7 @@ run was started on that pull request and works on its branch. Do this instead of
 3. Reply on it with `yok orchestrate pr comment NUMBER --body -`, adding `--reply-to URL` when
    the task has an `Asked in URL` line, so a request made in a review thread is answered there.
    It prints the comment's `url`. Write the reply as plain prose: what was done and the commits
-   that did it, QA's verdict from `qa` with each gap, and that the pull request is ready for
+   that did it, QA's verdict from `qa` with each gap and each open question in `needsRule`, and that the pull request is ready for
    another look only when QA passed. Name people by login without `@`.
 4. Finish with `PR_ACTION` `updated`, the pull request's URL and number, and the artifacts
    `{"type":"pull-request","name":"REPO","url":"PR_URL"}` and

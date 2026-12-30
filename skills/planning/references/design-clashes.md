@@ -3,8 +3,9 @@
 A design clash is a place where a frame draws something that an existing shared component or style
 in the app draws differently: a button style, a navigation bar, a colour or font token. Planning
 lists each one in plan.md's `## Design Clashes` section, beside the existing component, and decides
-it for the frame. The reviewer sees both on the plan page and flips the ones the app should win,
-before any code follows the wrong one.
+it for the app: a task reuses the app as it is and follows the frame only for what it builds or
+changes. The reviewer sees both on the plan page and flips the ones the frame should win, before
+any code follows the wrong one.
 
 ## Which elements
 
@@ -24,16 +25,18 @@ entry. A task whose frames clash with nothing has no section.
 
 ## Decide
 
-Every entry defaults to **figma**, tagged *(agent)*: the new screens draw it as the frame does, and
-the shared component and its other users stay as they are. The step builds a variant or a local
-override, not a change to the shared component.
+Every entry defaults to **existing**, tagged *(agent)*: the new screens use the component as the app
+has it and differ from the frame there, and no later stage treats that difference as a fault.
 
-The other calls are the reviewer's: **existing**, the new screens use the component as it is and
-differ from the frame there; **shared**, the shared component changes to match the frame,
-everywhere it is used.
+The call is **figma**, still tagged *(agent)*, only where the task or `design.md` asks for the new
+look by name, "a gradient primary button on the offer screen": the new screens draw it as the
+frame does, with a variant or a local override, and the shared component and its other users stay
+as they are. Cite the words that ask for it in the entry.
 
-Never ask about a clash in a question round, even when the figma call's variant is a new
-component: the entry on the plan page is where the reviewer decides it. The reviewer flips one with
+The other calls are the reviewer's: **figma** where the task did not ask for it; **shared**, the
+shared component changes to match the frame, everywhere it is used.
+
+Never ask about a clash in a question round: the entry on the plan page is where the reviewer decides it. The reviewer flips one with
 a comment on the plan page. A comment that changes a call changes its whole entry: the call, its tag to *(user)*, the
 reason, and every step built on it.
 
@@ -54,9 +57,9 @@ section with one line counting the calls: `N clashes: N figma · N existing · N
 ````markdown
 ## Design Clashes
 
-2 clashes: 2 figma · 0 existing · 0 shared.
+2 clashes: 0 figma · 2 existing · 0 shared.
 
-### Primary button `PrimaryButton`: figma *(agent)*
+### Primary button `PrimaryButton`: existing *(agent)*
 
 Offer, yearly plan; Offer, purchase sheet. The frame draws a pill with a gradient fill; the app's
 `PrimaryButton` (`Views/PrimaryButton.swift:14`) is a 12 pt-radius rectangle in `brandBlue`.
@@ -75,12 +78,12 @@ Offer, yearly plan; Offer, purchase sheet. The frame draws a pill with a gradien
 | image row | a two-column table: a frame that shows the element on the left, the screenshot on the right, paths relative to plan.md |
 | no screenshot | show the frame alone and add the line `No screenshot: REASON` |
 
-These entries are not `## Decisions` lines and do not count toward any cap there. qa reads a
-*(user)* entry whose call is existing as an approved difference from the frame, so it files no bug
-for it; figma and shared entries build the frame, so qa checks them as usual.
+These entries are not `## Decisions` lines and do not count toward any cap there. qa reads an
+entry whose call is existing, under either tag, as an approved difference from the frame, so it
+files no bug for it; figma and shared entries build the frame, so qa checks them as usual.
 
 ## The steps follow it
 
 The step that builds a screen with a clash names the entry on its UI mapping and builds its call:
-for figma, the variant or override; for existing, the component unchanged; for shared, the change to
+for existing, the component unchanged; for figma, the variant or override; for shared, the change to
 the shared component, with the other screens that use it named in the step's summary.
