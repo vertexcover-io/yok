@@ -734,8 +734,14 @@ describe("a card drawn in a browser", () => {
 
   test("a comment reached by its mark opens, and a press on a card with nothing to fold goes to its place, but not one on a link in it or one that ends a selection of its words", () =>
     onPage(async (page) => {
-      const html = '<p>See <a href="#there">that</a></p>';
-      const linked = { by: "user", userId: "u1", text: "See that", at: hoursBefore(2), html } as const;
+      const html = '<p>See <a href="https://card.test/">that</a></p>';
+      const linked = {
+        by: "user",
+        userId: "u1",
+        text: "See that",
+        at: hoursBefore(2),
+        html,
+      } as const;
       const threads = [agentThread("t", 1), agentThread("bare", 0, { thread: [linked] })];
       await openCard(page, "t");
       await drawPanel(page, { agent: threads }, "agent");
@@ -744,7 +750,9 @@ describe("a card drawn in a browser", () => {
       await becomes(async () => [await line.count(), await card.locator(".msg").count()], [0, 1]);
       await expectPage(arrow).toHaveCount(0);
       await expectPage(buttons).not.toHaveCount(0);
-      await card.getByRole("link").click();
+      const link = card.getByRole("link");
+      await link.evaluate((node) => node.addEventListener("click", (e) => e.preventDefault()));
+      await link.click();
       await card.locator(".md").evaluate((words) => getSelection()?.selectAllChildren(words));
       await card.dispatchEvent("click");
       expect(await page.title()).toBe("");
