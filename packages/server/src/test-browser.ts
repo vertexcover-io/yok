@@ -1,9 +1,10 @@
-import { afterAll, afterEach, beforeAll, beforeEach } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type IStorage, processEnv, type State, type WorkflowRun } from "@yok/sdk";
 import { type Browser, chromium, type Locator, type Page } from "playwright";
+import { expect as playwrightExpect } from "playwright/test";
 import { seedRun } from "./fake-host.ts";
 
 // What the viewer's browser test files share: the browser and its page, the page helpers, and
@@ -64,12 +65,32 @@ export const openBrowser = (): void => {
   });
 };
 
+// The expect for what the page shows: it looks again until it holds. bun:test's looks once, and so
+// fails when the page is slower than the test. The lint rule in scripts/wait-for-page.grit asks for it.
+export const expectPage = playwrightExpect.configure({ timeout: 10_000 });
+
 export const evaluate = (js: string): Promise<unknown> => page.evaluate<unknown>(js);
 
 export const until = async (js: string, ms = 5000): Promise<void> => {
   await page.waitForFunction(js, undefined, { timeout: ms }).catch(() => {
     throw new Error(`still false after ${ms}ms: ${js}`);
   });
+};
+
+// For what expectPage has no check for, such as how far a page is scrolled, the clipboard or
+// localStorage: reads until the answer equals WANTED, and fails with the last one. READ only looks:
+// it runs many times.
+export const becomes = async (read: () => unknown, wanted: unknown, ms = 10_000): Promise<void> => {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    try {
+      expect(await read()).toEqual(wanted);
+      return;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+    }
+    await Bun.sleep(50);
+  }
 };
 
 // Polls CHECK in this process, for state the page cannot read, such as a server's or tmux's.
@@ -81,10 +102,20 @@ export const waitFor = async (check: () => boolean, ms = 10_000): Promise<void> 
   }
 };
 
-// Scrolls to a line of a diff and waits until it is drawn. In one step: the line is put in anew as its
-// colours arrive, and scrollIntoViewIfNeeded() fails when that happens while it waits.
+// Scrolls to a line of a diff and waits until it is drawn and coloured, ready for the mouse. The
+// colours come from a worker and put every line of the file in anew, which takes away what the mouse
+// is over. The scroll is one step, since scrollIntoViewIfNeeded() fails when that happens meanwhile.
 export const bringIntoView = async (line: Locator): Promise<void> => {
-  await line.evaluate((node) => node.scrollIntoView({ block: "center" }));
+  const scroll = () => line.evaluate((node) => node.scrollIntoView({ block: "center" }));
+  await scroll();
+  const isColoured = () =>
+    line.evaluate((node) => {
+      const file = node.getRootNode();
+      if (!(file instanceof ShadowRoot)) throw new Error("not a line of a diff");
+      return file.querySelector('[data-line] span[style*="--diffs-token"]') !== null;
+    });
+  await becomes(isColoured, true);
+  await scroll();
   await page.evaluate(
     () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))),
   );

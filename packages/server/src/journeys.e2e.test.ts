@@ -24,7 +24,7 @@ import {
   startTestApp,
   type TestApp,
 } from "./test-app.ts";
-import { DESIGN, openBrowser, page, waitFor } from "./test-browser.ts";
+import { becomes, DESIGN, expectPage, openBrowser, page, waitFor } from "./test-browser.ts";
 import {
   agentPanel,
   automationsPage,
@@ -96,11 +96,7 @@ const collectAlerts = (): string[] => {
 };
 
 // Waits until the reader stands at PLACE, as runPage.place words it, and fails with where they stand.
-const standsAt = async (place: string): Promise<void> => {
-  const deadline = Date.now() + 8000;
-  while ((await runPage.place()) !== place && Date.now() < deadline) await Bun.sleep(50);
-  expect(await runPage.place()).toBe(place);
-};
+const standsAt = (place: string): Promise<void> => becomes(() => runPage.place(), place);
 
 // Waits until READ answers a number within SLACK of WANTED twice in a row, since a place can move for
 // a frame while code is drawn, and fails with how far off it stays.
@@ -164,13 +160,13 @@ describe("Home", () => {
       await app.signIn(me);
       await homePage.open(app.origin);
 
-      expect(await homePage.needs()).toEqual(["search-filters"]);
+      await becomes(() => homePage.needs(), ["search-filters"]);
       const waiting = homePage.waiting("search-filters");
-      expect(await waiting.textContent()).toContain("Keep the filters after a reload?");
-      expect(await waiting.locator("a.button").textContent()).toBe("Answer");
+      await expectPage(waiting).toContainText("Keep the filters after a reload?");
+      await expectPage(waiting.locator("a.button")).toHaveText("Answer");
       expect((await homePage.working()).toSorted()).toEqual(["login-case", "onboarding-copy"]);
-      expect(await homePage.live("login-case").textContent()).toContain("Paused, resumes 14:30");
-      expect(await homePage.badge().textContent()).toBe("1");
+      await expectPage(homePage.live("login-case")).toContainText("Paused, resumes 14:30");
+      await expectPage(homePage.badge()).toHaveText("1");
     },
     JOURNEY_MS,
   );
@@ -208,14 +204,14 @@ describe("Home", () => {
 
       const quick = homePage.workflowCards().filter({ hasText: "quick" });
       await quick.click();
-      expect(await quick.getAttribute("aria-pressed")).toBe("true");
+      await expectPage(quick).toHaveAttribute("aria-pressed", "true");
       const choices = { project: "shop", workflow: "quick", asks: true };
       await homePage.pressStart("Retry a declined card once", choices);
       const refusal = homePage.startError();
       await refusal.filter({ hasText: "GH_TOKEN: not set" }).waitFor();
-      expect(await refusal.textContent()).toContain("fix: add it to .env");
+      await expectPage(refusal).toContainText("fix: add it to .env");
       expect(new URL(page.url()).pathname).toBe("/");
-      expect(await page.locator("#task").inputValue()).toBe("Retry a declined card once");
+      await expectPage(page.locator("#task")).toHaveValue("Retry a declined card once");
       expect(await app.storage.runs.listRuns()).toEqual([]);
     },
     JOURNEY_MS,
@@ -234,7 +230,9 @@ describe("Home", () => {
 
       const problems = homePage.workflowProblems();
       await problems.waitFor();
-      expect(await problems.innerText()).toBe("2 problems with this project's workflows");
+      await expectPage(problems).toHaveText("2 problems with this project's workflows", {
+        useInnerText: true,
+      });
       await problems.locator("summary").click();
       const lines = await problems.locator("li").allInnerTexts();
       expect(lines.map((line) => line.split(" ")[0])).toEqual(["old.yaml", "older.yaml"]);
@@ -261,7 +259,7 @@ describe("Home", () => {
       await note.filter({ hasText: "GitHub is not connected for Asha Rao" }).waitFor();
       expect(new URL(page.url()).pathname).toBe("/");
       const [run] = await app.storage.runs.listRuns();
-      expect(await note.locator("a").getAttribute("href")).toBe(`/runs/${run?.id}`);
+      await expectPage(note.locator("a")).toHaveAttribute("href", `/runs/${run?.id}`);
     },
     JOURNEY_MS,
   );
@@ -330,11 +328,14 @@ describe("Home", () => {
         await route.continue();
       });
       await homePage.pickProject("beta");
-      expect(await homePage.startButton().isDisabled()).toBe(true);
+      await expectPage(homePage.startButton()).toBeDisabled();
       answer();
       await page.locator("#workflow option", { hasText: "digest" }).waitFor({ state: "attached" });
-      expect(await homePage.startButton().isDisabled()).toBe(false);
-      expect(await homePage.offeredWorkflows()).not.toContain("flows/triage.yaml");
+      await expectPage(homePage.startButton()).toBeEnabled();
+      await becomes(
+        async () => (await homePage.offeredWorkflows()).includes("flows/triage.yaml"),
+        false,
+      );
     },
     JOURNEY_MS,
   );
@@ -351,14 +352,14 @@ describe("Home", () => {
         workflow: "quick",
         asks: false,
       });
-      expect(await runPage.fact("Started by").textContent()).toContain("the web");
-      expect(await runPage.fact("Asks questions").textContent()).toBe("No");
-      expect(await runPage.policies()).toContain("interaction: false");
+      await expectPage(runPage.fact("Started by")).toContainText("the web");
+      await expectPage(runPage.fact("Asks questions")).toHaveText("No");
+      await becomes(async () => (await runPage.policies())?.includes("interaction: false"), true);
       expect((await app.storage.runs.findRun(id))?.source).toBe("web");
 
       await homePage.open(app.origin);
-      expect(await homePage.needs()).toEqual(["retry-bug"]);
-      expect(await homePage.working()).toEqual([id]);
+      await becomes(() => homePage.needs(), ["retry-bug"]);
+      await becomes(() => homePage.working(), [id]);
 
       await runsPage.open(app.origin);
       await runsPage.row("retry-bug").locator(".state a").click();
@@ -376,14 +377,14 @@ describe("Home", () => {
       await filePage.select("Start small");
       await filePage.comment("How small?");
       // with nothing for the team there is one list, and no tab to pick it by
-      expect(await agentPanel.tab("agent").count()).toBe(0);
+      await expectPage(agentPanel.tab("agent")).toHaveCount(0);
 
       await filePage.approve().click();
       await filePage.approve().waitFor({ state: "hidden" });
       await agentPanel.card("Approved").waitFor();
       await homePage.open(app.origin);
-      expect(await homePage.needs()).toEqual([]);
-      expect(await homePage.working()).toContain("retry-bug");
+      await becomes(() => homePage.needs(), []);
+      await becomes(async () => (await homePage.working()).includes("retry-bug"), true);
     },
     JOURNEY_MS,
   );
@@ -412,7 +413,7 @@ describe("notices", () => {
       await notices.notice("<b>Saved</b>").filter({ hasText: "To <i>disk</i>" }).waitFor();
       await notify({ title: "Held", duration: 1000 });
       await notify({ title: "Handle me", duration: "until-handled" });
-      expect(await page.evaluate(() => document.activeElement?.id)).toBe("task");
+      await becomes(() => page.evaluate(() => document.activeElement?.id), "task");
       await notices.notice("Held").hover();
       await page.clock.runFor(10_000);
       await notices.isGone("Saved");
@@ -490,7 +491,7 @@ describe("Runs", () => {
       expect(await shown()).toEqual(["shop-one", "shop-two"]);
       await runsPage.reload();
       expect(await shown()).toEqual(["shop-one", "shop-two"]);
-      expect(await runsPage.project()).toBe("shop");
+      await becomes(() => runsPage.project(), "shop");
 
       await runsPage.pickProject("");
       expect(await shown()).toEqual(every);
@@ -527,25 +528,25 @@ describe("Runs", () => {
 
       await page.setViewportSize({ width: 1700, height: 900 });
       await runsPage.open(app.origin);
-      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await becomes(() => runsPage.names(), names.slice(0, 20));
       await runsPage.turn("Next");
       await runsPage.sortBy("Started").click();
-      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+      await becomes(() => runsPage.names(), oldest.slice(0, 20));
       await runsPage.sortBy("Duration").click();
-      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+      await becomes(() => runsPage.names(), oldest.slice(0, 20));
       await page.keyboard.press("Enter");
-      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await becomes(() => runsPage.names(), names.slice(0, 20));
 
       await runsPage.sortBy("Duration").click();
       await runsPage.row("run-25").locator(".state").click();
       await runPage.isOpen();
       await page.goBack();
       await runsPage.isOpen();
-      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+      await becomes(() => runsPage.names(), oldest.slice(0, 20));
 
       await page.setViewportSize({ width: 390, height: 800 });
       await page.getByRole("combobox", { name: "Sort" }).selectOption("Newest first");
-      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await becomes(() => runsPage.names(), names.slice(0, 20));
     },
     JOURNEY_MS,
   );
@@ -563,25 +564,28 @@ describe("Runs", () => {
       }
 
       await runsPage.open(app.origin);
-      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await becomes(() => runsPage.names(), names.slice(0, 20));
       await runsPage.turn("Next");
-      expect(await runsPage.names()).toEqual(names.slice(20, 40));
+      await becomes(() => runsPage.names(), names.slice(20, 40));
       await runsPage.turn("Next");
-      expect(await runsPage.names()).toEqual(names.slice(40));
-      expect(await runsPage.pager().getByRole("button", { name: "Next" }).isDisabled()).toBe(true);
+      await becomes(() => runsPage.names(), names.slice(40));
+      await expectPage(runsPage.pager().getByRole("button", { name: "Next" })).toBeDisabled();
 
       await runsPage.row("run-45").locator(".state").click();
       await runPage.isOpen();
       await page.goBack();
       await runsPage.isOpen();
-      expect(await runsPage.names()).toEqual(names.slice(40));
+      await becomes(() => runsPage.names(), names.slice(40));
 
       await runsPage.search("run-3");
-      expect(await runsPage.names()).toEqual(names.filter((name) => name.includes("run-3")));
-      expect(await runsPage.pager().isVisible()).toBe(false);
+      await becomes(
+        () => runsPage.names(),
+        names.filter((name) => name.includes("run-3")),
+      );
+      await expectPage(runsPage.pager()).toBeHidden();
 
       await runsPage.open(app.origin, "?page=9");
-      expect(await runsPage.names()).toEqual(names.slice(40));
+      await becomes(() => runsPage.names(), names.slice(40));
     },
     JOURNEY_MS,
   );
@@ -605,10 +609,10 @@ describe("Runs", () => {
 
       await page.setViewportSize({ width: 1500, height: 900 });
       await runsPage.open(app.origin);
-      expect(await runsPage.inView()).toEqual(around);
+      await becomes(() => runsPage.inView(), around);
       await runsPage.scrollRowsToEnd();
-      expect(await runsPage.inView()).toEqual(around);
-      expect(await runsPage.windowScrolls()).toEqual({ by: 0, at: 0 });
+      await becomes(() => runsPage.inView(), around);
+      await becomes(() => runsPage.windowScrolls(), { by: 0, at: 0 });
 
       const place = await runsPage.scrollTop();
       expect(place).toBeGreaterThan(0);
@@ -616,20 +620,22 @@ describe("Runs", () => {
       await remove.focus();
       await addTestRun(app, { name: "newest", project: "shop", cwd, live: false });
       await runsPage.row("newest").waitFor();
-      expect(await runsPage.scrollTop()).toBe(place);
-      expect(
-        await page.evaluate(() =>
-          document.activeElement?.closest("[data-run]")?.getAttribute("data-run"),
-        ),
-      ).toBe("r-run-19");
+      await becomes(() => runsPage.scrollTop(), place);
+      await becomes(
+        () =>
+          page.evaluate(() =>
+            document.activeElement?.closest("[data-run]")?.getAttribute("data-run"),
+          ),
+        "r-run-19",
+      );
 
       await runsPage.turn("Next");
-      expect(await runsPage.scrollTop()).toBe(0);
-      expect(await runsPage.inView()).toEqual(around);
+      await becomes(() => runsPage.scrollTop(), 0);
+      await becomes(() => runsPage.inView(), around);
 
       await page.setViewportSize({ width: 390, height: 844 });
       expect((await runsPage.windowScrolls()).by).toBeGreaterThan(0);
-      expect(await runsPage.inView()).toContain("#next");
+      await becomes(async () => (await runsPage.inView()).includes("#next"), true);
     },
     JOURNEY_MS,
   );
@@ -668,7 +674,7 @@ describe("Runs", () => {
       await runsPage.empty().waitFor();
       await runsPage.empty().getByRole("button").click();
       const row = runsPage.row("saved-cards");
-      expect(await row.locator(".project, .flow, .pulls, .by, .from").allTextContents()).toEqual([
+      await expectPage(row.locator(".project, .flow, .pulls, .by, .from")).toHaveText([
         "shop",
         "task",
         "–",
@@ -678,7 +684,7 @@ describe("Runs", () => {
 
       await row.locator(".state").click();
       await runPage.isOpen();
-      expect(await runPage.result().textContent()).toContain("Cards are saved, and 12 tests pass.");
+      await expectPage(runPage.result()).toContainText("Cards are saved, and 12 tests pass.");
       const shown = () =>
         page.locator("#runPrompt").evaluate((node) => node.scrollHeight <= node.clientHeight + 1);
       expect(await shown()).toBe(false);
@@ -771,7 +777,7 @@ describe("Runs", () => {
       await runsPage.filter("failed");
       await runsPage.search("run-");
       await runsPage.turn("Next");
-      expect(await runsPage.names()).toEqual(failed.slice(20));
+      await becomes(() => runsPage.names(), failed.slice(20));
       await runsPage.turn("Previous");
       await runsPage.scrollRowsTo(300);
       // a press brings its row whole into view first
@@ -781,34 +787,34 @@ describe("Runs", () => {
       await runsPage.openRun("run-21");
       await runPage.back();
       await runsPage.isOpen();
-      expect(await runsPage.filtered()).toBe("failed");
-      expect(await runsPage.searched()).toBe("run-");
-      expect(await runsPage.names()).toEqual(failed.slice(0, 20));
+      await becomes(() => runsPage.filtered(), "failed");
+      await becomes(() => runsPage.searched(), "run-");
+      await becomes(() => runsPage.names(), failed.slice(0, 20));
       await comesTo(runsPage.scrollTop, row);
       await runsPage.reload();
-      expect(await runsPage.names()).toEqual(failed.slice(0, 20));
+      await becomes(() => runsPage.names(), failed.slice(0, 20));
       await comesTo(runsPage.scrollTop, row);
 
       await runsPage.turn("Next");
       await runsPage.openRun("run-45");
       await runPage.back();
       await runsPage.isOpen();
-      expect(await runsPage.names()).toEqual(failed.slice(20));
+      await becomes(() => runsPage.names(), failed.slice(20));
       await runPage.back();
       await homePage.startButton().waitFor();
       await runPage.forward();
       await runsPage.isOpen();
-      expect(await runsPage.names()).toEqual(failed.slice(20));
+      await becomes(() => runsPage.names(), failed.slice(20));
 
       const said = collectAlerts();
       await runsPage.openRun("run-45");
       await runPage.openTab("Activity");
       await runPage.remove();
       expect(said).toHaveLength(1);
-      expect(await runsPage.names()).not.toContain("run-45");
+      await becomes(async () => (await runsPage.names()).includes("run-45"), false);
       await runPage.back();
       await runsPage.isOpen();
-      expect(await runsPage.names()).toEqual(failed.slice(20, 22));
+      await becomes(() => runsPage.names(), failed.slice(20, 22));
 
       await page.setViewportSize({ width: 390, height: 700 });
       await runsPage.open(app.origin);
@@ -822,6 +828,8 @@ describe("Runs", () => {
       await comesTo(async () => (await runsPage.windowScrolls()).at, at);
 
       await homePage.open(app.origin);
+      // the workflows come after the page, and a phone gives their box a row of its own
+      await page.locator("#workflow option").first().waitFor({ state: "attached" });
       // a press brings its link into view first, and so does the pointer over it
       await homePage.live("live-20").locator("a.run-name").hover();
       const home = await runPage.windowTop();
@@ -841,7 +849,7 @@ describe("signing in", () => {
     async () => {
       const open = await start();
       await loginPage.open(open.origin, "?next=%2Fruns%2Fr-saved-cards#artifacts/plan.md");
-      expect(await loginPage.comesBackTo()).toBe("/runs/r-saved-cards#artifacts/plan.md");
+      await becomes(() => loginPage.comesBackTo(), "/runs/r-saved-cards#artifacts/plan.md");
 
       const app = await start({ gated: true });
       const me = await seedUser(app.storage, {
@@ -856,6 +864,8 @@ describe("signing in", () => {
         live: false,
         run: { user: me },
       });
+      // the press loads its log; with none, the page would only notice at its next refresh, 15 s later
+      await addTestSession(app, "saved-cards", 0, [["agent", "On it."]]);
       await app.signIn(me);
       // the page asks for these by itself as it opens, and would leave before the press
       await page.route("**/pull-requests", (route) => route.abort());
@@ -932,25 +942,25 @@ describe("Automations", () => {
       await automationsPage.open(app.origin);
       expect((await automationsPage.names()).toSorted()).toEqual(["audit", "digest", "nightly"]);
       for (const name of ["audit", "digest", "nightly"]) {
-        expect(await automationsPage.row(name).textContent()).toContain("in 5 h");
+        await expectPage(automationsPage.row(name)).toContainText("in 5 h");
       }
-      expect(await automationsPage.lastRun("digest").textContent()).toContain("Done");
-      expect(await automationsPage.lastRun("nightly").textContent()).toContain("Not run yet");
+      await expectPage(automationsPage.lastRun("digest")).toContainText("Done");
+      await expectPage(automationsPage.lastRun("nightly")).toContainText("Not run yet");
       const refused = automationsPage.lastRun("audit");
-      expect(await refused.locator(".mark").textContent()).toBe("Not started");
-      expect(await refused.locator(".reason").textContent()).toBe("BLOCKED GH_TOKEN");
+      await expectPage(refused.locator(".mark")).toHaveText("Not started");
+      await expectPage(refused.locator(".reason")).toHaveText("BLOCKED GH_TOKEN");
 
       await automationsPage.pickProject("shop");
-      expect(await automationsPage.names()).toEqual(["nightly"]);
+      await becomes(() => automationsPage.names(), ["nightly"]);
       await automationsPage.reload();
-      expect(await automationsPage.names()).toEqual(["nightly"]);
+      await becomes(() => automationsPage.names(), ["nightly"]);
       expect(automationsPage.projectInAddress()).toBe("shop");
 
       await automationsPage.runNow("nightly");
       const link = automationsPage.lastRun("nightly").locator("a");
       await link.waitFor();
       const [started] = (await app.storage.runs.listRuns()).filter((run) => run.project === "shop");
-      expect(await link.getAttribute("href")).toBe(`/runs/${started?.id}`);
+      await expectPage(link).toHaveAttribute("href", `/runs/${started?.id}`);
       expect(started?.source).toBe("trigger");
 
       // the web project holds no audit.yaml, so its Run now starts nothing and the row says why
@@ -993,32 +1003,32 @@ describe("a run's page", () => {
 
       await runPage.open(app.origin, "r-saved-cards", "#artifacts/design.md");
       await filePage.isOpen("design.md");
-      expect(await filePage.commentOnFile().isVisible()).toBe(true);
+      await expectPage(filePage.commentOnFile()).toBeVisible();
       await filePage.select("Start small");
       await page.keyboard.press("ControlOrMeta+c");
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Start small");
+      await becomes(() => page.evaluate(() => navigator.clipboard.readText()), "Start small");
       expect(await isBoxOpen()).toBe(false);
 
       await page.keyboard.press("c");
-      expect(await filePage.quote().textContent()).toBe("Start small");
-      expect(await filePage.words().inputValue()).toBe("");
+      await expectPage(filePage.quote()).toHaveText("Start small");
+      await expectPage(filePage.words()).toHaveValue("");
       await filePage.closeComposer();
 
       await filePage.clearSelection();
       await page.keyboard.press("c");
       expect(await isBoxOpen()).toBe(true);
-      expect(await filePage.quote().isVisible()).toBe(false);
-      expect(await filePage.composerTitle()).toBe("Comment on design.md");
+      await expectPage(filePage.quote()).toBeHidden();
+      await becomes(() => filePage.composerTitle(), "Comment on design.md");
       await filePage.closeComposer();
 
       await agentPanel.box().click();
       await page.keyboard.type("c");
-      expect(await agentPanel.box().inputValue()).toBe("c");
+      await expectPage(agentPanel.box()).toHaveValue("c");
       expect(await isBoxOpen()).toBe(false);
 
       await filePage.open("data.json");
       await page.keyboard.press("c");
-      expect(await filePage.composerTitle()).toBe("Comment on data.json");
+      await becomes(() => filePage.composerTitle(), "Comment on data.json");
       await filePage.closeComposer();
 
       await filePage.open("mock.html");
@@ -1026,7 +1036,7 @@ describe("a run's page", () => {
       await filePage.select("Sign in", { inFrame: true });
       await page.keyboard.press("c");
       await filePage.composer().waitFor();
-      expect(await filePage.quote().textContent()).toBe("Sign in");
+      await expectPage(filePage.quote()).toHaveText("Sign in");
     },
     JOURNEY_MS,
   );
@@ -1071,8 +1081,11 @@ describe("a run's page", () => {
         "Overview",
       ] as const) {
         await runPage.openTab(tab);
-        expect([tab, await agentPanel.self().isVisible()]).toEqual([tab, true]);
-        expect([tab, await agentPanel.box().inputValue()]).toEqual([tab, "Half a thought"]);
+        await becomes(async () => [tab, await agentPanel.self().isVisible()], [tab, true]);
+        await becomes(
+          async () => [tab, await agentPanel.box().inputValue()],
+          [tab, "Half a thought"],
+        );
         // the file and the repository have lists of their own
         if (tab === "Artifacts" || tab === "Code") continue;
         expect([tab, await agentPanel.scrollTop()]).toEqual([tab, 180]);
@@ -1116,9 +1129,9 @@ describe("a run's page", () => {
       // this run has no session whose cost is known
       await runPage.fact("Cost").filter({ hasText: "Not available" }).waitFor();
       await agentPanel.note().filter({ hasText: "interaction policy is off" }).waitFor();
-      expect(await agentPanel.box().isDisabled()).toBe(true);
-      expect(await agentPanel.send().isDisabled()).toBe(true);
-      expect(await runPage.fact("Asks questions").textContent()).toBe("No");
+      await expectPage(agentPanel.box()).toBeDisabled();
+      await expectPage(agentPanel.send()).toBeDisabled();
+      await expectPage(runPage.fact("Asks questions")).toHaveText("No");
     },
     JOURNEY_MS,
   );
@@ -1170,21 +1183,21 @@ describe("a run's page", () => {
       await app.signIn(asha);
       await runPage.open(app.origin, run.id, "#artifacts/design.md");
       await agentPanel.card("Why small?").waitFor();
-      expect(await agentPanel.strip().isVisible()).toBe(false);
+      await expectPage(agentPanel.strip()).toBeHidden();
 
       await agentPanel.close().click();
-      expect(await agentPanel.self().isVisible()).toBe(false);
+      await expectPage(agentPanel.self()).toBeHidden();
       expect(await hasFocus(agentPanel.strip())).toBe(true);
       await runPage.reload();
       await agentPanel.strip().filter({ hasText: "2" }).waitFor();
-      expect(await agentPanel.self().isVisible()).toBe(false);
+      await expectPage(agentPanel.self()).toBeHidden();
       // the person's own words, once the page has them, are not new
       await say(asha, "Mine too");
       await agentPanel.strip().filter({ hasText: "3" }).waitFor();
-      expect([await agentPanel.hasDot(), await agentPanel.news().textContent()]).toEqual([
-        false,
-        "",
-      ]);
+      await becomes(
+        async () => [await agentPanel.hasDot(), await agentPanel.news().textContent()],
+        [false, ""],
+      );
 
       const [asked, note] = await app.storage.comments.list(run.id);
       for (const arrive of [
@@ -1199,18 +1212,18 @@ describe("a run's page", () => {
       ]) {
         await arrive();
         await agentPanel.news().filter({ hasText: /\w/ }).waitFor({ state: "attached" });
-        expect(await agentPanel.hasDot()).toBe(true);
+        await becomes(() => agentPanel.hasDot(), true);
         await agentPanel.strip().click();
-        expect(await agentPanel.self().isVisible()).toBe(true);
+        await expectPage(agentPanel.self()).toBeVisible();
         await agentPanel.close().click();
-        expect(await agentPanel.hasDot()).toBe(false);
-        expect(await agentPanel.news().textContent()).toBe("");
+        await becomes(() => agentPanel.hasDot(), false);
+        await expectPage(agentPanel.news()).toHaveText("");
       }
 
       // a mark opens the panel on its comment
       await page.locator(`mark[data-cid="${asked?.id}"]`).click();
       await agentPanel.thread("Why small?").waitFor();
-      expect(await agentPanel.strip().isVisible()).toBe(false);
+      await expectPage(agentPanel.strip()).toBeHidden();
     },
     JOURNEY_MS,
   );
@@ -1226,14 +1239,12 @@ describe("a run's page", () => {
       await agentPanel.seeAll().click();
 
       await conversation.open("Why small?");
-      expect(await conversation.message("Reason 60").count()).toBe(1);
-      expect(await conversation.self().locator(".clip-btn, .fold-line").count()).toBe(0);
+      await expectPage(conversation.message("Reason 60")).toHaveCount(1);
+      await expectPage(conversation.self().locator(".clip-btn, .fold-line")).toHaveCount(0);
       expect((await conversation.self().boundingBox())?.width).toBeGreaterThan(780);
       for (let i = 0; i < 12; i++) {
         await page.keyboard.press("Tab");
-        expect(
-          await page.evaluate(() => document.activeElement?.closest("main") ?? null),
-        ).toBeNull();
+        await becomes(() => page.evaluate(() => !document.activeElement?.closest("main")), true);
       }
       await conversation.box().fill("Half a");
       await conversation.scrollTo(200);
@@ -1246,15 +1257,15 @@ describe("a run's page", () => {
       await conversation.isGone();
       expect(await hasFocus(conversation.opener("Why small?"))).toBe(true);
       const panelBox = agentPanel.card("Why small?").getByRole("textbox");
-      expect(await panelBox.inputValue()).toBe("Half a thought");
+      await expectPage(panelBox).toHaveValue("Half a thought");
       await panelBox.fill("Half a thought more");
 
       await conversation.open("Why small?");
-      expect(await conversation.box().inputValue()).toBe("Half a thought more");
+      await expectPage(conversation.box()).toHaveValue("Half a thought more");
       await page.route("**/reply", (route) => route.fulfill({ status: 502, body: "Not now" }));
       await conversation.send().click();
       await conversation.error().filter({ hasText: "Not now" }).waitFor();
-      expect(await conversation.box().inputValue()).toBe("Half a thought more");
+      await expectPage(conversation.box()).toHaveValue("Half a thought more");
       await page.unroute("**/reply");
       await conversation.send().click();
       await conversation.message("Half a thought more").waitFor();
@@ -1263,7 +1274,7 @@ describe("a run's page", () => {
       await page.waitForFunction(() =>
         document.activeElement?.matches("dialog .reply-box :is(input, textarea)"),
       );
-      expect(await conversation.box().inputValue()).toBe("");
+      await expectPage(conversation.box()).toHaveValue("");
 
       await conversation.scrollTo(0);
       const words = await conversation.message("Reason 3").locator("li").nth(2).boundingBox();
@@ -1272,13 +1283,13 @@ describe("a run's page", () => {
       await page.mouse.down();
       await page.mouse.move(20, words.y + 60, { steps: 5 });
       await page.mouse.up();
-      expect(await page.evaluate(() => getSelection()?.toString())).not.toBe("");
-      expect(await conversation.self().isVisible()).toBe(true);
+      await becomes(() => page.evaluate(() => getSelection()?.toString() !== ""), true);
+      await expectPage(conversation.self()).toBeVisible();
 
       await conversation.resolve().click();
       await waitForAsync(async () => (await thread())?.resolvedAt !== undefined);
       await conversation.box().waitFor({ state: "detached" });
-      expect(await conversation.message("Reason 60").count()).toBe(1);
+      await expectPage(conversation.message("Reason 60")).toHaveCount(1);
       await conversation.resolve().click();
       await conversation.box().waitFor();
       await page.mouse.click(20, 400);
@@ -1305,14 +1316,14 @@ describe("a run's page", () => {
       await runPage.open(app.origin, run.id, "#artifacts/design.md");
       const [strip, sheet] = [agentPanel.strip(), agentPanel.self()];
       await strip.filter({ hasText: "1" }).waitFor();
-      expect(await sheet.isVisible()).toBe(false);
+      await expectPage(sheet).toBeHidden();
       const menuTop = async () => (await page.locator(".side-links").boundingBox())?.y ?? 0;
       const floating = await strip.boundingBox();
       expect((floating?.y ?? 0) + (floating?.height ?? 0)).toBeLessThan(await menuTop());
 
       await answerFirst(app, run, "It is cheaper too.");
       await agentPanel.news().filter({ hasText: /\w/ }).waitFor({ state: "attached" });
-      expect(await agentPanel.hasDot()).toBe(true);
+      await becomes(() => agentPanel.hasDot(), true);
 
       for (const close of [
         () => agentPanel.close().click(),
@@ -1321,11 +1332,11 @@ describe("a run's page", () => {
       ]) {
         await strip.click();
         await sheet.waitFor();
-        expect(await strip.isVisible()).toBe(false);
+        await expectPage(strip).toBeHidden();
         await close();
         await sheet.waitFor({ state: "hidden" });
         expect(await hasFocus(strip)).toBe(true);
-        expect(await agentPanel.hasDot()).toBe(false);
+        await becomes(() => agentPanel.hasDot(), false);
       }
 
       await page.locator("#docRoot mark").first().click();
@@ -1334,7 +1345,7 @@ describe("a run's page", () => {
       await sheet.waitFor({ state: "hidden" });
       await filePage.select("Keep one file");
       await filePage.comment("Which file?");
-      expect(await sheet.isVisible()).toBe(true);
+      await expectPage(sheet).toBeVisible();
 
       await conversation.open("Why small?");
       const size = async () => {
@@ -1357,7 +1368,7 @@ describe("a run's page", () => {
       expect(await bottomOf(conversation.box())).toBeLessThan(420);
       await page.keyboard.press("Escape");
       await conversation.isGone();
-      expect(await sheet.isVisible()).toBe(true);
+      await expectPage(sheet).toBeVisible();
       await agentPanel.box().click();
       expect(await bottomOf(agentPanel.box())).toBeLessThan(420);
     },
@@ -1598,19 +1609,19 @@ describe("a run's page", () => {
       await runPage.status().filter({ hasText: "Failed at QA loop" }).waitFor();
       await runPage.fact("Cost").filter({ hasText: "$5.75" }).waitFor();
       const retry = page.locator("#retryBtn");
-      expect(await retry.textContent()).toBe("Retry from QA loop");
-      expect(await retry.getAttribute("title")).toContain("Steps 1 to 2 are kept.");
+      await expectPage(retry).toHaveText("Retry from QA loop");
+      await expectPage(retry).toHaveAttribute("title", /Steps 1 to 2 are kept\./);
 
       await runPage.openTab("Activity");
-      expect(await page.locator("#stepCount").textContent()).toBe("2/5");
+      await expectPage(page.locator("#stepCount")).toHaveText("2/5");
       const qa = runPage.activityStep("qa-loop.qa");
       await qa.last().waitFor();
-      expect(await qa.count()).toBe(2);
-      expect(await qa.first().innerText()).toContain("2 bugs open");
-      expect(await qa.last().innerText()).toContain("One bug is still open.");
+      await expectPage(qa).toHaveCount(2);
+      await expectPage(qa.first()).toContainText("2 bugs open", { useInnerText: true });
+      await expectPage(qa.last()).toContainText("One bug is still open.", { useInnerText: true });
       // commit never ran, and the retro ran after the failure
       expect((await runPage.activityNames()).slice(-2)).toEqual(["retro", "commit"]);
-      expect(await runPage.activityStep("compact-after-planning").count()).toBe(0);
+      await expectPage(runPage.activityStep("compact-after-planning")).toHaveCount(0);
     },
     JOURNEY_MS,
   );
@@ -1631,14 +1642,14 @@ describe("a run's page", () => {
       });
       await runPage.open(app.origin, run.id);
       await runPage.openTab("Sessions");
-      expect(await runPage.status().textContent()).toBe("Blocked: question");
+      await expectPage(runPage.status()).toHaveText("Blocked: question");
       const now = runPage.now();
-      expect(await now.locator("p").textContent()).toBe("Keep the filters after a reload?");
-      expect(await now.locator("li").allTextContents()).toEqual(["Yes", "No"]);
-      expect(await now.locator("small").textContent()).toMatch(/^Waiting \d+ min$/);
+      await expectPage(now.locator("p")).toHaveText("Keep the filters after a reload?");
+      await expectPage(now.locator("li")).toHaveText(["Yes", "No"]);
+      await expectPage(now.locator("small")).toHaveText(/^Waiting \d+ min$/);
       await now.getByRole("button", { name: "Answer in terminal" }).waitFor();
 
-      expect(await agentPanel.tab("team").count()).toBe(0);
+      await expectPage(agentPanel.tab("team")).toHaveCount(0);
       const note = { artifactId: null, audience: "team", kind: "global", text: "Mine" } as const;
       await app.storage.comments.add(run.id, [note], { runState: "running" });
       await agentPanel.tab("team").click();
@@ -1735,14 +1746,16 @@ describe("a run's page", () => {
       await runPage.open(app.origin, run.id, "#steps");
       const design = runPage.activityStep("design");
       await design.waitFor();
-      expect(await design.innerText()).toContain("One card per saved payment.\nPassed: 44");
-      expect(await design.innerText()).toContain("1 question");
-      expect(await design.getByText(question).isVisible()).toBe(false);
+      await expectPage(design).toContainText("One card per saved payment.\nPassed: 44", {
+        useInnerText: true,
+      });
+      await expectPage(design).toContainText("1 question", { useInnerText: true });
+      await expectPage(design.getByText(question)).toBeHidden();
 
       await design.locator("summary").focus();
       await page.keyboard.press("Enter");
       await design.getByText(question).waitFor();
-      expect(await design.getByText(summary).filter({ visible: true }).count()).toBe(1);
+      await expectPage(design.getByText(summary).filter({ visible: true })).toHaveCount(1);
       await design.getByRole("button", { name: "design.md" }).click();
       await filePage.isOpen("design.md");
     },
@@ -1780,10 +1793,10 @@ describe("a run's page", () => {
       const design = runPage.activityStep("design");
       const implement = runPage.activityStep("implement");
       await implement.waitFor();
-      expect(await runPage.activityNames()).toEqual(["design", "implement", "pr"]);
+      await becomes(() => runPage.activityNames(), ["design", "implement", "pr"]);
       const isOpen = async (box: typeof design) => (await box.getAttribute("open")) !== null;
       expect([await isOpen(design), await isOpen(implement)]).toEqual([false, true]);
-      expect(await runPage.toLatest().isVisible()).toBe(false);
+      await expectPage(runPage.toLatest()).toBeHidden();
 
       await design.locator("summary").click();
       await runPage.toLatest().waitFor();
@@ -1802,7 +1815,7 @@ describe("a run's page", () => {
       await runPage.now().waitFor();
       await implement.getByText("One table or two?").waitFor();
       await page.waitForTimeout(300);
-      expect(await runPage.toLatest().isVisible()).toBe(false);
+      await expectPage(runPage.toLatest()).toBeHidden();
       await emitOn(app, run, "workflow.node.completed", { ...exec, attempts: 1 }, "implement");
       await emitOn(app, run, "workflow.node.started", exec, "pr");
       await runPage.activityStep("pr").waitFor();
@@ -1856,12 +1869,12 @@ describe("a run's page", () => {
       await page.setViewportSize({ width: 1200, height: 500 });
       await runPage.open(app.origin, run.id, "#artifacts/plan.md");
       await filePage.isOpen("plan.md");
-      expect(await runPage.mini().isVisible()).toBe(false);
+      await expectPage(runPage.mini()).toBeHidden();
       await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
       await runPage.mini().waitFor();
-      expect(await runPage.mini().textContent()).toContain("retry-bug");
-      expect(await runPage.mini().textContent()).toContain("Blocked: approve plan.md");
-      expect(await runPage.mini().getByRole("button").textContent()).toBe("Review plan.md");
+      await expectPage(runPage.mini()).toContainText("retry-bug");
+      await expectPage(runPage.mini()).toContainText("Blocked: approve plan.md");
+      await expectPage(runPage.mini().getByRole("button")).toHaveText("Review plan.md");
       const top = (selector: string) =>
         page.locator(selector).evaluate((node) => node.getBoundingClientRect().top);
       expect(await top("#mini")).toBe(0);
@@ -1872,9 +1885,9 @@ describe("a run's page", () => {
       expect(await menuWidth()).toBeLessThan(80);
       // only the menu's own words go: who wrote a comment stays
       await agentPanel.ask("Why small?");
-      expect(
-        await agentPanel.card("Why small?").getByText("You", { exact: true }).isVisible(),
-      ).toBe(true);
+      await expectPage(
+        agentPanel.card("Why small?").getByText("You", { exact: true }),
+      ).toBeVisible();
       await runsPage.open(app.origin);
       expect(await menuWidth()).toBeLessThan(80);
       await page.getByRole("button", { name: "Expand menu" }).click();
@@ -2104,7 +2117,7 @@ describe("a run's page", () => {
       writeTree(api.path, { "src/a.ts": "export const a = 3;\n" });
       await read;
       await codeTab.self().getByText(why).waitFor();
-      expect(await codeTab.self().textContent()).not.toContain("No pull request yet");
+      await expectPage(codeTab.self()).not.toContainText("No pull request yet");
 
       // a connection that drops while the answer is on its way does not stop the reads after it
       const dropped = page.waitForResponse("**/pull-requests");
@@ -2170,7 +2183,7 @@ describe("a run's page", () => {
       await codeTab.openDescription();
       await threads;
       await page.waitForTimeout(300);
-      expect(await runPage.place()).toBe("Code checkout-web description");
+      await becomes(() => runPage.place(), "Code checkout-web description");
     },
     JOURNEY_MS,
   );
@@ -2241,7 +2254,7 @@ describe("a run's page", () => {
       chmodSync(join(web.path, "secret.txt"), 0);
       const words = "Its changes could not be read";
       await codeTab.card("checkout-web").filter({ hasText: words }).waitFor();
-      expect(await codeTab.line("src/a.ts", "a = 3").count()).toBe(1);
+      await expectPage(codeTab.line("src/a.ts", "a = 3")).toHaveCount(1);
       await codeTab.show("checkout-api");
       await codeTab.line("src/a.ts", "a = 2").waitFor();
     },
@@ -2288,7 +2301,7 @@ describe("a run's page", () => {
       await codeTab.pressFile("src/a.ts");
       await codeTab.wheel(600);
       await page.waitForTimeout(1000);
-      expect(await codeTab.firstLineBelowTop("src/a.ts")).toBeLessThan(-300);
+      await becomes(async () => (await codeTab.firstLineBelowTop("src/a.ts")) < -300, true);
     },
     JOURNEY_MS,
   );
@@ -2320,11 +2333,11 @@ describe("a run's page", () => {
       await runPage.open(app.origin, run.id);
       await runPage.openTab("Code");
       await codeTab.card("gift-cards").filter({ hasText: "on Bitbucket" }).waitFor();
-      expect(await codeTab.cards()).toEqual(["gift-cards#7", "web"]);
+      await becomes(() => codeTab.cards(), ["gift-cards#7", "web"]);
       const link = codeTab.self().getByRole("link", { name: "Open pull request #7" });
-      expect(await link.getAttribute("href")).toBe(url);
+      await expectPage(link).toHaveAttribute("href", url);
 
-      expect(await codeTab.card("web").textContent()).toContain("Its worktree is gone");
+      await expectPage(codeTab.card("web")).toContainText("Its worktree is gone");
       await codeTab.show("web");
       const gone = "The worktree of web is gone, so its changes cannot be shown.";
       await codeTab.self().getByText(gone, { exact: true }).waitFor();
@@ -2350,7 +2363,7 @@ describe("a run's page", () => {
       await codeTab.line("src/a.ts", "line120 = 120").waitFor();
       await codeTab.openFile("src/b.ts");
       await codeTab.line("src/b.ts", "b = 2").waitFor();
-      expect(await codeTab.reviewControls().count()).toBe(0);
+      await expectPage(codeTab.reviewControls()).toHaveCount(0);
 
       await codeTab.openFile("src/a.ts");
       await codeTab.scrollTo(400);
@@ -2360,15 +2373,15 @@ describe("a run's page", () => {
       // a line more, which the file list counts while b.ts is too far down to be drawn
       writeTree(api.path, { "src/b.ts": "export const b = 3;\nexport const more = 1;\n" });
       await codeTab.added("src/b.ts", 2).waitFor();
-      expect(await codeTab.openPath()).toBe("src/a.ts");
-      expect(await codeTab.scrollTop()).toBe(place);
-      expect(await agentPanel.box().inputValue()).toBe("Half a thought");
+      await becomes(() => codeTab.openPath(), "src/a.ts");
+      await becomes(() => codeTab.scrollTop(), place);
+      await expectPage(agentPanel.box()).toHaveValue("Half a thought");
 
       const reads = "**/runs/r-gift-cards/changes";
       await page.route(reads, (route) => route.abort());
       writeTree(api.path, { "src/b.ts": "export const b = 4;\n" });
       await codeTab.strip().filter({ hasText: "The code could not be read again" }).waitFor();
-      expect(await codeTab.scrollTop()).toBe(place);
+      await becomes(() => codeTab.scrollTop(), place);
       await page.unroute(reads);
       writeTree(api.path, { "src/b.ts": "export const b = 3;\n" });
       await codeTab.strip().filter({ hasNotText: "could not be read" }).waitFor();
@@ -2386,21 +2399,21 @@ describe("a run's page", () => {
       }
       await openPullRequest(app, run, ["checkout-web", WEB_URL]);
       await codeTab.card("checkout-web").filter({ hasText: "1 of 2 checks passed" }).waitFor();
-      expect(await codeTab.card("checkout-api").textContent()).toContain("No pull request yet");
+      await expectPage(codeTab.card("checkout-api")).toContainText("No pull request yet");
       await codeTab.show("checkout-web");
       await codeTab.mergeButton().waitFor();
       await codeTab.show("checkout-api");
       await codeTab.openFile("src/b.ts");
       await codeTab.line("src/b.ts", "b = 3").waitFor();
-      expect(await codeTab.reviewControls().count()).toBe(0);
+      await expectPage(codeTab.reviewControls()).toHaveCount(0);
       await agentPanel.ask("Is the balance cached?");
       await agentPanel.box().fill("Half a thought");
 
       await openPullRequest(app, run, ["checkout-api", API_URL]);
       await codeTab.card("checkout-api").filter({ hasText: "2 of 2 checks passed" }).waitFor();
-      expect(await codeTab.cards()).toEqual(["checkout-api#418", "checkout-web#207"]);
+      await becomes(() => codeTab.cards(), ["checkout-api#418", "checkout-web#207"]);
       await codeTab.card("checkout-web").filter({ hasText: "1 of 2 checks passed" }).waitFor();
-      expect(await agentPanel.box().inputValue()).toBe("Half a thought");
+      await expectPage(agentPanel.box()).toHaveValue("Half a thought");
 
       await codeTab.show("checkout-web");
       await codeTab.mergeButton().filter({ hasText: "Squash and merge #207" }).waitFor();
@@ -2409,7 +2422,7 @@ describe("a run's page", () => {
 
       await codeTab.merge();
       await codeTab.card("checkout-web").filter({ hasText: "Merged" }).waitFor();
-      expect(await codeTab.card("checkout-api").textContent()).toContain("Not merged");
+      await expectPage(codeTab.card("checkout-api")).toContainText("Not merged");
       expect(github.merged).toEqual([[WEB_URL, "squash"]]);
     },
     JOURNEY_MS,
@@ -2426,12 +2439,12 @@ describe("a run's page", () => {
 
       await agentPanel.askPlace().filter({ hasText: "Entire Run" }).waitFor();
       await agentPanel.ask("Why two repositories?");
-      expect(await agentPanel.seeAll().isVisible()).toBe(false);
+      await expectPage(agentPanel.seeAll()).toBeHidden();
 
       await runPage.openTab("Artifacts");
       await filePage.open("plan.md");
       await filePage.reads("Start small");
-      expect(await agentPanel.askPlace().textContent()).toBe("plan.md");
+      await expectPage(agentPanel.askPlace()).toHaveText("plan.md");
       expect(await cards()).toBe(0);
       await agentPanel.ask("Is it all needed?");
       await filePage.select("Start small");
@@ -2440,11 +2453,11 @@ describe("a run's page", () => {
       await agentPanel.box().click();
       await page.waitForTimeout(400);
       await agentPanel.ask("How small?");
-      expect(await agentPanel.askQuote().isVisible()).toBe(false);
+      await expectPage(agentPanel.askQuote()).toBeHidden();
       await filePage.select("Keep one file");
       await agentPanel.askQuote().filter({ hasText: "Keep one file" }).waitFor();
       await agentPanel.askOfWhole().click();
-      expect(await agentPanel.askPlace().textContent()).toBe("plan.md");
+      await expectPage(agentPanel.askPlace()).toHaveText("plan.md");
 
       await runPage.openTab("Code");
       await codeTab.show("checkout-api");
@@ -2467,7 +2480,7 @@ describe("a run's page", () => {
       expect(await bar()).toBe("4 comments elsewhereOverview 1 · Artifacts 2 · Code 1");
       await agentPanel.seeAll().click();
       expect(await cards()).toBe(4);
-      expect(await agentPanel.groups()).toEqual(["Overview", "Artifacts", "Code"]);
+      await becomes(() => agentPanel.groups(), ["Overview", "Artifacts", "Code"]);
       expect(await bar()).toBe("Hide comments from elsewhere");
       await agentPanel.seeAll().click();
       expect(await cards()).toBe(0);
@@ -2544,14 +2557,16 @@ describe("a run's page", () => {
       await page.clock.install();
       await runPage.open(app.origin, run.id);
       await runPage.atWork().waitFor();
-      expect(await runPage.justFinished().isVisible()).toBe(false);
-      expect(await runPage.active().count()).toBe(0);
+      await expectPage(runPage.justFinished()).toBeHidden();
+      await expectPage(runPage.active()).toHaveCount(0);
       await has(runPage.repo("checkout-api"), "No changes yet");
 
       await finish("planning", { nodeType: "exec" }, "Cards are kept per person.\nTwo new tables.");
       await finish("compact-after-planning", { nodeType: "context" });
       await has(runPage.justFinished(), "Planning");
-      expect(await runPage.justFinished().innerText()).toContain("person.\nTwo new tables.");
+      await expectPage(runPage.justFinished()).toContainText("person.\nTwo new tables.", {
+        useInnerText: true,
+      });
       await emit("node.started", "review-loop", { nodeType: "loop" });
       await finish("code-review", inLoop);
       await finish("fix", inLoop, "All 7 problems are fixed.");
@@ -2566,7 +2581,7 @@ describe("a run's page", () => {
       // only the page's own clock moves on
       await page.clock.fastForward("12:00");
       await runPage.quiet().waitFor();
-      expect(await runPage.active().count()).toBe(0);
+      await expectPage(runPage.active()).toHaveCount(0);
 
       const reads: string[] = [];
       page.on("request", (request) => {
@@ -2606,15 +2621,15 @@ describe("a run's page", () => {
       await openPullRequest(app, run, ["checkout-api", API_URL]);
       const link = runPage.repo("checkout-api").getByRole("link");
       await link.waitFor();
-      expect(await link.getAttribute("href")).toBe(API_URL);
-      expect(await runPage.repo("checkout-web").getByRole("link").count()).toBe(0);
+      await expectPage(link).toHaveAttribute("href", API_URL);
+      await expectPage(runPage.repo("checkout-web").getByRole("link")).toHaveCount(0);
 
       await emit("node.completed", "code-review", { ...inLoop, attempts: 1 });
       await emit("node.completed", "review-loop", { nodeType: "loop", attempts: 1 });
       await finish("commit", { nodeType: "exec" }, "Gift cards work.");
       await emit("completed");
       await has(runPage.result(), "Gift cards work.");
-      expect(await runPage.atWork().isVisible()).toBe(false);
+      await expectPage(runPage.atWork()).toBeHidden();
       // the pull request holds the one file that was committed
       await runPage.reload();
       await has(runPage.repo("checkout-api"), /1 file.*\+1.*−1/s);
@@ -2625,7 +2640,7 @@ describe("a run's page", () => {
       await codeTab.line("src/b.ts", "b = 3").waitFor();
       writeTree(web.path, { "src/b.ts": "export const b = 4;\n" });
       await page.waitForTimeout(1500);
-      expect(await codeTab.line("src/b.ts", "b = 4").count()).toBe(0);
+      await expectPage(codeTab.line("src/b.ts", "b = 4")).toHaveCount(0);
       await codeTab.refresh();
       await codeTab.line("src/b.ts", "b = 4").waitFor();
     },
@@ -2720,7 +2735,7 @@ describe("a run's page", () => {
       await filePage.open("plan.md");
       await filePage.reads("Plan paragraph 1");
       await filePage.scrollTo(300);
-      expect(await filePage.scrollTop()).toBe(300);
+      await becomes(() => filePage.scrollTop(), 300);
       await runPage.openTab("Sessions");
       await sessionsTab.log("Explore the code").waitFor();
       await sessionsTab.search("Message 3");
@@ -2829,7 +2844,7 @@ describe("a run's page", () => {
       await standsAt("Artifacts design.md");
       await comesTo(() => filePage.headingBelowTop("Approach"), 80, 80);
       await filePage.scrollTo(900);
-      expect(await filePage.scrollTop()).toBe(900);
+      await becomes(() => filePage.scrollTop(), 900);
       await page.waitForTimeout(400);
       await runPage.reload();
       await standsAt("Artifacts design.md");
@@ -2883,7 +2898,7 @@ describe("a run's page", () => {
       await agentPanel.seeAll().click();
       await agentPanel.place("Is this still true?").click();
       await standsAt("Artifacts design.md");
-      expect(await filePage.scrollTop()).toBeGreaterThan(300);
+      await becomes(async () => (await filePage.scrollTop()) > 300, true);
       await back("Activity");
       await back("Artifacts design.md");
 
@@ -2899,7 +2914,7 @@ describe("a run's page", () => {
       await runPage.back();
       await standsAt("Sessions Session 1");
       await page.waitForTimeout(1500);
-      expect(await runPage.place()).toBe("Sessions Session 1");
+      await becomes(() => runPage.place(), "Sessions Session 1");
 
       await runPage.openTab("Activity");
       await runPage.openTab("Overview");

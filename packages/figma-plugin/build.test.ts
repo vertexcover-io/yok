@@ -6,6 +6,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { unzipSync } from "fflate";
 import { type Browser, chromium, type Page } from "playwright";
+import { expect as expectPage } from "playwright/test";
 import { build } from "./build.ts";
 import type { Manifest } from "./format.ts";
 
@@ -370,7 +371,7 @@ describe("dist/ui.html in a browser", () => {
 
     expect(await text("#scope")).toBe("Whole file · 2 pages · 3 screens");
     expect(await text(".group-row")).toBe("Page 13");
-    expect(await page.locator(".screen").allTextContents()).toEqual([
+    await expectPage(page.locator(".screen")).toHaveText([
       "Screen 1390×844",
       "Screen 2390×844",
       "Screen 3390×844",
@@ -396,18 +397,18 @@ describe("dist/ui.html in a browser", () => {
     expect(await text("#selected")).toBe("All 3 screens");
     await page.locator(".group-row input").uncheck();
     expect(await text("#selected")).toBe("0 of 3 screens");
-    expect(await page.locator("#export").isDisabled()).toBe(true);
+    await expectPage(page.locator("#export")).toBeDisabled();
   });
 
   test("a file with many screens opens with its pages folded, and a page opens on a click", async () => {
     await open();
     await send(scope(20));
     await exportOn();
-    expect(await page.locator(".screen").count()).toBe(0);
+    await expectPage(page.locator(".screen")).toHaveCount(0);
 
     await page.click(".toggle");
 
-    expect(await page.locator(".screen").count()).toBe(20);
+    await expectPage(page.locator(".screen")).toHaveCount(20);
   });
 
   test("a selection with no screens explains what to select instead of showing an error", async () => {
@@ -416,8 +417,8 @@ describe("dist/ui.html in a browser", () => {
 
     await page.waitForSelector("#hint:not([hidden])");
     expect(await text("#hint")).toContain("Select frames or sections");
-    expect(await page.locator("#error").isHidden()).toBe(true);
-    expect(await page.locator("#export").isDisabled()).toBe(true);
+    await expectPage(page.locator("#error")).toBeHidden();
+    await expectPage(page.locator("#export")).toBeDisabled();
   });
 
   test("while it exports it names the screen it is on, shows the time, and offers Cancel", async () => {
@@ -433,7 +434,7 @@ describe("dist/ui.html in a browser", () => {
 
     expect(await text("#progress-text")).toBe("2 of 3 · Page 1 / Screen 2");
     expect(await text("#elapsed")).toBe("0:00");
-    expect(await page.locator("#export").isVisible()).toBe(false);
+    await expectPage(page.locator("#export")).toBeHidden();
 
     await page.click("#cancel");
     await page.waitForFunction(() => (Reflect.get(window, "sent") as unknown[]).length === 2);
@@ -441,7 +442,7 @@ describe("dist/ui.html in a browser", () => {
     await send({ type: "cancelled" });
     await page.waitForSelector("#notice:not([hidden])");
     expect(await text("#notice")).toBe("Export cancelled. Nothing was saved.");
-    expect(await page.locator("#export").isEnabled()).toBe(true);
+    await expectPage(page.locator("#export")).toBeEnabled();
   });
 
   test("a selection change during an export updates the scope but leaves Export off until it ends", async () => {
@@ -454,7 +455,7 @@ describe("dist/ui.html in a browser", () => {
     await page.waitForFunction(
       () => document.querySelector("#scope")?.textContent === "Selection · 1 screen",
     );
-    expect(await page.locator("#export").isDisabled()).toBe(true);
+    await expectPage(page.locator("#export")).toBeDisabled();
 
     await send({ type: "start", root: "Sample-App" });
     await Promise.all([page.waitForEvent("download"), send(done)]);
@@ -475,7 +476,7 @@ describe("dist/ui.html in a browser", () => {
         end.type === "done" ? "#ready:not([hidden])" : "#error:not([hidden])",
       );
 
-      expect(await page.locator("#export").isDisabled()).toBe(true);
+      await expectPage(page.locator("#export")).toBeDisabled();
     }
   });
 
@@ -495,7 +496,7 @@ describe("dist/ui.html in a browser", () => {
 
     await page.click("#export");
 
-    expect(await page.locator("#error").isHidden()).toBe(true);
+    await expectPage(page.locator("#error")).toBeHidden();
     expect(await page.locator("#bar").evaluate((bar: HTMLElement) => bar.style.width)).toBe("0%");
   });
 
@@ -573,7 +574,7 @@ describe("dist/ui.html in a browser", () => {
     ]);
     expect(await text("#file-name")).toBe("Sample-App-2026-12-03.zip");
     expect(await text("#file-meta")).toMatch(/^\d+ KB$/);
-    expect(await page.locator("#counts dt").allTextContents()).toEqual([
+    await expectPage(page.locator("#counts dt")).toHaveText([
       "Screens",
       "Icons",
       "Images",
@@ -582,17 +583,9 @@ describe("dist/ui.html in a browser", () => {
       "Prototype flows",
       "Notes",
     ]);
-    expect(await page.locator("#counts dd").allTextContents()).toEqual([
-      "1",
-      "0",
-      "0",
-      "0",
-      "0",
-      "None",
-      "0",
-    ]);
-    expect(await page.locator("#warning").isHidden()).toBe(true);
-    expect(await page.locator("#again").isVisible()).toBe(true);
+    await expectPage(page.locator("#counts dd")).toHaveText(["1", "0", "0", "0", "0", "None", "0"]);
+    await expectPage(page.locator("#warning")).toBeHidden();
+    await expectPage(page.locator("#again")).toBeVisible();
   });
 
   test("when Dev Mode annotations could not be read, the done view warns that they are missing", async () => {
@@ -600,7 +593,7 @@ describe("dist/ui.html in a browser", () => {
     await send(scope(1));
     await exportAndFinish(doneWith("refused"));
 
-    expect(await page.locator("#warning").isVisible()).toBe(true);
+    await expectPage(page.locator("#warning")).toBeVisible();
   });
 
   test("Download again holds one copy of the zip, and the next export lets that copy go", async () => {

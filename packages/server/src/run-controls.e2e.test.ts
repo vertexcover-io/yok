@@ -26,8 +26,10 @@ import { claudeOver, EMPTY_BOX, fakeHost, fakePane, seedRun, seedState } from ".
 import { forgetFinishedRun } from "./overview.ts";
 import { terminalRoutes } from "./terminal.ts";
 import {
+  becomes,
   DESIGN,
   evaluate,
+  expectPage,
   openBrowser,
   page,
   QUESTION_HOME,
@@ -170,7 +172,7 @@ describe("terminal tab in a browser", () => {
     await until(`${screen}.includes("pane-ready") && ${stateHidden}`, 20_000);
     await waitFor(() => clientCount() === 1);
 
-    expect(await evaluate("document.querySelectorAll('#termHost .xterm').length")).toBe(1);
+    await expectPage(page.locator("#termHost .xterm")).toHaveCount(1);
   }, 60000);
 
   const couldNotLoad = `${stateText}.startsWith("Could not load the terminal")`;
@@ -216,7 +218,7 @@ describe("terminal tab in a browser", () => {
       await page.click("#tabTerminal");
 
       await until(couldNotLoad, 20_000);
-      expect(await evaluate("document.querySelectorAll('#termHost .xterm').length")).toBe(0);
+      await expectPage(page.locator("#termHost .xterm")).toHaveCount(0);
     } finally {
       await page.unroute(cssUrl);
     }
@@ -258,13 +260,16 @@ describe("terminal tab in a browser", () => {
     await stub(false);
     await clickLink();
     await until("window.asked.length + window.opened.length > 0");
-    expect(await evaluate("window.opened")).toEqual([]);
-    expect(await evaluate("window.asked[0]")).toContain("https://evil.example/");
+    await becomes(() => evaluate("window.opened"), []);
+    await becomes(
+      async () => String(await evaluate("window.asked[0]")).includes("https://evil.example/"),
+      true,
+    );
 
     await stub(true);
     await clickLink();
     await until("window.opened.length === 1");
-    expect(await evaluate("window.opened")).toEqual(["https://evil.example/"]);
+    await becomes(() => evaluate("window.opened"), ["https://evil.example/"]);
   }, 60000);
 
   test("SC20: a program in the pane can copy to the browser's clipboard but not read it", async () => {
@@ -283,7 +288,7 @@ describe("terminal tab in a browser", () => {
 
     const sent = (await evaluate("window.sentFrames.join('\\n')")) as string;
     expect(sent).not.toContain(btoa("secret-clip"));
-    expect(await evaluate("window.copied")).toEqual(["copied-out"]);
+    await becomes(() => evaluate("window.copied"), ["copied-out"]);
   }, 60000);
 
   // tmux leaves the selection field of its OSC 52 empty, as a mouse-drag copy does.
@@ -373,7 +378,7 @@ describe("terminal tab in a browser", () => {
 
     await page.keyboard.press("Control+\\");
     await until(`${stateText} === "Detached from the run's session."`);
-    expect(await evaluate("!document.querySelector('#reattachBtn').hidden")).toBe(true);
+    await expectPage(page.locator("#reattachBtn").first()).toBeVisible();
     const seen: number[] = [];
     for (let i = 0; i < 30; i++) {
       seen.push(clientCount());
@@ -419,17 +424,19 @@ describe("terminal tab in a browser", () => {
     await until("window.ended > 0");
     await page.clock.runFor(30_000);
 
-    expect(await evaluate(stateText)).toBe(
+    await expectPage(page.locator("#termStateText").first()).toHaveText(
       "Run ending has no running session. Resume it with: yok resume ending",
     );
-    expect(await evaluate("window.sockets")).toBe(1);
+    await becomes(() => evaluate("window.sockets"), 1);
     await until("document.querySelector('#pillText').textContent === 'Agent not running'", 10_000);
-    expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
-    expect(
-      await evaluate(
-        "['terminalPane', 'overviewPane'].map((id) => document.getElementById(id).hidden)",
-      ),
-    ).toEqual([true, false]);
+    await expectPage(page.locator("#tabTerminal").first()).toBeHidden();
+    await becomes(
+      () =>
+        evaluate(
+          "['terminalPane', 'overviewPane'].map((id) => document.getElementById(id).hidden)",
+        ),
+      [true, false],
+    );
   }, 60000);
 });
 
@@ -580,8 +587,8 @@ describe("resume and retry buttons in a browser", () => {
     await page.click("#retryBtn");
     await until("document.querySelector('#retryBtn').textContent === 'Retrying…'");
 
-    expect(await evaluate("document.querySelector('#retryBtn').disabled")).toBe(true);
-    expect(await evaluate("document.querySelector('#resumeBtn').disabled")).toBe(true);
+    await expectPage(page.locator("#retryBtn").first()).toBeDisabled();
+    await expectPage(page.locator("#resumeBtn").first()).toBeDisabled();
     expect(posted).toEqual([{ path: "/api/runs/retry", body: { run: { id: "r1" } } }]);
 
     held.resolve();
@@ -624,11 +631,12 @@ describe("resume and retry buttons in a browser", () => {
     await page.clock.runFor(10_000);
 
     expect(await hidden("relaunchError")).toBe(false);
-    expect(await evaluate("document.querySelector('#relaunchErrorText').textContent")).toBe(
+    await becomes(
+      () => evaluate("document.querySelector('#relaunchErrorText').textContent"),
       "BLOCKED LINEAR_API_KEY\nLINEAR_API_KEY: not set\n  fix: add it to .env",
     );
     expect(await hidden("answeredBtn")).toBe(true);
-    expect(await evaluate("document.querySelector('#resumeBtn').disabled")).toBe(false);
+    await expectPage(page.locator("#resumeBtn").first()).toBeEnabled();
   }, 30000);
 
   test("SC7118: a retry refused for a step waiting on an answer offers Retry as answered, which sends answered: true", async () => {
@@ -644,9 +652,7 @@ describe("resume and retry buttons in a browser", () => {
 
     await page.click("#retryBtn");
     await until("!document.querySelector('#answeredBtn').hidden");
-    expect(await evaluate("document.querySelector('#relaunchErrorText').textContent")).toBe(
-      needsInput,
-    );
+    await expectPage(page.locator("#relaunchErrorText").first()).toHaveText(needsInput);
 
     await page.click("#answeredBtn");
     await page.locator(".notice", { hasText: "Run retried; the agent is starting" }).waitFor();
@@ -696,11 +702,11 @@ describe("resume and retry buttons in a browser", () => {
       await page.click("#retryBtn");
       await until("!document.querySelector('#relaunchError').hidden");
 
-      expect(
-        await evaluate(
-          "document.documentElement.scrollWidth - document.documentElement.clientWidth",
-        ),
-      ).toBe(0);
+      await becomes(
+        () =>
+          evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"),
+        0,
+      );
     } finally {
       await page.setViewportSize({ width: 1280, height: 800 });
     }
@@ -900,9 +906,9 @@ describe("stop and delete in a browser", () => {
     await page.click("#stopBtn");
     await dismissed;
 
-    expect(await evaluate("window.sent")).toEqual([]);
+    await becomes(() => evaluate("window.sent"), []);
     expect(env.requests).not.toContain("POST /api/runs/r1/stop");
-    expect(await evaluate(summaryStatus)).toBe("Running: Two");
+    await expectPage(page.locator("#runStatus").first()).toHaveText("Running: Two");
     expect(env.killed).toEqual([]);
   }, 30000);
 
@@ -916,7 +922,7 @@ describe("stop and delete in a browser", () => {
 
     await page.waitForURL(`${env.origin}/runs`);
     await until("!document.querySelector('#list .empty')?.textContent.startsWith('Loading')");
-    expect(await evaluate("!!document.querySelector('#list a[href=\"/runs/r2\"]')")).toBe(false);
+    await expectPage(page.locator('#list a[href="/runs/r2"]')).toHaveCount(0);
     expect(await env.storage.runs.findRun("r2")).toBeUndefined();
   }, 30000);
 
@@ -946,7 +952,7 @@ describe("stop and delete in a browser", () => {
     await page.click("#stopBtn");
 
     await until("!document.querySelector('#relaunchError').hidden");
-    expect(await evaluate("document.querySelector('#relaunchErrorText').textContent")).toBe(
+    await expectPage(page.locator("#relaunchErrorText").first()).toHaveText(
       "run demo is completed; only a run still going can be stopped",
     );
   }, 30000);
@@ -1015,7 +1021,7 @@ describe("stop and delete in a browser", () => {
     // stop says r4 finished, so the delete goes on; the server still holds r4, so it refuses
     expect(alerts).toEqual(["run other is still going; stop it first with yok stop other"]);
     expect(env.requests).toContain("DELETE /api/runs/r4");
-    expect(await evaluate(`!!${item("r4")}`)).toBe(true);
+    await becomes(() => evaluate(`!!${item("r4")}`), true);
   }, 30000);
 
   // demo (r1) is running, done (r2) is completed and other (r4) is gone.
@@ -1052,24 +1058,29 @@ describe("stop and delete in a browser", () => {
     ] as const) {
       // O1, O2
       await page.setViewportSize({ width, height: 800 });
-      expect({
-        width,
-        columns: await evaluate(shownColumns),
-        misaligned: await evaluate(misaligned),
-      }).toEqual({
-        width,
-        columns,
-        misaligned: [],
-      });
+      await becomes(
+        async () => ({
+          width,
+          columns: await evaluate(shownColumns),
+          misaligned: await evaluate(misaligned),
+        }),
+        {
+          width,
+          columns,
+          misaligned: [],
+        },
+      );
     }
     await page.setViewportSize({ width: 390, height: 800 });
-    expect(await evaluate("getComputedStyle(document.querySelector('#list .head')).display")).toBe(
+    await becomes(
+      () => evaluate("getComputedStyle(document.querySelector('#list .head')).display"),
       "none",
     );
 
     // O3
     await page.setViewportSize({ width: 1440, height: 800 });
-    expect(await evaluate("document.querySelector('#list .head').lastElementChild.innerText")).toBe(
+    await becomes(
+      () => evaluate("document.querySelector('#list .head').lastElementChild.innerText"),
       "Actions",
     );
 
@@ -1098,7 +1109,7 @@ describe("stop and delete in a browser", () => {
     await page.goto(`${env.origin}/runs/r2`);
     await page.locator("#runId", { hasText: "r2" }).click();
     await page.locator(".notice", { hasText: "Copied yok resume --run-id r2" }).waitFor();
-    expect(await evaluate("navigator.clipboard.readText()")).toBe("yok resume --run-id r2");
+    await becomes(() => evaluate("navigator.clipboard.readText()"), "yok resume --run-id r2");
   }, 30000);
 
   test("SC5: rows read project demo or beta with the folder's path as title, broke reads Failed at Two and links #7, other reads Agent gone at Two, done no step, and searching demo hides elsewhere", async () => {
@@ -1147,7 +1158,8 @@ describe("stop and delete in a browser", () => {
       );
 
     // O15
-    expect(await evaluate("document.querySelector('#list .head').children[2].textContent")).toBe(
+    await becomes(
+      () => evaluate("document.querySelector('#list .head').children[2].textContent"),
       "Project",
     );
     expect({
@@ -1176,11 +1188,7 @@ describe("stop and delete in a browser", () => {
     // O19
     await page.fill("#search", "demo");
     await until(`!document.querySelector('${listItem("r5")}')`);
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#list .item a.open')].map((a) => a.textContent)",
-      ),
-    ).toEqual(["done", "broke", "other"]);
+    await expectPage(page.locator("#list .item a.open")).toHaveText(["done", "broke", "other"]);
   }, 30000);
 
   test("qa-2 06: at 1440px a run that failed inside its review loop reads Review loop, round 1 whole under its status, with the failed step in its title", async () => {
@@ -1218,14 +1226,16 @@ describe("stop and delete in a browser", () => {
     await page.goto(`${env.origin}/runs`);
     await until(`!!document.querySelector('${listItem("r3")}')`);
     // the words under the status, and whether all of them show with nothing cut off
-    expect(
-      await evaluate(
-        `(() => { const words = document.querySelector('${listItem("r3")} .state .sub'); return { text: words.innerText, title: words.title, whole: words.scrollWidth <= words.clientWidth }; })()`,
-      ),
-    ).toEqual({
-      text: "Review loop · round 1",
-      title: "exit 1 · review-loop.code-review",
-      whole: true,
-    });
+    await becomes(
+      () =>
+        evaluate(
+          `(() => { const words = document.querySelector('${listItem("r3")} .state .sub'); return { text: words.innerText, title: words.title, whole: words.scrollWidth <= words.clientWidth }; })()`,
+        ),
+      {
+        text: "Review loop · round 1",
+        title: "exit 1 · review-loop.code-review",
+        whole: true,
+      },
+    );
   }, 30000);
 });
