@@ -245,7 +245,7 @@ There is no message bus. Nodes talk through two things: outputs in the run's sta
 
 **Outputs.** The second node's input is <code v-pre>request: "{{ nodes.ticket-fetcher.output.task }}"</code>. When `next` reaches `create-workspace`, it reads the ticket-fetcher node run from the run's state, takes `.output.task`, and puts the string into the new card. Later nodes do the same with <code v-pre>{{ nodes.create-workspace.output }}</code>, which is the whole workspace object: layout, branch, folder, and repos.
 
-**Artifacts.** Larger things go in files. The `design` stage writes `artifacts/design.md` and passes `--artifact design=artifacts/design.md` to `done`. The `planning` stage declares `consumes: [design]`. Before `planning` can start, `decideStart` checks that some completed node listed an artifact named `design`. [findConsumedArtifacts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/workflow/done.ts) picks the newest one when several did. If none did, `next` replies `{"kind": "blocked", "stage": "planning", "missing": ["design"]}` and the agent stops and tells you.
+**Artifacts.** Larger things go in files. The `design` stage writes `artifacts/design.md` and passes `--artifact design=artifacts/design.md` to `done`. The `planning` stage declares that it consumes `design`, and [findConsumedArtifacts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/workflow/done.ts) picks the newest one when several completed nodes listed it. `planning` marks it `optional: true`, since a person may skip `design`. For an artifact not marked optional, such as the `factors` that `write-scenarios` consumes in the `regression` workflow, `decideStart` checks before the stage starts that some completed node listed it. If none did, `next` replies `{"kind": "blocked", "stage": "write-scenarios", "missing": ["factors"]}` and the agent stops and tells you.
 
 This is why artifacts are declared in the contract and not just written to disk. The engine can refuse to start a stage whose inputs do not exist yet.
 
@@ -261,7 +261,7 @@ Every node in `task.yaml` goes through hops 4 and 5 the same way. Here is what e
 | `prep.baseline` | baseline | fast | nothing | `baseline` artifact: test and lint numbers before any change |
 | `prep.plan.design` | design | deep | the task | `design` artifact |
 | `prep.plan.planning` | planning | deep | task, workspace, consumes `design` | `plan` artifact |
-| `implement` | implement | deep | workspace, consumes `plan` | `implementation` artifact, commits in the worktree |
+| `implement` | implement | deep | task, workspace, consumes `plan` | `implementation` artifact, commits in the worktree |
 | `review-loop` | loop of the `fix-round` group (`compact-before-fix` + `fix`) + `code-review` | deep | workspace | `verdict` APPROVED or CHANGES_REQUESTED, `findings` |
 | `qa-loop` | loop of `fix` + `qa` | deep | workspace, task | `status` of PASS, FAIL or BLOCKED, `bugs` |
 | `publish.commit` | git-commit | deep | workspace | tidy commits, only if qa was not BLOCKED |

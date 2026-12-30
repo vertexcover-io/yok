@@ -19,6 +19,7 @@ allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Ski
 tier: deep
 consumes:
   - artifact: design
+    optional: true
   - artifact: design-refs
     optional: true
 produces:
@@ -88,6 +89,10 @@ When the design leaves a detail open, choose it yourself and write the choice in
 `## Assumptions`. When the gap is a new component, library, contract or stored data, or
 anything hard to undo, it is an open item for step 4. Code that disproves the design is step 3's.
 
+**With no `design.md` in a run, the task is the design.** The run skipped the design stage. Where a
+step below names the design's `Approach`, a decision or a `Done when` check, take it from what
+`task` asks for, and treat what `task` leaves open as a detail the design left open.
+
 **Ask once.** An **open item** is anything a person must decide or supply. Write the plan on the
 answer you recommend for each, and hold them all for step 4, which asks them together in one
 round before the plan is shown for approval. Nobody is asked anything after it.
@@ -130,9 +135,10 @@ people.
    do what its Brief says.`, where FILE is what `yok orchestrate skill ref --path planning.icon-reuse`
    prints. It writes `.yok/RUN/artifacts/icon-reuse.md`. Go straight on to item 2; step 5 collects it. An agent with no
    background sub-agents follows the brief itself, after step 3.
-2. Read `design.md` in full, then `task` and every file it names. It must exist with
-   `status: approved`. In a run, otherwise finish the stage with that error; standalone, run
-   the `design` skill first.
+2. Read `design.md` in full, then `task` and every file it names. In a run with no `design.md`,
+   start from `task`. A `design.md` that is there must have `status: approved`; in a run,
+   otherwise finish the stage with that error. Standalone, with no approved `design.md`, run the
+   `design` skill first.
 3. Dispatch in parallel on a fast model (`sonnet`):
    - one **Explore** agent per repo the design touches: for each component and contract the
      design names, where it lands, its call sites, the conventions and tests around it, and what

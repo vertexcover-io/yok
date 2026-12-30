@@ -10,7 +10,7 @@ Standalone, invoke it with `/yok:implement` in Claude Code or `$yok:implement` i
 
 ## What it does
 
-- Picks the assignment, first match wins: the run's `plan.md`, else the user's request.
+- Picks the assignment, first match wins: the run's `plan.md`, else the input's `task`, else the user's request.
 - Reads the project's `orchestrate.config.yaml` or `.json` for each package's test, typecheck and lint commands, and the run's baseline to tell old failures from regressions. Loads `code-quality` and `tdd`.
 - Builds the phases one at a time in the order of the plan's dependency graph. With `mode: subagent`, each phase gets its own sub-agent in the same worktree; with `mode: inline`, the stage builds them itself.
 - Each phase: one test per scenario at the level the plan assigns, then the test files it added or changed, typecheck and lint. A phase never runs the whole suite.
@@ -24,7 +24,7 @@ Standalone, invoke it with `/yok:implement` in Claude Code or `$yok:implement` i
 
 ## Inputs and outputs
 
-Reads `workspace` (where to work) and optional `phases` (which to build). Consumes the `plan` artifact when there is one: `.yok/RUN_NAME/artifacts/plan.md` and `phases/phase-N.md`.
+Reads `workspace` (where to work), `task` (what to build when there is no plan) and optional `phases` (which to build). Consumes the `plan` artifact when there is one: `.yok/RUN_NAME/artifacts/plan.md` and `phases/phase-N.md`.
 
 Produces the `implementation` artifact, `.yok/RUN_NAME/artifacts/implementation.md`: per phase COMPLETED or BLOCKED with its commit, each scenario and the test that proves it, every check run, and the e2e report or skip note. Also writes `e2e.json` or `e2e-skipped.md`. The stage output is one line: phases built and the last commit.
 

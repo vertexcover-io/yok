@@ -1747,13 +1747,6 @@ describe("the shipped task workflow's qa and review loops", () => {
     reviewed: { yok: "b2" },
     findings: [],
   };
-  // Every artifact a stage in task.yaml consumes, listed on each finished node so none is blocked.
-  const artifacts = ["design", "plan", "implementation"].map((name) => ({
-    type: name,
-    name,
-    path: `artifacts/${name}.md`,
-  }));
-
   type Handed = Readonly<{
     id: string;
     node: Leaf;
@@ -1804,7 +1797,7 @@ describe("the shipped task workflow's qa and review loops", () => {
           nodeType: "agent",
           error: { kind: "exit", message: "the retro sub-agent failed" },
         })
-      : end(next.state, nodeRunId, "completed", { nodeType: "agent", output, artifacts });
+      : end(next.state, nodeRunId, "completed", { nodeType: "agent", output });
     const rest = {
       qa: node.id === "qa" ? qa.slice(1) : qa,
       review: node.id === "code-review" ? review.slice(1) : review,
@@ -1845,7 +1838,7 @@ describe("the shipped task workflow's qa and review loops", () => {
       { id: "planning", input: { task, workspace } },
       { id: "learn" },
       { id: "compact-after-planning", node: { type: "context", action: "compact" } },
-      { id: "implement", input: { workspace } },
+      { id: "implement", input: { workspace, task } },
       { id: "compact-after-implement", node: { type: "context", action: "compact" } },
       { id: "code-review", input: { workspace } },
       { id: "compact-after-review", node: { type: "context", action: "compact" } },
@@ -1925,6 +1918,36 @@ describe("the shipped task workflow's qa and review loops", () => {
     expect(findRun(state, "publish")).toBeUndefined();
     expect(stop).toEqual({ kind: "finished", status: "failed" });
   });
+
+  test.each([
+    [["prep.plan.design"], ["design"]],
+    [["prep.plan.planning"], ["planning"]],
+    [
+      ["prep.plan.design", "prep.plan.planning"],
+      ["design", "planning"],
+    ],
+    [
+      ["prep.plan.design", "prep.plan.planning", "qa-loop"],
+      ["design", "planning", "qa"],
+    ],
+    [["prep"], ["baseline", "design", "planning", "learn", "compact-after-planning"]],
+  ])(
+    "a task run that skips %j hands out every other stage, implement with the task, and completes",
+    async (skips, left) => {
+      const plan = await compileWorkflow(TASK_WORKFLOW);
+      const whole = await walkTask(plan, start({ prompt: "p" }), {});
+      const { stop, handed } = await walkTask(plan, { ...start({ prompt: "p" }), skips }, {});
+
+      expect(stop).toEqual({ kind: "finished", status: "completed" });
+      expect(handed.map(({ id }) => id)).toEqual(
+        whole.handed.map(({ id }) => id).filter((id) => !left.includes(id)),
+      );
+      expect(handed.find(({ id }) => id === "implement")?.input).toEqual({
+        workspace,
+        task: "do X",
+      });
+    },
+  );
 
   test("SC13: a stage on the skip list ends user-skipped and only it; in a loop it is skipped every pass; a BLOCKED qa still skips publish", async () => {
     const plan = await compileWorkflow(TASK_WORKFLOW);
@@ -2074,7 +2097,7 @@ nodes:
       const leaf = stop.kind === "context" ? stop : expectLeaf(stop);
       const id = leaf.node.id;
       const output = id === "code-review" ? CHANGES_REQUESTED : (OUTPUTS[id] ?? {});
-      const payload = { nodeType: "agent", output, artifacts };
+      const payload = { nodeType: "agent", output };
       return advance(plan, end(from.state, leaf.nodeRunId, "completed", payload));
     };
     const fetched = await finish(await advance(plan, start({ prompt: "p" })));
