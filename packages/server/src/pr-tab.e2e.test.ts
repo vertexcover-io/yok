@@ -776,6 +776,8 @@ describe("PR tab in a browser", () => {
       discussion = { threads: [], comments: [prComment("IC_1", "Nice work.", 80)], reviews: [] };
       held.resolve(discussion);
       await becomes(teamCount, "1");
+      // the panel and the address share one read
+      expect(discussionReads).toBe(1);
       await expectPage(page.locator("#activityPane")).toBeVisible();
       await expectPage(page.locator(".notice")).toHaveCount(0);
       await expectPage(page).toHaveURL(`${origin}/runs/asked#activity`);

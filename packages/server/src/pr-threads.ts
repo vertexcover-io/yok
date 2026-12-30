@@ -75,6 +75,7 @@ const EMPTY: ThreadsBody = { url: "", threads: [], comments: [], reviews: [] };
 type HostRead = Readonly<{ runId: string; body: ThreadsBody; error: string | null }>;
 // What GitHub last said of each repository's pull request.
 let hostReads: ReadonlyMap<string, HostRead> = new Map();
+// The read under way for each repository, the one started last where two overlap.
 const newestRead = new Map<string, Promise<void>>();
 const readBody = (repo: string): ThreadsBody => hostReads.get(repo)?.body ?? EMPTY;
 
@@ -430,6 +431,7 @@ export const loadThreads = (
   const load: Promise<void> = readThreads(runId, repo, isLatest).then((read) => {
     const newest = newestRead.get(repo);
     if (newest !== load) return newest;
+    newestRead.delete(repo);
     const [body, error] = typeof read === "string" ? [EMPTY, read] : [read, null];
     hostReads = new Map([...hostReads, [repo, { runId, body, error }]]);
     drawThreads();
@@ -437,6 +439,10 @@ export const loadThreads = (
   newestRead.set(repo, load);
   return load;
 };
+
+// As the page opens, both the panel and an address that names a comment want the comments.
+export const joinThreads = (...args: Parameters<typeof loadThreads>): Promise<void> =>
+  newestRead.get(args[1]) ?? loadThreads(...args);
 
 export const showAgentComments = (
   body: Readonly<{

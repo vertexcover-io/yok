@@ -5062,7 +5062,7 @@ async function findCode() {
   if (pullRequests.length === 0) return;
   const loaded = await loadPrModule().catch(() => null);
   // an open tab reads them itself
-  if (pullRequestTab === null) for (const { repo } of pullRequests) void loaded?.loadThreads(runId, repo, { isLatest: true });
+  if (pullRequestTab === null) for (const { repo } of pullRequests) void loaded?.joinThreads(runId, repo, { isLatest: true });
 }
 
 let prModuleLoad = null;

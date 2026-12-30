@@ -1,7 +1,14 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { ShownComment } from "./comment-card.ts";
 import type { CodeNow } from "./comment-places.ts";
-import { linkPanel, loadThreads, placeLabel, placeQuestions, placeThreads } from "./pr-threads.ts";
+import {
+  joinThreads,
+  linkPanel,
+  loadThreads,
+  placeLabel,
+  placeQuestions,
+  placeThreads,
+} from "./pr-threads.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
 type Thread = ThreadsBody["threads"][number];
@@ -191,6 +198,27 @@ test("a reply that breaks off while it arrives reads as a server that did not an
     expect(shown).toEqual(["the yok server did not answer"]);
     await loadThreads("r-1", "app");
     expect(shown).toEqual(["GitHub is resting"]);
+  } finally {
+    fetches.mockRestore();
+  }
+});
+
+test("a comment link joins a read of the pull request's comments under way, and starts one of its own once that has ended", async () => {
+  const underWay = Promise.withResolvers<Response>();
+  const fetches = spyOn(globalThis, "fetch")
+    .mockReturnValueOnce(underWay.promise)
+    .mockResolvedValueOnce(new Response("a second read", { status: 502 }));
+  linkErrors();
+  try {
+    const first = loadThreads("r-1", "app");
+    const joined = joinThreads("r-1", "app").then(() => shown);
+    underWay.resolve(new Response("the first read", { status: 502 }));
+    expect(await joined).toEqual(["the first read"]);
+    await first;
+    expect(fetches).toHaveBeenCalledTimes(1);
+
+    await joinThreads("r-1", "app");
+    expect(shown).toEqual(["a second read"]);
   } finally {
     fetches.mockRestore();
   }

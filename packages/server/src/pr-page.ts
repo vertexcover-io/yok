@@ -48,6 +48,7 @@ import {
   createThreadsView,
   findThreadId,
   goToMark,
+  joinThreads,
   leaveThreads,
   loadThreads,
   pickForAgent,
@@ -66,8 +67,8 @@ import type { RepoChanges } from "./worktree-changes.ts";
 
 // viewer.html hands the tab the run's comments, why its agent takes none, and the agent panel.
 export {
+  joinThreads,
   linkPanel,
-  loadThreads,
   setAgentRefusal,
   showAgentComments,
 } from "./pr-threads.ts";
@@ -1711,7 +1712,7 @@ export const loadEveryThread = async (runId: string): Promise<string | null> => 
   const found = await listPullRequests(runId);
   if ("error" in found) return found.error;
   const isLatest = mounted === null;
-  await Promise.all(found.entries.map(({ repo }) => loadThreads(runId, repo, { isLatest })));
+  await Promise.all(found.entries.map(({ repo }) => joinThreads(runId, repo, { isLatest })));
   return null;
 };
 
