@@ -2460,6 +2460,69 @@ describe("a run's page", () => {
     JOURNEY_MS,
   );
 
+  test(
+    "the Overview names a run's branch and worktree once it has them, a line for each of several repositories, copies each, and crosses out a worktree that was deleted; on a server with sign-in it says the folder is there",
+    async () => {
+      const app = await start();
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      const cwd = await addTestProject(app, "solo");
+      const cards = addWorktree("cards");
+      const workspace = (repositories: State["workspace"]["repositories"]) => ({
+        workspace: { type: "multi" as const, path: runDirOf(cwd, "x"), repositories },
+      });
+      const add = (name: string, repositories: State["workspace"]["repositories"]) =>
+        addTestRun(app, { name, project: "solo", cwd, live: true, state: workspace(repositories) });
+      await add("own-folder", { solo: { ...cards, path: cwd } });
+      await add("one", { cards });
+      const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+
+      await runPage.open(app.origin, "r-own-folder");
+      await expectPage(runPage.fact("Project")).toHaveText("solo");
+      for (const name of ["Branch", "Worktree"])
+        await expectPage(runPage.fact(name)).toHaveCount(0);
+
+      await runPage.open(app.origin, "r-one");
+      await expectPage(runPage.fact("Branch")).toHaveText("cardsfrom main");
+      await runPage.fact("Branch").getByRole("button", { name: "Copy branch" }).click();
+      await becomes(clipboard, "cards");
+      await expectPage(runPage.fact("Worktree")).toHaveText(cards.path);
+      await runPage.fact("Worktree").getByRole("button").click();
+      await becomes(clipboard, cards.path);
+
+      const { api, web } = await addTwoRepoRun(app);
+      await runPage.open(app.origin, "r-gift-cards");
+      await expectPage(runPage.fact("Branches").locator(".repo-line")).toHaveText([
+        "checkout-apicardsfrom main",
+        "checkout-webcardsfrom main",
+      ]);
+      const worktrees = runPage.fact("Worktrees").locator(".repo-line");
+      await expectPage(worktrees).toHaveText([
+        `checkout-api${api.path}`,
+        `checkout-web${web.path}`,
+      ]);
+      rmSync(web.path, { recursive: true });
+      await expectPage(worktrees.nth(1)).toHaveText(`checkout-web${web.path}deleted`);
+      await expectPage(worktrees.nth(1).getByRole("button")).toHaveCount(0);
+      await expectPage(worktrees.nth(1).locator("code")).toHaveCSS(
+        "text-decoration-line",
+        "line-through",
+      );
+      await expectPage(worktrees.first().getByRole("button")).toHaveCount(1);
+
+      const shared = await start({ gated: true });
+      const asha = await seedUser(shared.storage, {
+        name: "Asha",
+        github: { id: 1, login: "asha" },
+      });
+      await shared.signIn(asha);
+      const state = workspace({ cards });
+      await addTestRun(shared, { name: "one", project: "solo", cwd, live: true, state });
+      await runPage.open(shared.origin, "r-one");
+      await expectPage(runPage.fact("Worktree on the server")).toHaveText(cards.path);
+    },
+    JOURNEY_MS,
+  );
+
   const REVIEWS = [
     "name: task",
     "nodes:",

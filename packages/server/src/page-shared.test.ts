@@ -135,6 +135,7 @@ const RUN: RunSummary = {
   status: "running",
   steps: { done: 0, total: null, stoppedAt: null },
   repositories: [],
+  worktrees: [],
   result: null,
   current: null,
   agent: null,

@@ -1060,6 +1060,7 @@ const ICONS = {
   ask: '<path d="M4 12l16-8-6 16-3-7z"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   comment: '<path d="M4 5h16v11H9l-5 4z"/>',
+  copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="1.5"/><path d="M15.5 8.5V4a.5.5 0 0 0-.5-.5H4a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5h4.5"/>',
   delete: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
   folder: '<path d="M3 6.5h6l2 2.5h10V19H3z"/>',
   large: '<path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/>',
@@ -1080,6 +1081,31 @@ export const lineIcon = (name: IconName): DocumentFragment => {
   const template = document.createElement("template");
   template.innerHTML = iconSvg(name);
   return template.content;
+};
+
+// Copies TEXT, which LABEL names for a screen reader, and says beside itself whether it did. A page
+// served over plain http from another machine has no clipboard to write to.
+export const createCopyButton = (text: string, label: string): HTMLButtonElement => {
+  const button = document.createElement("button");
+  const clear = (): void => {
+    button.dataset.tip = "Copy";
+    delete button.dataset.state;
+  };
+  Object.assign(button, { type: "button", className: "copy", innerHTML: iconSvg("copy") });
+  button.setAttribute("aria-label", `Copy ${label}`);
+  clear();
+  button.addEventListener("click", async () => {
+    const written =
+      navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"));
+    const isCopied = await written.then(
+      () => true,
+      () => false,
+    );
+    button.dataset.tip = isCopied ? "Copied" : "Could not copy";
+    button.dataset.state = isCopied ? "copied" : "failed";
+    setTimeout(clear, 1500);
+  });
+  return button;
 };
 
 // A pull request's link; the number alone where its repository is plain.

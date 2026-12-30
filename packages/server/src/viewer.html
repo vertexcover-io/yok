@@ -103,6 +103,16 @@ html { scroll-padding-top: var(--bar-h); }
 .run-facts > div { display: contents; }
 .run-facts dt { color: var(--muted); }
 .run-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* a repository's branch or folder, with the button that copies it */
+.repo-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.repo-line .who { min-width: 104px; color: var(--muted); }
+/* flows as text, so the button follows the end of a long path */
+.repo-line .what { flex: 1 1 200px; min-width: 0; }
+.repo-line code { font-family: var(--mono); font-size: 13.5px; }
+.repo-line :is(.note, .copy) { margin-left: 8px; }
+.repo-line .copy { vertical-align: middle; }
+.repo-line .is-gone { color: var(--faint); text-decoration: line-through; }
+.repo-line .note { color: var(--muted); }
 /* whole on one line, and pressing it copies the command that brings the agent back in a terminal */
 .run-id { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .run-id:hover { color: var(--fg); text-decoration: underline; }
@@ -1032,7 +1042,7 @@ button.folder:hover { color: var(--fg); }
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
-  countDone, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
+  countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
   formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
@@ -3789,6 +3799,35 @@ setInterval(() => {
 // the Code tab says so after a merge
 document.addEventListener("yok:merged", () => void readPullStates());
 
+// The branch and worktree rows as last drawn. They are drawn again only when they say something else,
+// so that a press on Copy can show its answer.
+let drawnPlaces = { from: "", facts: [] };
+
+const listPlaceFacts = () => {
+  const places = run.worktrees.map((worktree) => ({
+    ...worktree,
+    isGone: changes?.repos.some(({ repo, gone }) => repo === worktree.repo && gone) ?? false,
+  }));
+  // only a server with sign-in knows who I am, and its folders are not on my machine
+  const isShared = me !== null;
+  const from = JSON.stringify([places, isShared]);
+  if (drawnPlaces.from === from) return drawnPlaces.facts;
+  const isSeveral = places.length > 1;
+  const lines = (draw) => box("", ...places.map((place) => {
+    const what = el("span", "what");
+    what.append(...draw(place));
+    return box("repo-line", ...(isSeveral ? [el("span", "who", place.repo)] : []), what);
+  }));
+  const facts = places.length === 0 ? [] : [
+    [isSeveral ? "Branches" : "Branch", lines(({ branch, base }) =>
+      [el("code", "", branch), el("span", "note", `from ${base}`), createCopyButton(branch, "branch")])],
+    [`${isSeveral ? "Worktrees" : "Worktree"}${isShared ? " on the server" : ""}`, lines(({ path, shownPath, isGone }) =>
+      [el("code", isGone ? "is-gone" : "", shownPath), isGone ? el("span", "note", "deleted") : createCopyButton(path, "worktree")])],
+  ];
+  drawnPlaces = { from, facts };
+  return facts;
+};
+
 // What the run is, for the first tab. Cost comes from the sessions, which Codex records none for.
 function renderFacts() {
   if (run === null) return;
@@ -3799,6 +3838,7 @@ function renderFacts() {
   const facts = [
     ["Workflow", run.workflow],
     ["Project", describeProject(run)],
+    ...listPlaceFacts(),
     ["Started", formatFullMoment(new Date(run.startedAt))],
     ...(starter === "" ? [] : [["Started by", starter]]),
     ["Asks questions", run.policies.values.interaction ? "Yes" : "No"],
@@ -3812,9 +3852,9 @@ function renderFacts() {
     return box("", el("dt", "", name), about);
   });
   runIdBtn.title = `Copy ${relaunchCommand(run)}`;
-  const focused = document.activeElement === runIdBtn;
+  const focused = $("#runFacts").contains(document.activeElement) ? document.activeElement : null;
   $("#runFacts").replaceChildren(...rows);
-  if (focused) runIdBtn.focus({ preventScroll: true });
+  if (focused?.isConnected) focused.focus({ preventScroll: true });
   const policies = Object.entries(run.policies.values)
     .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`);
   $("#runFacts").title = `Policies: ${joinWords(policies)}`;
@@ -4000,6 +4040,7 @@ setInterval(() => {
 function applyChanges(body) {
   changes = body;
   renderRepos();
+  renderFacts();
 }
 
 function syncPromptButton() {
