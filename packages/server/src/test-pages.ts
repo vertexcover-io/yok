@@ -150,20 +150,6 @@ export const automationsPage = {
   runNow: (schedule: string) => automationsPage.row(schedule).locator(".run-now").click(),
 };
 
-// Where a person signs in.
-export const loginPage = {
-  open: async (origin: string, query: string): Promise<void> => {
-    await page.goto(`${origin}/login${query}`);
-    await waitOpen("the sign-in page", loginPage.start());
-  },
-  start: () => page.locator("a.button.primary"),
-  // the page the sign-in comes back to
-  comesBackTo: async (): Promise<string | null> => {
-    const start = (await loginPage.start().getAttribute("href")) ?? "";
-    return new URL(start, page.url()).searchParams.get("next");
-  },
-};
-
 export const settingsPage = {
   open: async (origin: string): Promise<void> => {
     await page.goto(`${origin}/settings`);
