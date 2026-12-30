@@ -96,7 +96,7 @@ What happens at that number is also the workflow's choice. In the `task` workflo
 | Loop | Limit | When it runs out |
 |---|---|---|
 | review, then fix | 2 passes | The run goes on. The findings still open stay in the review report. |
-| QA, then fix | 4 rounds | The run fails, and no pull request is opened. |
+| QA, then fix | 4 rounds | The run goes on and opens the pull request, which says QA ended `FAIL`. The bugs stay in the QA report. |
 
 A loop you write fails at its limit, unless its condition says to carry on.
 

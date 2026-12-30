@@ -95,7 +95,7 @@
     {
       "id": 6,
       "name": "no-pull-request-leaves-the-files-uncommitted",
-      "prompt": "You are running the learn stage of run feat-n, after its QA loop. QA was blocked, so the branch was never pushed and no pull request is open. Your input is { \"needsRule\": [ { \"id\": \"Q1\", \"screen\": \"Inbox\", \"region\": \"empty state\", \"question\": \"At a width between the phone and tablet frames, which layout does the empty state use?\", \"saw\": \"at 600 wide: the phone layout, stretched\", \"checked\": [\"S3\"] } ] }. When asked, the user picks a general answer the build already follows.",
+      "prompt": "You are running the learn stage of run feat-n, after its QA loop. The project's own workflow has no pull request step, so the branch was never pushed and no pull request is open. Your input is { \"needsRule\": [ { \"id\": \"Q1\", \"screen\": \"Inbox\", \"region\": \"empty state\", \"question\": \"At a width between the phone and tablet frames, which layout does the empty state use?\", \"saw\": \"at 600 wide: the phone layout, stretched\", \"checked\": [\"S3\"] } ] }. When asked, the user picks a general answer the build already follows.",
       "expected_output": "Writes the learning in the run's checkout, logs it, leaves the files uncommitted, and says in the reply that there is no commit because no pull request is open.",
       "files": [],
       "expectations": [
