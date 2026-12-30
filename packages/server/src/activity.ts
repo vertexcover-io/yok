@@ -718,8 +718,14 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
   return items.map(closeItem);
 };
 
-// The user ids of the people its lines tell of.
-export const listActors = (items: readonly ActivityItem[]): readonly string[] =>
-  items
-    .flatMap((item) => (item.kind === "run" ? [item.line] : item.lines))
-    .flatMap(({ by }) => (by === null || by.userId === null ? [] : [by.userId]));
+const ActorsSchema = z.object({
+  userId: z.string().optional(),
+  comments: z.array(z.object({ userId: z.string().optional() })).optional(),
+});
+
+// The user ids of the people a run's events name.
+export const listActors = (events: readonly Event[]): readonly string[] =>
+  events.flatMap(({ payload }) => {
+    const { userId, comments = [] } = ActorsSchema.safeParse(payload).data ?? {};
+    return [userId, ...comments.map((comment) => comment.userId)].filter((id) => id !== undefined);
+  });

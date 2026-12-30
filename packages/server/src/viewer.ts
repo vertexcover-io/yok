@@ -46,7 +46,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import * as z from "zod";
-import { type ActivityItem, listActivity, listActors, listJustAnswered } from "./activity.ts";
+import { listActivity, listActors, listJustAnswered } from "./activity.ts";
 import type { Vars } from "./api.ts";
 import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
 import { findAfterRunRefusal } from "./chat.ts";
@@ -630,13 +630,13 @@ const stepsBody = (
 // A user removed since is left out, and the page shows their words as a teammate's.
 const namePeople = (
   comments: readonly Comment[],
-  activity: readonly ActivityItem[],
+  events: readonly Event[],
   users: UsersById,
 ): Record<string, string> =>
   Object.fromEntries(
     [
       ...comments.flatMap((c) => [c.userId, ...c.thread.map((entry) => entry.userId)]),
-      ...listActors(activity),
+      ...listActors(events),
     ].flatMap((id) => {
       const user = id === undefined ? undefined : users[id];
       return id === undefined || user === undefined ? [] : [[id, user.name] as const];
@@ -646,13 +646,13 @@ const namePeople = (
 type CommentReaders = Readonly<{
   you: string | null;
   users: UsersById;
-  activity: readonly ActivityItem[];
+  events: readonly Event[];
 }>;
 
 const commentsBody = async (
   deps: ViewerDeps,
   page: Exclude<ViewedRun, { kind: "missing" }>,
-  { you, users, activity }: CommentReaders,
+  { you, users, events }: CommentReaders,
 ): Promise<CommentsBody> => {
   if (page.kind === "starting") {
     return { comments: [], delivery: null, askRefusal: "run has no name yet", you, people: {} };
@@ -667,7 +667,7 @@ const commentsBody = async (
     delivery: lastDelivery(page.run.id) ?? null,
     askRefusal: findAskRefusal(page, state),
     you,
-    people: namePeople(comments, activity, users),
+    people: namePeople(comments, events, users),
   };
 };
 
@@ -763,7 +763,6 @@ const streamRun = async (
   let stamps: ReadonlyMap<string, Stamp> | null = null;
   // the run's log so far: each look reads only what is new, and works out the rest once it has grown
   let events: readonly Event[] = [];
-  let activity: readonly ActivityItem[] = [];
   let rounds: Readonly<{ seq: number; byLoop: RoundsByLoop | undefined }> = {
     seq: -1,
     byLoop: undefined,
@@ -796,8 +795,7 @@ const streamRun = async (
       }
       await sendChanged(stream, sent, "steps", stepsBody(runFiles, rounds.byLoop));
       if (fresh.length > 0 || !sent.has("activity")) {
-        activity = listActivity(events);
-        await sendChanged(stream, sent, "activity", { items: activity });
+        await sendChanged(stream, sent, "activity", { items: listActivity(events) });
         await sendChanged(stream, sent, "answered", { answers: listJustAnswered(events) });
       }
     }
@@ -807,7 +805,7 @@ const streamRun = async (
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
     await sendChanged(stream, sent, "sessions", { sessions: await deps.sessions.listForRun(id) });
     // compared before rendering, so an unchanged run's replies are not rendered again every poll
-    const comments = await commentsBody(deps, page, { you, users, activity });
+    const comments = await commentsBody(deps, page, { you, users, events });
     const plain = JSON.stringify(comments);
     if (sent.get("plain comments") !== plain) {
       sent.set("plain comments", plain);
@@ -923,8 +921,8 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       if (page instanceof Response) return page;
       const you = c.get("caller")?.userId ?? null;
       const users = await usersById(deps.storage);
-      const activity = listActivity(await deps.storage.runs.readEvents(page.run.id));
-      return c.json(withEntryHtml(await commentsBody(deps, page, { you, users, activity })));
+      const events = await deps.storage.runs.readEvents(page.run.id);
+      return c.json(withEntryHtml(await commentsBody(deps, page, { you, users, events })));
     })
     .post("/runs/:id/comments", async (c) => {
       const id = c.req.param("id");
