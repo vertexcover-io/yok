@@ -304,6 +304,11 @@ const gateLine = (s: Session): string =>
     ? `plan gate        ${when(s, s.gate)} (${s.gate})`
     : "plan gate        NOT FOUND — pass --gate-time ISO";
 
+const postGateLine = (s: Session, post: number): string => {
+  if (!s.gate) return "post-gate msgs   not checked, there is no plan gate";
+  return `post-gate msgs   ${post}${post ? "  <- every one is an issue" : "  (contract held)"}`;
+};
+
 const extractSession = (s: Session, out: string): string => {
   mkdirSync(out, { recursive: true });
   dumpAssistant(s, out);
@@ -324,7 +329,7 @@ const extractSession = (s: Session, out: string): string => {
     ...spanLine(s),
     `human messages   ${spine.total}  (${spine.queued} typed mid-action -> 01-spine.txt)`,
     gateLine(s),
-    `post-gate msgs   ${spine.post}${spine.post ? "  <- every one is an issue" : "  (contract held)"}`,
+    postGateLine(s, spine.post),
     `unreadable docs  ${spine.unread}${spine.unread ? "  <- the human asked what a document meant (D2b)" : ""}`,
     `AskUserQuestion  ${asks}`,
     `sub-agents       ${agents.count}`,

@@ -111,7 +111,7 @@ const nodeEvent = (kind: string, ts: string, nodeId: string, payload: Row = {}):
   event(`workflow.node.${kind}`, ts, { nodeType: "agent", ...payload }, nodeId);
 
 describe("the plan gate", () => {
-  test("SC406, SC15: a message after the planning node completed is POST-GATE in the spine, the summary counts it and prints the gate; with no planning node the gate is NOT FOUND until --gate-time sets it", async () => {
+  test("SC406, SC15: a message after the planning node completed is POST-GATE in the spine, the summary counts it and prints the gate; with no planning node the gate is NOT FOUND and those messages are not checked, until --gate-time sets it", async () => {
     const planned = [
       started([{ agent: "claude", sessionId: "A" }]),
       nodeEvent("started", at(0), "planning"),
@@ -136,7 +136,10 @@ describe("the plan gate", () => {
 
     const unplanned = fixture([started([{ agent: "claude", sessionId: "A" }])], { A: transcript });
     await extractRun({ ...unplanned, zone: "UTC" });
-    expect(read(join(unplanned.out, "main-1"), "00-summary.txt")).toMatch(/plan gate\s+NOT FOUND/);
+    const ungated = read(join(unplanned.out, "main-1"), "00-summary.txt");
+    expect(ungated).toMatch(/plan gate\s+NOT FOUND/);
+    expect(ungated).toMatch(/post-gate msgs\s+not checked, there is no plan gate/);
+    expect(ungated).not.toContain("contract held");
 
     const forced = fixture([started([{ agent: "claude", sessionId: "A" }])], { A: transcript });
     await extractRun({ ...forced, zone: "UTC", gateTime: "2026-10-03T12:00:00Z" });
