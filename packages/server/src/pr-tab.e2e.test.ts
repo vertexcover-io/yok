@@ -741,13 +741,17 @@ describe("PR tab in a browser", () => {
     await write("PRRT_NONE");
     await expectPage(notice).toContainText("not on this run");
     await expectPage(page.locator("#overviewPane")).toBeVisible();
+    await expectPage(page).toHaveURL(`${origin}/runs/asked`);
     discussionError = "GitHub is resting";
     try {
-      await load("PRRT_LINE");
+      await load("IC_2");
       await expectPage(notice).toContainText("GitHub is resting");
     } finally {
       discussionError = null;
     }
+    // the address still names it, so a reload finds it
+    await page.reload();
+    await shows("IC_2", "team", "One more thing.");
   }, 60000);
 
   test("SC9705: a GitHub thread and an agent question each leave a mark under their line and no card, their cards stand on the panel's Team and Agent sides, and Go to line rings the mark", async () => {

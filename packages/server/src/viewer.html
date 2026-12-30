@@ -2018,8 +2018,9 @@ async function openHostedPlace({ repo }, id) {
   await prModule?.showThread(repo, id, () => turn === turns);
 }
 
-// Opens the place of the comment ID with its thread in the panel, wherever the reader is, and answers
-// whether it did.
+// Opens the place of the comment ID with its thread in the panel, wherever the reader is. Answers
+// whether the address may go on naming it: one that is nowhere, no; after a failed read a reload may
+// find it.
 async function openComment(id) {
   const turn = turns;
   const c = comments.find((x) => x.id === id);
@@ -2028,7 +2029,7 @@ async function openComment(id) {
   if (c === undefined && team === undefined) {
     showView("overview");
     say(error === null ? "That comment is not on this run" : `Could not read the comments on GitHub: ${error}`);
-    return false;
+    return error !== null;
   }
   cards.closeWhole();
   await (c ? openPlaceOf(c) : openHostedPlace(team, id));
@@ -3357,7 +3358,7 @@ let runStatus = null;
 const PANES = ["#overviewPane", "#activityPane", "#docPane", "#sessionsPane", ".pr-body"];
 // the place the address asks for, until what it names has loaded and shows
 let asked = parseRunAddress(location.hash);
-// the comment the address opened, and the address of the place it is on
+// the comment the address names, and the address of the place it opened
 let openedComment = null;
 // where the reader had scrolled at this step, for when its place shows
 let arriving = history.state?.scroll ?? null;
@@ -3445,9 +3446,9 @@ async function openAskedComment() {
   if (asked?.view !== "comment" || !hasComments || !cards) return;
   const place = asked;
   arriving = null;
-  const isOpen = await openComment(place.id);
+  const isKept = await openComment(place.id);
   if (asked !== place) return;
-  openedComment = isOpen ? { place, on: formatRunAddress(shownPlace()) } : null;
+  openedComment = isKept ? { place, on: formatRunAddress(shownPlace()) } : null;
   settle();
 }
 
