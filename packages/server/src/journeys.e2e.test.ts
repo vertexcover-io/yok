@@ -1319,12 +1319,17 @@ describe("a run's page", () => {
         if (size.width < 860) await agentPanel.strip().click();
         await openAnswer();
         const answer = agentPanel.card("Why small?").locator(".replies li");
+        // where the answer stands in the panel's whole length
+        const answerTop = async () =>
+          Math.round((await boxOf(answer.first())).y + (await agentPanel.scrollTop()));
         await agentPanel.scrollTo(0);
         await expectPage(asked).toBeHidden();
+        const before = await answerTop();
 
         // no team comment yet, so no tabs
         await agentPanel.scrollTo(500);
         await expectPage(asked).toBeVisible();
+        expect(await answerTop()).toBe(before);
         await becomes(() => gapUnder(panelTop), 0);
         await answer.nth(25).click();
         await answer.nth(25).dblclick();
