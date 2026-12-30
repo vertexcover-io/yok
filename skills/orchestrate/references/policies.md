@@ -34,8 +34,9 @@ waits for that answer.
   ask its one question with the question tool without `allow-question`, in the turn the offer
   is made; the offer closes when that turn ends. The learn session it starts asks in plain text
   and waits for the answer.
-- The learn stage after planning finishes without writing, logging or marking anything: its
-  corrections wait for a learn session after the PR.
+- Both learn stages, after planning and after qa, finish without writing, logging or marking
+  anything. The corrections wait for a learn session after the PR, and the second stage lists
+  qa's open questions in its output.
 - When `await-approval` prints `autoApproved: true`, the file is approved. Finish the stage at
   once; do not end the turn to wait.
 

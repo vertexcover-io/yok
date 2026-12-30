@@ -33,6 +33,17 @@ const valid = {
   optionsShown: ["rethrow", "structured logger", "Sentry"],
 };
 
+// An item as QA's output holds it.
+const qaItem = {
+  id: "Q1",
+  screen: "Checkout",
+  region: "summary",
+  question: "Does the summary scroll with the page?",
+  saw: "phone: scrolls; tablet: stays in place",
+  checked: ["R2", "S3"],
+};
+const QA_OUTCOMES = "new, occurrence, lint, rejected, rule, answered, open";
+
 const root = realpathSync(mkdtempSync(join(tmpdir(), "learn-log-learning-event-")));
 after(() => rmSync(root, { recursive: true, force: true }));
 const tempDir = (prefix) => mkdtempSync(join(root, prefix));
@@ -121,7 +132,7 @@ const validateCases = [
   [
     "the old replaced outcome is rejected",
     { ...valid, outcome: "replaced" },
-    ["outcome must be one of new, occurrence, lint, rejected"],
+    [`outcome must be one of ${QA_OUTCOMES}`],
   ],
   ["replaces must be text", { ...valid, replaces: 1 }, ["replaces must be text"]],
   [
@@ -164,7 +175,7 @@ const validateCases = [
       "evidence_form is not a known field",
       "evidenceFrom must be text",
       "optionsShown must be a list",
-      "outcome must be one of new, occurrence, lint, rejected",
+      `outcome must be one of ${QA_OUTCOMES}`,
     ],
   ],
   ["null is not an event", null, ["the event must be a JSON object"]],
@@ -175,6 +186,44 @@ const validateCases = [
     ["status for outcome new must be one of accepted, edited"],
   ],
   ["outcome lint allows status rejected", { ...valid, outcome: "lint", status: "rejected" }, []],
+  ["an item from QA is logged with the item and no quote", { ...valid, qaItem }, []],
+  [
+    "an item's answer written as a design rule",
+    { ...valid, qaItem, outcome: "rule", replaces: "docs/learnings/summary-scrolls.md" },
+    [],
+  ],
+  ["an item's answer about one screen", { ...valid, qaItem, outcome: "answered" }, []],
+  ["an item the user left open", { ...valid, qaItem, outcome: "open", status: "open" }, []],
+  [
+    "an item with empty quotes is the same as one with none",
+    { ...valid, qaItem, evidenceFrom: "", evidenceTo: "" },
+    [],
+  ],
+  [
+    "a quote on an item from QA is refused",
+    { ...valid, qaItem, evidenceTo: "the summary should scroll" },
+    ["evidenceFrom and evidenceTo are not for an item from QA: no message of the session holds it"],
+  ],
+  [
+    "qaItem is the whole item, not its id",
+    { ...valid, qaItem: "Q1" },
+    ["qaItem must be the item from QA, with its id and question"],
+  ],
+  [
+    "qaItem without a question",
+    { ...valid, qaItem: { id: "Q1", question: "" } },
+    ["qaItem must be the item from QA, with its id and question"],
+  ],
+  [
+    "the outcomes for an item need the item",
+    { ...valid, outcome: "open", status: "open" },
+    ["outcome open is only for an item from QA (qaItem)"],
+  ],
+  [
+    "an open item is not accepted",
+    { ...valid, qaItem, outcome: "open", status: "accepted" },
+    ["status for outcome open must be one of open"],
+  ],
 ];
 
 test("validate(event) returns these errors", () => {
@@ -373,6 +422,14 @@ test("appends one JSON line per event to the session's file, with ids from its t
   );
   assert.deepEqual([events[0].evidenceFromMessage, events[0].evidenceToMessage], ["a2", "u2"]);
   assert.deepEqual([events[1].evidenceFromMessage, events[1].evidenceToMessage], ["", ""]);
+});
+
+test("an item from QA keeps the item and gets no message ids, in a session that has a transcript", () => {
+  const { env, cwd } = session("s5");
+  const file = logEvent(JSON.stringify({ ...valid, qaItem }), "s5", { env, cwd });
+  const [event] = readEvents(file);
+  assert.deepEqual(event.qaItem, qaItem);
+  assert.deepEqual([event.evidenceFromMessage, event.evidenceToMessage], ["", ""]);
 });
 
 test("refuses a snippet that matches no message, and writes nothing", () => {

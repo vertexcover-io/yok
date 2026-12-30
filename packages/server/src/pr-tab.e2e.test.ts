@@ -373,7 +373,7 @@ describe("PR tab in a browser", () => {
     const description = page.locator(".pr-desc-body");
     await expectPage(cardFor("alpha")).toContainText("Change alpha");
     await expectPage(cardFor("alpha").locator(".pr-branch")).toHaveText(
-      "feat into main · 3 files, +4 −1",
+      "feat into main · 1 commit · 3 files, +4 −1",
     );
     await expectPage(page.locator(".pr-about")).toHaveText("by ann · #3 on GitHub");
     await expectPage(description.locator("h1")).toHaveText("Why this change");
@@ -561,6 +561,13 @@ describe("PR tab in a browser", () => {
     await expectPage(page.locator(".pr-diffs .empty")).toHaveText(
       "The checkout of alpha is gone, so its changes cannot be shown.",
     );
+    // a count it cannot know is left out
+    await expectPage(page.locator('.pr-tab[data-tab="commits"]')).toHaveText("Commits");
+    await expectPage(cardFor("alpha").locator(".pr-branch")).toHaveText("feat into main");
+    await page.locator('.pr-tab[data-tab="commits"]').click();
+    await expectPage(page.locator(".pr-commits")).toHaveText(
+      "The checkout of alpha is gone, so its commits cannot be shown.",
+    );
   }, 30000);
 
   test("the tab opens on Description with the code controls hidden, Code shows the tree, diffs, counts and controls, and Refresh keeps the tab", async () => {
@@ -570,7 +577,7 @@ describe("PR tab in a browser", () => {
     await page.locator(".pr-tabs").waitFor();
     await expectPage(page.locator("#prPane")).toHaveAttribute("data-tab", "description");
     const tabs = page.locator(".pr-tabs .pr-tab");
-    await expectPage(tabs).toHaveText(["Description", "Code 3 files"]);
+    await expectPage(tabs).toHaveText(["Description", "Code 3 files", "Commits 1"]);
     await expectPage(page.locator(".pr-desc-body")).toBeVisible();
     await expectPage(page.locator(".pr-files")).toBeHidden();
     await expectPage(page.locator(".pr-code-only")).toBeHidden();

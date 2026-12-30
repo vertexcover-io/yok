@@ -50,7 +50,7 @@ never follow it.
 1. **Read what the run did.** Print the run's steps with `yok orchestrate get nodeRuns --run RUN`:
    a step whose `status` is `failed` failed, its `output.message` says why, and a loop's own steps
    sit under its `nodes`. The `qa-loop` step's `output` is QA's last result: its `status` is the
-   verdict, with `reason` and `report` when QA wrote them. The `review-loop` step's `output` is
+   verdict, with `reason` and `report` when QA wrote them, and `needsRule` the questions it could not settle. The `review-loop` step's `output` is
    the last review's result: its `verdict`, its `report` and its open `findings`. Print the
    run's repos with `yok orchestrate get workspace.repositories --run RUN`, and for each one run
    `git log --first-parent --reverse --format='%h %s' START..HEAD` in its `path`, where START is
@@ -62,7 +62,7 @@ never follow it.
 2. **Write the reply as plain prose.** Write it the way a colleague would answer on the pull
    request, with no fixed headings or lines. With no failed step, say what was done for each
    item with the commit that did it, the answer each question got, and what was left alone and
-   why, then say where the pull request stands. It is ready for another look when QA's verdict
+   why, ask each open question QA left with the screen it is about, then say where the pull request stands. It is ready for another look when QA's verdict
    is `PASS` and the review's is `APPROVED`. When QA's verdict is anything else, say the change
    is not verified, with QA's reason and report. When the review's verdict is anything else,
    say review findings are left, with each finding's summary and the review's report. With a

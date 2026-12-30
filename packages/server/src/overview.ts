@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { homedir } from "node:os";
+import { basename, join, sep } from "node:path";
 import { listStepPaths, readWorkflowFile, type Workflow, type WorkflowNode } from "@yok/core";
 import type {
   Blocker,
@@ -39,6 +40,16 @@ export type RunStatus = z.infer<typeof RunStatusSchema>;
 
 export type RunPullRequest = Readonly<{ repo: string; number: number; url: string }>;
 
+// One repository's own copy of the code, which the run made.
+export type RunWorktree = Readonly<{
+  repo: string;
+  branch: string;
+  base: string;
+  path: string;
+  // the path with ~ for the home folder of the machine yok runs on
+  shownPath: string;
+}>;
+
 export type RunSummary = Readonly<{
   id: string;
   name: string | null;
@@ -64,6 +75,8 @@ export type RunSummary = Readonly<{
   pullRequests: readonly RunPullRequest[];
   // the repositories its workspace holds, by name; none before it has one
   repositories: readonly string[];
+  // none before the run has a workspace, and for one that works in the project's own folder
+  worktrees: readonly RunWorktree[];
   // one sentence on what a finished run came to, from its last step that gave one, or the first line
   // of why a failed one stopped
   result: string | null;
@@ -260,6 +273,23 @@ const isFinished = (runs: NodeRuns, [id = "", ...inside]: readonly string[]): bo
 // Whether one of two step paths is the other or stands inside it.
 const isAlong = (a: string, b: string): boolean => `${a}.`.startsWith(`${b}.`) || isInside(b, a);
 
+const shortenHome = (path: string): string => {
+  const home = homedir();
+  return path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path;
+};
+
+// A run starts out with the project's own folder as its one repository, until a step makes worktrees.
+const listWorktrees = ({ workspace }: State, cwd: string): readonly RunWorktree[] =>
+  Object.entries(workspace.repositories)
+    .filter(([, { path }]) => path !== cwd)
+    .map(([repo, { path, git }]) => ({
+      repo,
+      branch: git.branch,
+      base: git.baseBranch,
+      path,
+      shownPath: shortenHome(path),
+    }));
+
 // agentAlive is null when tmux was not asked, as for a run that is no longer live.
 export const summarizeRun = (
   run: WorkflowRun,
@@ -291,6 +321,7 @@ export const summarizeRun = (
     pr: asked[0]?.url ?? null,
     pullRequests: asked,
     repositories: [],
+    worktrees: [],
     result: null,
     source: run.source === undefined || run.source === "api" ? null : run.source,
     round: null,
@@ -328,6 +359,7 @@ export const summarizeRun = (
     pr: pullRequests[0]?.url ?? null,
     pullRequests,
     repositories: Object.keys(state.workspace.repositories),
+    worktrees: listWorktrees(state, run.cwd),
     result:
       state.status === "completed"
         ? findLastSummary(state.nodeRuns)

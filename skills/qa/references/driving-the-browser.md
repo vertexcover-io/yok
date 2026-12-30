@@ -7,7 +7,7 @@ are in `writing-the-report.md`.
 **Contents:**
 
 - Setup
-- Signing a person in to a third party's screen
+- Opening a third party's screen
 - The rules
 - Catching a self-dismissing element
 - Scout, then film — one take per flow
@@ -53,15 +53,16 @@ agent-browser skills get core          # ~475 lines. Look things up here.
 agent-browser skills get core --full   # ~2400 lines (~19k tokens). A lookup surface, not a read.
 ```
 
-## Signing a person in to a third party's screen
+## Opening a third party's screen
 
 **Plan these before the first walk, on either walk:**
 
 - **Give every check a person reads on a third party's screen to a scenario that names that service** in
   plain words as its `thirdParty`. Prove from the request, as checks of that same scenario, only what the
   service's screen cannot show.
-- **Get a person signed in to each third party's screen this stack delivers to**, by the numbered sign-in
-  steps below. A sign-in an earlier run saved serves. A service this stack does not deliver to has no session.
+- **Open each third party's screen this stack delivers to on its saved sign-in**, by the steps below. Nobody signs
+  in during QA: a sign-in is saved before it, in planning or by an earlier run. A service this stack does not
+  deliver to has no session.
 - **Grade `NOT VERIFIED` every scenario whose service has no signed-in session**, and carry on with the rest.
   Whatever such a scenario reaches on the product's own screens is driven as a scenario of its own, opened at
   the address the product sent.
@@ -80,20 +81,10 @@ export AGENT_BROWSER_ARGS="--no-sandbox"
 
 1. **Look for a saved sign-in, hidden**: `open` the address Step 1 found, then `wait` on a condition only the
    signed-in screen meets. Where it holds, the session is ready.
-2. **Otherwise `close` it.** Where the user said yes to signing in at Step 1's access check, show the browser
-   once: add `export AGENT_BROWSER_HEADED=1` to the file and `open` the address again. On a host with no
-   display, run `agent-browser dashboard start` too and give the user the address it prints, where the session
-   is shown and takes their input.
-3. **Wait for the signed-in condition in the foreground, as the one command running**: the `wait` from item 1
-   with `--timeout` set to `sign-in-wait` in milliseconds. The window is the user's until it returns.
-4. **Then hide the browser for the rest of the round**: `close` the session, take `AGENT_BROWSER_HEADED` out of
-   the file, `open` the address again and run item 1's `wait`. Where the hidden browser comes back signed out,
-   put the export back, `open` once more and drive that one window to Step 8.
-5. **When item 3's wait runs out, `close` the session.** Step 2 grades the scenarios that waited on it.
+2. **Otherwise `close` it.** Step 2 grades the scenarios that need it.
 
 **A scenario graded `NOT VERIFIED` for want of a signed-in session** has a `reason` and a `gaps[]` entry that
-say which of these stopped it: the stack delivers elsewhere, nobody could be asked, the user declined, or
-the wait ran out.
+say which of these stopped it: the stack delivers elsewhere, no sign-in is saved, or the saved one no longer holds.
 
 **Each stretch of a take runs in the session of the screen it shows.** A third party's screen is driven in that
 service's session, and a step the user takes on the product's own screens runs in the session signed in there;
