@@ -89,16 +89,21 @@ When the design leaves a detail open, choose it yourself and write the choice in
 `## Assumptions`. When the gap is a new component, library, contract or stored data, or
 anything hard to undo, it is an open item for step 4. Code that disproves the design is step 3's.
 
-**With no `design.md` in a run, the task is the design.** The run skipped the design stage. Before
-step 1, do what that stage would have done for the frames, then plan from the task:
+**In a run without a design, the task is the design.** A run has no design when it has no
+`design.md`, or when it skipped the design stage and the file is a draft that stage left when it
+was interrupted. Before step 1:
 
-1. **Clean up the design frames.** When `.yok/RUN/artifacts/design/INDEX.md` exists, run
+1. **Set a draft aside.** When `design.md` exists, run `yok orchestrate get skips --run RUN`. It
+   prints the paths the run skips, or exits 1 when it skips none. A path that names a block in the
+   run's `workflow.yaml` covers every stage in it. When the design stage is skipped, move
+   `design.md` from `artifacts/` up into `.yok/RUN/`, where no later stage reads it.
+2. **Clean up the design frames.** When `.yok/RUN/artifacts/design/INDEX.md` exists, run
    `yok orchestrate skill ref design.clean-frames` and follow it. Its widths are the ones the
    steps and `done` use.
-2. **Choose the fidelity.** Write the `Fidelity:` line of plan.md's `## Design Frames` yourself, as
+3. **Choose the fidelity.** Write the `Fidelity:` line of plan.md's `## Design Frames` yourself, as
    the **Screens** entry of `yok orchestrate skill ref design.design-doc` says. Where the project
    sets no value, add an `## Assumptions` line saying it is your reading of the frames.
-3. **Take the shape from the task.** Where a step below names the design's `Approach`, a decision
+4. **Take the shape from the task.** Where a step below names the design's `Approach`, a decision
    or a `Done when` check, take it from what `task` asks for, and treat what `task` leaves open as
    a detail the design left open.
 
@@ -144,7 +149,7 @@ people.
    do what its Brief says.`, where FILE is what `yok orchestrate skill ref --path planning.icon-reuse`
    prints. It writes `.yok/RUN/artifacts/icon-reuse.md`. Go straight on to item 2; step 5 collects it. An agent with no
    background sub-agents follows the brief itself, after step 3.
-2. Read `design.md` in full, then `task` and every file it names. In a run with no `design.md`,
+2. Read `design.md` in full, then `task` and every file it names. In a run without a design,
    start from `task`. A `design.md` that is there must have `status: approved`; in a run,
    otherwise finish the stage with that error. Standalone, with no approved `design.md`, run the
    `design` skill first.
