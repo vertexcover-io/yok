@@ -61,7 +61,7 @@ p { margin: 0; }
 <script type="module">
 import {
   checkSignedIn, classifyRun, describeCron, describeElapsed, describeStatus, describeSteps, fetchSignedIn,
-  formatUntil, formatZoned, iconSvg, mountFrame, mountProjectMenu, readRefusal, replaceIfChanged, showBadge, statusMark,
+  formatUntil, formatZoned, iconSvg, mountFrame, mountProjectMenu, opensOnSaved, readRefusal, replaceIfChanged, showBadge, statusMark,
 } from "/assets/shared.js";
 
 // busy: the schedules a Run now is out for; their buttons stay off through a redraw.
@@ -231,7 +231,7 @@ $("add").append(howToAdd());
 void loadSchedules();
 // A schedule fires on the server's own clock, so the list is read again as often as it looks.
 setInterval(loadSchedules, 15000);
-const [me] = await Promise.all([mountFrame(), mountProjectMenu($("project"), (project) => {
+const [me] = await Promise.all([mountFrame(), mountProjectMenu($("project"), opensOnSaved(["project"]), (project) => {
   view.project = project;
   render();
 })]);

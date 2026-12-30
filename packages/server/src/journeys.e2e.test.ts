@@ -387,6 +387,134 @@ describe("Home", () => {
     },
     JOURNEY_MS,
   );
+
+  const START = "yok:start";
+  const readStart = () => page.evaluate((key) => localStorage.getItem(key), START);
+  const keepStart = (text: string) =>
+    page.evaluate(([key, value]) => localStorage.setItem(key, value), [START, text] as const);
+
+  test(
+    "Home opens on the choices of the last run started, each project on its own last workflow, and a change of menu or a refused start is not remembered",
+    async () => {
+      const app = await start();
+      await addTestProject(app, "alpha");
+      await addTestProject(app, "beta");
+      const first = { project: "alpha", workflow: "task", asks: true };
+      await homePage.open(app.origin);
+      await becomes(() => homePage.choices(), first);
+
+      await homePage.startRun("Retry a declined card once", {
+        project: "alpha",
+        workflow: "regression",
+        asks: true,
+      });
+      const last = { project: "beta", workflow: "quick", asks: false };
+      await homePage.open(app.origin);
+      await homePage.pickProject("beta");
+      await becomes(async () => (await homePage.choices()).project, "beta");
+      await homePage.startRun("Round the price", last);
+
+      await homePage.open(app.origin);
+      await becomes(() => homePage.choices(), last);
+      await homePage.pickProject("alpha");
+      await becomes(() => homePage.choices(), {
+        project: "alpha",
+        workflow: "regression",
+        asks: false,
+      });
+
+      const { promise: isAnswered, resolve: answer } = Promise.withResolvers<void>();
+      await page.route("**/api/projects/beta/workflows", async (route) => {
+        await isAnswered;
+        await route.continue();
+      });
+      await homePage.pickProject("beta");
+      await page.locator("#workflow").selectOption("pr-fix");
+      answer();
+      await becomes(() => homePage.choices(), { ...last, workflow: "pr-fix" });
+
+      await page.route("**/api/runs", (route) =>
+        route.fulfill({ status: 409, json: { error: { message: "not now" } } }),
+      );
+      await homePage.pressStart("Say no", { project: "alpha", workflow: "pr-fix", asks: true });
+      await homePage.startError().waitFor();
+      await homePage.open(app.origin);
+      await becomes(() => homePage.choices(), last);
+      expect(JSON.parse((await readStart()) ?? "")).toEqual({
+        project: "beta",
+        workflows: { alpha: "regression", beta: "quick" },
+        interaction: false,
+      });
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a workflow picked while a project's list loads stands, even the one the menu was already on",
+    async () => {
+      const app = await start();
+      await addTestProject(app, "alpha");
+      await addTestProject(app, "beta");
+      await homePage.open(app.origin);
+      await keepStart(
+        JSON.stringify({
+          project: "alpha",
+          workflows: { alpha: "task", beta: "quick" },
+          interaction: true,
+        }),
+      );
+      const menu = page.locator("#workflow");
+      const picks = [
+        async () => {
+          await menu.selectOption("pr-fix");
+          await menu.selectOption("task");
+        },
+        () => homePage.workflowCards().filter({ hasText: "task" }).first().click(),
+      ];
+      for (const pick of picks) {
+        await homePage.open(app.origin);
+        await becomes(() => homePage.choices(), { project: "alpha", workflow: "task", asks: true });
+        const { promise: isAnswered, resolve: answer } = Promise.withResolvers<void>();
+        await page.route("**/api/projects/beta/workflows", async (route) => {
+          await isAnswered;
+          await route.continue();
+        });
+        await homePage.pickProject("beta");
+        await pick();
+        answer();
+        await becomes(() => homePage.choices(), { project: "beta", workflow: "task", asks: true });
+        await page.unroute("**/api/projects/beta/workflows");
+      }
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a remembered project that is gone, a workflow Home does not offer and text that is no start each open Home on its first choice",
+    async () => {
+      const app = await start();
+      await addTestProject(app, "alpha");
+      await addTestProject(app, "beta");
+      const first = { project: "alpha", workflow: "task", asks: true };
+      await homePage.open(app.origin);
+      const opensOn = async (saved: string, choices: typeof first) => {
+        await keepStart(saved);
+        await homePage.open(app.origin);
+        await becomes(() => homePage.choices(), choices);
+      };
+
+      const workflows = { alpha: "quick", beta: "setup", gone: "quick" };
+      const saved = { project: "beta", workflows, interaction: false };
+      await opensOn(JSON.stringify(saved), { ...first, project: "beta", asks: false });
+      await opensOn(JSON.stringify({ ...saved, project: "gone" }), {
+        project: "alpha",
+        workflow: "quick",
+        asks: false,
+      });
+      await opensOn('{"project":"beta"}', first);
+    },
+    JOURNEY_MS,
+  );
 });
 
 describe("notices", () => {
@@ -840,6 +968,150 @@ describe("Runs", () => {
     },
     2 * JOURNEY_MS,
   );
+
+  // shop and web hold a run of Asha's and one of Maya's each
+  const startTwoTeams = async (): Promise<TestApp & Readonly<{ asha: string; maya: string }>> => {
+    const app = await start();
+    const asha = await seedUser(app.storage, { name: "Asha", github: { id: 1, login: "asha" } });
+    const maya = await seedUser(app.storage, { name: "Maya", github: { id: 2, login: "maya" } });
+    for (const project of ["shop", "web"]) {
+      const cwd = await addTestProject(app, project);
+      for (const [name, user] of [
+        ["asha", asha],
+        ["maya", maya],
+      ]) {
+        const run = { user };
+        await addTestRun(app, { name: `${project}-${name}`, project, cwd, live: true, run });
+      }
+    }
+    return { ...app, asha, maya };
+  };
+  const EVERY = ["shop-asha", "shop-maya", "web-asha", "web-maya"];
+  const listed = async () => (await runsPage.names()).toSorted();
+  const menus = async () => ({
+    project: await runsPage.project(),
+    person: await runsPage.person(),
+    names: await listed(),
+  });
+  const everything = { project: "", person: "", names: EVERY };
+
+  test(
+    "Runs opens on the person and project picked last, in the address and with no step added to Back, never on the last sort, and Everyone and All projects forget them",
+    async () => {
+      const app = await startTwoTeams();
+      const mayaOnWeb = { project: "web", person: app.maya, names: ["web-maya"] };
+      await page.setViewportSize({ width: 1700, height: 900 });
+      await runsPage.open(app.origin);
+      await runsPage.pickPerson("Maya");
+      await runsPage.pickProject("web");
+      await runsPage.sortBy("Duration").click();
+      await becomes(menus, mayaOnWeb);
+
+      await homePage.open(app.origin);
+      await runsPage.open(app.origin);
+      await becomes(menus, mayaOnWeb);
+      await becomes(() => Object.fromEntries(new URLSearchParams(runsPage.query())), {
+        project: "web",
+        who: app.maya,
+      });
+      await runsPage.reload();
+      await becomes(menus, mayaOnWeb);
+      await page.goBack();
+      await homePage.startButton().waitFor();
+      await page.goForward();
+      await runsPage.isOpen();
+      await becomes(menus, mayaOnWeb);
+
+      await runsPage.pickPerson("Everyone");
+      await runsPage.reload();
+      await becomes(menus, { project: "web", person: "", names: ["web-asha", "web-maya"] });
+      await runsPage.pickProject("");
+      await runsPage.reload();
+      await becomes(menus, everything);
+      await runsPage.open(app.origin);
+      await becomes(menus, everything);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a link to Runs with any filter of its own shows just that, through a reload and after its filter is cleared, and leaves what was picked last alone",
+    async () => {
+      const app = await startTwoTeams();
+      await runsPage.open(app.origin);
+      await runsPage.pickPerson("Maya");
+      await runsPage.pickProject("web");
+
+      await runsPage.open(app.origin, "?project=shop");
+      const shop = { project: "shop", person: "", names: ["shop-asha", "shop-maya"] };
+      await becomes(menus, shop);
+      expect(runsPage.query()).toBe("?project=shop");
+      await runsPage.open(app.origin, `?who=${app.asha}`);
+      const asha = { project: "", person: app.asha, names: ["shop-asha", "web-asha"] };
+      await becomes(menus, asha);
+      // the page leaves its first sort and page out of the address
+      for (const query of ["?q=a", "?status=active", "?sort=started-down", "?page=1"]) {
+        await runsPage.open(app.origin, query);
+        await becomes(menus, everything);
+        await runsPage.reload();
+        await becomes(menus, everything);
+      }
+      await runsPage.open(app.origin, "?status=active");
+      await runsPage.filter("all");
+      await runsPage.reload();
+      await becomes(menus, everything);
+
+      await homePage.open(app.origin);
+      await runsPage.open(app.origin);
+      await becomes(menus, { project: "web", person: app.maya, names: ["web-maya"] });
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "Clear filters on a link forgets the person and project picked last as well",
+    async () => {
+      const app = await startTwoTeams();
+      await runsPage.open(app.origin);
+      await runsPage.pickPerson("Maya");
+      await runsPage.pickProject("web");
+      await runsPage.open(app.origin, "?q=zzz");
+      await runsPage.empty().getByRole("button").click();
+      await becomes(menus, everything);
+      await runsPage.reload();
+      await becomes(menus, everything);
+      await homePage.open(app.origin);
+      await runsPage.open(app.origin);
+      await becomes(menus, everything);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a remembered project that is gone and a remembered person with no runs left count as none, in the menus, the list and the address",
+    async () => {
+      const app = await startTwoTeams();
+      await runsPage.open(app.origin);
+      const keep = (project: string, person: string) =>
+        page.evaluate(
+          (picked) => {
+            localStorage.setItem("yok:project", picked.project);
+            localStorage.setItem("yok:person", picked.person);
+          },
+          { project, person },
+        );
+      await keep("gone", "nobody");
+      await runsPage.open(app.origin);
+      await becomes(menus, everything);
+      expect(runsPage.query()).toBe("");
+
+      await keep("shop", "nobody");
+      await runsPage.open(app.origin);
+      await becomes(menus, { project: "shop", person: "", names: ["shop-asha", "shop-maya"] });
+      expect(runsPage.query()).toBe("?project=shop");
+    },
+    JOURNEY_MS,
+  );
 });
 
 describe("Automations", () => {
@@ -856,28 +1128,75 @@ describe("Automations", () => {
     "",
   ].join("\n");
 
+  const addSchedule = async (app: TestApp, project: string, name: string, cwd: string) => {
+    const saved = await app.storage.triggers.save({
+      name,
+      project,
+      workflow: join(cwd, `${name}.yaml`),
+      config: null,
+      cron: "30 1 * * 1-5",
+      timezone: "UTC",
+      nextFireAt: new Date(Date.now() + 5 * 3_600_000).toISOString(),
+    });
+    if (!saved.ok) throw new Error(`${name} was not saved`);
+    return saved.value;
+  };
+
+  test(
+    "Automations opens on the project picked last, there or on Runs, but a link shows its own, and All projects and a project that is gone show every schedule",
+    async () => {
+      const app = await start();
+      for (const [project, name] of [
+        ["shop", "nightly"],
+        ["web", "digest"],
+      ] as const) {
+        const cwd = await addTestProject(app, project);
+        await addSchedule(app, project, name, cwd);
+        await addTestRun(app, { name: `${project}-one`, project, cwd, live: true });
+      }
+      const shown = async () => ({
+        project: await automationsPage.project(),
+        names: (await automationsPage.names()).toSorted(),
+      });
+      const every = { project: "", names: ["digest", "nightly"] };
+
+      await automationsPage.open(app.origin);
+      await automationsPage.pickProject("shop");
+      await runsPage.open(app.origin);
+      await becomes(() => runsPage.names(), ["shop-one"]);
+      await runsPage.pickProject("web");
+      await automationsPage.open(app.origin);
+      await becomes(shown, { project: "web", names: ["digest"] });
+      expect(automationsPage.query()).toBe("?project=web");
+
+      await automationsPage.open(app.origin, "?project=shop");
+      await becomes(shown, { project: "shop", names: ["nightly"] });
+      await automationsPage.open(app.origin);
+      await becomes(shown, { project: "web", names: ["digest"] });
+
+      await automationsPage.pickProject("");
+      await automationsPage.reload();
+      await becomes(shown, every);
+      await automationsPage.open(app.origin);
+      await becomes(shown, every);
+
+      await page.evaluate(() => localStorage.setItem("yok:project", "gone"));
+      await automationsPage.open(app.origin);
+      await becomes(shown, every);
+      expect(automationsPage.query()).toBe("");
+    },
+    JOURNEY_MS,
+  );
+
   test(
     "SC22: each schedule shows its next run and last result, a run that could not start says why, the picked project stays through a reload, and Run now links the run it started",
     async () => {
       const app = await start();
       const shop = await addTestProject(app, "shop", { "nightly.yaml": NIGHTLY });
       const web = await addTestProject(app, "web");
-      const schedule = async (project: string, name: string, cwd: string) => {
-        const saved = await app.storage.triggers.save({
-          name,
-          project,
-          workflow: join(cwd, `${name}.yaml`),
-          config: null,
-          cron: "30 1 * * 1-5",
-          timezone: "UTC",
-          nextFireAt: new Date(Date.now() + 5 * 3_600_000).toISOString(),
-        });
-        if (!saved.ok) throw new Error(`${name} was not saved`);
-        return saved.value;
-      };
-      await schedule("shop", "nightly", shop);
-      const digest = await schedule("web", "digest", web);
-      const audit = await schedule("web", "audit", web);
+      await addSchedule(app, "shop", "nightly", shop);
+      const digest = await addSchedule(app, "web", "digest", web);
+      const audit = await addSchedule(app, "web", "audit", web);
       await app.storage.triggers.appendFire({
         triggerId: audit.id,
         slot: since,

@@ -30,9 +30,12 @@ yok view RUN_NAME     # one run
 
 **Needs you** on Home lists only your own runs, and each has a button that opens what it waits for. A run that waits out a usage limit is not there. It is under **Working now**, with the time it goes on.
 
+**Runs** opens on the person and the project you picked last in this browser, and **Automations** on the same project. Pick **Everyone** or **All projects** to see all of them again.
+
 On **Runs**:
 
 - **To find a run,** press `/` and type part of its name, prompt or project. Or pick a status, a person or a project.
+- **To send someone what you see,** copy the page's address, which holds the filters and the sort. With at least one of those in it, it opens the same for them, whatever they picked themselves. Without any, it opens on their own person and project.
 - **To see what holds one up,** read its status: **Blocked** waits for you, and **Paused** goes on by itself. The line under it says the stage. Press **Blocked: Approval** to open the file.
 - **To bring one back,** press **Retry** on a failed run, or **Resume** on a cancelled one.
 - **To move to your terminal,** open the run and press its id on **Overview**, then paste. You get the right command for its state: attach, resume or retry.

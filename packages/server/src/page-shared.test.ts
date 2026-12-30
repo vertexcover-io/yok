@@ -40,6 +40,7 @@ import {
   orderWorkflows,
   orderWorking,
   parseRunAddress,
+  parseStart,
   type RunFilter,
   type RunPlace,
   type RunSort,
@@ -911,5 +912,25 @@ describe("what a browser remembers", () => {
       "yok-viewer:pr-tab",
       "yok-viewer:merge-method",
     ]);
+  });
+
+  test("the last start reads back whole, and text of any other shape is no start at all", () => {
+    const start = { project: "yok", workflows: { yok: "quick" }, interaction: false };
+    expect(parseStart(JSON.stringify(start))).toEqual(start);
+    const others = [
+      null,
+      "",
+      "{",
+      "null",
+      "[]",
+      '"yok"',
+      JSON.stringify({ project: "yok", workflows: {} }),
+      JSON.stringify({ ...start, project: 7 }),
+      JSON.stringify({ ...start, workflows: null }),
+      JSON.stringify({ ...start, workflows: ["quick"] }),
+      JSON.stringify({ ...start, workflows: { yok: 1 } }),
+      JSON.stringify({ ...start, interaction: "no" }),
+    ];
+    expect(others.map(parseStart)).toEqual(others.map(() => null));
   });
 });

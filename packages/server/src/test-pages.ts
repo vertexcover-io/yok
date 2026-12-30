@@ -45,6 +45,15 @@ export const homePage = {
   },
   startButton: () => page.locator("#startBtn"),
   pickProject: (name: string) => page.locator("#project").selectOption(name),
+  // what the start box is set to, once the picked project's workflows are in
+  choices: async (): Promise<StartChoices> => {
+    await page.locator("#startBtn:enabled").waitFor();
+    return {
+      project: await page.locator("#project").inputValue(),
+      workflow: await page.locator("#workflow").inputValue(),
+      asks: await page.locator("#interaction").isChecked(),
+    };
+  },
   offeredWorkflows: () =>
     page
       .locator("#workflow option")
@@ -73,6 +82,8 @@ const projectMenu = {
   project: () => page.locator("#project").inputValue(),
   pickProject: (name: string) => page.locator("#project").selectOption(name),
   projectInAddress: () => new URL(page.url()).searchParams.get("project"),
+  // the part of the address after ?
+  query: () => new URL(page.url()).search,
 };
 
 export const runsPage = {
@@ -86,6 +97,8 @@ export const runsPage = {
     await page.reload();
     await runsPage.isOpen();
   },
+  person: () => page.locator("#who").inputValue(),
+  pickPerson: (name: string) => page.locator("#who").selectOption({ label: name }),
   names: () => texts("#list .item a.open"),
   row: (run: string) => page.locator("#list .item", { hasText: run }),
   empty: () => page.locator("#list .empty"),
@@ -135,8 +148,8 @@ export const runsPage = {
 
 export const automationsPage = {
   ...projectMenu,
-  open: async (origin: string): Promise<void> => {
-    await page.goto(`${origin}/automations`);
+  open: async (origin: string, query = ""): Promise<void> => {
+    await page.goto(`${origin}/automations${query}`);
     await automationsPage.isOpen();
   },
   isOpen: () => waitOpen("Automations", page.locator("#list .item")),

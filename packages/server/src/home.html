@@ -122,11 +122,12 @@ p { margin: 0; }
 import {
   BLOCKER_WORDS, cellBar, checkSignedIn, classifyRun, describeBlocker, describePosition, describeSource,
   describeStatus, describeSteps, FIRST_WORKFLOWS, fetchSignedIn, fetchWhenUp, formatElapsed, isWaitingOnMe, keepScroll, mountFrame,
-  nameStarter, nameStep, orderWaiting, orderWorkflows, orderWorking, readErrorMessage, readRefusal, readTops, replaceIfChanged, showBadge, showTops, statusMark, stepBar,
+  nameStarter, nameStep, orderWaiting, orderWorkflows, orderWorking, parseStart, readErrorMessage, readRefusal, readSaved, readTops, replaceIfChanged, SAVED, save, showBadge, showTops, statusMark, stepBar,
 } from "/assets/shared.js";
 
 // reading: the picked project's workflows are on their way, and the list shown is another project's
-const view = { runs: null, me: null, projects: null, workflows: [], reading: false, starting: false };
+// isPicked: the person picked a workflow since the page last asked for a project's workflows
+const view = { runs: null, me: null, projects: null, workflows: [], reading: false, isPicked: false, starting: false };
 const $ = (id) => document.getElementById(id);
 
 const el = (tag, props = {}, children = []) => {
@@ -175,6 +176,7 @@ const workflowCard = ({ name, workflow, description, steps }) => {
   ]);
   card.setAttribute("aria-pressed", String($("workflow").value === workflow));
   card.addEventListener("click", () => {
+    view.isPicked = true;
     pickWorkflow(workflow);
     $("task").focus();
   });
@@ -188,26 +190,32 @@ const drawCards = () => {
 };
 
 // The box has one text field, so it offers the workflows that need a prompt and nothing else.
-const showWorkflows = ({ workflows, warnings }) => {
-  const picked = $("workflow").value;
+// It picks the first of WANTED that it offers, else the first in the list.
+const showWorkflows = ({ workflows, warnings }, wanted) => {
   view.workflows = orderWorkflows(workflows.filter(({ required }) => required.length === 1 && required[0] === "prompt"));
   $("workflow").replaceChildren(...view.workflows.map(({ name, workflow, steps }) =>
     el("option", { value: workflow, textContent: `${name}, ${steps} ${steps === 1 ? "step" : "steps"}` })));
   drawWarnings(warnings);
-  const kept = view.workflows.some(({ workflow }) => workflow === picked);
-  pickWorkflow(kept ? picked : (view.workflows[0]?.workflow ?? ""));
+  const offered = view.workflows.map(({ workflow }) => workflow);
+  pickWorkflow(wanted.find((workflow) => offered.includes(workflow)) ?? offered[0] ?? "");
 };
+
+const lastStart = () => parseStart(readSaved(SAVED.start));
 
 const loadWorkflows = async () => {
   const project = $("project").value;
   view.reading = true;
+  view.isPicked = false;
   drawStartButton();
   const res = await fetchWhenUp(`/api/projects/${encodeURIComponent(project)}/workflows`);
   const list = res.ok ? await res.json() : { workflows: [], warnings: [await readErrorMessage(res)] };
   // another project may have been picked while this one's list was on its way
   if ($("project").value !== project) return;
   view.reading = false;
-  showWorkflows(list);
+  const shown = $("workflow").value;
+  const saved = lastStart()?.workflows[project];
+  // one the person picked while the list was on its way stands
+  showWorkflows(list, view.isPicked ? [shown, saved] : [saved, shown]);
   render();
 };
 
@@ -217,6 +225,8 @@ const loadProjects = async () => {
   const { projects } = await res.json();
   view.projects = projects.filter(({ status }) => status === "ready").map(({ name }) => name);
   $("project").replaceChildren(...view.projects.map((name) => el("option", { value: name, textContent: name })));
+  const saved = lastStart()?.project;
+  if (view.projects.includes(saved)) $("project").value = saved;
   render();
   if (view.projects.length === 0) {
     $("startNote").textContent = "No projects yet. Add one with yok project add.";
@@ -232,17 +242,22 @@ const startRun = async () => {
   drawStartButton();
   showStartError("");
   $("startNote").replaceChildren();
+  const project = $("project").value;
+  const workflow = $("workflow").value;
+  const interaction = $("interaction").checked;
   const res = await fetchSignedIn("/api/runs", {
     method: "POST",
     headers: { "content-type": "application/json", "x-yok-source": "web" },
     body: JSON.stringify({
-      project: $("project").value,
-      workflow: $("workflow").value,
+      project,
+      workflow,
       inputs: { prompt },
-      policies: { interaction: $("interaction").checked },
+      policies: { interaction },
     }),
   }).catch(() => null);
   if (res?.ok) {
+    const workflows = { ...lastStart()?.workflows, [project]: workflow };
+    save(SAVED.start, JSON.stringify({ project, workflows, interaction }));
     const { run, note } = await res.json();
     const href = `/runs/${encodeURIComponent(run.id)}`;
     if (note === undefined) return location.assign(href);
@@ -363,12 +378,16 @@ const streamRuns = () => {
 };
 
 $("project").addEventListener("change", loadWorkflows);
-$("workflow").addEventListener("change", () => pickWorkflow($("workflow").value));
+$("workflow").addEventListener("change", () => {
+  view.isPicked = true;
+  pickWorkflow($("workflow").value);
+});
 $("start").addEventListener("submit", (event) => {
   event.preventDefault();
   startRun();
 });
 setInterval(render, 15000);
+$("interaction").checked = lastStart()?.interaction ?? $("interaction").checked;
 // read before the page writes a scroll for the first time
 const scroll = history.state?.scroll ?? {};
 keepScroll(() => readTops([]));
