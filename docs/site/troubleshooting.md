@@ -23,7 +23,11 @@ See [Get a run going again](./get-a-run-going-again.md).
 
 - **On GitHub:** `gh auth status` must show you signed in.
 - **On Bitbucket:** check [the token](./git-providers.md#bitbucket).
-- **QA ended `BLOCKED`:** yok could not test the change, so it published nothing. The run's page says why. Often the app would not start; check [`environments`](./config-file.md#environments).
+
+## The pull request says QA is `BLOCKED` or `FAIL`
+
+- **`BLOCKED`:** yok could not test the change, and the pull request says why. Often the app would not start; check [`environments`](./config-file.md#environments).
+- **`FAIL`:** bugs were left after the last QA round. They are in the QA report, on the run's page under **Artifacts**.
 
 ## `.worktrees/` is getting big
 

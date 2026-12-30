@@ -87,7 +87,8 @@ On a device walk, three more rules:
    recordings and the return name them.
 
 A step that exits non-zero is retried once when its output says the failure was transient. A stack that still
-will not come up is SKILL.md's `no-infra:` block, its `reason` quoting the command as it ran.
+will not come up is SKILL.md's `no-infra:` block, its `reason` quoting the command as it ran, with `***` in
+place of any password, token or key.
 
 ## Fill the placeholders
 

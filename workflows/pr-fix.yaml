@@ -120,9 +120,10 @@ nodes:
     action: compact
     prompt: "Keep the review findings and the workspace path."
 
+  # As in task.yaml: a FAIL gets a fix and another round, and the last round ends the loop either way.
   - id: qa-loop
     type: loop
-    until: "{{ iteration.nodes.qa.output.status != 'FAIL' }}"
+    until: "{{ iteration.nodes.qa.output.status != 'FAIL' or iteration.index == iteration.max }}"
     maxIterations: 4
     input:
       workspace: "{{ nodes.create-workspace.output }}"

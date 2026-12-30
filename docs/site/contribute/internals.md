@@ -17,7 +17,7 @@ Yok checks a skip before it stores it ([checkSkips](https://github.com/vertexcov
 - a later expression reads its input or output without first checking `nodes.X.status` in the same expression, or without a `??` fallback;
 - a later stage needs, and has not marked optional, an artifact the node writes.
 
-task.yaml's `publish` shows the guarded form: <code v-pre>when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"</code> and <code v-pre>qa: "{{ nodes.qa-loop.output ?? null }}"</code>. [ADR 0024](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0024-a-per-run-skip-is-checked-before-it-is-stored.md).
+task.yaml's `publish` shows the fallback form: <code v-pre>qa: "{{ nodes.qa-loop.output ?? null }}"</code>. [ADR 0024](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0024-a-per-run-skip-is-checked-before-it-is-stored.md).
 
 ## Stage
 

@@ -264,17 +264,17 @@ Every node in `task.yaml` goes through hops 4 and 5 the same way. Here is what e
 | `implement` | implement | deep | task, workspace, consumes `plan` | `implementation` artifact, commits in the worktree |
 | `review-loop` | loop of the `fix-round` group (`compact-before-fix` + `fix`) + `code-review` | deep | workspace | `verdict` APPROVED or CHANGES_REQUESTED, `findings` |
 | `qa-loop` | loop of `fix` + `qa` | deep | workspace, task | `status` of PASS, FAIL or BLOCKED, `bugs` |
-| `publish.commit` | git-commit | deep | workspace | tidy commits, only if qa was not BLOCKED |
+| `publish.commit` | git-commit | deep | workspace | tidy commits, whatever the qa verdict |
 | `publish.pr` | visual-pr | deep | workspace, task, consumes `plan` and `proof-report` | the open pull request |
 | `retro` | retro | deep | nothing | a report of what the harness itself got wrong |
 
 Four nodes do something the others do not.
 
-**`qa-loop` is a loop node.** Its children are `fix` and `qa`. `fix` has <code v-pre>when: "{{ iteration.index &gt; 1 }}"</code>, so on the first pass `next` records it as skipped and hands out `qa` straight away. If `qa` reports `FAIL`, the loop's `until` is false, so the next pass runs `fix` (the `fix` skill) with <code v-pre>fixes: "{{ iteration.previous.bugs }}"</code>, then `qa` again. It stops after a pass that is not `FAIL`, or after four passes.
+**`qa-loop` is a loop node.** Its children are `fix` and `qa`. `fix` has <code v-pre>when: "{{ iteration.index &gt; 1 }}"</code>, so on the first pass `next` records it as skipped and hands out `qa` straight away. If `qa` reports `FAIL`, the loop's `until` is false, so the next pass runs `fix` (the `fix` skill) with <code v-pre>fixes: "{{ iteration.previous.bugs }}"</code>, then `qa` again. It stops after a pass that is not `FAIL`, or after four passes: `until` also holds on the last pass, so bugs that are left never fail the run.
 
 **`review-loop` works the same way, at most twice.** Pass 1 skips the `fix-round` group (its `when` is `iteration.index > 1`) and runs `code-review` alone. If its `verdict` is `CHANGES_REQUESTED`, pass 2 runs `fix-round`: it compacts the session (`compact-before-fix`), runs `fix` with <code v-pre>fixes: "{{ iteration.previous.findings }}"</code>, then runs `code-review` with `round: 2` and <code v-pre>previous: "{{ iteration.previous }}"</code>. That review covers only the fix commits, starting from the head each repo was at in `previous.reviewed`. `until` also holds on the last pass, so running out of passes never fails the run.
 
-**`publish` has a `when`.** <code v-pre>"{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"</code>. BLOCKED means qa could not verify at all, so nothing is published; a qa the person skipped with `--skip qa-loop` lets publish run, and `pr` gets `qa: null`. `publish` is a `group` holding `commit` and `pr`, so skipping it skips both; a skip never spreads to the node below on its own.
+**`publish` is a `group`** holding `commit` and `pr`, so skipping it skips both; a skip never spreads to the node below on its own. It runs whatever qa's verdict: after a FAIL or a BLOCKED, meaning qa could not verify at all, the pull request still opens and its QA section says so. A qa the person skipped with `--skip qa-loop` gives `pr` `qa: null`.
 
 **`retro` has `always: true` and `allowFailure: true`.** It runs even when an earlier node failed, so a broken run still gets audited. If retro itself fails, the run's status does not change.
 

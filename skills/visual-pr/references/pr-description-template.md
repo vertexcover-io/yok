@@ -20,7 +20,7 @@ Include only when the input holds `qa`. When `qa` is null, QA was skipped for th
 the one sentence `QA was skipped for this run.` and claim no verification. Otherwise open with
 one sentence naming the verdict and what it means: PASS, QA verified every requirement it
 drove; PARTIAL, QA could not verify some requirements and nothing failed; FAIL, QA found bugs
-the fix rounds did not close. On PARTIAL, follow it with one bullet per `gaps[]` entry,
+the fix rounds did not close; BLOCKED, QA could not test the change, with its `reason`. On PARTIAL, follow it with one bullet per `gaps[]` entry,
 `- REQ: MECHANISM`, where REQ is the entry's `req` and MECHANISM says in plain words what kept
 it from being tested. When `qa` holds `needsRule` items, a PASS reads "passed with N open questions", and on any
 verdict each item is one bullet, `- Open question, SCREEN: QUESTION`. Name the proof report by its local path, `.yok/RUN/artifacts/` followed

@@ -133,9 +133,11 @@ nodes:
     action: compact
     prompt: "Keep the review findings and the workspace path."
 
+  # A FAIL gets a fix, then another round. It stops on any other verdict, or after its last round with
+  # the bugs left in the QA report: the run goes on either way, and the pull request says how QA ended.
   - id: qa-loop
     type: loop
-    until: "{{ iteration.nodes.qa.output.status != 'FAIL' }}"
+    until: "{{ iteration.nodes.qa.output.status != 'FAIL' or iteration.index == iteration.max }}"
     maxIterations: 4
     input:
       workspace: "{{ nodes.create-workspace.output }}"
@@ -164,11 +166,10 @@ nodes:
           round: "{{ iteration.index }}"
           rounds: "{{ iteration.max }}"
 
-  # A BLOCKED qa could not verify the change, so nothing is published: commit and pr are skipped
-  # together. A qa the person skipped (`--skip qa-loop`) passes, and pr gets qa: null.
+  # Runs whatever QA's verdict, which pr writes in the pull request. A qa the person skipped
+  # (`--skip qa-loop`) gives pr qa: null.
   - id: publish
     type: group
-    when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ nodes.ticket-fetcher.output.task }}"

@@ -4,7 +4,7 @@ Proves a feature works by driving it: a real browser for anything with a screen,
 
 ## When it runs
 
-The `task` workflow runs it as the `qa` stage inside a loop after the review loop, up to four rounds: on FAIL, `fix` repairs the reported bugs and qa runs again. A BLOCKED verdict skips commit and PR. `quick` has no qa stage.
+The `task` workflow runs it as the `qa` stage inside a loop after the review loop, up to four rounds: on FAIL, `fix` repairs the reported bugs and qa runs again. Whatever the last verdict, BLOCKED and a FAIL on the fourth round included, the run goes on to commit and open the pull request, whose QA section names the verdict. `quick` has no qa stage.
 
 Standalone, invoke it with `/yok:qa` in Claude Code or `$yok:qa` in Codex, or say "verify this" or "ready to ship".
 
