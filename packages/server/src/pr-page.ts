@@ -65,7 +65,6 @@ import {
   joinThreads,
   leaveThreads,
   loadThreads,
-  pickForAgent,
   pullRequestPath,
   readAgentRefusal,
   refreshQuestions,
@@ -676,13 +675,17 @@ const drawPullRequestFile = (
     expansionLineCount: 20,
     enableLineSelection: true,
     enableGutterUtility: true,
-    onLineSelectionEnd: (range) => void askOnLines(tab, name, range),
+    onLineSelectionEnd: (range) => {
+      markPicked(tab, { path: name, range });
+      // no hover shows a finger the +
+      if (pointer.isTouch) commentOnLines(tab, name, range);
+    },
     onGutterUtilityClick: (range) => commentOnLines(tab, name, range),
     loadDiffFiles: (diff) => loadWholeFiles(tab, mergeBase, diff),
     renderCustomHeader: (diff) => fileHeader(tab, diff, commentOnFileButton(tab, name)),
     renderAnnotation: (annotation) => annotation.metadata.node,
   });
-  pickSelectedText(tab, name, box);
+  followSelectedText(tab, name, box);
   diffs.append(fileSlot, box);
   tab.threads.redrawFile.set(name, () => redraw(tab, name));
 };
@@ -692,7 +695,7 @@ const drawPullRequestFile = (
 const SIDES = { deletions: "old", additions: "new" } as const;
 
 // @pierre/diffs reports a picked range but not where it is on screen, so the box opens at the pointer.
-const pointer = { x: 0, y: 0 };
+const pointer = { x: 0, y: 0, isTouch: false };
 
 const describePlace = (place: CodePlace): string => {
   if (place.line === null) return place.path;
@@ -765,6 +768,7 @@ const commentOnCode = (tab: Tab, place: CodePlace): void =>
       await loadThreads(tab.runId, tab.entry.repo);
       return showSentInPanel(audience, findThreadId(tab.entry.repo, id));
     },
+    closed: clearPicked,
   });
 
 const commentOnPullRequest = (tab: Tab, button: HTMLElement): void => {
@@ -792,6 +796,7 @@ const commentOnPullRequest = (tab: Tab, button: HTMLElement): void => {
       }
       return showSentInPanel(audience, id);
     },
+    closed: clearPicked,
   });
 };
 
@@ -803,47 +808,27 @@ const readRange = (path: string, range: SelectedLineRange): CodePlace => {
   return { path, side, startLine: first === line ? null : first, line };
 };
 
-const commentOnLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
-  if (range !== null) commentOnCode(tab, readRange(path, range));
-};
+type PickedLines = Readonly<{ path: string; range: SelectedLineRange | null }>;
 
-const QUOTED_LINES = 4;
-
-// The picked code as the box shows it: without the indent its lines share, and cut when long.
-const quoteCode = (snippet: string): string | null => {
-  const lines = snippet.trimEnd().split("\n");
-  const indents = lines.filter((line) => line.trim() !== "").map((line) => line.search(/\S/));
-  if (indents.length === 0) return null;
-  const shown = lines.map((line) => line.slice(Math.min(...indents)));
-  if (shown.length <= QUOTED_LINES) return shown.join("\n");
-  const kept = shown.slice(0, QUOTED_LINES - 1);
-  return [...kept, `… ${shown.length - kept.length} more lines`].join("\n");
-};
-
-// Picked lines are what the panel's box asks about next. Where that box takes no question, the
-// comment box opens, which can also write to the team; not for selected words, which a person may
-// only want to copy.
-const askOnLines = async (
-  tab: Tab,
-  path: string,
-  range: SelectedLineRange | null,
-  isWords = false,
-): Promise<void> => {
-  if (range === null) {
-    pickForAgent(null);
-    return;
+// Marks the picked lines, which the + of @pierre/diffs then takes, or none for null. One range is
+// picked at a time, so no other file keeps a mark.
+const markPicked = (view: CodeView, picked: PickedLines | null): void => {
+  for (const [name, { instance }] of view.files) {
+    const range = name === picked?.path ? picked.range : null;
+    instance.setSelectedLines(range, { notify: false });
   }
-  const place = readRange(path, range);
-  const lines = place.startLine === null ? place.line : `${place.startLine}-${place.line}`;
-  const picked = {
-    path,
-    label: `${path.split("/").at(-1)}:${lines}`,
-    quote: quoteCode(await readSnippet(tab, place)),
-    isWords,
-    post: (text: string) => askAgent(tab, place, text),
-    drop: () => tab.files.get(path)?.instance.setSelectedLines(null, { notify: false }),
-  };
-  if (!pickForAgent(picked) && !isWords) commentOnCode(tab, place);
+};
+
+// The code on screen may have been drawn anew since a comment box opened over it.
+export const clearPicked = (): void => {
+  if (code !== null) markPicked(code, null);
+};
+
+const commentOnLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
+  if (range === null) return;
+  commentOnCode(tab, readRange(path, range));
+  // a box that was open took the mark with it as it closed
+  markPicked(tab, { path, range });
 };
 
 type LineEnd = Readonly<{ line: number; side: "additions" | "deletions" }>;
@@ -860,21 +845,27 @@ const lineUnder = (event: PointerEvent, attribute: string): LineEnd | null => {
   return { line: Number(row.getAttribute(attribute)), side: isOld ? "deletions" : "additions" };
 };
 
+// a hand that only presses still moves the pointer this many pixels
+const PRESS_SLIP = 3;
+
 // @pierre/diffs picks lines only from their numbers. Selecting the code's own text picks the lines
-// it passes too, and leaves the text selected.
-const pickSelectedText = (tab: Tab, path: string, box: HTMLElement): void => {
-  let from: LineEnd | null = null;
+// it passes too, and leaves the text selected; a press with no drag picks none.
+const followSelectedText = (tab: Tab, path: string, box: HTMLElement): void => {
+  let from: (LineEnd & Readonly<{ x: number; y: number }>) | null = null;
   box.addEventListener("pointerdown", (event) => {
-    from = event.button === 0 ? lineUnder(event, "data-line") : null;
+    const under = event.button === 0 ? lineUnder(event, "data-line") : null;
+    from = under && { ...under, x: event.clientX, y: event.clientY };
   });
   box.addEventListener("pointerup", (event) => {
     const start = from;
     const end = lineUnder(event, "data-line") ?? lineUnder(event, "data-column-number");
     from = null;
-    if (start === null || end === null || String(getSelection()).trim() === "") return;
+    if (start === null || end === null) return;
+    // words selected before the press are still selected here
+    const isDrag = Math.hypot(event.clientX - start.x, event.clientY - start.y) > PRESS_SLIP;
+    const hasWords = isDrag && String(getSelection()).trim() !== "";
     const range = { start: start.line, side: start.side, end: end.line, endSide: end.side };
-    tab.files.get(path)?.instance.setSelectedLines(range, { notify: false });
-    void askOnLines(tab, path, range, true);
+    markPicked(tab, hasWords ? { path, range } : null);
   });
 };
 
@@ -892,6 +883,7 @@ document.addEventListener(
   (event) => {
     pointer.x = event.clientX;
     pointer.y = event.clientY;
+    pointer.isTouch = event.pointerType === "touch";
   },
   true,
 );
@@ -909,6 +901,7 @@ document.addEventListener(
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   closePops();
+  clearPicked();
 });
 
 // ---- the buttons over the code

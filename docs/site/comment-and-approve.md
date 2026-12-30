@@ -8,8 +8,8 @@ Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. 
 
 ## Comment
 
-1. Select the words you mean, and press **Comment** or the `C` key. Or point at a paragraph, a list item, a table row or a diagram, and press the **+** beside it.
-2. Write your comment.
+1. Select the words you mean, and press the **+** beside them or the `C` key. Or point at a paragraph, a list item, a table row or a diagram, and press the **+** beside it.
+2. Write your comment or question in the box that opens, which quotes what you picked.
 3. Pick who it is for: **Agent** or **Team**.
 4. Press **Send**. Your comment shows in the panel on the right.
 
@@ -39,10 +39,10 @@ Type in the box beside the run and press **Send**, such as "why did you add a ne
 | What is open | Your question is about |
 |---|---|
 | **Overview**, **Activity**, **Terminal** or **Sessions** | the entire run |
-| **Artifacts** | the open file, or the words you selected in it |
-| **Code** | the repository and its branch, or the lines of its pull request you selected |
+| **Artifacts** | the open file |
+| **Code** | the repository and its branch |
 
-Press **×** to ask about the whole file or repository again. The answer comes back above the box. Until then, the line under your question says how long it has waited.
+Selecting words or lines does not change that. To ask about them alone, press the **+** beside them. The answer comes back above the box. Until then, the line under your question says how long it has waited.
 
 If the answer comes where you cannot see it, a notice in the corner says **Agent answered**. Press **Open** to go to it. The notice stays until you do, reach the answer another way, or close it with **×**.
 
@@ -62,9 +62,9 @@ A comment moves to **Outdated** when its words leave the file, or when the first
 
 ## Comment on code
 
-Lines and files take comments once the repository has a pull request on GitHub. Until then, the box asks about the whole repository.
+Lines and files take comments once the repository has a pull request on GitHub. Until then, ask about the whole repository in the box beside the run.
 
-Open **Code** and press the **+** beside a line of code, or press **Comment on file**. To comment on several lines, select them first: drag over the code, or over the line numbers. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.
+Open **Code** and press the **+** beside a line of code, or press **Comment on file**. To comment on several lines, drag over the code or over the line numbers, then press the **+** beside the last of them. On a touch screen, the box opens as soon as you pick lines by their numbers. A press on the code clears the lines you picked. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.
 
 Every comment on the pull request in GitHub shows on the panel's **Team** side. The code holds only a small mark with the writer's name. Press it to open the comment in the panel, or press what the comment is on, in the panel, to find it in the code.
 
