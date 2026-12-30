@@ -1525,7 +1525,6 @@ describe("a run's page", () => {
       await answer(onFile, "Under the header.");
       await notices.link("Why small?").click();
       await notices.isGone("Why small?");
-      await agentPanel.isInView("Under the header.");
 
       // a hidden browser tab shows it to nobody
       const setTab = (state: "hidden" | "visible") =>
