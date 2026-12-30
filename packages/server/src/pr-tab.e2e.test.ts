@@ -754,6 +754,12 @@ describe("PR tab in a browser", () => {
     } finally {
       discussionError = null;
     }
+    await page.route("**/pull-requests", (route) =>
+      route.fulfill({ status: 500, body: "the list is out of reach" }),
+    );
+    await load("IC_2");
+    await expectPage(notice).toContainText("the list is out of reach");
+    await page.unroute("**/pull-requests");
     // the address still names it, so a reload finds it
     await page.reload();
     await shows("IC_2", "team", "One more thing.");
