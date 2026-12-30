@@ -1348,13 +1348,93 @@ export const notify = (notice: Notice): void => {
   if (duration !== "until-handled") removeLater(drawn, duration);
 };
 
-// Fills a Project menu and keeps the choice in the page's address, so it survives a reload and can
-// be shared. onChange also gets the first choice; an empty string is every project, which a name
-// that is not a project counts as.
+// What the pages remember in this browser. Each choice has a key of its own, so two tabs do not
+// write over each other's and one bad value spoils one choice.
+export const SAVED = {
+  start: "yok:start",
+  project: "yok:project",
+  person: "yok:person",
+  files: "yok-viewer:files",
+  sessionTools: "yok-viewer:session-tools",
+  panel: "yok-viewer:panel",
+  commentsWidth: "yok-viewer:comments-width",
+  diffStyle: "yok-viewer:diff-style",
+  filesWidth: "yok-viewer:files-width",
+  prTab: "yok-viewer:pr-tab",
+  mergeMethod: "yok-viewer:merge-method",
+} as const;
+type SavedKey = (typeof SAVED)[keyof typeof SAVED] | `yok-viewer:pull-request:${string}`;
+
+// A browser can block storage, and then nothing is saved.
+export const readSaved = (key: SavedKey): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+export const save = (key: SavedKey, value: string | null): void => {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {}
+};
+
+// The choices of the last run started on Home, with the last workflow of each project.
+export type SavedStart = Readonly<{
+  project: string;
+  workflows: Readonly<Record<string, string>>;
+  interaction: boolean;
+}>;
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isSavedStart = (value: unknown): value is SavedStart =>
+  isRecord(value) &&
+  typeof value.project === "string" &&
+  typeof value.interaction === "boolean" &&
+  isRecord(value.workflows) &&
+  Object.values(value.workflows).every((workflow) => typeof workflow === "string");
+
+export const parseStart = (text: string | null): SavedStart | null => {
+  try {
+    const start: unknown = JSON.parse(text ?? "null");
+    return isSavedStart(start) ? start : null;
+  } catch {
+    return null;
+  }
+};
+
+// Whether the page opens on the saved choices: only when its address holds none of FILTERS. One that
+// does marks its history entry, or clearing its filters and reloading would bring the saved ones in.
+export const opensOnSaved = (filters: readonly string[]): boolean => {
+  if (history.state?.hasOwnFilters === true) return false;
+  const given = new URLSearchParams(location.search);
+  if (!filters.some((name) => given.has(name))) return true;
+  history.replaceState({ ...history.state, hasOwnFilters: true }, "");
+  return false;
+};
+
+const writeProject = (project: string): void => {
+  const url = new URL(location.href);
+  if (project === "") url.searchParams.delete("project");
+  else url.searchParams.set("project", project);
+  history.replaceState(history.state, "", url);
+};
+
+// Fills a Project menu, on the saved project when isOnSaved and else on the address's own. It keeps
+// the choice in the page's address, so it survives a reload and can be shared. onChange also gets the
+// first choice; an empty string is every project, which a name that is not a project counts as.
 export const mountProjectMenu = async (
   select: HTMLSelectElement,
+  isOnSaved: boolean,
   onChange: (project: string) => void,
 ): Promise<void> => {
+  const asked = isOnSaved
+    ? readSaved(SAVED.project)
+    : new URLSearchParams(location.search).get("project");
   const res = await fetchWhenUp("/api/projects");
   const { projects }: Readonly<{ projects: readonly Readonly<{ name: string }>[] }> = res.ok
     ? await res.json()
@@ -1364,13 +1444,11 @@ export const mountProjectMenu = async (
     new Option("All projects", ""),
     ...names.map((name) => new Option(name, name)),
   );
-  const asked = new URLSearchParams(location.search).get("project") ?? "";
-  select.value = names.includes(asked) ? asked : "";
+  select.value = asked !== null && names.includes(asked) ? asked : "";
+  if (isOnSaved) writeProject(select.value);
   select.addEventListener("change", () => {
-    const url = new URL(location.href);
-    if (select.value === "") url.searchParams.delete("project");
-    else url.searchParams.set("project", select.value);
-    history.replaceState(history.state, "", url);
+    save(SAVED.project, select.value || null);
+    writeProject(select.value);
     onChange(select.value);
   });
   onChange(select.value);

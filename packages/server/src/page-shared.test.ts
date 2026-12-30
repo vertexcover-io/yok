@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { Blocker, PRCheck, PRStatus } from "@yok/sdk";
 import { resolvePolicies } from "@yok/sdk/internal";
 import type { RunStatus, RunSummary, StartedBy, Step } from "./overview.ts";
@@ -41,12 +41,16 @@ import {
   orderWorkflows,
   orderWorking,
   parseRunAddress,
+  parseStart,
   type RunFilter,
   type RunPlace,
   type RunSort,
   type RunState,
   readBlockerError,
+  readSaved,
   relaunchCommand,
+  SAVED,
+  save,
   sortRuns,
   stepCells,
   sumCosts,
@@ -869,5 +873,79 @@ describe("where a run is and what it did last", () => {
     const told = describeStop({ ...stopped, current: "qa-loop", round: 4 }, [spent]);
     expect(told?.at).toBeNull();
     expect(told?.reason).toMatch(/4 rounds.*Bug 24 is still open\./);
+  });
+});
+
+describe("what a browser remembers", () => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  afterEach(() => {
+    if (real === undefined) Reflect.deleteProperty(globalThis, "localStorage");
+    else Object.defineProperty(globalThis, "localStorage", real);
+  });
+  const useStorage = (get: () => unknown): void => {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, get });
+  };
+  const storageOf = (held: Map<string, string>) => ({
+    getItem: (key: string) => held.get(key) ?? null,
+    setItem: (key: string, value: string) => void held.set(key, value),
+    removeItem: (key: string) => void held.delete(key),
+  });
+
+  test("a saved choice is read back, one never saved is null, and saving null removes only that key", () => {
+    const held = new Map<string, string>();
+    useStorage(() => storageOf(held));
+    expect(readSaved(SAVED.project)).toBeNull();
+    save(SAVED.project, "shop");
+    save("yok-viewer:pull-request:r-1", "beta");
+    expect(readSaved(SAVED.project)).toBe("shop");
+    save(SAVED.project, null);
+    expect(readSaved(SAVED.project)).toBeNull();
+    expect([...held]).toEqual([["yok-viewer:pull-request:r-1", "beta"]]);
+  });
+
+  const refuse = (): never => {
+    throw new Error("refused");
+  };
+  test.each([
+    ["blocks storage", refuse],
+    ["refuses each call", () => ({ getItem: refuse, setItem: refuse, removeItem: refuse })],
+  ])("a browser that %s reads as nothing saved, and saving goes on", (_, get) => {
+    useStorage(get);
+    expect(readSaved(SAVED.person)).toBeNull();
+    save(SAVED.person, "u-1");
+    save(SAVED.person, null);
+  });
+
+  test("the run's page keeps the names its choices are already saved under", () => {
+    expect(Object.values(SAVED).filter((key) => key.startsWith("yok-viewer:"))).toEqual([
+      "yok-viewer:files",
+      "yok-viewer:session-tools",
+      "yok-viewer:panel",
+      "yok-viewer:comments-width",
+      "yok-viewer:diff-style",
+      "yok-viewer:files-width",
+      "yok-viewer:pr-tab",
+      "yok-viewer:merge-method",
+    ]);
+  });
+
+  test("the last start reads back whole, and text of any other shape is no start at all", () => {
+    const start = { project: "yok", workflows: { yok: "quick" }, interaction: false };
+    expect(parseStart(JSON.stringify(start))).toEqual(start);
+    const others = [
+      null,
+      "",
+      "{",
+      "null",
+      "[]",
+      '"yok"',
+      JSON.stringify({ project: "yok", workflows: {} }),
+      JSON.stringify({ ...start, project: 7 }),
+      JSON.stringify({ ...start, workflows: null }),
+      JSON.stringify({ ...start, workflows: ["quick"] }),
+      JSON.stringify({ ...start, workflows: { yok: 1 } }),
+      JSON.stringify({ ...start, interaction: "no" }),
+    ];
+    expect(others.map(parseStart)).toEqual(others.map(() => null));
   });
 });

@@ -43,7 +43,10 @@ import {
   lineIcon,
   listTreeFiles,
   type RunState,
+  readSaved,
   replaceIfChanged,
+  SAVED,
+  save,
   statusMark,
   updatePager,
 } from "./page-shared.ts";
@@ -131,10 +134,9 @@ type Facts = Readonly<{
 }>;
 const UNREAD: Facts = { view: null, checks: null };
 
-const DIFF_STYLE_KEY = "yok-viewer:diff-style";
-const pickedKey = (runId: string): string => `yok-viewer:pull-request:${runId}`;
+const pickedKey = (runId: string) => `yok-viewer:pull-request:${runId}` as const;
 const readDiffStyle = (): DiffStyle =>
-  localStorage.getItem(DIFF_STYLE_KEY) === "split" ? "split" : "unified";
+  readSaved(SAVED.diffStyle) === "split" ? "split" : "unified";
 
 type Mounted = Readonly<{
   root: HTMLElement;
@@ -890,7 +892,7 @@ const styleButtons = (view: CodeView): HTMLElement => {
     button.setAttribute("aria-pressed", String(style === view.diffStyle));
     button.addEventListener("click", () => {
       view.diffStyle = style;
-      localStorage.setItem(DIFF_STYLE_KEY, style);
+      save(SAVED.diffStyle, style);
       for (const other of group.querySelectorAll<HTMLElement>("[data-style]")) {
         other.setAttribute("aria-pressed", String(other.dataset.style === style));
       }
@@ -938,8 +940,6 @@ const drawTools = (view: CodeView, layout: HTMLElement): void => {
   );
 };
 
-const FILES_WIDTH_KEY = "yok-viewer:files-width";
-
 // The list of files on the left and the code on the right, with an edge between them to drag. A
 // double-click puts back the width it starts with.
 const drawLayout = (files: HTMLElement, body: HTMLElement): HTMLElement => {
@@ -948,7 +948,7 @@ const drawLayout = (files: HTMLElement, body: HTMLElement): HTMLElement => {
   grip.setAttribute("aria-label", "Resize the list of files");
   grip.title = "Drag to resize · double-click to reset";
   const layout = el("div", "pr-layout", files, body, grip);
-  const saved = Number(localStorage.getItem(FILES_WIDTH_KEY));
+  const saved = Number(readSaved(SAVED.filesWidth));
   if (saved > 0) layout.style.setProperty("--files-w", `${saved}px`);
   grip.addEventListener("pointerdown", (event) => grip.setPointerCapture(event.pointerId));
   grip.addEventListener("pointermove", (event) => {
@@ -956,11 +956,11 @@ const drawLayout = (files: HTMLElement, body: HTMLElement): HTMLElement => {
     const box = layout.getBoundingClientRect();
     const width = Math.round(Math.min(Math.max(event.clientX - box.left, 180), box.width * 0.45));
     layout.style.setProperty("--files-w", `${width}px`);
-    localStorage.setItem(FILES_WIDTH_KEY, String(width));
+    save(SAVED.filesWidth, String(width));
   });
   grip.addEventListener("dblclick", () => {
     layout.style.removeProperty("--files-w");
-    localStorage.removeItem(FILES_WIDTH_KEY);
+    save(SAVED.filesWidth, null);
   });
   return layout;
 };
@@ -1101,8 +1101,6 @@ const drawStrip = (): void => {
 
 // ---- the header: the tabs, checks and merging
 
-const TAB_KEY = "yok-viewer:pr-tab";
-const METHOD_KEY = "yok-viewer:merge-method";
 const MERGE_MARKS = {
   open: ["none", "Not merged"],
   draft: ["none", "Draft"],
@@ -1218,7 +1216,7 @@ const drawChecks = (number: number, reading: Reading): readonly HTMLElement[] =>
 ];
 
 const savedMethod = (): MergeMethod => {
-  const saved = localStorage.getItem(METHOD_KEY);
+  const saved = readSaved(SAVED.mergeMethod);
   return MERGES.find((merge) => merge.method === saved)?.method ?? SQUASH.method;
 };
 
@@ -1328,7 +1326,7 @@ const mergeControl = (
         item.type = "button";
         item.setAttribute("aria-pressed", String(merge.method === chosenMerge().method));
         item.onclick = () => {
-          localStorage.setItem(METHOD_KEY, merge.method);
+          save(SAVED.mergeMethod, merge.method);
           tuneMerge(wrap, tab.entry);
           closePops();
         };
@@ -1370,7 +1368,7 @@ const commentButton = (tab: Tab): HTMLButtonElement => {
 
 const showTab = (root: HTMLElement, which: CodePart): void => {
   root.dataset.tab = which;
-  localStorage.setItem(TAB_KEY, which);
+  save(SAVED.prTab, which);
   for (const button of root.querySelectorAll<HTMLElement>(".pr-tabs [data-tab]")) {
     button.setAttribute("aria-selected", String(button.dataset.tab === which));
   }
@@ -1381,7 +1379,7 @@ const readTab = (root: HTMLElement): CodePart => {
   return tab === "code" || tab === "commits" ? tab : "description";
 };
 const savedTab = (): CodePart => {
-  const saved = localStorage.getItem(TAB_KEY);
+  const saved = readSaved(SAVED.prTab);
   return saved === "code" || saved === "commits" ? saved : "description";
 };
 
@@ -1803,7 +1801,7 @@ const drawRepo = async (repo: string, queued: boolean): Promise<void> => {
   const card = cards.find((item) => item.repo === repo);
   if (mounted === null || card === undefined) return;
   picked = repo;
-  localStorage.setItem(pickedKey(mounted.runId), repo);
+  save(pickedKey(mounted.runId), repo);
   tellPlaceChanged();
   if (card.kind === "pull-request") return showPullRequest(mounted, card.entry, queued);
   // a pull request still being read must not draw over this
@@ -1917,7 +1915,7 @@ const readAll = async (isAnew: boolean): Promise<void> => {
   if ("error" in found) return showNote(mounted, found.error);
   listed = found;
   cards = buildCards(found.entries, found.isGitHub);
-  const saved = localStorage.getItem(pickedKey(runId));
+  const saved = readSaved(pickedKey(runId));
   const card = cards.find(({ repo }) => repo === saved) ?? cards[0];
   if (card === undefined) {
     if (changesError !== null) {
@@ -1950,7 +1948,7 @@ export const checkPullRequests = async (): Promise<void> => {
   readOtherCards(runId, known);
   if (before.get(shown.repo) === shown.kind) return drawStrip();
   // the person was reading this code or its commits, so its pull request opens on them too
-  localStorage.setItem(TAB_KEY, readTab(mounted.root));
+  save(SAVED.prTab, readTab(mounted.root));
   await showRepo(shown.repo);
 };
 
@@ -1996,7 +1994,7 @@ export const mountPullRequestTab = async (
   runId: string,
   repo: string | null,
 ): Promise<void> => {
-  if (repo !== null) localStorage.setItem(pickedKey(runId), repo);
+  if (repo !== null) save(pickedKey(runId), repo);
   const cardList = el("div", "pr-cards");
   cardList.setAttribute("role", "tablist");
   cardList.setAttribute("aria-label", "Repositories of this run");

@@ -143,8 +143,8 @@
 import {
   checkSignedIn, classifyRun, createPager, cutPage, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed,
   filterRuns, formatAgo, iconSvg, keepScroll, labelRun, listPeople,
-  mountFrame, mountProjectMenu, nameStarter, personLabel, pullLink, readBlockerError, readRefusal, readTops, relaunchRunRequest, replaceIfChanged,
-  STOPPABLE_STATUSES, showBadge, showTops, sortRuns, statusMark, stopQuestion, stopRunRequest, updatePager,
+  mountFrame, mountProjectMenu, nameStarter, opensOnSaved, personLabel, pullLink, readBlockerError, readRefusal, readSaved, readTops, relaunchRunRequest, replaceIfChanged,
+  SAVED, STOPPABLE_STATUSES, save, showBadge, showTops, sortRuns, statusMark, stopQuestion, stopRunRequest, updatePager,
 } from "/assets/shared.js";
 
 const TABS = [["all", "All"], ["active", "Active"], ["needs", "Blocked"], ["failed", "Failed"], ["done", "Done"], ["cancelled", "Cancelled"]];
@@ -319,6 +319,8 @@ const describeNone = ({ tab, query, project }) => {
 };
 
 const clearFilters = () => {
+  save(SAVED.person, null);
+  save(SAVED.project, null);
   $("search").value = "";
   if ($("project").value !== "") {
     $("project").value = "";
@@ -361,7 +363,11 @@ const renderTabs = () => {
 const renderWho = () => {
   const people = listPeople(view.runs);
   replaceIfChanged($("who"), [new Option("Everyone", ""), ...people.map(({ key, label }) => new Option(label, key))]);
-  if (!people.some(({ key }) => key === view.filter.person)) view.filter = { ...view.filter, person: "" };
+  if (view.filter.person !== "" && !people.some(({ key }) => key === view.filter.person)) {
+    view.filter = { ...view.filter, person: "" };
+    // a link keeps the person it names, who may have runs again at its next reload
+    if (isOnSaved) writeAddress();
+  }
   $("who").value = view.filter.person;
   $("whoFilter").hidden = people.length === 0;
 };
@@ -458,7 +464,10 @@ $("tabs").append(...tabs.map(({ button }) => button));
 $("list").after(createPager("Pages of runs", (by) => turnTo(view.page + by)));
 $("search").addEventListener("input", (event) => filterBy({ query: event.target.value }));
 $("sort").addEventListener("change", (event) => sortBy(event.target.value));
-$("who").addEventListener("change", (event) => filterBy({ person: event.target.value }));
+$("who").addEventListener("change", (event) => {
+  save(SAVED.person, event.target.value || null);
+  filterBy({ person: event.target.value });
+});
 document.addEventListener("keydown", (event) => {
   if (event.key !== "/" || document.activeElement === $("search")) return;
   event.preventDefault();
@@ -469,13 +478,15 @@ const asked = new URLSearchParams(location.search);
 const askedPage = Number(asked.get("page"));
 // read before the page writes the address or a scroll for the first time
 const askedScroll = history.state?.scroll ?? {};
+const isOnSaved = opensOnSaved(["project", "who", "status", "q", "sort", "page"]);
+const askedPerson = isOnSaved ? readSaved(SAVED.person) : asked.get("who");
 const askedTab = TABS.some(([key]) => key === asked.get("status")) ? asked.get("status") : "all";
-view.filter = { ...view.filter, tab: askedTab, query: asked.get("q") ?? "", person: asked.get("who") ?? "" };
+view.filter = { ...view.filter, tab: askedTab, query: asked.get("q") ?? "", person: askedPerson ?? "" };
 $("search").value = view.filter.query;
 if (Object.hasOwn(SORTS, asked.get("sort") ?? "")) view.sort = asked.get("sort");
 $("sort").value = view.sort;
 keepScroll(() => readTops(["#list"]));
-[view.me] = await Promise.all([mountFrame(), mountProjectMenu($("project"), (project) => filterBy({ project }))]);
+[view.me] = await Promise.all([mountFrame(), mountProjectMenu($("project"), isOnSaved, (project) => filterBy({ project }))]);
 // the project menu's first call went back to page 1
 if (Number.isInteger(askedPage) && askedPage > 1) setPage(askedPage);
 load(askedScroll);
