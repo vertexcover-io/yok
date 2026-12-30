@@ -1,12 +1,10 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { Command } from "@commander-js/extra-typings";
 import * as sdkInternal from "@yok/sdk/internal";
 import {
   followUps,
   printWarnings,
   type RunChoice,
   renderRunChoices,
-  runCommand,
   runPick,
   timeAgo,
 } from "./run.ts";
@@ -99,39 +97,6 @@ describe("runPick", () => {
     const spy = spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
     expect(runPick(name, flags, remote)).toEqual(expected);
     spy.mockRestore();
-  });
-});
-
-describe("yok run pr-fix", () => {
-  test("SC9059: on a pull request another run has, it prints that run's id, then that a run already has it with the link, and no attach", async () => {
-    const run = { id: "r-1", name: "add-sum", workflow: "task", terminal: "yok-add-sum" };
-    const view = "http://localhost:1/runs/r-1";
-    const server = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: (request) =>
-        new URL(request.url).pathname === "/api/runs"
-          ? Response.json({ run, attach: [], view, warnings: [], existing: true })
-          : Response.json({ pid: 1, version: sdkInternal.VERSION, startedAt: 1 }),
-    });
-    const env = spyOn(sdkInternal, "processEnv").mockReturnValue({
-      ...process.env,
-      YOK_SERVER_URL: `http://127.0.0.1:${server.port}`,
-      YOK_SERVER_TOKEN: "yok_x",
-    });
-    const stdout = spyOn(console, "log").mockImplementation(() => {});
-    try {
-      const program = new Command().option("--remote").addCommand(runCommand());
-      const args = ["--project", "web", "--prompt", "fix it", "--input", "pr=1"];
-      await program.parseAsync(["--remote", "run", "pr-fix", ...args], { from: "user" });
-      expect(stdout.mock.calls.flat().join("\n")).toBe(
-        `r-1\nA yok run already has this pull request and will take this next: ${view}`,
-      );
-    } finally {
-      stdout.mockRestore();
-      env.mockRestore();
-      await server.stop(true);
-    }
   });
 });
 

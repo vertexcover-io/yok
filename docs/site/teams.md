@@ -44,8 +44,6 @@ You can do the same in your browser, at the server's address. **Home** starts a 
 | a GitHub pull request | comment `/yok fix the review comments` | [the GitHub Action](./git-providers.md#start-a-run-from-a-pull-request-comment) |
 | a schedule | nothing: it starts by itself | [a trigger](./schedules.md) |
 
-Asking for `pr-fix` on a pull request that a run still has starts no second run. That run [takes the work next](./ask-for-changes.md#on-the-pull-request), and the reply links to it.
-
 ## Share the work, not only the server
 
 These live in your repository, so the whole team gets them with `git pull`:

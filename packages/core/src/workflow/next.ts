@@ -252,7 +252,7 @@ const ENDED: ReadonlySet<NodeRun["status"]> = new Set([
 ]);
 
 // A node that will not run again: it ended, or a failure in its scope keeps it from starting.
-export const isSettled = (
+const isSettled = (
   node: PlanNode,
   nodes: readonly PlanNode[],
   nodeRuns: Readonly<Record<string, NodeRun>>,

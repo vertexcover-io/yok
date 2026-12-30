@@ -35,7 +35,6 @@ export {
   describeFire,
   describeSchedule,
   describeTrigger,
-  existingRunLine,
   renderDoctorReport,
   renderDoctorTable,
   renderProjects,

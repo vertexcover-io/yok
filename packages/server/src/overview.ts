@@ -167,10 +167,10 @@ const linkTo = (url: string, name: string): readonly RunPullRequest[] => {
 };
 
 // What PATTERN captures on the prompt's last such line: the GitHub Action adds its lines at the end.
-export const readLastLine = (prompt: string, pattern: RegExp): string | undefined =>
+const readLastLine = (prompt: string, pattern: RegExp): string | undefined =>
   [...prompt.matchAll(pattern)].at(-1)?.[1];
 
-export const PULL_REQUEST_LINE = /^Pull request: (\S+)\s*$/gim;
+const PULL_REQUEST_LINE = /^Pull request: (\S+)\s*$/gim;
 
 // The pull request a run was asked to work on, before a step names one: its pr input, or the line a
 // /yok comment adds to its prompt.

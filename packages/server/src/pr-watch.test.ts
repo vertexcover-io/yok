@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { storeFiredUpdate, summarize, unwrap } from "@yok/core";
@@ -12,7 +12,6 @@ import {
   noopLogger,
   type PRCheck,
   type PRSnapshot,
-  type PullRequest,
   type Result,
   type RunRef,
   runDirOf,
@@ -41,7 +40,7 @@ import {
   seedUser,
 } from "./fake-host.ts";
 import { checkWaitingRuns, decideUpdate } from "./pr-watch.ts";
-import { runRoutes, startProjectRun } from "./run.ts";
+import { runRoutes } from "./run.ts";
 import { startScheduler, stopScheduler, type TriggerDeps, triggerRoutes } from "./trigger.ts";
 import { viewerRoutes } from "./viewer.ts";
 
@@ -121,20 +120,6 @@ const comment = (id: string, author: string, fields: Partial<Comment> = {}): Com
   ...fields,
 });
 
-const pullRequest = (url: string): PullRequest => ({
-  repo: "o/r",
-  number: Number(url.split("/").at(-1)),
-  url,
-  state: "open",
-  title: "Add a sum",
-  body: "",
-  branch: "feat",
-  base: "main",
-  head: HEAD,
-  draft: false,
-  fromFork: false,
-});
-
 // A server's view of the world: its GitHub holds the pull requests in STATES, each with what SHOWN
 // adds, any other link fails, and a run's agent session is alive while its terminal's name is in
 // LIVE. ACCESS answers who may write to a pull request's repo.
@@ -177,13 +162,6 @@ const startWorld = (storage: IStorage = memoryStorage()) => {
         snapshot(url, { state, ...shown.get(url) }),
       );
       const fake = fakePullRequests([], "github", undefined, snapshots);
-      // as gh does, by number or by any link under the pull request
-      const view = async (pr: string): Promise<Result<PullRequest>> => {
-        const number = /^\d+$/.test(pr) ? pr : /\/pull\/(\d+)/.exec(pr)?.[1];
-        const url = [...states.keys()].find((one) => one.endsWith(`/pull/${number}`));
-        if (url === undefined) return { ok: false, error: `no pull request ${pr}` };
-        return { ok: true, value: pullRequest(url) };
-      };
       const watch = (url: string) => {
         calls.push(`watch ${url}`);
         return fake.watch(url);
@@ -192,7 +170,7 @@ const startWorld = (storage: IStorage = memoryStorage()) => {
         calls.push(`${level} ${url} ${login}`);
         return access.answer(url, login);
       };
-      return { ok: true, value: { ...fake, view, watch, hasPermission } };
+      return { ok: true, value: { ...fake, watch, hasPermission } };
     },
     checkCheckout: async () => ({ env: { ok: true, value: {} }, report: summarize([]) }),
     log: noopLogger,
@@ -1015,16 +993,15 @@ describe("deciding what is new on a run's pull requests", () => {
     },
   );
 
-  test("SC9023: a comment by a person who may write to the repo and one by an installed bot become items; a stranger's, yok's own and a /yok request never do", () => {
+  test("SC9023: a comment by a person who may write to the repo and one by an installed bot become items, also one that starts with /yok; a stranger's and yok's own never do", () => {
     const allowed = [
       comment("1", "pat", { path: "src/a.ts", line: 7 }),
       comment("2", "review-bot", { bot: true }),
-      comment("6", "pat", { body: "@yok fix the tests" }),
+      comment("6", "pat", { body: "/yok fix the tests" }),
     ];
     const others = [
       comment("3", "stranger"),
       comment("4", "pat", { byYok: true, body: "[yok]: Done." }),
-      comment("5", "pat", { body: "/yok fix the tests" }),
     ];
 
     expect(itemsOf([snapshot(PR_URL, { comments: [...allowed, ...others] })])).toEqual([
@@ -1040,7 +1017,7 @@ describe("deciding what is new on a run's pull requests", () => {
         line: 7,
       },
       expect.objectContaining({ id: "comment 2", author: "review-bot", bot: true }),
-      expect.objectContaining({ id: "comment 6", author: "pat", body: "@yok fix the tests" }),
+      expect.objectContaining({ id: "comment 6", author: "pat", body: "/yok fix the tests" }),
     ]);
     expect(itemsOf([snapshot(PR_URL, { comments: others })])).toBeNull();
   });
@@ -1142,302 +1119,20 @@ describe("deciding what is new on a run's pull requests", () => {
   });
 });
 
-describe("a pr-fix start on a pull request another run may have", () => {
-  const ASKED_IN = `${PR_URL}#issuecomment-9`;
-  const PROMPT = `rename add to sum\n\nPull request: ${PR_URL}\nAsked in ${ASKED_IN}`;
+test("SC9041: a pr-fix start on a pull request a waiting run has starts its own run and leaves the waiting one alone", async () => {
+  const world = startWorld();
+  world.states.set(PR_URL, "open");
+  const run = await waitingRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
+  const before = await world.storage.runs.readEvents(run.id);
 
-  const loopRun = (world: World) => waitingRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
-
-  // POST /runs in the project of RUN, as the /yok job sends it.
-  const start = async (
-    world: World,
-    run: RunRef,
-    {
-      workflow = "pr-fix",
-      inputs = { prompt: PROMPT },
-    }: { workflow?: string; inputs?: object } = {},
-  ) => {
-    const body = { project: run.name, workflow, inputs, policies: { interaction: false } };
-    const res = await request(world.deps(), "POST", "/api/runs", body);
-    const reply = (await res.json()) as {
-      run?: WorkflowRun;
-      existing?: boolean;
-      attach?: string[];
-    };
-    return { status: res.status, ...reply };
-  };
-
-  const requests = async (world: World, run: RunRef) =>
-    (await world.storage.runs.readEvents(run.id)).filter(
-      (event) => event.type === "workflow.trigger.requested",
-    );
-
-  // Wakes the waiting run with a failed check, and hands its agent the round's work.
-  const startRound = async (world: World, run: RunRef) => {
-    world.shown.set(PR_URL, { checks: [check("lint", "failed")] });
-    await checkWaitingRuns(world.deps());
-    return takeStep(world, run);
-  };
-
-  const mergeAndTake = async (world: World, run: RunRef) => {
-    world.states.set(PR_URL, "merged");
-    await checkWaitingRuns(world.deps());
-    return takeStep(world, run);
-  };
-
-  test.each(["waiting", "busy in a round"])(
-    "SC9041: a run that is %s takes the request: 200 with that run, no second run, and the prompt once in its next update",
-    async (name) => {
-      const world = startWorld();
-      world.states.set(PR_URL, "open");
-      const run = await loopRun(world);
-      const work = name === "waiting" ? null : await startRound(world, run);
-      const launches = world.launches.length;
-
-      const reply = await start(world, run);
-
-      expect(reply).toMatchObject({ status: 200, existing: true, run: { id: run.id }, attach: [] });
-      expect(await world.storage.runs.listRuns()).toHaveLength(1);
-      expect(world.launches).toHaveLength(launches);
-
-      const finishRound = async (nodeRunId: string) => {
-        unwrap(await execStep(world.storage, run, nodeRunId));
-        world.live.clear();
-        await startWait(world, run);
-      };
-      world.live.clear();
-      if (work !== null) await finishRound(work.nodeRunId);
-      await checkWaitingRuns(world.deps(120));
-      const [asked] = await requests(world, run);
-      const items = [
-        { type: "request", id: `request ${asked?.id}`, pr: PR_URL, url: ASKED_IN, prompt: PROMPT },
-      ];
-      const fired = await firedEvents(world, run);
-      expect(fired.at(-1)?.payload).toEqual({
-        state: "open",
-        prs: [{ url: PR_URL, state: "open" }],
-        items,
-      });
-
-      await finishRound((await takeStep(world, run)).nodeRunId);
-      await checkWaitingRuns(world.deps(240));
-      expect(await firedEvents(world, run)).toHaveLength(fired.length);
-    },
-  );
-
-  // Olga, whose GitHub is not connected, gives work from the web to a waiting run of STARTER's.
-  test.each<[string, "olga" | "maya", WorkflowRun["source"], boolean]>([
-    ["their own web run, which reads and pushes with their login", "olga", "web", true],
-    ["their own Slack run, which does too", "olga", "slack", true],
-    ["their own run with the server's login", "olga", "api", false],
-    ["someone else's web run", "maya", "web", false],
-  ])(
-    "a person whose GitHub is not connected gives work to %s: the reply says so only when the run needs their login",
-    async (_name, starter, source, isTold) => {
-      const world = startWorld();
-      world.states.set(PR_URL, "open");
-      world.access.answer = () => ({ ok: true, value: true });
-      const olga = await seedUser(world.storage, {
-        name: "Olga",
-        github: { id: 1, login: "olga" },
-      });
-      const maya = await seedUser(world.storage, {
-        name: "Maya",
-        github: { id: 2, login: "maya" },
-      });
-      const user = await world.storage.users.find(olga);
-      if (user === undefined) throw new Error("no user");
-      const owner = starter === "olga" ? olga : maya;
-      const run = await waitingRun(world, [PR_URL], { source, user: owner }, "", LOOP_WORKFLOW);
-
-      const body = { project: run.name, workflow: "pr-fix", inputs: { prompt: PROMPT } };
-      const caller = { userId: olga, user, via: "cookie" } as const;
-      const res = await request(world.deps(), "POST", "/api/runs", body, caller);
-
-      expect(res.status).toBe(200);
-      const reply = (await res.json()) as { existing?: boolean; run: WorkflowRun; note?: string };
-      expect(reply).toMatchObject({ existing: true, run: { id: run.id } });
-      expect(reply.note?.includes("GitHub is not connected for Olga") ?? false).toBe(isTold);
-    },
-  );
-
-  test("SC9041: a request that lands while the server opens the woken run's session goes to that run", async () => {
-    const world = startWorld();
-    world.states.set(PR_URL, "open");
-    const run = await loopRun(world);
-    world.shown.set(PR_URL, { checks: [check("lint", "failed")] });
-    const deps = world.deps();
-    const replies: unknown[] = [];
-
-    await checkWaitingRuns({
-      ...deps,
-      checkCheckout: async (options) => {
-        replies.push(await start(world, run));
-        return deps.checkCheckout(options);
-      },
-    });
-
-    expect(replies).toMatchObject([{ status: 200, existing: true, run: { id: run.id } }]);
-    expect(await world.storage.runs.listRuns()).toHaveLength(1);
-    expect(await requests(world, run)).toHaveLength(1);
+  const res = await request(world.deps(), "POST", "/api/runs", {
+    project: run.name,
+    workflow: "pr-fix",
+    inputs: { pr: PR_URL, prompt: "rename add to sum" },
   });
 
-  test.each<[string, (world: World) => Promise<RunRef>]>([
-    ["no run", (world) => openedRun(world, [SECOND_URL])],
-    [
-      "a finished run",
-      async (world) => {
-        const run = await loopRun(world);
-        const last = await mergeAndTake(world, run);
-        unwrap(await execStep(world.storage, run, last.nodeRunId));
-        unwrap(await nextStep(world.storage, run, agentAdapters));
-        expect((await stateIn(world, run)).status).toBe("completed");
-        return run;
-      },
-    ],
-    [
-      "a run whose agent is gone",
-      async (world) => {
-        const run = await loopRun(world);
-        await startRound(world, run);
-        world.live.clear();
-        return run;
-      },
-    ],
-    [
-      "a busy pr-fix run",
-      async (world) => {
-        const shipped = join(import.meta.dir, "../../../workflows/pr-fix.yaml");
-        const text = readFileSync(shipped, "utf8");
-        const run = await openedRun(world, [PR_URL], { workflow: "pr-fix" }, "", text);
-        world.live.add(run.terminal);
-        return run;
-      },
-    ],
-    [
-      "a run started with the loop skipped",
-      async (world) => {
-        const run = await openedRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
-        const skip = {
-          type: "workflow.skip.added",
-          source: "server",
-          payload: { path: "merge-loop" },
-        };
-        unwrap(await appendRunEvent(world.storage, run, skip));
-        world.live.add(run.terminal);
-        return run;
-      },
-    ],
-    [
-      "a run past its loop",
-      async (world) => {
-        const run = await loopRun(world);
-        await mergeAndTake(world, run);
-        return run;
-      },
-    ],
-  ])("SC9042: a pull request with %s gets a new pr-fix run", async (_name, seed) => {
-    const world = startWorld();
-    world.states.set(PR_URL, "open");
-    const run = await seed(world);
-
-    const reply = await start(world, run);
-
-    expect(reply).toMatchObject({ status: 201, run: { workflow: "pr-fix" } });
-    expect(reply).not.toHaveProperty("existing");
-    expect(reply.run?.id).not.toBe(run.id);
-    expect(await world.storage.runs.listRuns()).toHaveLength(2);
-    expect(await requests(world, run)).toEqual([]);
-  });
-
-  test("SC9043: a task whose prompt names a pull request with a waiting run starts a task run", async () => {
-    const world = startWorld();
-    const run = await loopRun(world);
-
-    const reply = await start(world, run, { workflow: "task" });
-
-    expect(reply).toMatchObject({ status: 201, run: { workflow: "task" } });
-    expect(await requests(world, run)).toEqual([]);
-  });
-
-  const CAN_WRITE = { ok: true, value: true } as const;
-  const CANNOT_WRITE = { ok: true, value: false } as const;
-  const NO_ANSWER = { ok: false, error: "gh: (HTTP 502)" } as const;
-  test.each([
-    ["the run's owner", "olga", CANNOT_WRITE, null],
-    ["another person who may write to the repo", "sam", CAN_WRITE, null],
-    ["another person who may not", "sam", CANNOT_WRITE, 403],
-    ["another person GitHub gives no answer about", "sam", NO_ANSWER, 502],
-    ["a person with no GitHub account", "kim", CAN_WRITE, 403],
-    ["a Slack member yok does not know", null, CAN_WRITE, 403],
-  ])(
-    "SC9041: a pr-fix start by %s, asked for as %s, on a waiting run's pull request starts no second run",
-    async (_name, asker, answer, refusal) => {
-      const world = startWorld();
-      world.states.set(PR_URL, "open");
-      world.access.answer = () => answer;
-      const olga = await seedUser(world.storage, {
-        name: "Olga",
-        github: { id: 1, login: "olga" },
-      });
-      const sam = await seedUser(world.storage, { name: "Sam", github: { id: 2, login: "sam" } });
-      const kim = await seedUser(world.storage, { name: "Kim", github: { id: 3, login: "kim" } });
-      await world.storage.users.removeUserAccount(kim, "github");
-      const user = asker === null ? undefined : { olga, sam, kim }[asker];
-      const run = await waitingRun(
-        world,
-        [PR_URL],
-        { source: "slack", user: olga },
-        "",
-        LOOP_WORKFLOW,
-      );
-
-      const started = await startProjectRun(
-        { project: run.name, workflow: "pr-fix", inputs: { prompt: PROMPT } },
-        world.deps(),
-        noopLogger,
-        { source: "slack", ...(user === undefined ? {} : { user }) },
-      );
-
-      expect(await world.storage.runs.listRuns()).toHaveLength(1);
-      const stored = await requests(world, run);
-      if (refusal === null) {
-        expect(started).toMatchObject({ ok: true, value: { existing: true, run: { id: run.id } } });
-        expect(stored).toMatchObject([{ payload: { prompt: PROMPT, user } }]);
-        return;
-      }
-      expect(started).toMatchObject({ ok: false, error: { status: refusal } });
-      expect(stored).toEqual([]);
-    },
-  );
-
-  const [prompt, upper] = ["rename add to sum", PR_URL.toUpperCase().replace("HTTPS", "https")];
-  test.each<[string, { pr: string; prompt: string }, string | null]>([
-    ["a pr input with its link", { pr: PR_URL, prompt }, null],
-    ["a pr input with its number", { pr: "1", prompt }, null],
-    ["a pr input with the link of its files tab", { pr: `${PR_URL}/files`, prompt }, null],
-    ["the prompt's line alone", { pr: "", prompt: `${prompt}\n\nPull request: ${PR_URL}` }, null],
-    ["a pr input in other letter case", { pr: upper, prompt }, null],
-    [
-      "the last of the prompt's lines, below an earlier request it quotes,",
-      {
-        pr: "",
-        prompt: `${prompt}\n\nPull request: ${SECOND_URL}\nAsked in ${SECOND_URL}#issuecomment-1\n\nPull request: ${PR_URL}\nAsked in ${ASKED_IN}`,
-      },
-      ASKED_IN,
-    ],
-  ])("SC9058: %s reaches the run that waits on that pull request", async (_name, inputs, url) => {
-    const world = startWorld();
-    world.states.set(PR_URL, "open");
-    const run = await loopRun(world);
-
-    expect(await start(world, run, { inputs })).toMatchObject({
-      status: 200,
-      run: { id: run.id },
-    });
-
-    await checkWaitingRuns(world.deps());
-    const item = { type: "request", pr: PR_URL, url, prompt: inputs.prompt };
-    expect(await firedEvents(world, run)).toMatchObject([{ payload: { items: [item] } }]);
-  });
+  expect(res.status).toBe(201);
+  expect(await res.json()).toMatchObject({ run: { workflow: "pr-fix" } });
+  expect(await world.storage.runs.listRuns()).toHaveLength(2);
+  expect(await world.storage.runs.readEvents(run.id)).toEqual(before);
 });

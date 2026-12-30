@@ -8,7 +8,6 @@ import { checkGitHubConnected, sessionSecret, signValue } from "./identity.ts";
 import { type ApiError, StartRunBodySchema } from "./protocol.ts";
 import {
   doctorReply,
-  existingRunLine,
   fireLine,
   fireTable,
   nameRunStatus,
@@ -164,8 +163,7 @@ const startRun = async (args: Args, thread: ChatThread, deps: DispatchDeps, say:
     ...(owner.user === undefined ? {} : { user: owner.user }),
   });
   if (!started.ok) return startErrorReply(started.error);
-  const { run, view, threaded, existing } = started.value;
-  if (existing === true) return { text: existingRunLine(view) };
+  const { run, view, threaded } = started.value;
   const notes = [
     ...(owner.note === null ? [] : [owner.note]),
     ...(threaded === true ? [] : [SILENT_NOTIFIER]),

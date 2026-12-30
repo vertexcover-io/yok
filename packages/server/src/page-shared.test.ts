@@ -14,7 +14,6 @@ import {
   describePullRequest,
   describeQuiet,
   describeRefusal,
-  describeStart,
   describeStatus,
   describeStop,
   type FileTree,
@@ -54,7 +53,6 @@ import {
   stepCells,
   sumCosts,
 } from "./page-shared.ts";
-import { existingRunLine } from "./render.ts";
 
 const step = (path: string, given: Partial<Step> = {}): Step => ({
   id: path.split(".").at(-1) ?? path,
@@ -278,16 +276,6 @@ test("a question to a run that waits for its merge stands still while its agent 
   expect(describeHold(none, BLOCKERS.approval, false)).toBeNull();
   expect(describeHold(none, null, false)).toBeNull();
   expect(describeHold(busy, null, true)).toBe(busy.reason);
-});
-
-test("Home stays to say that another run took the work, in the command line's words, or why a new run cannot push, and else opens the run", () => {
-  const note = "GitHub is not connected for Asha";
-  expect(`${describeStart({ existing: true })}: /runs/r-1`).toBe(existingRunLine("/runs/r-1"));
-  expect(describeStart({ existing: true, note })).toBe(
-    `${describeStart({ existing: true })}. ${note}`,
-  );
-  expect(describeStart({ note })).toBe(`Run started. ${note}`);
-  expect(describeStart({})).toBeNull();
 });
 
 test("a failed run in the list gives a short reason, and leaves a long one to its page", () => {

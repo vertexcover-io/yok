@@ -24,7 +24,6 @@ import {
   type PullRequestUpdate,
   TriggerCheckPassedEvent,
   TriggerFiredEvent,
-  TriggerRequestedEvent,
   TriggerWaitingEvent,
 } from "@yok/sdk/internal";
 import { isAgentAlive } from "./delivery.ts";
@@ -78,7 +77,6 @@ export type Decision = Readonly<{
 const WAITING = "workflow.trigger.waiting";
 const FIRED = "workflow.trigger.fired";
 const CHECK_PASSED = "workflow.trigger.check-passed";
-const REQUESTED = "workflow.trigger.requested";
 
 const listFiredUpdates = (events: readonly Event[]): readonly PullRequestUpdate[] =>
   events
@@ -94,15 +92,9 @@ type NewItem = Readonly<{ item: PullRequestItem; at: string | null }>;
 type Comment = PRSnapshot["comments"][number];
 const buildCommentId = (comment: Comment): string => `comment ${comment.id}`;
 
-// A comment that asks for a run of its own, matched as the GitHub Action does.
-const RUN_REQUEST = /^\/yok(\s|$)/i;
-
-// Whoever wrote them: yok's own, those that ask for a run and those already sent are left out.
+// Whoever wrote them: yok's own and those already sent are left out.
 const listUnseenComments = (snapshot: PRSnapshot, sent: ReadonlySet<string>): readonly Comment[] =>
-  snapshot.comments.filter(
-    (comment) =>
-      !comment.byYok && !RUN_REQUEST.test(comment.body) && !sent.has(buildCommentId(comment)),
-  );
+  snapshot.comments.filter((comment) => !comment.byYok && !sent.has(buildCommentId(comment)));
 
 const buildCommentItem = (pr: string, comment: Comment): NewItem => {
   const { url, author, bot, body, path, line, createdAt } = comment;
@@ -150,24 +142,6 @@ const isPastBotLimit = (
   if (peopleComments.some((one) => Date.parse(one.createdAt) <= writtenAt)) return false;
   const earlier = events.filter((event) => Date.parse(event.ts) <= writtenAt);
   return countBotRounds(listFiredUpdates(earlier), comment.author) >= BOT_ROUNDS;
-};
-
-// The work people asked this run for and it was not sent yet. A link typed in another letter case
-// gives the pull request's own link.
-const listNewRequests = (
-  events: readonly Event[],
-  snapshots: readonly PRSnapshot[],
-): readonly NewItem[] => {
-  const sent = listSentIds(events);
-  return events
-    .filter((event) => event.type === REQUESTED)
-    .map((event): NewItem => {
-      const { pr: asked, prompt, url } = TriggerRequestedEvent.parse(event).payload;
-      const named = snapshots.find((one) => one.url.toLowerCase() === asked.toLowerCase());
-      const item = { id: `request ${event.id}`, pr: named?.url ?? asked, url, prompt };
-      return { item: { type: "request", ...item }, at: event.ts };
-    })
-    .filter(({ item }) => !sent.has(item.id));
 };
 
 type News = Readonly<{ found: readonly NewItem[]; passed: Decision["passed"] }>;
@@ -261,7 +235,7 @@ export const decideUpdate = (input: DecisionInput): Decision => {
     .flatMap((snapshot) => listUnseenComments(snapshot, sent))
     .filter((comment) => !comment.bot && trusted.has(comment.author));
   const news = open.map((snapshot) => readNews(snapshot, events, peopleComments));
-  const found = [...news.flatMap((one) => one.found), ...listNewRequests(events, input.snapshots)];
+  const found = news.flatMap((one) => one.found);
   const passed = news.flatMap((one) => one.passed);
   const wakes =
     found.length > 0 && (isSettled(open, found, input) || hasWaitedLongEnough(found, input));

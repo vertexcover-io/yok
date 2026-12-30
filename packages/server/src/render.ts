@@ -245,10 +245,6 @@ export const startError = (error: ApiError): string => {
   return report.success ? blockedText(error.message, report.data) : apiErrorText(error);
 };
 
-// What a pr-fix start says when a run that has the pull request took the work instead.
-export const existingRunLine = (view: string): string =>
-  `A yok run already has this pull request and will take this next: ${view}`;
-
 export const startErrorReply = (error: ApiError): Reply => {
   const report = DoctorReportSchema.safeParse(error.details);
   if (!report.success) return { text: apiErrorText(error) };

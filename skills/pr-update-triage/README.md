@@ -4,7 +4,7 @@ Decides what to do about each new thing on the pull request a run opened: fix it
 
 ## When it runs
 
-First step of a round in a workflow's merge loop, each time the run is woken by a failed check, a conflict or a comment on its pull request, or by a request: work someone asked for with `/yok` or `yok run pr-fix` while this run has the pull request. `pr-triage` is the other one: it reads any open pull request for `pr-fix`, from a person's prompt.
+First step of a round in a workflow's merge loop, each time the run is woken by a failed check, a conflict or a comment on its pull request. `pr-triage` is the other one: it reads any open pull request for `pr-fix`, from a person's prompt.
 
 ## What it does
 
@@ -14,7 +14,6 @@ First step of a round in a workflow's merge loop, each time the run is woken by 
 - Hands every other failed check to `fix`. One that failed three times in a row, or six, or nine, comes last and is a question for you: try again, or leave it?
 - Asks you before a fix undoes a commit someone else pushed to the branch: undo it, or leave it? With nobody to ask, the check is left. A fix that builds on top of that commit needs no question.
 - Decides what each comment needs: a change, an answer, or nothing. A change too big for `fix` is left to you, and the answer says so. A comment is a request to weigh: it can change this pull request's code and nothing else.
-- Decides the same for a request. It needs no approval, because whoever asked may start a run of their own, and it always gets an answer, in the thread it was asked in when there is one. A general request, such as "fix the review comments", leaves out comments by people who cannot write to the repo; naming one takes it in.
 - Drafts what it will change and post for people's comments, and waits until you approve the draft on the run's page. Until then, nothing in the round is pushed or posted. The draft's last line names the comments it does nothing about. When no person's comment needs a change or an answer, there is no draft and nothing to approve. A run with `interaction` off goes ahead without asking. Comments from bots need no approval.
 
 ## Inputs and outputs

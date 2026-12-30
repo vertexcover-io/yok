@@ -16,7 +16,7 @@ import { runDirOf } from "@yok/sdk";
 import { appendRunEvent } from "@yok/sdk/internal";
 import type { Locator, Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
-import { fakePullRequests, git, gitOrigin, MERGE_WAIT, seedUser, writeTree } from "./fake-host.ts";
+import { fakePullRequests, git, gitOrigin, seedUser, writeTree } from "./fake-host.ts";
 import {
   addTestProject,
   addTestRun,
@@ -262,57 +262,6 @@ describe("Home", () => {
       expect(new URL(page.url()).pathname).toBe("/");
       const [run] = await app.storage.runs.listRuns();
       expect(await note.locator("a").getAttribute("href")).toBe(`/runs/${run?.id}`);
-    },
-    JOURNEY_MS,
-  );
-
-  test(
-    "a person whose GitHub is not connected gives work to their own run that waits for its merge, and Home says who has the pull request and that GitHub is not connected",
-    async () => {
-      const app = await start({ gated: true });
-      const me = await seedUser(app.storage, {
-        name: "Asha Rao",
-        github: { id: 1, login: "asha" },
-      });
-      const url = "https://github.com/o/shop/pull/12";
-      const opened: NodeRun = {
-        nodeRunId: "n-open",
-        nodeType: "agent",
-        status: "completed",
-        startedAt: since,
-        completedAt: since,
-        artifacts: [{ type: "pull-request", name: "shop", url }],
-      };
-      const wait: NodeRun = {
-        nodeRunId: MERGE_WAIT.details.nodeRunId,
-        nodeType: "wait",
-        status: "running",
-        startedAt: since,
-        completedAt: null,
-        artifacts: [],
-      };
-      await addTestRun(app, {
-        name: "rename-flag",
-        project: "shop",
-        cwd: await addTestProject(app, "shop"),
-        live: false,
-        run: { user: me, source: "web" },
-        state: { ...blockedOn(MERGE_WAIT), nodeRuns: { open: opened, "pr-update": wait } },
-        files: {
-          "workflow.yaml":
-            "name: task\nnodes:\n  - { id: open, type: agent, prompt: Open it., input: null }\n  - { id: pr-update, type: wait, trigger: pull-request }\n",
-        },
-      });
-      await app.signIn(me);
-      await homePage.open(app.origin);
-
-      const choices = { project: "shop", workflow: "pr-fix", asks: true };
-      await homePage.pressStart(`Rename the flag\n\nPull request: ${url}`, choices);
-
-      const note = homePage.startNote();
-      await note.filter({ hasText: "A yok run already has this pull request" }).waitFor();
-      expect(await note.locator("a").getAttribute("href")).toBe("/runs/r-rename-flag");
-      expect(await note.textContent()).toContain("GitHub is not connected for Asha Rao");
     },
     JOURNEY_MS,
   );

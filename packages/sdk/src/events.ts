@@ -405,12 +405,6 @@ export const PullRequestItemSchema = z.discriminatedUnion("type", [
     path: z.string().nullable(),
     line: z.int().nullable(),
   }),
-  // work a person asked this run for, in the words of the start it took the place of
-  z.strictObject({
-    ...pullRequestItemFields,
-    type: z.literal("request"),
-    prompt: NonEmptyStringSchema,
-  }),
 ]);
 export type PullRequestItem = z.infer<typeof PullRequestItemSchema>;
 
@@ -429,17 +423,6 @@ export const TriggerFiredEvent = nodeEvent(PullRequestUpdateSchema);
 // A check that had failed passes now, so its failures are counted afresh. It wakes nothing.
 export const TriggerCheckPassedEvent = z.object({
   payload: z.strictObject({ pr: z.url(), name: NonEmptyStringSchema }),
-});
-
-// Someone asked for work on a pull request this run already has; url is the comment that asked,
-// user the id of the yok user who did, when the start came from one.
-export const TriggerRequestedEvent = z.object({
-  payload: z.strictObject({
-    pr: z.url(),
-    prompt: NonEmptyStringSchema,
-    url: z.url().nullable(),
-    user: NonEmptyStringSchema.optional(),
-  }),
 });
 
 // The notifier opened the run's conversation; its later posts reply in this thread. A run started
@@ -781,7 +764,6 @@ export const EVENT_SCHEMAS = {
   "workflow.trigger.waiting": TriggerWaitingEvent,
   "workflow.trigger.fired": TriggerFiredEvent,
   "workflow.trigger.check-passed": TriggerCheckPassedEvent,
-  "workflow.trigger.requested": TriggerRequestedEvent,
   "workflow.started": WorkflowStartedEvent,
   "workflow.completed": WorkflowEndedEvent,
   "workflow.failed": WorkflowEndedEvent,

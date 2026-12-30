@@ -78,7 +78,7 @@ A node that pauses the run, for a set time or until a **Trigger** ends the wait.
 A rule that says "when this happens, do that". A cron trigger starts a run; a pull-request trigger wakes a run that waits.
 
 **Item**:
-One new thing on a waiting run's pull request: a failed check, a conflict, a comment, or a request, which is work handed to the run by `/yok` or `yok run pr-fix`. Each has an id and is sent to the run once.
+One new thing on a waiting run's pull request: a failed check, a conflict, or a comment. Each has an id and is sent to the run once.
 
 **Always node**:
 A node that still starts after an earlier node in its scope failed.

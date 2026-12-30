@@ -17,7 +17,6 @@ import {
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { gunzipSync } from "node:zlib";
 import {
   builtInChecks,
   captureLogger,
@@ -1009,8 +1008,8 @@ describe("checkCheckoutWith", () => {
 
 describe("the /yok GitHub Action", () => {
   // Runs the job's script on a /yok comment, with a gh that lets the commenter in and records what
-  // it is asked to post, against a server that answers POST /api/runs with STATUS.
-  const runJob = async (status: 200 | 201, comment: string) => {
+  // it is asked to post, against a server that starts a run.
+  const runJob = async (comment: string) => {
     const bin = mkdtempSync(join(tmpdir(), "yok-job-"));
     const posted = join(bin, "posted");
     const gh = `#!/bin/sh\ncase "$2" in */permission) echo write ;; *) echo "$*" >> "${posted}" ;; esac\n`;
@@ -1023,7 +1022,7 @@ describe("the /yok GitHub Action", () => {
     const server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
-      fetch: () => Response.json({ view: "https://yok.test/runs/r-1" }, { status }),
+      fetch: () => Response.json({ view: "https://yok.test/runs/r-1" }, { status: 201 }),
     });
     const child = Bun.spawn(["bash", "-c", job.jobs.start.steps[0].run], {
       env: {
@@ -1046,23 +1045,17 @@ describe("the /yok GitHub Action", () => {
     return { exitCode, output, note: existsSync(posted) ? readFileSync(posted, "utf8") : null };
   };
 
-  test.each([
-    [200, "[yok]: A yok run already has this pull request and will take this next: "],
-    [201, "[yok]: Started a yok run on this: "],
-  ] as const)(
-    "SC9044: a server that answers %i makes the job reply %p with the run's link, in the conversation and in a thread",
-    async (status, words) => {
-      const note = `${words}https://yok.test/runs/r-1`;
-      expect(await runJob(status, "issuecomment-9")).toMatchObject({
-        exitCode: 0,
-        note: `pr comment https://github.com/o/r/pull/1 --body ${note}\n`,
-      });
-      expect(await runJob(status, "discussion_r7")).toMatchObject({
-        exitCode: 0,
-        note: `api repos/o/r/pulls/1/comments/7/replies -f body=${note} --silent\n`,
-      });
-    },
-  );
+  test("SC9044: a started run makes the job reply with the run's link, in the conversation and in a thread", async () => {
+    const note = "[yok]: Started a yok run on this: https://yok.test/runs/r-1";
+    expect(await runJob("issuecomment-9")).toMatchObject({
+      exitCode: 0,
+      note: `pr comment https://github.com/o/r/pull/1 --body ${note}\n`,
+    });
+    expect(await runJob("discussion_r7")).toMatchObject({
+      exitCode: 0,
+      note: `api repos/o/r/pulls/1/comments/7/replies -f body=${note} --silent\n`,
+    });
+  });
 });
 
 describe("startProjectRun", () => {
@@ -2268,46 +2261,6 @@ describe("Slack run command", () => {
     expect(launches).toHaveLength(1);
     expect(launches[0]?.env).not.toHaveProperty("YOK_SLACK_THREAD");
     expect(replies(posts)[1]?.split("\n").at(-1)).toContain("no updates will follow here");
-  });
-
-  test("SC9059: a pr-fix start on a pull request with a waiting run says a run already has it, with that run's link, no attach and no second run", async () => {
-    const { app, deps, posts, launches, cwd } = await slackRunRoot();
-    const link = "https://github.com/o/r/pull/1";
-    const at = "2026-01-01T00:00:00.000Z";
-    const github = { id: 1, login: "ada" };
-    const user = await seedUser(deps.storage, { name: "Ada", github, slack: "U7" });
-    const runDir = await storeNamedRun(deps.storage, {
-      project: "demo",
-      root: cwd,
-      id: "r-waiting",
-      user,
-      name: "add-sum",
-      status: "blocked",
-      blockers: [MERGE_WAIT],
-      nodeRuns: {
-        open: {
-          nodeRunId: "nr-open",
-          nodeType: "agent",
-          status: "completed",
-          startedAt: at,
-          completedAt: at,
-          artifacts: [{ type: "pull-request", name: "r", url: link }],
-        },
-      },
-    });
-    const nodes = [{ id: "pr-update", type: "wait", trigger: "pull-request" }];
-    writeFileSync(join(runDir, "workflow.yaml"), okWorkflow({ nodes }));
-
-    await signedHook(
-      app,
-      mention(`<@UBOT> run pr-fix --project demo --prompt "fix it" --input pr=<${link}>`),
-    );
-
-    await until(() => posts.length >= 2);
-    expect(replies(posts)[1]).toBe(
-      "A yok run already has this pull request and will take this next: http://localhost:1/runs/r-waiting",
-    );
-    expect(launches).toEqual([]);
   });
 
   test("SC25: a start the doctor blocks on git replies with the check and its fix and registers no run", async () => {

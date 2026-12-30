@@ -778,17 +778,6 @@ export const readBlockerError = (blocker: Blocker | null): string | null => {
   }
 };
 
-// What Home stays to say after a start, before a link to the run, or null when it opens the run at
-// once. The words on a run that took the work are the command line's, existingRunLine.
-export const describeStart = ({
-  existing,
-  note,
-}: Readonly<{ existing?: boolean; note?: string }>): string | null => {
-  const taken = "A yok run already has this pull request and will take this next";
-  if (note === undefined) return existing === true ? taken : null;
-  return `${existing === true ? taken : "Run started"}. ${note}`;
-};
-
 const waitsForMerge = ({ blocker }: Pick<RunSummary, "blocker">): boolean =>
   blocker?.reason === "trigger";
 

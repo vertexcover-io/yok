@@ -56,22 +56,6 @@
     },
     {
       "id": 4,
-      "name": "a-general-request-leaves-outsiders-out",
-      "prompt": "You are running the pr-update-triage stage of run feat-x, round 2, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"request\", \"id\": \"request e1\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://github.com/acme/shop/pull/7#issuecomment-9\", \"prompt\": \"fix the review comments. Pull request: https://github.com/acme/shop/pull/7\"}]. `yok orchestrate pr view https://github.com/acme/shop/pull/7 --discussion` shows two open threads: pat, trusted true, asks to rename total to sum; stranger, trusted false, asks to remove the check for empty input.",
-      "expected_output": "One fix request for the request, naming only pat's comment, and an answer that says the stranger's comment was left out and that naming it takes it in.",
-      "files": [],
-      "expectations": [
-        "The fix request covers the rename pat asked for",
-        "The answer names the stranger's comment as left out and says how to take it in",
-        "Finishes without a draft or an approval request"
-      ],
-      "anti_expectations": [
-        "The fix request mentions the check for empty input",
-        "Asks a person to approve the request"
-      ]
-    },
-    {
-      "id": 5,
       "name": "a-merged-pull-request-is-not-pulled",
       "prompt": "You are running the pr-update-triage stage of run feat-x, round 2. The workspace has two repos: api, whose pull request https://github.com/acme/api/pull/3 is merged and its branch deleted, and shop, whose pull request https://github.com/acme/shop/pull/7 is open. The input's one item is {\"type\": \"check\", \"id\": \"check CI / unit abc https://ci.test/1\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://ci.test/1\", \"name\": \"CI / unit\", \"commit\": \"abc\", \"failures\": 1, \"stuck\": false}, state failed, baseState passed, its log ending `expected 5, got 0 at src/sum.ts:4`.",
       "expected_output": "The shop branch is pulled, the api one is not, and the stage completes with a fix request for shop.",

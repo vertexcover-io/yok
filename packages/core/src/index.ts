@@ -77,7 +77,6 @@ export {
   StageSchema,
 } from "./stage.ts";
 export {
-  hasTriggerWaitAhead,
   listRunPullRequests,
   readFiredUpdate,
   storeFiredUpdate,

@@ -40,7 +40,7 @@ Failed checks and conflicts need no comment: the agent [works on them by itself]
 
 Only people who can write to the repository, and bots such as a review app, can ask for changes this way.
 
-**To skip the draft,** start the comment with `/yok`, such as `/yok rename the flag`, or use [`yok run pr-fix`](#any-other-pull-request). No second run starts: the run that has the pull request takes the work in its next round, and does it without asking you to approve it. `/yok` needs [a shared server](./git-providers.md#start-a-run-from-a-pull-request-comment).
+**Do not start the comment with `/yok` here.** That starts a separate [`pr-fix`](#any-other-pull-request) run, and this run reads the comment too, so both would do the work. Yok does not check for this.
 
 ## One small change, after the run has ended
 
@@ -56,7 +56,7 @@ The agent does only what you ask here. It does not review or test the change unl
 
 ## Any other pull request
 
-Start a new run on the pull request. It can be any pull request, even one a person wrote. When a run still has it, that run takes the work instead, and the command says so:
+Start a new run on the pull request. It can be any pull request, even one a person wrote. Yok does not check whether another run is working on it, so make sure none is:
 
 ```sh
 yok run pr-fix --input pr=42 --prompt "fix the review comments and the conflict"

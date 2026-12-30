@@ -21,7 +21,7 @@ import {
   VERSION,
   withStorage,
 } from "@yok/sdk/internal";
-import { existingRunLine, folderSlug, type RunPick, renderTable, startError } from "@yok/server";
+import { folderSlug, type RunPick, renderTable, startError } from "@yok/server";
 import type { YokClient } from "@yok/server/client";
 import {
   apiErrorText,
@@ -267,12 +267,7 @@ export const runCommand = () => {
         ...(opts.skip.length === 0 ? {} : { skip: opts.skip }),
       });
       if (!result.ok) return fail(startError(result.error));
-      const { run, view, existing } = result.value;
-      if (existing === true) {
-        log.info({ runId: run.id }, "work given to the run that has the pull request");
-        console.log(`${run.id}\n${existingRunLine(view)}`);
-        return;
-      }
+      const { run } = result.value;
       const { terminal } = run;
       log.info({ runId: run.id, workflow: run.workflow, cwd: run.cwd, terminal }, "run started");
       printWarnings(result.value.warnings);

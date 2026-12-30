@@ -220,7 +220,7 @@ Pauses the run: for a set time, or until something happens on the pull request i
 The result of a `trigger` wait has two fields to use:
 
 - `state`: `open`, `merged` or `closed`. It is `none`, at once, when there is nothing to watch: the run opened no pull request, or it is on Bitbucket.
-- `items`: what is new while it is `open`. Each has a `type`: `check` for a failed check, `conflict`, `comment`, or `request` for work someone handed to this run with `/yok` or `yok run pr-fix`.
+- `items`: what is new while it is `open`. Each has a `type`: `check` for a failed check, `conflict`, or `comment`.
 
 Put the step in a `loop` that ends when `state` is not `open`, as [`quick.yaml`](https://github.com/vertexcover-io/yok/blob/main/workflows/quick.yaml) does. Do not put it in a `parallel` beside another step: the session closes on that step too.
 

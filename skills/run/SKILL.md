@@ -94,11 +94,10 @@ why the stage cannot be skipped. The user fixes it and asks again, so one reques
 starts at most one run.
 
 The step is done when the command has printed three lines: the run id, the attach command and
-the run's page URL. For `pr-fix` it may print two instead: the id of a run that already has the
-pull request, and a sentence saying that run takes the work next. No new run started then.
+the run's page URL.
 
 ## 4. Report
 
-Reply with the lines `yok run` printed, as printed, and nothing more. The command opens
+Reply with the three lines `yok run` printed, as printed, and nothing more. The command opens
 the run's page in the browser on its own, and the attach command is how the user follows the
 run from a terminal. This session does not follow the run.

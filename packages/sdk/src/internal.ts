@@ -34,7 +34,6 @@ export {
   readHomeFile,
   readServerDomain,
   readViewerOrigin,
-  usesStarterLogin,
 } from "./env.ts";
 export {
   AgentStatusSchema,
@@ -71,7 +70,6 @@ export {
   type StepReport,
   TriggerCheckPassedEvent,
   TriggerFiredEvent,
-  TriggerRequestedEvent,
   TriggerWaitingEvent,
 } from "./events.ts";
 export {

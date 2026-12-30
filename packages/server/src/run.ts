@@ -9,8 +9,6 @@ import {
   compilePlan,
   compileRunWorkflow,
   type DoctorRow,
-  hasTriggerWaitAhead,
-  listRunPullRequests,
   locateWorkflow,
   orchestrateArgv,
   pickNotifier,
@@ -51,25 +49,20 @@ import {
   type SavedPolicies,
   type SessionRef,
   SessionStartCalledEvent,
-  type State,
   type SystemPrompt,
   sessionEnv,
   tierLaunch,
   type WorkflowRun,
 } from "@yok/sdk";
 import {
-  appendRunEventIf,
   devPluginDir,
-  findTriggerWait,
   foldModelSwitch,
   type ISessionStore,
   isRunLive,
-  loadRunGitHubEnv,
   type RunDraft,
   resolvePolicies,
   resolveTiers,
   selfArgv,
-  usesStarterLogin,
   workflowSessions,
   writeShim,
 } from "@yok/sdk/internal";
@@ -78,13 +71,7 @@ import { Hono } from "hono";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
 import { isAgentAlive, readStateOrNull, scheduleDelivery } from "./delivery.ts";
 import { checkGitHubConnected, type GitHubCalls } from "./identity.ts";
-import {
-  forgetFinishedRun,
-  listRunSummaries,
-  ownerMatches,
-  PULL_REQUEST_LINE,
-  readLastLine,
-} from "./overview.ts";
+import { forgetFinishedRun, listRunSummaries, ownerMatches } from "./overview.ts";
 import { deleteRun, holdsCheckout, pickProject, refuseBody } from "./projects.ts";
 import {
   type DoctorBody,
@@ -206,8 +193,6 @@ type LaunchReply = RelaunchReply &
   Readonly<{
     // the doctor rows that warned; the run started anyway
     warnings: readonly DoctorRow[];
-    // set when no run was started: this one already has the pull request and takes the work next
-    existing?: true;
     // set only for a start from a chat thread: whether the run's updates reply in it
     threaded?: boolean;
   }>;
@@ -403,131 +388,6 @@ export const compileWorkflow = async (
   return compiled.ok ? { ok: true, value: { plan: compiled.value, workflowPath } } : compiled;
 };
 
-const isWaitAhead = async (run: RunRef, state: State, storage: IStorage): Promise<boolean> => {
-  const config = await loadRunConfig(run, storage);
-  // on another git host the wait ends at once
-  if (!config.ok || config.value.config.gitHost !== "github") return false;
-  const plan = await compileRunWorkflow(run, config.value).catch(() => null);
-  return plan !== null && hasTriggerWaitAhead(plan, state);
-};
-
-// A resume marks a stopped run running before its pane exists, so for that moment the pane
-// cannot tell a delete, a stop or another resume to keep out; holding the run's lock does.
-const lockedRuns = new Set<string>();
-
-// A run held by the lock may be on its way to a new session, with its wait over and no pane yet.
-const isTakenCareOf = async (
-  run: WorkflowRun,
-  state: State,
-  deps: Pick<RunDeps, "host">,
-): Promise<boolean> =>
-  findTriggerWait(state) !== undefined || lockedRuns.has(run.id) || isAgentAlive(run, deps.host);
-
-const takesWorkOn = async (
-  run: WorkflowRun,
-  url: string,
-  deps: Pick<RunDeps, "storage" | "host">,
-): Promise<boolean> => {
-  const state = await readStateOrNull(deps.storage, run.id);
-  if (run.name === null || state === null || !isRunLive(state.status)) return false;
-  const own = listRunPullRequests(state).map((pr) => pr.toLowerCase());
-  if (!own.includes(url.toLowerCase())) return false;
-  if (!(await isTakenCareOf(run, state, deps))) return false;
-  return isWaitAhead({ ...run, name: run.name }, state, deps.storage);
-};
-
-// The live run that will still take work on this pull request, or undefined.
-export const findRunOnPullRequest = async (
-  deps: Pick<RunDeps, "storage" | "host">,
-  url: string,
-): Promise<WorkflowRun | undefined> => {
-  const runs = await deps.storage.runs.listRuns();
-  const takes = await Promise.all(runs.map((run) => takesWorkOn(run, url, deps)));
-  return runs.findLast((_run, index) => takes[index]);
-};
-
-const PLAIN_PULL_REQUEST_LINK = /^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+$/i;
-
-// The link of the pull request a pr-fix start names, in its `pr` input or on the prompt's
-// "Pull request: URL" line, as pr-triage reads them. A number, or a link under the pull request,
-// is looked up; undefined when there is none or the git host does not know it.
-const findNamedPullRequest = async (
-  { pr, prompt }: Readonly<{ pr: JsonValue | undefined; prompt: string }>,
-  cwd: string,
-  deps: GitDeps,
-): Promise<string | undefined> => {
-  const typed = typeof pr === "string" ? pr.trim() : "";
-  const named = typed || readLastLine(prompt, PULL_REQUEST_LINE);
-  if (named === undefined || PLAIN_PULL_REQUEST_LINK.test(named)) return named;
-  const host = await deps.gitHost(cwd);
-  const found = host.ok ? await host.value.view(named) : host;
-  return found.ok ? found.value.url : undefined;
-};
-
-// The live run works with its owner's GitHub login, so anyone else who gives it work must be able
-// to write to the repo themselves. With no yok user, a Slack member is one yok does not know, and
-// any other start comes from this machine or a schedule.
-const refuseWithoutWriteAccess = async (
-  run: WorkflowRun,
-  link: string,
-  { source, user: userId }: Pick<StartExtra, "source" | "user">,
-  deps: RunDeps & GitDeps,
-): Promise<Result<never, LaunchError> | undefined> => {
-  if (userId === undefined && source === "slack") {
-    const unknown = "this Slack account is not linked to a yok user";
-    return refused(403, "forbidden", `run ${run.name} already has ${link}, and ${unknown}`);
-  }
-  if (userId === undefined || userId === run.user) return undefined;
-  const asker = await deps.storage.users.find(userId);
-  const login = asker?.accounts.github?.login;
-  const refusal = `run ${run.name} already has ${link}, and ${asker?.name ?? "you"} cannot write to its repository`;
-  if (login === undefined) return refused(403, "forbidden", refusal);
-  const host = await deps.gitHost(
-    run.cwd,
-    await loadRunGitHubEnv(deps.storage, {}, run.id, deps.home),
-  );
-  const allowed = host.ok ? await host.value.hasPermission(link, login, "write") : host;
-  if (!allowed.ok) {
-    return refused(
-      502,
-      "git-failed",
-      `could not read ${login}'s access to ${link}: ${allowed.error}`,
-    );
-  }
-  return allowed.value ? undefined : refused(403, "forbidden", refusal);
-};
-
-// Gives a pr-fix start's work to the live run that has its pull request, so two runs never push to
-// one. undefined when there is none, or it ended meanwhile: pr-fix then starts.
-const handToLiveRun = async (
-  { pr, prompt }: JsonObject,
-  asker: Pick<StartExtra, "source" | "user">,
-  cwd: string,
-  deps: RunDeps & GitDeps,
-): Promise<Result<LaunchReply, LaunchError> | undefined> => {
-  if (typeof prompt !== "string" || prompt === "") return undefined;
-  const link = await findNamedPullRequest({ pr, prompt }, cwd, deps);
-  if (link === undefined) return undefined;
-  const run = await findRunOnPullRequest(deps, link);
-  if (run === undefined || run.name === null) return undefined;
-  const refusal = await refuseWithoutWriteAccess(run, link, asker, deps);
-  if (refusal !== undefined) return refusal;
-  const url = readLastLine(prompt, /^Asked in (https?:\S+)\s*$/gim) ?? null;
-  const stored = await appendRunEventIf(
-    deps.storage,
-    { ...run, name: run.name },
-    {
-      type: "workflow.trigger.requested",
-      source: "workflow",
-      payload: { pr: link, prompt, url, ...(asker.user === undefined ? {} : { user: asker.user }) },
-    },
-    (state) => state !== null && isRunLive(state.status),
-  );
-  if (!stored.ok) return undefined;
-  const view = viewUrl(deps, run.id);
-  return { ok: true, value: { run, attach: [], view, warnings: [], existing: true } };
-};
-
 // The one start-up path: POST /runs, trigger firings and the Slack run command all start here.
 // A project yok cloned is pulled first, and every refusal comes before the run is registered.
 export const startProjectRun = async (
@@ -554,13 +414,6 @@ export const startProjectRun = async (
   if (!compiled.ok) return refused(400, "bad-request", compiled.error);
   const badSkip = checkSkips(compiled.value.plan, body.skip ?? []);
   if (badSkip !== undefined) return refused(400, "bad-request", badSkip);
-  if (compiled.value.plan.name === "pr-fix") {
-    const handed = await handToLiveRun(body.inputs, extra, cwd, deps);
-    if (handed?.ok) {
-      log.info({ runId: handed.value.run.id }, "work given to the run that has the pull request");
-    }
-    if (handed !== undefined) return handed;
-  }
   const { permissionMode, stillWanted, thread, source, user } = extra;
   return launchRun(
     {
@@ -630,12 +483,7 @@ const startRun = async (
     ...(user === undefined ? {} : { user }),
   });
   if (!launched.ok) return refusalResponse(c, launched.error);
-  const { run, existing } = launched.value;
-  const reply = { ...launched.value, ...(note === null ? {} : { note }) };
-  if (!existing) return c.json(reply, 201);
-  // The note is about the caller's login, which a run that took the work may not use.
-  const usesCallerLogin = run.user === user && usesStarterLogin(run);
-  return c.json(usesCallerLogin ? reply : launched.value, 200);
+  return c.json({ ...launched.value, ...(note === null ? {} : { note }) }, 201);
 };
 
 // The doctor on request: the checkout's checks, plus the workflow's when one is named. The
@@ -662,6 +510,10 @@ const conflict = (message: string): Result<never, LaunchError> => refused(409, "
 
 const noSuchRun = (id: string): Result<never, LaunchError> =>
   refused(404, "not-found", `no run with id ${id}`);
+
+// A resume marks a stopped run running before its pane exists, so for that moment the pane
+// cannot tell a delete, a stop or another resume to keep out; holding the run's lock does.
+const lockedRuns = new Set<string>();
 
 export const withRunLock = async <T>(
   id: string,

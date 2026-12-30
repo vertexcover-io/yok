@@ -1,10 +1,9 @@
-import type { Config, IStorage, NodeRun, Result, RunRef, State } from "@yok/sdk";
+import type { Config, IStorage, Result, RunRef, State } from "@yok/sdk";
 import {
   appendRunEventIf,
   type ExecReportSchema,
   findNewestArtifacts,
   findTriggerWait,
-  nodePath,
   PullRequestSettingsSchema,
   type PullRequestUpdate,
   TriggerFiredEvent,
@@ -12,10 +11,7 @@ import {
   TriggerWaitingEvent,
 } from "@yok/sdk/internal";
 import type * as z from "zod";
-import { own } from "./stage.ts";
-import { listChildren } from "./workflow/compile.ts";
-import { isSettled } from "./workflow/next.ts";
-import type { PlanNode, WaitNode, WorkflowPlan } from "./workflow/types.ts";
+import type { WaitNode } from "./workflow/types.ts";
 
 // What orchestrate exec prints: how the step ended, or that it waits on a trigger.
 export type ExecReport = z.infer<typeof ExecReportSchema>;
@@ -25,27 +21,6 @@ export const listRunPullRequests = (state: State): readonly string[] =>
   findNewestArtifacts("pull-request", state.nodeRuns).flatMap((ref) =>
     "url" in ref ? [ref.url] : [],
   );
-
-// inLoop: the list sits in a loop still going, so what ended on this pass can run on the next.
-const canStillWait = (
-  nodes: readonly PlanNode[],
-  nodeRuns: Readonly<Record<string, NodeRun>>,
-  skips: readonly string[],
-  inLoop: boolean,
-): boolean =>
-  nodes.some((node) => {
-    if (skips.includes(nodePath(node.parents, node.id))) return false;
-    if (!inLoop && isSettled(node, nodes, nodeRuns)) return false;
-    if (node.type === "wait") return node.trigger !== undefined;
-    const inside = own(nodeRuns, node.id)?.nodes ?? {};
-    return listChildren(node).some((children) =>
-      canStillWait(children, inside, skips, inLoop || node.type === "loop"),
-    );
-  });
-
-// Whether the run will still wait on a trigger, now or later, and so take what comes up meanwhile.
-export const hasTriggerWaitAhead = (plan: WorkflowPlan, state: State): boolean =>
-  canStillWait(plan.nodes, state.nodeRuns, state.skips ?? [], false);
 
 export type TriggerSettings = Readonly<{ checkEveryMs: number; waitAfterCommentMs: number }>;
 const DEFAULT_TRIGGER_SETTINGS: TriggerSettings = {
