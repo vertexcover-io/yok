@@ -8,7 +8,6 @@ import {
   el,
   fromHostComment,
   fromHostThread,
-  type Posted,
   type ShownComment,
   showCard,
 } from "./comment-card.ts";
@@ -112,20 +111,6 @@ export type PanelLink = Readonly<{
   step: (jump: () => unknown) => unknown;
   // another repository is on screen, or what is known of it changed
   placeChanged: () => void;
-  // points the box to ask the agent at picked code, or at the whole repository again for null; false
-  // when that box takes no question now, or is not on screen
-  pick: (picked: PickedCode | null) => boolean;
-}>;
-// Code picked for a question: its file, what the box calls it, the code itself, and what sends the question.
-export type PickedCode = Readonly<{
-  path: string;
-  label: string;
-  quote: string | null;
-  post: (text: string) => Promise<Posted>;
-  // takes the mark off the picked lines
-  drop: () => void;
-  // picked by selecting its text, which the box taking the cursor would end
-  isWords: boolean;
 }>;
 let panel: PanelLink | null = null;
 export const linkPanel = (link: PanelLink): void => {
@@ -138,7 +123,6 @@ export const refreshQuestions = async (): Promise<void> => {
 export const takeStep = (jump: () => unknown): unknown =>
   panel === null ? jump() : panel.step(jump);
 export const tellPlaceChanged = (): void => panel?.placeChanged();
-export const pickForAgent = (picked: PickedCode | null): boolean => panel?.pick(picked) ?? false;
 export const showSentInPanel = (audience: Audience, id: string): unknown =>
   panel?.showSent(audience, id);
 

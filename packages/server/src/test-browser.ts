@@ -236,7 +236,8 @@ export const capture = async (frame: string, keepsWindow = false): Promise<void>
   writeFileSync(join(folder, "width.txt"), String(width));
 };
 
-export const barShown = "!document.querySelector('#selbar').hidden";
+// The + beside the words selected in the open file, once it shows.
+export const wordsPlus = () => page.getByRole("button", { name: "Comment on the selected words" });
 
 // Stores the run afresh, with STATE or none: a seeded state starts at event 0, so events left
 // from another test would replay onto it.

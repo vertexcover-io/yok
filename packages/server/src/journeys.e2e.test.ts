@@ -1293,7 +1293,7 @@ describe("a run's page", () => {
   const PAGE = "<!doctype html><html><body><p>Sign in to go on</p></body></html>";
 
   test(
-    "SC13: selected words offer a comment with no switch and still copy, and C opens the box for them or the whole file, whatever its kind, but never while typing",
+    "SC5, SC13: selected words offer a comment with no switch and still copy, and C opens the box for them or the whole file, whatever its kind, but never while typing; Escape closes it and puts the + away",
     async () => {
       const app = await start();
       const cwd = await addTestProject(app, "shop");
@@ -1322,7 +1322,14 @@ describe("a run's page", () => {
       await page.keyboard.press("c");
       await expectPage(filePage.quote()).toHaveText("Start small");
       await expectPage(filePage.words()).toHaveValue("");
-      await filePage.closeComposer();
+      await page.keyboard.press("Escape");
+      await expectPage(filePage.composer()).toBeHidden();
+      await expectPage(filePage.plus()).toBeHidden();
+
+      // with no box open, Escape puts the + away
+      await filePage.select("Start small");
+      await page.keyboard.press("Escape");
+      await expectPage(filePage.plus()).toBeHidden();
 
       await filePage.clearSelection();
       await page.keyboard.press("c");
@@ -3341,7 +3348,7 @@ describe("a run's page", () => {
   );
 
   test(
-    "each tab lists the comments on what it shows and asks about that: the run, a file or the words picked in it, and a repository before it has a pull request; the rest are one press away, and lead back to their place",
+    "each tab lists the comments on what it shows and asks about that: the run, a whole file whatever is selected in it, and a repository before it has a pull request; the rest are one press away, and lead back to their place",
     async () => {
       const app = await start();
       const { run } = await addTwoRepoRun(app, { "artifacts/plan.md": DESIGN });
@@ -3359,17 +3366,10 @@ describe("a run's page", () => {
       await expectPage(agentPanel.askPlace()).toHaveText("plan.md");
       expect(await cards()).toBe(0);
       await agentPanel.ask("Is it all needed?");
+      // words selected in the file stay out of the box
       await filePage.select("Start small");
-      await agentPanel.askQuote().filter({ hasText: "Start small" }).waitFor();
-      // a press in the box takes the selection off the page, and the box keeps its words
-      await agentPanel.box().click();
-      await page.waitForTimeout(400);
-      await agentPanel.ask("How small?");
-      await expectPage(agentPanel.askQuote()).toBeHidden();
-      await filePage.select("Keep one file");
-      await agentPanel.askQuote().filter({ hasText: "Keep one file" }).waitFor();
-      await agentPanel.askOfWhole().click();
       await expectPage(agentPanel.askPlace()).toHaveText("plan.md");
+      await agentPanel.ask("How small?");
 
       await runPage.openTab("Code");
       await codeTab.show("checkout-api");
@@ -3384,7 +3384,7 @@ describe("a run's page", () => {
       expect(stored.map(({ kind, file, anchor }) => [kind, file, anchor])).toMatchObject([
         ["global", "", undefined],
         ["global", "artifacts/plan.md", undefined],
-        ["comment", "artifacts/plan.md", { quote: "Start small" }],
+        ["global", "artifacts/plan.md", undefined],
         ["global", "", { repo: "checkout-api", branch: "cards" }],
       ]);
 
