@@ -23,6 +23,7 @@ import {
   NodeIteratedEvent,
   NodeStartedEvent,
   nodePath,
+  readQuestionDeadline,
   resolvePolicies,
   type User,
 } from "@yok/sdk/internal";
@@ -70,6 +71,8 @@ export type RunSummary = Readonly<{
   blocker: Blocker | null;
   // where an answer to its question stands on this page; null when only the terminal takes one
   answering: "open" | "sent" | "lost" | null;
+  // when yok answers the open question itself; null when it waits for a person
+  autoReplyAt: string | null;
   startedAt: string;
   completedAt: string | null;
   // the address of the first of pullRequests
@@ -307,6 +310,12 @@ export const readAnswering = (blocker: Blocker | null): RunSummary["answering"] 
   return isWaiting || Date.now() - Date.parse(submitted.at) < CONFIRM_MS ? "sent" : "lost";
 };
 
+// The hook that waits for an answer is also what replies, so with none waiting nothing will.
+const findAutoReplyAt = (blocker: Blocker | null, { values }: SavedPolicies): string | null =>
+  blocker !== null && readAnswering(blocker) === "open"
+    ? (readQuestionDeadline(values, blocker.since)?.toISOString() ?? null)
+    : null;
+
 // agentAlive is null when tmux was not asked, as for a run that is no longer live.
 export const summarizeRun = (
   run: WorkflowRun,
@@ -334,6 +343,7 @@ export const summarizeRun = (
     model: null,
     blocker: null,
     answering: null,
+    autoReplyAt: null,
     startedAt: run.createdAt,
     completedAt: null,
     pr: asked[0]?.url ?? null,
@@ -363,6 +373,7 @@ export const summarizeRun = (
   const current = stopped ?? leaf?.path ?? null;
   const opened = listPullRequestLinks(state);
   const pullRequests = opened.length > 0 ? opened : asked;
+  const policies = state.policies ?? base.policies;
   const at = stopped === null ? -1 : (paths ?? []).findIndex((path) => isAlong(path, stopped));
   return {
     ...base,
@@ -374,6 +385,7 @@ export const summarizeRun = (
     model: leaf?.run.agentState?.model ?? null,
     blocker,
     answering: readAnswering(blocker),
+    autoReplyAt: findAutoReplyAt(blocker, policies),
     startedAt: state.startedAt,
     completedAt: state.completedAt,
     pr: pullRequests[0]?.url ?? null,
@@ -385,7 +397,7 @@ export const summarizeRun = (
         ? findLastSummary(state.nodeRuns)
         : findStopReason(state.nodeRuns, stopped),
     round: current === null ? null : findRound(state.nodeRuns, current.split(".")),
-    policies: state.policies ?? base.policies,
+    policies,
   };
 };
 

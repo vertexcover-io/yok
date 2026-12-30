@@ -727,7 +727,10 @@ describe("comment routes", () => {
     put(runDir, "artifacts/design.md", "# d");
     const state: State = {
       ...seedState(runDir, {}),
-      policies: { values: { interaction: false, learning: true }, sources: { interaction: "cli" } },
+      policies: {
+        values: { interaction: false, learning: true, questionTimeout: 0 },
+        sources: { interaction: "cli" },
+      },
     };
     await putState(storage, "r-named", state);
 
@@ -740,7 +743,7 @@ describe("comment routes", () => {
   });
 
   const offPolicies = {
-    values: { interaction: false, learning: true },
+    values: { interaction: false, learning: true, questionTimeout: 0 },
     sources: { interaction: "cli" },
   } as const;
 
@@ -898,7 +901,7 @@ describe("answering a question on Overview: the route", () => {
     interaction = true,
   }: Readonly<{ pid?: number; interaction?: boolean }> = {}) => {
     const { app, storage, runDir, cwd } = await setup();
-    const policies = { values: { interaction, learning: true }, sources: {} };
+    const policies = { values: { interaction, learning: true, questionTimeout: 0 }, sources: {} };
     await putState(storage, "r-named", { ...seedState(runDir, {}), policies });
     const record = async (type: string, payload: EmitInput["payload"]) => {
       const run = { id: "r-named", cwd, name: "demo" };
@@ -2165,7 +2168,7 @@ describe("agent and team comments", () => {
     put(runDir, "artifacts/design.md", "# d\n\nStart small.\n");
     put(runDir, "artifacts/phases/phase-1.md", "# phase 1\n");
     const policies = {
-      values: { interaction: run.interaction, learning: true },
+      values: { interaction: run.interaction, learning: true, questionTimeout: 0 },
       sources: { interaction: "cli" },
     } as const;
     const pr: NodeRun = {

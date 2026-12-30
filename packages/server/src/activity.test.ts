@@ -306,6 +306,14 @@ describe("lines", () => {
     expect(answered).toMatchObject({ icon: "person", by, details: [{ label: null, text: "Yes" }] });
   });
 
+  test("an answer yok gave itself says Auto-answered after 30 min, and names no person", () => {
+    const answers = [{ question: "Ship it?", answer: "No one answered in 30 minutes." }];
+    const [answered] = during(
+      event("agent.question.answered", { ...agent, answers, autoAfterMinutes: 30 }),
+    );
+    expect(answered).toMatchObject({ icon: "note", text: "Auto-answered after 30 min", by: null });
+  });
+
   test("the same thing over and over is one line with a count, and something between starts the count again", () => {
     const waiting = event("hooks.stop.called", {
       ...agent,
@@ -551,6 +559,11 @@ describe("what was just answered", () => {
 
   test.each([
     ["an answer last shows", [ASKED, ANSWERED], answers],
+    [
+      "an answer yok gave itself does not show, as nobody answered",
+      [ASKED, event("agent.question.answered", { ...agent, answers, autoAfterMinutes: 30 })],
+      [],
+    ],
     [
       "an answer shows after the step tells its progress",
       [ASKED, ANSWERED, node("progressed", "implement", { text: "Halfway" })],

@@ -128,11 +128,13 @@ export const BlockerSchema = z.discriminatedUnion("reason", [
       toolUseId: NonEmptyStringSchema.optional(),
       // the hook process that takes an answer sent to yok, and when it began to wait
       waiting: z.strictObject({ pid: z.int().positive(), since: z.iso.datetime() }).optional(),
-      // what a person sent, which the agent has not confirmed yet
+      // what was sent to the agent, which has not confirmed it yet
       submitted: z
         .strictObject({
           answers: z.array(AnsweredQuestionSchema).min(1),
           userId: NonEmptyStringSchema.optional(),
+          // yok sent these itself, as nobody had answered for this many minutes
+          autoAfterMinutes: z.int().positive().optional(),
           at: z.iso.datetime(),
         })
         .optional(),
@@ -336,9 +338,14 @@ export const FixRequestSchema = z.strictObject({
   askUser: z.boolean().optional(),
 });
 
-// What the fix stage did with one fix request, in artifacts/fixes/SOURCE-ROUND.json; decision is
-// the user's answer when the request had askUser.
-const fixResultBase = { id: NonEmptyStringSchema, decision: NonEmptyStringSchema.optional() };
+// What the fix stage did with one fix request, in artifacts/fixes/SOURCE-ROUND.json. When the request
+// had askUser, decision is the user's answer, or assumption is what the stage took as given because
+// nobody answered in time.
+const fixResultBase = {
+  id: NonEmptyStringSchema,
+  decision: NonEmptyStringSchema.optional(),
+  assumption: NonEmptyStringSchema.optional(),
+};
 export const FixResultSchema = z.discriminatedUnion("status", [
   z.strictObject({ ...fixResultBase, status: z.literal("closed"), commit: NonEmptyStringSchema }),
   z.strictObject({ ...fixResultBase, status: z.literal("left"), reason: NonEmptyStringSchema }),

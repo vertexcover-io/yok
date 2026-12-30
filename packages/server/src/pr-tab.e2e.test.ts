@@ -254,7 +254,7 @@ describe("PR tab in a browser", () => {
         sessions: [{ agent: "claude", sessionId: "s1" }],
         terminal: "s1",
         policies: {
-          values: { interaction: false, learning: true },
+          values: { interaction: false, learning: true, questionTimeout: 0 },
           sources: { interaction: "cli" },
         },
       },
@@ -1728,7 +1728,7 @@ describe("posting on the PR tab in a browser", () => {
     mkdirSync(quietDir, { recursive: true });
     writeFileSync(join(quietDir, "design.md"), DESIGN);
     const policies = {
-      values: { interaction: false, learning: true },
+      values: { interaction: false, learning: true, questionTimeout: 0 },
       sources: { interaction: "cli" as const },
     };
     await seedPullRequestRun(

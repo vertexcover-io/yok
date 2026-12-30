@@ -970,7 +970,7 @@ describe("viewer in a browser", () => {
   }, 60000);
 
   const UNATTENDED = {
-    values: { interaction: false, learning: true },
+    values: { interaction: false, learning: true, questionTimeout: 0 },
     sources: { interaction: "cli" as const },
   };
   test.each([
@@ -1542,7 +1542,7 @@ describe("viewer in a browser", () => {
 
   test("SC531: an unattended going run's page still takes team comments on selected words", async () => {
     const policies = {
-      values: { interaction: false, learning: true },
+      values: { interaction: false, learning: true, questionTimeout: 0 },
       sources: { interaction: "cli" as const },
     };
     await putState({ ...seedState(runDir, {}), policies });

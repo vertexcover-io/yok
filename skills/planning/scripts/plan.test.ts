@@ -653,7 +653,10 @@ const projectWith = async (files: { plan: string; interaction?: boolean }): Prom
     runDir,
     version: "1.0.0",
     eventHandlers: {},
-    policies: { values: { interaction: files.interaction, learning: true }, sources: {} },
+    policies: {
+      values: { interaction: files.interaction, learning: true, questionTimeout: 0 },
+      sources: {},
+    },
   });
   // The checkout is no git repo, so the state is given the commit createState could not read.
   const git = { branch: "main", startSha: "0000000", baseBranch: "main" };

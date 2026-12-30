@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import type { AskedQuestion } from "@yok/sdk";
-import { fetchSignedIn, formatElapsed, lineIcon } from "./page-shared.ts";
+import { fetchSignedIn, formatElapsed, formatStart, lineIcon } from "./page-shared.ts";
 
 // The form on a run's Overview that answers the agent's question. viewer.html loads this file as
 // /assets/question-form.js.
@@ -31,6 +31,8 @@ export type FormQuestion = Readonly<{
   toolUseId: string;
   questions: readonly AskedQuestion[];
   since: string;
+  // when yok answers by itself; null when it waits for a person
+  autoReplyAt: string | null;
   // somebody's answer is on its way to the agent
   isSent: boolean;
 }>;
@@ -201,6 +203,12 @@ const drawForm = (asked: FormQuestion, { openTerminal, say }: FormActions): HTML
   return form;
 };
 
+const describeWait = ({ since, autoReplyAt }: FormQuestion, now: Date): string => {
+  const waited = `Waiting ${formatElapsed(now.getTime() - Date.parse(since))}`;
+  if (autoReplyAt === null) return waited;
+  return `${waited} · yok replies at ${formatStart(new Date(autoReplyAt), now)} if nobody answers`;
+};
+
 // Draws the form once for each question the agent asks, so what a person picked and typed stays;
 // later calls change only the wait it tells and whether an answer is on its way. Null hides the form
 // and keeps it, since the run can look gone for a moment; another question's form takes its place.
@@ -218,6 +226,6 @@ export const drawQuestionForm = (
   // another person's answer shuts the form too
   form.toggleAttribute("inert", asked.isSent);
   const waited = form.querySelector(".ask-waited");
-  const text = `Waiting ${formatElapsed(Date.now() - Date.parse(asked.since))}`;
+  const text = describeWait(asked, new Date());
   if (waited !== null && waited.textContent !== text) waited.textContent = text;
 };

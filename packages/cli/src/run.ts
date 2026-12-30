@@ -17,6 +17,7 @@ import {
   belongsTo,
   isCompiled,
   parsePolicyFlags,
+  policyFlag,
   processEnv,
   VERSION,
   withStorage,
@@ -215,10 +216,11 @@ const remoteTarget = (workflow: string, opts: RunOptions): Result<RunTarget> => 
   return { ok: true, value: { project: opts.project, workflow, ...config } };
 };
 
-// One `--NAME <value>` option per policy, with its help text, for parsePolicyFlags to read.
+// One option per policy, with its help text, for parsePolicyFlags to read: commander gives
+// --question-timeout back as questionTimeout.
 export const addPolicyOptions = (command: CommandUnknownOpts): void => {
   for (const name of POLICY_NAMES) {
-    command.option(`--${name} <value>`, PoliciesSchema.shape[name].description ?? name);
+    command.option(`--${policyFlag(name)} <value>`, PoliciesSchema.shape[name].description ?? name);
   }
 };
 
