@@ -2018,19 +2018,21 @@ async function openHostedPlace({ repo }, id) {
   await prModule?.showThread(repo, id, () => turn === turns);
 }
 
-// Opens the place of the comment ID with its thread in the panel, wherever the reader is.
+// Opens the place of the comment ID with its thread in the panel, wherever the reader is, and answers
+// whether it did.
 async function openComment(id) {
   const turn = turns;
   const c = comments.find((x) => x.id === id);
   const { team, error } = c === undefined ? await findHosted(id) : {};
-  if (turn !== turns) return;
+  if (turn !== turns) return false;
   if (c === undefined && team === undefined) {
     showView("overview");
-    return say(error === null ? "That comment is not on this run" : `Could not read the comments on GitHub: ${error}`);
+    say(error === null ? "That comment is not on this run" : `Could not read the comments on GitHub: ${error}`);
+    return false;
   }
   cards.closeWhole();
   await (c ? openPlaceOf(c) : openHostedPlace(team, id));
-  if (turn !== turns) return;
+  if (turn !== turns) return false;
   threadsTab = c ? tabFor(c) : "team";
   // its file is gone, so it stands among the comments from elsewhere
   allFrom = isOnScreen(c ?? { file: team.url }) ? null : readPlace().key;
@@ -2039,6 +2041,7 @@ async function openComment(id) {
   showPanel(true);
   renderThreads();
   bringToFront(id);
+  return true;
 }
 
 // A link to a comment of this run, such as a notice's, is one step like any other press here.
@@ -3349,10 +3352,13 @@ let runStatus = null;
 // The address names the place the reader stands at: a tab, a file and its section, a session's log,
 // a repository's code. Whatever the page shows rewrites the address of the step it is in; a press that
 // leads to another place runs through step(), which makes it one step back however many places it
-// passes on its way. Back, Forward, a reload and a pasted address all open what the address names.
+// passes on its way. Back, Forward, a reload and a pasted address all open what the address names. The
+// address of a comment stays until the reader leaves the place it opened.
 const PANES = ["#overviewPane", "#activityPane", "#docPane", "#sessionsPane", ".pr-body"];
 // the place the address asks for, until what it names has loaded and shows
 let asked = parseRunAddress(location.hash);
+// the comment the address opened, and the address of the place it is on
+let openedComment = null;
 // where the reader had scrolled at this step, for when its place shows
 let arriving = history.state?.scroll ?? null;
 // where the reader has scrolled at the place a press is leaving, until the address moves
@@ -3376,7 +3382,10 @@ const shownPlace = () => {
 const readAddress = () => formatRunAddress(parseRunAddress(location.hash));
 
 function syncAddress() {
-  const hash = formatRunAddress(asked ?? shownPlace());
+  const shown = formatRunAddress(shownPlace());
+  if (openedComment?.on !== shown) openedComment = null;
+  const place = asked ?? openedComment?.place;
+  const hash = place ? formatRunAddress(place) : shown;
   const from = readAddress();
   if (hash === from) return;
   const url = `${location.pathname}${location.search}${hash}`;
@@ -3399,6 +3408,7 @@ async function step(jump) {
   arriving = null;
   syncAddress();
   leaving = readScroll();
+  openedComment = null;
   const arrived = jump();
   // a place the press names at once is a step at once, while it still loads
   syncAddress();
@@ -3435,8 +3445,10 @@ async function openAskedComment() {
   if (asked?.view !== "comment" || !hasComments || !cards) return;
   const place = asked;
   arriving = null;
-  await openComment(place.id);
-  if (asked === place) settle();
+  const isOpen = await openComment(place.id);
+  if (asked !== place) return;
+  openedComment = isOpen ? { place, on: formatRunAddress(shownPlace()) } : null;
+  settle();
 }
 
 // After Back or Forward, or an address written over this one.
@@ -3445,6 +3457,7 @@ async function openAddress() {
   if (isPhone()) showPanel(false);
   turns += 1;
   leaving = null;
+  openedComment = null;
   asked = parseRunAddress(location.hash);
   arriving = history.state?.scroll ?? null;
   const { view, log } = asked;

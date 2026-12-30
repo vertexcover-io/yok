@@ -1539,7 +1539,17 @@ describe("a run's page", () => {
       await runPage.open(app.origin, run.id, `#comments/${onFile}`);
       await standsAt("Artifacts design.md");
       await agentPanel.isInView("It is cheaper.");
-      await waitForAsync(async () => runPage.address() === "#artifacts/design.md");
+
+      // the address stays the comment's until the reader goes to another place
+      await runPage.reload();
+      await standsAt("Artifacts design.md");
+      await agentPanel.isInView("It is cheaper.");
+      await runPage.openTab("Activity");
+      await waitForAsync(async () => runPage.address() === "#activity");
+      await runPage.back();
+      await standsAt("Artifacts design.md");
+      await agentPanel.isInView("It is cheaper.");
+      await waitForAsync(async () => runPage.address() === `#comments/${onFile}`);
 
       // the link its card copies is that address in full
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);

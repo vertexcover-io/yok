@@ -59,7 +59,7 @@ export type RunPlace = Readonly<
   | { view: "artifacts"; file: string | null; section: string }
   | { view: "sessions"; log: string | null }
   | { view: "pr"; repo: string | null; tab: "description" | "code"; path: string | null }
-  // a comment, wherever it is; once it is open the address names that place
+  // a comment, wherever it is
   | { view: "comment"; id: string }
 >;
 
