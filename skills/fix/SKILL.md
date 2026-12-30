@@ -5,7 +5,13 @@ description: >
   one commit per item, and record what happened to each. Runs as the `fix` node inside the
   shipped workflows' qa and review loops; also use it when asked to fix review findings, code
   review comments or QA bugs, or given a review-fixes.json.
-summary: Say how many items were closed and how many were left, the main reason any were left, and whether a fix to how a screen looks was closed with no one looking at the screen.
+summary: |-
+  Count the items handed over: fixed and left. Name the most important fix, and why any were left.
+  Say when a fix to how a screen looks was closed with no one looking at the screen.
+  For example:
+    Fixed: 6    Left: 1
+    Most important: a customer is no longer charged twice
+    Left: how long to keep a saved card needs a product decision
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep
@@ -21,6 +27,7 @@ consumes:
 produces:
   - artifact: fix-result
     optional: true
+    internal: true
 protocols: []
 scopes: []
 references:

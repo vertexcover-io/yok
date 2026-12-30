@@ -1,0 +1,834 @@
+/* What every page shares: colours, type, the menu, buttons, inputs, ruled frames, status marks and step bars. */
+
+/* As specific as doc.css's own dark rule, so these win on the run page, which carries both. */
+:root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --bg: #1a1a1a;
+  --panel: #242424;
+  --panel-2: #2f2f2f;
+  --line: #3f3f3f;
+  --border: #737373;
+  --fg: #ededed;
+  --muted: #b4b4b4;
+  --faint: #939393;
+  /* accent is text and marks; accent-fill is the one filled button and the shape of what needs you */
+  --accent: #f5a623;
+  --accent-fill: #f5a623;
+  --accent-fill-hover: #ffba47;
+  --accent-edge: #f5a623;
+  --accent-fg: #131313;
+  --info: #8fb8f2;
+  --lane-violet: #c3a6f5;
+  --lane-teal: #6fcfcf;
+  --ok: #7cc79a;
+  --warn: #f5a623;
+  --del: #f2757c;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  --info-soft: color-mix(in srgb, var(--info) 16%, var(--bg));
+  --ok-soft: color-mix(in srgb, var(--ok) 16%, var(--bg));
+  --warn-soft: color-mix(in srgb, var(--warn) 16%, var(--bg));
+  --del-soft: color-mix(in srgb, var(--del) 16%, var(--bg));
+  --heading: Marcellus, Georgia, serif;
+  --ui: Jost, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  /* what the menu covers at the bottom of a phone's window */
+  --menu-h: 0px;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="light"]) {
+    color-scheme: light;
+    --bg: #f6f6f4;
+    --panel: #ffffff;
+    --panel-2: #ececea;
+    --line: #d8d8d2;
+    --border: #8a8a84;
+    --fg: #131313;
+    --muted: #55554f;
+    --faint: #6b6b65;
+    --accent: #935600;
+    --accent-edge: #935600;
+    --info: #1f5fbf;
+    --lane-violet: #6b3fc0;
+    --lane-teal: #0f6d6d;
+    --ok: #1f7a43;
+    --warn: #935600;
+    --del: #b3262e;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px / 1.45 var(--ui);
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+/* a link inside text */
+.link {
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+h1,
+h2 {
+  margin: 0;
+  font-family: var(--heading);
+  font-weight: 400;
+}
+h1 {
+  font-size: 32px;
+  line-height: 1.15;
+}
+h2 {
+  font-size: 21px;
+  line-height: 1.2;
+}
+
+/* the menu beside the page */
+.frame {
+  display: flex;
+  min-height: 100vh;
+}
+.page {
+  flex: 1;
+  min-width: 0;
+  padding: 28px 32px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.side {
+  flex: 0 0 217px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+}
+.side a:hover {
+  text-decoration: none;
+}
+.side svg {
+  flex: none;
+}
+.side-brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 22px 16px 14px;
+}
+.side-brand .version {
+  font-size: 13px;
+  color: var(--muted);
+}
+.side-brand a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--heading);
+  font-size: 26px;
+  line-height: 1;
+}
+.side-brand svg {
+  width: 28px;
+  height: 28px;
+}
+.side-brand .factory {
+  fill: #f5a623;
+}
+.side-brand .prompt {
+  fill: none;
+  stroke: #131313;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.side-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+}
+.side-links a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 0 14px 0 12px;
+  border-left: 2px solid transparent;
+  color: var(--muted);
+  font-size: 16px;
+}
+.side-links a:hover {
+  color: var(--fg);
+}
+.side-links a:focus-visible,
+.side-person:focus-visible {
+  outline-offset: -2px;
+}
+.side-links a[aria-current="page"] {
+  border-left-color: var(--fg);
+  background: var(--panel);
+  color: var(--fg);
+  font-weight: 500;
+}
+.side-links svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.side-fold {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  margin-top: 6px;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+}
+.side-fold:hover {
+  color: var(--fg);
+}
+.side-fold:focus-visible {
+  outline-offset: -2px;
+}
+.side-fold svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.side-badge {
+  margin-left: auto;
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+.side-person {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+}
+.side-person .initials {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.side-person .who {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.side-person .login {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* folded to its icons; a phone has the menu along the bottom and never folds it */
+@media (min-width: 761px) {
+  .menu-folded .side {
+    flex-basis: 57px;
+  }
+  .menu-folded
+    :is(
+      .side-brand a span,
+      .side-brand .version,
+      .side-links a > span,
+      .side-fold span,
+      .side-person .who
+    ) {
+    display: none;
+  }
+  .menu-folded .side-links .side-badge:not([hidden]) {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: block;
+    min-width: 0;
+    margin: 0;
+    padding: 0 4px;
+    background: var(--bg);
+    font-size: 11px;
+    line-height: 14px;
+  }
+  .menu-folded .side-person {
+    padding: 14px 12px;
+  }
+  .menu-folded .side-fold svg {
+    transform: scaleX(-1);
+  }
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.button:hover {
+  border-color: var(--fg);
+  text-decoration: none;
+}
+.button.primary {
+  min-height: 42px;
+  border-color: var(--accent-edge);
+  background: var(--accent-fill);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.button.primary:hover {
+  background: var(--accent-fill-hover);
+}
+.button:disabled {
+  opacity: 0.5;
+}
+.button:disabled:hover {
+  border-color: var(--border);
+}
+.button.primary:disabled:hover {
+  border-color: var(--accent-edge);
+  background: var(--accent-fill);
+}
+/* an icon's name, at once on hover and on keyboard focus */
+[data-tip] {
+  position: relative;
+}
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  padding: 4px 8px;
+  border-radius: 2px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 400;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+[data-tip]:is(:hover, :focus-visible)::after {
+  opacity: 1;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* what a page says in its corner, the newest nearest it; a page with something there moves them by
+   --notice-right and --notice-bottom */
+#notices {
+  position: fixed;
+  right: var(--notice-right, 20px);
+  bottom: var(--notice-bottom, calc(var(--menu-h) + 16px));
+  z-index: 30;
+  width: min(400px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 10px 6px 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  animation: notice-in 0.16s ease-out;
+}
+.notice p {
+  grid-column: 1;
+  margin: 0;
+}
+.notice-title {
+  font-weight: 500;
+}
+.notice .notice-body {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.notice :is(.button, .notice-close, .notice-title:only-of-type) {
+  grid-row: 1 / span 2;
+}
+.notice .button {
+  grid-column: 2;
+  min-height: 36px;
+}
+.notice-close {
+  grid-column: 3;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--muted);
+}
+.notice-close:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notice {
+    animation: none;
+  }
+}
+/* a 24×24 line icon, drawn in the text colour */
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+  border-bottom: 1px solid var(--line);
+}
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+}
+.tab:hover {
+  color: var(--fg);
+}
+.tab:is([aria-pressed="true"], [aria-current="page"]) {
+  border-bottom-color: var(--fg);
+  color: var(--fg);
+  font-weight: 500;
+}
+.tab :is(small, .n) {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.tab small:empty {
+  display: none;
+}
+/* a pull request's link: its repository and number */
+.pull {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.pull .icon {
+  align-self: center;
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+.pull .repo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.pull .number {
+  font-family: var(--mono);
+  font-size: 14px;
+}
+/* the small button inside a card, a form or a bar */
+.btn {
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.btn.primary {
+  min-height: 32px;
+}
+.btn.ghost {
+  border-color: transparent;
+  color: var(--muted);
+}
+.btn.ghost:hover {
+  color: var(--fg);
+  background: var(--panel-2);
+}
+
+.field {
+  max-width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 15px;
+}
+textarea.field {
+  width: 100%;
+  padding: 13px 15px;
+  font-size: 16px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+/* a ruled frame, its cells split by shared lines; the cells wrap under each other when narrow */
+.ruled {
+  display: flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+.ruled > * {
+  min-width: 0;
+  margin: -1px 0 0 -1px;
+  border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+}
+.cell-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 16px;
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* a page's title, and what it counts on the right */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 10px 24px;
+  color: var(--muted);
+}
+.page-head h1 {
+  color: var(--fg);
+}
+
+/* one centred box, for the pages around signing in, which have no menu */
+.solo {
+  width: calc(100% - 32px);
+  max-width: 480px;
+  margin: 48px auto;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+.solo h1 {
+  font-size: 26px;
+}
+.solo p,
+.solo form {
+  margin: 16px 0 0;
+  overflow-wrap: anywhere;
+}
+.solo .muted {
+  color: var(--muted);
+}
+.solo code {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+/* a menu with its name on the left */
+.filter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.filter label {
+  color: var(--muted);
+}
+.filter select {
+  min-width: 0;
+}
+
+/* a list drawn as a table: each page sets its own columns */
+.table {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+.table ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.table li + li {
+  border-top: 1px solid var(--line);
+}
+
+/* every status is a shape and a word */
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.mark svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mark .solid {
+  fill: currentColor;
+  stroke: none;
+}
+.mark[data-state="needs"] {
+  color: var(--warn);
+}
+.mark[data-state="needs"] .solid {
+  fill: var(--accent-fill);
+}
+.mark[data-state="running"] {
+  color: var(--info);
+}
+.mark[data-state="done"] {
+  color: var(--ok);
+}
+.mark[data-state="failed"] {
+  color: var(--del);
+}
+.mark[data-state="paused"] svg,
+.mark[data-state="starting"] svg {
+  color: var(--muted);
+}
+.mark[data-state="cancelled"],
+.mark[data-state="skipped"] {
+  color: var(--muted);
+}
+.mark[data-state="cancelled"] svg,
+.mark[data-state="skipped"] svg {
+  color: var(--faint);
+}
+.mark[data-state="none"] {
+  color: var(--muted);
+  font-weight: 400;
+}
+.mark[data-state="none"] svg {
+  color: var(--border);
+}
+
+/* one cell per step: finished ones grey, the current one in the status colour, hollow while paused or starting */
+.stepbar {
+  display: flex;
+  gap: 3px;
+  width: 100%;
+}
+.stepbar span {
+  flex: 1 1 0;
+  height: 6px;
+  border: 1px solid var(--line);
+  border-radius: 1px;
+  background: var(--line);
+}
+.stepbar .done {
+  border-color: var(--muted);
+  background: var(--muted);
+}
+.stepbar .now {
+  border-color: var(--muted);
+  background: transparent;
+}
+.stepbar[data-state="running"] .now {
+  border-color: var(--info);
+  background: var(--info);
+}
+.stepbar[data-state="needs"] .now {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+.stepbar[data-state="failed"] .now {
+  border-color: var(--del);
+  background: var(--del);
+}
+
+@media (max-width: 760px) {
+  :root:not([data-theme="light"]) {
+    --menu-h: 59px;
+  }
+  h1 {
+    font-size: 26px;
+  }
+  .frame {
+    flex-direction: column;
+  }
+  .page {
+    order: 1;
+    padding: 20px 16px 32px;
+    gap: 20px;
+  }
+  .side {
+    display: contents;
+  }
+  .side-brand {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .side-links {
+    order: 9;
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    flex-direction: row;
+    gap: 0;
+    padding: 0;
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .side-links a {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-height: 58px;
+    padding: 0;
+    border-left: 0;
+    font-size: 12px;
+  }
+  .side-links a[aria-current="page"] {
+    background: none;
+  }
+  .side-badge {
+    position: absolute;
+    top: 5px;
+    left: calc(50% + 10px);
+    margin: 0;
+    background: var(--bg);
+  }
+  .side-person,
+  .side-fold {
+    display: none;
+  }
+  .button,
+  .button.primary,
+  .field {
+    min-height: 44px;
+  }
+  #notices {
+    right: 16px;
+    left: 16px;
+    width: auto;
+  }
+  .notice :is(.button, .notice-close) {
+    min-height: 44px;
+  }
+}

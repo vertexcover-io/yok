@@ -1,8 +1,9 @@
 import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { readWorkflowFile, type Workflow, type WorkflowNode } from "@yok/core";
+import { listStepPaths, readWorkflowFile, type Workflow, type WorkflowNode } from "@yok/core";
 import type {
   Blocker,
+  Event,
   IStorage,
   ITerminalHost,
   NodeRun,
@@ -10,15 +11,20 @@ import type {
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import { runDirOf, SkipOutputSchema, StateSchema } from "@yok/sdk";
+import { pullRequestRepo, runDirOf, SkipOutputSchema, StateSchema } from "@yok/sdk";
 import {
-  findNewestArtifacts,
+  builtInHandlers,
+  findNodeRuns,
   findRunningLeaf,
   isRunLive,
+  listArtifactsNewestFirst,
+  NodeIteratedEvent,
+  NodeStartedEvent,
   nodePath,
   resolvePolicies,
   type User,
 } from "@yok/sdk/internal";
+import type { Context } from "hono";
 import * as z from "zod";
 import { isAgentAlive, readStateOrNull } from "./delivery.ts";
 
@@ -31,6 +37,8 @@ export const RunStatusSchema = z.enum([
 ]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
+export type RunPullRequest = Readonly<{ repo: string; number: number; url: string }>;
+
 export type RunSummary = Readonly<{
   id: string;
   name: string | null;
@@ -40,7 +48,9 @@ export type RunSummary = Readonly<{
   cwd: string;
   prompt: string | null;
   status: RunStatus;
-  steps: Readonly<{ done: number; total: number | null }>;
+  // stoppedAt: where a failed or cancelled run stopped, counted from 1 among the workflow's steps;
+  // null for any other run, and when its workflow cannot be read
+  steps: Readonly<{ done: number; total: number | null; stoppedAt: number | null }>;
   current: string | null;
   agent: string | null;
   tier: string | null;
@@ -48,7 +58,19 @@ export type RunSummary = Readonly<{
   blocker: Blocker | null;
   startedAt: string;
   completedAt: string | null;
+  // the address of the first of pullRequests
   pr: string | null;
+  // one per repo, the newest first
+  pullRequests: readonly RunPullRequest[];
+  // the repositories its workspace holds, by name; none before it has one
+  repositories: readonly string[];
+  // one sentence on what a finished run came to, from its last step that gave one, or the first line
+  // of why a failed one stopped
+  result: string | null;
+  // null for a run started through the API by something other than yok itself
+  source: Exclude<NonNullable<WorkflowRun["source"]>, "api"> | null;
+  // the pass of the outermost loop the current step is in
+  round: number | null;
   // each policy's value and where it came from
   policies: SavedPolicies;
   // who started the run; null for a run with no owner (API, trigger)
@@ -69,6 +91,30 @@ export type RunFiles = Readonly<{
   workflow: Workflow | null;
   hasRunDir: boolean;
 }>;
+
+export type ViewedRun =
+  | Readonly<{ kind: "missing" }>
+  | Readonly<{ kind: "starting"; run: WorkflowRun }>
+  | Readonly<{ kind: "ready"; run: WorkflowRun; runDir: string }>;
+
+export type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
+
+export const findViewedRun = async (storage: IStorage, runId: string): Promise<ViewedRun> => {
+  const run = await storage.runs.findRun(runId);
+  if (run === undefined) return { kind: "missing" };
+  if (run.name === null) return { kind: "starting", run };
+  return { kind: "ready", run, runDir: runDirOf(run.cwd, run.name) };
+};
+
+export const requireReadyRun = async (
+  c: Context,
+  deps: Readonly<{ storage: IStorage }>,
+): Promise<ReadyRun | Response> => {
+  const page = await findViewedRun(deps.storage, c.req.param("id") ?? "");
+  if (page.kind === "missing") return c.text("not found", 404);
+  if (page.kind === "starting") return c.text("run has no name yet", 409);
+  return page;
+};
 
 type NodeRuns = Readonly<Record<string, NodeRun>>;
 
@@ -93,6 +139,12 @@ const findStoppedLeaf = (nodes: NodeRuns, workflow: Workflow | null): string | n
   return listStoppedLeaves(required, []).at(-1) ?? listStoppedLeaves(nodes, []).at(-1) ?? null;
 };
 
+const findStopReason = (nodes: NodeRuns, stopped: string | null): string | null => {
+  const path = stopped?.split(".") ?? [];
+  const run = findNodeRuns(nodes, path.slice(0, -1))[path.at(-1) ?? ""];
+  return run?.status === "failed" ? (reasonOf(run)?.trim().split("\n")[0] ?? null) : null;
+};
+
 const promptOf = (inputs: WorkflowRun["inputs"]): string | null => {
   const text = inputs.prompt ?? inputs.task;
   return typeof text === "string" ? text : null;
@@ -103,13 +155,41 @@ const isHttps = (url: string): boolean => url.startsWith("https://");
 // pr-fix runs from before pr-triage listed a pull-request artifact: its output names the PR.
 const TriageOutputSchema = z.object({ pr: z.object({ url: z.string().refine(isHttps) }) });
 
-// https only, since the page links it.
-const findPr = (state: State): string | null =>
-  findNewestArtifacts("pull-request", state.nodeRuns)
-    .flatMap((ref) => ("url" in ref && isHttps(ref.url) ? [ref.url] : []))
-    .at(0) ??
-  TriageOutputSchema.safeParse(state.nodeRuns["pr-triage"]?.output).data?.pr.url ??
-  null;
+export const PR_NUMBER = /\/(?:pull|pull-requests)\/(\d+)/;
+
+const linkTo = (url: string, name: string): readonly RunPullRequest[] => {
+  const number = PR_NUMBER.exec(url)?.[1];
+  return number === undefined
+    ? []
+    : [{ repo: pullRequestRepo(url) ?? name, number: Number(number), url }];
+};
+
+// The pull request a run was asked to work on, before a step names one: its pr input, or the line a
+// /yok comment adds to its prompt.
+const ASKED_LINE = /^Pull request: (https:\/\/\S+)$/m;
+const listAskedPullRequests = (inputs: WorkflowRun["inputs"]): readonly RunPullRequest[] => {
+  const url =
+    typeof inputs.pr === "string" ? inputs.pr : ASKED_LINE.exec(promptOf(inputs) ?? "")?.[1];
+  return url === undefined || !isHttps(url) ? [] : linkTo(url, url);
+};
+
+// The newest link per repo: a later node's link for the same repo replaces the earlier one.
+export const listPullRequestLinks = (state: State): readonly RunPullRequest[] => {
+  const listed = listArtifactsNewestFirst("pull-request", state.nodeRuns).flatMap((ref) =>
+    "url" in ref && isHttps(ref.url) ? [ref] : [],
+  );
+  const triaged = TriageOutputSchema.safeParse(state.nodeRuns["pr-triage"]?.output).data?.pr.url;
+  const refs =
+    listed.length === 0 && triaged !== undefined ? [{ url: triaged, name: triaged }] : listed;
+  const links = refs.flatMap(({ url, name }) => linkTo(url, name));
+  return links.filter((link, at) => links.findIndex(({ repo }) => repo === link.repo) === at);
+};
+
+const findRound = (nodes: NodeRuns, [id, ...inside]: readonly string[]): number | null => {
+  const run = id === undefined ? undefined : nodes[id];
+  if (run === undefined) return null;
+  return run.nodeType === "loop" ? (run.iteration ?? null) : findRound(run.nodes ?? {}, inside);
+};
 
 const UNLINKED: StartedBy = {
   user: null,
@@ -148,6 +228,38 @@ export const ownerMatches = (owner: StartedBy | null, by: string): boolean => {
   );
 };
 
+const listNodeRuns = (runs: NodeRuns): readonly NodeRun[] =>
+  Object.values(runs).flatMap((run) => [run, ...listNodeRuns(run.nodes ?? {})]);
+
+// The retro runs last and tells of yok's own faults, not of what the run came to.
+const findLastSummary = (runs: NodeRuns): string | null =>
+  listNodeRuns(runs)
+    .filter(({ summary, stage }) => summary !== undefined && stage !== "retro")
+    .toSorted((a, b) => (a.completedAt ?? "").localeCompare(b.completedAt ?? ""))
+    .at(-1)?.summary ?? null;
+
+const isOnlyOrder = (type: string): boolean => type === "group" || type === "parallel";
+
+// The step paths of a run whose folder holds no workflow file, from the steps it started.
+const listRunPaths = (runs: NodeRuns, parents: readonly string[] = []): readonly string[] =>
+  Object.entries(runs).flatMap(([id, run]) => {
+    const path = [...parents, id];
+    return isOnlyOrder(run.nodeType) ? listRunPaths(run.nodes ?? {}, path) : [path.join(".")];
+  });
+
+// Whether the step at PATH is behind the run: ended, or passed over with the group it is in.
+const isFinished = (runs: NodeRuns, [id = "", ...inside]: readonly string[]): boolean => {
+  const run = runs[id];
+  if (run === undefined) return false;
+  const next = run.nodes?.[inside[0] ?? ""];
+  if (inside.length > 0 && next !== undefined) return isFinished(run.nodes ?? {}, inside);
+  if (inside.length > 0) return run.status === "skipped" || run.status === "completed";
+  return run.status !== "running";
+};
+
+// Whether one of two step paths is the other or stands inside it.
+const isAlong = (a: string, b: string): boolean => `${a}.`.startsWith(`${b}.`) || isInside(b, a);
+
 // agentAlive is null when tmux was not asked, as for a run that is no longer live.
 export const summarizeRun = (
   run: WorkflowRun,
@@ -155,6 +267,7 @@ export const summarizeRun = (
   agentAlive: boolean | null,
   users: UsersById,
 ): RunSummary => {
+  const asked = listAskedPullRequests(run.inputs);
   const base = {
     id: run.id,
     name: run.name,
@@ -163,7 +276,11 @@ export const summarizeRun = (
     folder: basename(run.cwd),
     cwd: run.cwd,
     prompt: promptOf(run.inputs),
-    steps: { done: 0, total: files.workflow?.nodes.length ?? null },
+    steps: {
+      done: 0,
+      total: files.workflow === null ? null : listStepPaths(files.workflow.nodes).length,
+      stoppedAt: null,
+    },
     current: null,
     agent: null,
     tier: null,
@@ -171,32 +288,51 @@ export const summarizeRun = (
     blocker: null,
     startedAt: run.createdAt,
     completedAt: null,
-    pr: null,
+    pr: asked[0]?.url ?? null,
+    pullRequests: asked,
+    repositories: [],
+    result: null,
+    source: run.source === undefined || run.source === "api" ? null : run.source,
+    round: null,
     policies: run.policies ?? resolvePolicies({}),
     startedBy: resolveStartedBy(run, users),
   };
   if (run.name === null) return { ...base, status: "starting" };
   const { state } = files;
   if (state === null) return { ...base, status: files.hasRunDir ? "unreadable" : "missing" };
-  const finished = Object.values(state.nodeRuns).filter((node) => node.status !== "running");
+  const paths = files.workflow === null ? null : listStepPaths(files.workflow.nodes);
+  const done = (paths ?? listRunPaths(state.nodeRuns)).filter((path) =>
+    isFinished(state.nodeRuns, path.split(".")),
+  ).length;
   const leaf = findRunningLeaf(state.nodeRuns);
   const status = isRunLive(state.status) && agentAlive === false ? "gone" : state.status;
-  const stoppedAt =
+  const stopped =
     state.status === "failed" || state.status === "cancelled"
       ? findStoppedLeaf(state.nodeRuns, files.workflow)
       : null;
+  const current = stopped ?? leaf?.path ?? null;
+  const opened = listPullRequestLinks(state);
+  const pullRequests = opened.length > 0 ? opened : asked;
+  const at = stopped === null ? -1 : (paths ?? []).findIndex((path) => isAlong(path, stopped));
   return {
     ...base,
     status,
-    steps: { ...base.steps, done: finished.length },
-    current: stoppedAt ?? leaf?.path ?? null,
+    steps: { ...base.steps, done, stoppedAt: at === -1 ? null : at + 1 },
+    current,
     agent: leaf?.run.agentState?.agent ?? null,
     tier: leaf?.run.agentState?.tier ?? null,
     model: leaf?.run.agentState?.model ?? null,
     blocker: status === "blocked" ? (state.blockers.at(-1) ?? null) : null,
     startedAt: state.startedAt,
     completedAt: state.completedAt,
-    pr: findPr(state),
+    pr: pullRequests[0]?.url ?? null,
+    pullRequests,
+    repositories: Object.keys(state.workspace.repositories),
+    result:
+      state.status === "completed"
+        ? findLastSummary(state.nodeRuns)
+        : findStopReason(state.nodeRuns, stopped),
+    round: current === null ? null : findRound(state.nodeRuns, current.split(".")),
     policies: state.policies ?? base.policies,
   };
 };
@@ -221,7 +357,11 @@ const readWorkflowOnce = async (runDir: string): Promise<Workflow | null> => {
 };
 
 export const readRunFiles = async (storage: IStorage, run: WorkflowRun): Promise<RunFiles> => {
-  if (run.name === null) return { state: null, workflow: null, hasRunDir: false };
+  if (run.name === null) {
+    // no run folder yet, so its workflow is read where it starts from
+    const workflow = await readWorkflowFile(run.workflowPath).catch(() => null);
+    return { state: null, workflow, hasRunDir: false };
+  }
   const runDir = runDirOf(run.cwd, run.name);
   const kept = finishedRuns.get(runDir);
   if (kept !== undefined) return kept;
@@ -265,23 +405,74 @@ export type Step = Readonly<{
   id: string;
   path: string;
   type: string;
-  stage: string | null;
   status: NodeRun["status"] | "pending";
   startedAt: string | null;
   completedAt: string | null;
   iteration: number | null;
-  agent: string | null;
-  tier: string | null;
-  model: string | null;
-  artifacts: readonly string[];
+  // how many rounds a loop may run; null for anything but a loop
+  maxRounds: number | null;
   reason: string | null;
-  output: string | null;
+  // what the step said came of it, in one sentence
+  summary: string | null;
+  // a loop's finished rounds, oldest first; its current round is its children
+  rounds: readonly StepRound[];
   children: readonly Step[];
 }>;
 
-const OUTPUT_LIMIT = 4000;
+export type StepRound = Readonly<{
+  number: number;
+  steps: readonly Step[];
+}>;
 
-const skipReason = (output: unknown): string | null => {
+// inner: the finished rounds of the loops inside this round, by their paths.
+type PastRound = Readonly<{ number: number; nodes: NodeRuns; inner: RoundsByLoop }>;
+export type RoundsByLoop = ReadonlyMap<string, readonly PastRound[]>;
+
+const NO_ROUNDS: RoundsByLoop = new Map();
+
+const isInside = (path: string, loop: string): boolean => path.startsWith(`${loop}.`);
+
+const forgetLoop = (rounds: RoundsByLoop, path: string): RoundsByLoop =>
+  new Map([...rounds].filter(([loop]) => loop !== path && !isInside(loop, path)));
+
+const endRound = (
+  rounds: RoundsByLoop,
+  { nodeId, payload }: z.infer<typeof NodeIteratedEvent>,
+  nodeRuns: NodeRuns,
+): RoundsByLoop => {
+  const parents = payload.parents ?? [];
+  const path = nodePath(parents, nodeId);
+  const ended = {
+    number: payload.iteration - 1,
+    nodes: findNodeRuns(nodeRuns, [...parents, nodeId]),
+    inner: new Map([...rounds].filter(([loop]) => isInside(loop, path))),
+  };
+  return new Map([...forgetLoop(rounds, path), [path, [...(rounds.get(path) ?? []), ended]]]);
+};
+
+// Each loop's finished rounds, by the loop's path. node.iterated empties the loop, so its steps are
+// read from the state just before that event. A loop that starts again forgets its older rounds, and
+// a round that ends takes the rounds of the loops inside it along.
+export const foldRounds = (events: readonly Event[], state: State): RoundsByLoop => {
+  let rounds = NO_ROUNDS;
+  let current: State = { ...state, nodeRuns: {} };
+  for (const event of events) {
+    if (!event.type.startsWith("workflow.node.")) continue;
+    const started = NodeStartedEvent.safeParse(event);
+    if (event.type === "workflow.node.started" && started.success) {
+      const { nodeId, payload } = started.data;
+      rounds = forgetLoop(rounds, nodePath(payload.parents ?? [], nodeId));
+    }
+    const iterated = NodeIteratedEvent.safeParse(event);
+    if (event.type === "workflow.node.iterated" && iterated.success) {
+      rounds = endRound(rounds, iterated.data, current.nodeRuns);
+    }
+    current = builtInHandlers[event.type]?.(current, event) ?? current;
+  }
+  return rounds;
+};
+
+export const skipReason = (output: unknown): string | null => {
   const skip = SkipOutputSchema.safeParse(output);
   if (!skip.success) return null;
   if (skip.data.reason === "when-false")
@@ -300,20 +491,18 @@ const reasonOf = (run: NodeRun | undefined): string | null => {
   return error.success ? error.data.message : null;
 };
 
-// A step's output can be a whole PR body; the cut keeps the page light.
-const outputOf = (run: NodeRun | undefined): string | null => {
-  if (run?.status !== "completed" || run.output === undefined) return null;
-  const text = typeof run.output === "string" ? run.output : JSON.stringify(run.output, null, 2);
-  return text.length > OUTPUT_LIMIT ? `${text.slice(0, OUTPUT_LIMIT)}…` : text;
-};
-
-type StepNode = Readonly<{ id: string; type: string; stage: string | null }>;
+type StepNode = Readonly<{
+  id: string;
+  type: string;
+  maxRounds: number | null;
+}>;
+type StepInside = Readonly<{ rounds: readonly StepRound[]; children: readonly Step[] }>;
 
 const toStep = (
   node: StepNode,
   path: readonly string[],
   run: NodeRun | undefined,
-  children: readonly Step[],
+  { rounds, children }: StepInside,
 ): Step => ({
   ...node,
   path: path.join("."),
@@ -321,48 +510,88 @@ const toStep = (
   startedAt: run?.startedAt ?? null,
   completedAt: run?.completedAt ?? null,
   iteration: run?.iteration ?? null,
-  agent: run?.agentState?.agent ?? null,
-  tier: run?.agentState?.tier ?? null,
-  model: run?.agentState?.model ?? null,
-  artifacts:
-    run?.artifacts.flatMap((artifact) => ("path" in artifact ? [artifact.path] : [])) ?? [],
   reason: reasonOf(run),
-  output: outputOf(run),
+  summary: run?.summary ?? null,
+  rounds,
   children,
 });
+
+const listRounds = (
+  nodes: readonly WorkflowNode[] | null,
+  path: readonly string[],
+  rounds: RoundsByLoop,
+): readonly StepRound[] =>
+  (rounds.get(path.join(".")) ?? []).map((round) => ({
+    number: round.number,
+    steps: listSteps(nodes, round.nodes, path, round.inner).filter(
+      (step) => step.status !== "pending",
+    ),
+  }));
 
 const caseNodes = (
   node: WorkflowNode,
   run: NodeRun | undefined,
 ): readonly WorkflowNode[] | null => {
-  if (node.type === "loop" || node.type === "parallel" || node.type === "group") return node.nodes;
+  if (node.type === "loop") return node.nodes;
   if (node.type !== "switch") return null;
   if (run?.branch === undefined) return [];
   if (run.branch === "default") return node.default ?? [];
   return node.cases.find((c) => c.id === run.branch)?.nodes ?? [];
 };
 
+// A group is no step of its own, so what ended it is told on its steps: skipped with it, or, when it
+// failed with a reason none of them has, by the last one that ran.
+const tellOnSteps = (steps: readonly Step[], run: NodeRun | undefined): readonly Step[] => {
+  const reason = reasonOf(run);
+  if (run?.status === "skipped") {
+    return steps.map((step) =>
+      step.status === "pending" ? { ...step, status: "skipped", reason } : step,
+    );
+  }
+  if (reason === null || steps.some((step) => step.reason !== null)) return steps;
+  const last = steps.findLast((step) => step.status !== "pending") ?? steps[0];
+  return steps.map((step) => (step === last ? { ...step, reason } : step));
+};
+
 // The run folder holds no copy of an included file, and a run started before written order holds
 // a workflow.yaml that no longer parses, so their steps come from state alone.
-const stepsFromRuns = (runs: NodeRuns, parents: readonly string[]): readonly Step[] =>
-  Object.entries(runs).map(([id, run]) => {
+const stepsFromRuns = (
+  runs: NodeRuns,
+  parents: readonly string[],
+  rounds: RoundsByLoop,
+): readonly Step[] =>
+  Object.entries(runs).flatMap(([id, run]) => {
     const path = [...parents, id];
-    const node = { id, type: run.nodeType, stage: null };
-    return toStep(node, path, run, stepsFromRuns(run.nodes ?? {}, path));
+    if (isOnlyOrder(run.nodeType)) {
+      return tellOnSteps(stepsFromRuns(run.nodes ?? {}, path, rounds), run);
+    }
+    const node = { id, type: run.nodeType, maxRounds: null };
+    return toStep(node, path, run, {
+      rounds: listRounds(null, path, rounds),
+      children: stepsFromRuns(run.nodes ?? {}, path, rounds),
+    });
   });
 
-// The steps NODES lists, in written order; with no nodes, the steps the runs hold.
+// The steps NODES lists, in written order, a group's in its place; with no nodes, the steps the runs
+// hold.
 export const listSteps = (
   nodes: readonly WorkflowNode[] | null,
   runs: NodeRuns,
   parents: readonly string[] = [],
+  rounds: RoundsByLoop = NO_ROUNDS,
 ): readonly Step[] => {
-  if (nodes === null) return stepsFromRuns(runs, parents);
-  return nodes.map((node) => {
+  if (nodes === null) return stepsFromRuns(runs, parents, rounds);
+  return nodes.flatMap((node) => {
     const run = runs[node.id];
     const path = [...parents, node.id];
-    const children = listSteps(caseNodes(node, run), run?.nodes ?? {}, path);
-    const stage = node.type === "agent" ? (node.stage ?? null) : null;
-    return toStep({ id: node.id, type: node.type, stage }, path, run, children);
+    if (node.type === "group" || node.type === "parallel") {
+      return tellOnSteps(listSteps(node.nodes, run?.nodes ?? {}, path, rounds), run);
+    }
+    const inside = caseNodes(node, run);
+    const maxRounds = node.type === "loop" ? node.maxIterations : null;
+    return toStep({ id: node.id, type: node.type, maxRounds }, path, run, {
+      rounds: listRounds(inside, path, rounds),
+      children: listSteps(inside, run?.nodes ?? {}, path, rounds),
+    });
   });
 };

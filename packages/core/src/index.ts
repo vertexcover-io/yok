@@ -74,5 +74,5 @@ export {
   type Stage,
   StageSchema,
 } from "./stage.ts";
-export { isInsideDir } from "./workflow/done.ts";
+export { isInsideDir, listMatchingFiles } from "./workflow/done.ts";
 export * from "./workflow/index.ts";

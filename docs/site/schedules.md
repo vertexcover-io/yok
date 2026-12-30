@@ -37,6 +37,8 @@ yok trigger fire morning-digest    # try it now
 
 **It worked when** `yok trigger list` shows the next time it will run.
 
+The **Automations** page in your browser shows the same list, with each schedule's last result. Press **Run now** there to try one.
+
 Run `yok trigger add` again after you change `cron` or `timezone`. Other changes to the workflow apply by themselves.
 
 ## Update dependencies every week

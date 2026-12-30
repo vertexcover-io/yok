@@ -288,6 +288,7 @@ export {
   PRCommentSchema,
   type PRDiscussion,
   PRDiscussionSchema,
+  type PRStatus,
   type PrEdit,
   type PullRequest,
   PullRequestSchema,

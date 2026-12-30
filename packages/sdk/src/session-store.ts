@@ -100,7 +100,10 @@ export interface ISessionStore {
   reopen(sessionId: string): Promise<void>;
   // the run's sessions in the order they were linked, each with its subagents
   listForRun(runId: string): Promise<readonly SessionSummary[]>;
-  readLog(runId: string, sessionId: string): Promise<SessionDetail | undefined>;
+  // maxChars, for a screen: each text of a tool's result ends after that many characters, a picture in
+  // one loses its data, and the copy of the result in its own entry is left out. A long session's
+  // pictures alone can pass 500 MB, more than a browser reads.
+  readLog(runId: string, sessionId: string, maxChars?: number): Promise<SessionDetail | undefined>;
   // up to `limit` message lines of the run's sessions that hold `text`, oldest first; % and _ in
   // it match only themselves
   search(runId: string, text: string, limit: number): Promise<readonly SessionMatch[]>;

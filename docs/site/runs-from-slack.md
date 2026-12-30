@@ -11,7 +11,7 @@ Is yok in your Slack already? Start with [your first time](#your-first-time). If
 yok works as you, so it needs to know who you are:
 
 1. In yok's channel, type `@yok login` and open the link it gives you.
-2. On your server's `/settings` page, press **Connect GitHub**. Without this, your runs stop when they try to push.
+2. On your server's **Integrations** page, press **Connect** beside GitHub, unless it says you are connected. Without this, your runs stop when they try to push.
 
 **It worked when** `@yok whoami` shows your GitHub login.
 
@@ -90,6 +90,6 @@ notifier: { type: slack }
 | Slack cannot verify the URL | check `SLACK_SIGNING_SECRET`, and that you restarted yok after adding it |
 | yok does not answer | write in the channel from step 2, and check that the app is in it |
 | it only runs commands for people signed in | `@yok login` |
-| GitHub is not connected | press **Connect GitHub** on `/settings` |
+| GitHub is not connected | press **Connect** beside GitHub on the **Integrations** page |
 | the project's notifier is off | do step 5, and push it: the server uses the config in your repository |
 | `BLOCKED`, with a row about the notifier | a key from step 3 is missing |

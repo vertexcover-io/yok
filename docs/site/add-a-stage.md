@@ -64,7 +64,7 @@ The input is `{ "workspace": WORKSPACE, "task": TASK }`.
 | `allowed-tools` | the tools it needs. Required. |
 | `protocols`, `scopes` | required, but not used yet. Write `[]`. |
 | `tier` | the kind of model it needs, `fast` or `deep` |
-| `produces`, `consumes` | the [documents](./what-counts-as-done.md#what-a-step-hands-in) it makes and needs |
+| `produces`, `consumes` | the [documents](./what-counts-as-done.md#what-a-step-hands-in) it makes and needs, and which ones the page keeps under **Internal files** |
 | `verifiers` | [checks](./what-counts-as-done.md#verifiers) on its result |
 | `variables` | settings a workflow can pass in |
 | `references` | extra files the agent opens only when needed |

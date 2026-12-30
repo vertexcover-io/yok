@@ -1,67 +1,166 @@
 /// <reference lib="dom" />
 import {
-  FileDiff,
+  type FileDiff,
   type FileDiffLoadedFiles,
   type FileDiffMetadata,
+  type FileDiffOptions,
   getFiletypeFromFileName,
   parsePatchFiles,
   registerCustomTheme,
   type SelectedLineRange,
   setLanguageOverride,
+  VirtualizedFileDiff,
+  Virtualizer,
 } from "@pierre/diffs";
+import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/diffs/worker";
 import type { MergeMethod, PRCheck } from "@yok/sdk";
-import { el, errorLine, markBusy, parseRenderedHtml, sendPost } from "./comment-card.ts";
-import { fetchSignedIn } from "./page-shared.ts";
+import {
+  el,
+  errorLine,
+  markBusy,
+  openComposer,
+  type Posted,
+  parseRenderedHtml,
+  postHostComment,
+  postYokComment,
+  sendPost,
+} from "./comment-card.ts";
+import { GITHUB_ONLY } from "./github-only.ts";
+import type { RunPullRequest } from "./overview.ts";
+import {
+  buildFileTree,
+  describeChecks,
+  type FileTree,
+  fetchSignedIn,
+  formatDuration,
+  isLinkFor,
+  lineIcon,
+  listTreeFiles,
+  type RunState,
+  replaceIfChanged,
+  statusMark,
+} from "./page-shared.ts";
 import { bundledLanguages } from "./pr-page-languages.ts";
 import {
   annotateLines,
+  type CodeLine,
+  type CodePlace,
   createThreadsView,
+  findThreadId,
+  goToMark,
+  leaveThreads,
   loadThreads,
+  pickForAgent,
   pullRequestPath,
   readAgentRefusal,
-  showCodeComments,
+  refreshQuestions,
+  showSentInPanel,
   type ThreadAnnotation,
   type ThreadsView,
+  takeStep,
+  tellPlaceChanged,
 } from "./pr-threads.ts";
-import type { PullRequestEntry, PullRequestFile, PullRequestView } from "./pull-request-routes.ts";
+import type { PullRequestView } from "./pull-request-routes.ts";
+import type { PullRequestEntry, PullRequestFile } from "./pull-request-rows.ts";
+import type { RepoChanges } from "./worktree-changes.ts";
 
-// viewer.html hands the PR tab the run's comments and why its agent takes none.
-export { setAgentRefusal, showAgentComments } from "./pr-threads.ts";
+// viewer.html hands the tab the run's comments, why its agent takes none, and the agent panel.
+export {
+  linkPanel,
+  loadThreads,
+  setAgentRefusal,
+  showAgentComments,
+} from "./pr-threads.ts";
 
 // The bundle carries these two themes only; scripts/build-bundles.ts leaves the catalog out.
 registerCustomTheme("github-light", () => import("@shikijs/themes/github-light"));
 registerCustomTheme("github-dark", () => import("@shikijs/themes/github-dark"));
 
 type DiffStyle = "split" | "unified";
-type DrawnFile = Readonly<{
-  instance: FileDiff<ThreadAnnotation["metadata"]>;
-  fileDiff: FileDiffMetadata;
-  box: HTMLElement;
-}>;
+// One file's part of a patch.
+type FilePatch = Readonly<{ text: string; isBinary: boolean; fileDiff: FileDiffMetadata }>;
+type CodeInstance = VirtualizedFileDiff<ThreadAnnotation["metadata"]>;
+type DrawnFile = FilePatch & Readonly<{ instance: CodeInstance; box: HTMLElement }>;
 
-// The picked pull request as drawn: its FileDiff per path, what the person folded, and its threads.
-type Tab = {
+// The code on screen, a pull request's or a worktree's: its FileDiff per path, and what the person
+// folded and opened.
+type CodeView = {
   readonly root: HTMLElement;
-  readonly runId: string;
-  readonly entry: PullRequestEntry;
-  readonly shown: PullRequestView;
   readonly files: Map<string, DrawnFile>;
+  // draws only the lines near the window: a big pull request has hundreds of thousands of nodes
+  readonly virtualizer: Virtualizer;
   readonly closed: Set<string>;
-  readonly threads: ThreadsView;
+  readonly foldedFolders: Set<string>;
+  readonly annotate: (path: string) => ThreadAnnotation[];
+  openPath: string | null;
   diffStyle: DiffStyle;
-  // what the checks read said; null until it answers
-  reading: Reading;
 };
+
+// The picked pull request as drawn, with its threads.
+type Tab = CodeView &
+  Readonly<{
+    runId: string;
+    entry: PullRequestEntry;
+    shown: PullRequestView;
+    threads: ThreadsView;
+  }>;
+
+// What a repository of the run has to show: its GitHub pull request, a pull request on a host yok
+// shows no code for, or its worktree's changes until there is one.
+type RepoCard = Readonly<{ repo: string }> &
+  (
+    | Readonly<{ kind: "pull-request"; entry: PullRequestEntry }>
+    | Readonly<{ kind: "link"; link: RunPullRequest }>
+    | Readonly<{ kind: "changes"; changes: RepoChanges }>
+  );
+
+// The checks: null while they load, the reason as text when they could not be read
+type Reading = readonly PRCheck[] | string | null;
+// What a card says about its pull request, as far as it has been read.
+type Facts = Readonly<{
+  view: PullRequestView | Readonly<{ error: string }> | null;
+  checks: Reading;
+}>;
+const UNREAD: Facts = { view: null, checks: null };
 
 const DIFF_STYLE_KEY = "yok-viewer:diff-style";
 const pickedKey = (runId: string): string => `yok-viewer:pull-request:${runId}`;
+const readDiffStyle = (): DiffStyle =>
+  localStorage.getItem(DIFF_STYLE_KEY) === "split" ? "split" : "unified";
 
-let mounted: Readonly<{ root: HTMLElement; runId: string }> | null = null;
+type Mounted = Readonly<{
+  root: HTMLElement;
+  runId: string;
+  // how many pull requests there are, with the code view's buttons beside it, over a card for each
+  // repository, over the picked one's own part
+  title: HTMLElement;
+  tools: HTMLElement;
+  cardList: HTMLElement;
+  detail: HTMLElement;
+}>;
+
+let mounted: Mounted | null = null;
 let current: Tab | null = null;
+// the code on screen, whose FileDiffs are cleaned up before another takes its place
+let code: CodeView | null = null;
+// The latest read of the comments of the pull request on screen. The code shows without waiting for
+// it, since GitHub takes seconds; what leads to a comment waits.
+let threadsRead: Promise<void> = Promise.resolve();
 // counts loads, so a load that a newer one overtook stops before it draws
 let loads = 0;
 // the repo the latest load is for: set before it reads, while `current` is still null
 let picked: string | null = null;
+let cards: readonly RepoCard[] = [];
+// each pull request's facts by its address; a Refresh keeps them until it has read them again
+const facts = new Map<string, Facts>();
+// the run's pull requests as its summary names them
+let links: readonly RunPullRequest[] = [];
+// the worktrees' changes as last read, with their ETag
+let changes: Readonly<{ repos: readonly RepoChanges[]; etag: string }> = { repos: [], etag: "" };
+// the ETag of the changes as the server last read them, which the run's stream names
+let newestEtag = "";
+// why the latest read of them failed, or null
+let changesError: string | null = null;
 
 const ICONS = {
   split: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M8 2.5v11"/>',
@@ -70,7 +169,7 @@ const ICONS = {
   comments: '<path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/>',
   fold: '<path d="M4.5 2.5L8 6l3.5-3.5M4.5 13.5L8 10l3.5 3.5"/>',
   files: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/>',
-  threads: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M10 2.5v11"/>',
+  refresh: '<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/>',
 } as const;
 
 const setTip = (button: HTMLElement, tip: string): void => {
@@ -79,62 +178,171 @@ const setTip = (button: HTMLElement, tip: string): void => {
 };
 
 const iconButton = (icon: keyof typeof ICONS, tip: string): HTMLButtonElement => {
-  const button = el("button", "btn icon-btn");
+  const button = el("button", "button btn icon-btn");
   button.type = "button";
   button.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${ICONS[icon]}</svg>`;
   setTip(button, tip);
   return button;
 };
 
-const cleanUp = (): void => {
-  for (const { instance } of current?.files.values() ?? []) instance.cleanUp();
-  current = null;
+// Beside the panel the code scrolls in its own pane; in a narrow window the whole page scrolls.
+const STACKED = matchMedia("(max-width: 860px)");
+
+const followScroll = ({ virtualizer }: CodeView, diffs: HTMLElement): void => {
+  const pane = diffs.closest<HTMLElement>(".pr-body");
+  virtualizer.setup(STACKED.matches || pane === null ? document : pane, diffs);
 };
 
-const showMessage = (root: HTMLElement, text: string): void => {
-  cleanUp();
-  root.replaceChildren(el("p", "empty", text));
-};
-
-type Folder = { readonly folders: Map<string, Folder>; readonly files: PullRequestFile[] };
-
-const buildTree = (files: readonly PullRequestFile[]): Folder => {
-  const root: Folder = { folders: new Map(), files: [] };
-  for (const file of files) {
-    const folder = file.path
-      .split("/")
-      .slice(0, -1)
-      .reduce<Folder>((node, part) => {
-        const child = node.folders.get(part) ?? { folders: new Map(), files: [] };
-        node.folders.set(part, child);
-        return child;
-      }, root);
-    folder.files.push(file);
+STACKED.addEventListener("change", () => {
+  const diffs = code?.root.querySelector<HTMLElement>(".pr-diffs");
+  if (code === null || diffs == null) return;
+  code.virtualizer.cleanUp();
+  followScroll(code, diffs);
+  for (const { instance, box } of code.files.values()) {
+    const host = box.querySelector<HTMLElement>("diffs-container");
+    if (host !== null) code.virtualizer.connect(host, instance);
   }
-  return root;
+});
+
+const cleanUp = (): void => {
+  for (const { instance } of code?.files.values() ?? []) instance.cleanUp();
+  code?.virtualizer.cleanUp();
+  code = null;
+  current = null;
+  leaveThreads();
 };
 
-// A chain of folders each holding one folder shows as one row, as on GitHub.
-const joinSingleFolders = (name: string, folder: Folder): readonly [string, Folder] => {
-  const [only, ...others] = folder.folders;
-  if (folder.files.length > 0 || only === undefined || others.length > 0) return [name, folder];
-  return joinSingleFolders(`${name}/${only[0]}`, only[1]);
+const showMessage = (host: HTMLElement, text: string): void => {
+  cleanUp();
+  host.replaceChildren(el("p", "empty", text));
 };
 
-const folderItem = (tab: Tab, label: string, folder: Folder): HTMLLIElement => {
-  const inside = el("ul", "file-list", ...treeItems(tab, folder));
-  const button = el("button", "folder", `▾ ${label}`);
+// Nothing of a repository to draw yet, or at all: why, in the place of its part.
+const showNote = ({ detail, tools }: Mounted, note: string | HTMLElement): void => {
+  cleanUp();
+  detail.replaceChildren(el("p", "empty", note));
+  tools.replaceChildren(refreshButton());
+};
+
+// Cards and the file tree are drawn again while a person may be on one of their buttons, each named
+// by data-key; the focus stays where it was.
+const redrawButtons = (host: HTMLElement, children: readonly Node[]): void => {
+  const focused = document.activeElement;
+  const isInside = focused instanceof HTMLElement && host.contains(focused);
+  const key = isInside ? focused.dataset.key : undefined;
+  replaceIfChanged(host, children);
+  if (key === undefined) return;
+  host
+    .querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
+    ?.focus({ preventScroll: true });
+};
+
+// A folder's own line, then what is in it, one step further right. A closed folder stays closed when
+// the list is drawn again.
+const folderItem = (
+  view: CodeView,
+  tree: FileTree<PullRequestFile>,
+  depth: number,
+): HTMLLIElement => {
+  const inside = el("ul", "file-list", ...treeItems(view, tree, depth + 1));
+  const button = el("button", "folder", lineIcon("folder"), tree.name);
   button.type = "button";
-  button.setAttribute("aria-expanded", "true");
+  button.dataset.key = tree.path;
+  button.style.setProperty("--depth", String(depth));
+  const draw = (): void => {
+    const closed = view.foldedFolders.has(tree.path);
+    inside.hidden = closed;
+    button.setAttribute("aria-expanded", String(!closed));
+  };
   button.addEventListener("click", () => {
-    inside.hidden = !inside.hidden;
-    button.textContent = `${inside.hidden ? "▸" : "▾"} ${label}`;
-    button.setAttribute("aria-expanded", String(!inside.hidden));
+    if (!view.foldedFolders.delete(tree.path)) view.foldedFolders.add(tree.path);
+    draw();
   });
-  return el("li", "nested", button, inside);
+  draw();
+  return el("li", "", button, inside);
 };
 
-const fileItem = (tab: Tab, file: PullRequestFile): HTMLLIElement => {
+const treeItems = (
+  view: CodeView,
+  { folders, files }: FileTree<PullRequestFile>,
+  depth: number,
+): readonly HTMLLIElement[] => [
+  ...folders.map((folder) => folderItem(view, folder, depth)),
+  ...files.map((file) => fileItem(view, file, depth)),
+];
+
+// Scrolls the code by BY: in its own pane, or with the window where the pane is as tall as its code.
+const scrollCode = (box: HTMLElement, by: number): void => {
+  const body = box.closest<HTMLElement>(".pr-body");
+  const before = body?.scrollTop ?? 0;
+  if (body !== null) body.scrollTop += by;
+  scrollBy(0, by - ((body?.scrollTop ?? 0) - before));
+};
+
+// Brings a file's box to the top of the code, or PAST pixels beyond it. A box is drawn, at its real
+// height, only once it is near the window. The boxes passed on the way move the place, so the scroll
+// is made again for half a second of frames, or until the person acts. shown: called once the box has
+// settled, and never when the person moved away first.
+const bringToTop = (box: HTMLElement, past = 0, shown?: () => void): void => {
+  const acted = new AbortController();
+  const { signal } = acted;
+  for (const act of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+    window.addEventListener(act, () => acted.abort(), { signal, capture: true, passive: true });
+  }
+  const scroll = (frames: number): void => {
+    if (signal.aborted) return;
+    box.scrollIntoView();
+    scrollCode(box, past);
+    if (frames > 0) {
+      requestAnimationFrame(() => scroll(frames - 1));
+      return;
+    }
+    acted.abort();
+    shown?.();
+  };
+  scroll(30);
+};
+
+const markTreeFile = (view: CodeView, path: string | null): void => {
+  view.openPath = path;
+  for (const button of view.root.querySelectorAll<HTMLElement>(".pr-files .file-btn")) {
+    button.setAttribute("aria-current", String(button.dataset.key === path));
+  }
+};
+
+const openTreeFile = (view: CodeView, path: string): void => {
+  markTreeFile(view, path);
+  setOpen(view, path, true);
+  const box = view.files.get(path)?.box;
+  if (box !== undefined) bringToTop(box);
+};
+
+// Brings a line, or with none its file, on screen. The library counts where a line it has not drawn
+// stands, and follows it while the lines around it take their real heights.
+const showLine = (view: CodeView, path: string, at: CodeLine | null, shown: () => void): void => {
+  setOpen(view, path, true);
+  const file = view.files.get(path);
+  if (file === undefined) {
+    requestAnimationFrame(shown);
+    return;
+  }
+  if (at === null) {
+    bringToTop(file.box, 0, shown);
+    return;
+  }
+  const { instance } = file;
+  view.virtualizer.scrollSpanIntoView({
+    align: "center",
+    onDone: shown,
+    resolveSpan: () => {
+      const position = instance.getLinePosition(at.lineNumber, at.side);
+      instance.syncVirtualizedTop();
+      return position && { ...position, top: (instance.top ?? 0) + position.top };
+    },
+  });
+};
+
+const fileItem = (view: CodeView, file: PullRequestFile, depth: number): HTMLLIElement => {
   const name = el("span", "name", file.path.split("/").at(-1) ?? file.path);
   const button = el(
     "button",
@@ -145,55 +353,121 @@ const fileItem = (tab: Tab, file: PullRequestFile): HTMLLIElement => {
   );
   button.type = "button";
   button.title = file.path;
-  button.addEventListener("click", () => {
-    setOpen(tab, file.path, true);
-    tab.files.get(file.path)?.box.scrollIntoView({ behavior: "smooth" });
-  });
+  button.style.setProperty("--depth", String(depth));
+  button.dataset.key = file.path;
+  button.setAttribute("aria-current", String(view.openPath === file.path));
+  button.addEventListener("click", () => takeStep(() => openTreeFile(view, file.path)));
   return el("li", "", button);
 };
 
-const treeItems = (tab: Tab, folder: Folder): HTMLLIElement[] => [
-  ...[...folder.folders]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, child]) => folderItem(tab, ...joinSingleFolders(name, child))),
-  ...[...folder.files]
-    .sort((a, b) => a.path.localeCompare(b.path))
-    .map((file) => fileItem(tab, file)),
+const sumLines = (files: readonly PullRequestFile[], side: "additions" | "deletions"): number =>
+  files.reduce((sum, file) => sum + file[side], 0);
+
+const drawFiles = (view: CodeView, files: readonly PullRequestFile[]): readonly HTMLElement[] => [
+  el(
+    "div",
+    "side-label",
+    "Files changed",
+    el(
+      "span",
+      "pr-counts",
+      el("span", "add", `+${sumLines(files, "additions")}`),
+      " ",
+      el("span", "rem", `−${sumLines(files, "deletions")}`),
+    ),
+  ),
+  el("ul", "file-list", ...treeItems(view, buildFileTree(files), 0)),
 ];
 
 // ---- the diff
 
-const redraw = (tab: Tab, path: string): void => {
-  const drawn = tab.files.get(path);
+// The patch comes by path; the code stands in the order of the file list beside it.
+const inListOrder = (
+  patches: readonly FilePatch[],
+  files: readonly PullRequestFile[],
+): readonly FilePatch[] => {
+  const order = listTreeFiles(buildFileTree(files)).map(({ path }) => path);
+  const placeOf = ({ fileDiff }: FilePatch): number => order.indexOf(fileDiff.name);
+  return patches.toSorted((a, b) => placeOf(a) - placeOf(b));
+};
+
+// Every line inside a hunk opens with git's own mark, so only a file's first line starts this way.
+const splitPatch = (patch: string): readonly FilePatch[] =>
+  patch.split(/(?<=\n)(?=diff --git )/).flatMap((text) =>
+    parsePatchFiles(text).flatMap(({ files }) =>
+      files.map((fileDiff) => ({
+        text,
+        isBinary: /^Binary files .* differ$/m.test(text) && fileDiff.hunks.length === 0,
+        fileDiff: withKnownLanguage(fileDiff),
+      })),
+    ),
+  );
+
+const redraw = (view: CodeView, path: string): void => {
+  const drawn = view.files.get(path);
   if (drawn === undefined) return;
-  const collapsed = tab.closed.has(path);
-  drawn.instance.setOptions({ ...drawn.instance.options, diffStyle: tab.diffStyle, collapsed });
+  const collapsed = view.closed.has(path);
+  drawn.instance.setOptions({ ...drawn.instance.options, diffStyle: view.diffStyle, collapsed });
   drawn.instance.render({
     fileDiff: drawn.fileDiff,
     containerWrapper: drawn.box,
     forceRender: true,
-    lineAnnotations: annotateLines(tab.threads, path),
+    lineAnnotations: view.annotate(path),
   });
 };
 
-const setOpen = (tab: Tab, path: string, open: boolean): void => {
-  if (open) tab.closed.delete(path);
-  else tab.closed.add(path);
-  redraw(tab, path);
-  const foldAll = tab.root.querySelector<HTMLElement>(".fold-all");
+const setOpen = (view: CodeView, path: string, open: boolean): void => {
+  if (open) view.closed.delete(path);
+  else view.closed.add(path);
+  redraw(view, path);
+  const foldAll = view.root.querySelector<HTMLElement>(".fold-all");
   if (foldAll !== null) {
-    setTip(foldAll, tab.closed.size === tab.files.size ? "Expand all" : "Collapse all");
+    setTip(foldAll, view.closed.size === view.files.size ? "Expand all" : "Collapse all");
   }
 };
 
-const foldButton = (tab: Tab, path: string): HTMLButtonElement => {
-  const open = !tab.closed.has(path);
-  const button = el("button", "btn ghost", open ? "▾" : "▸");
-  button.type = "button";
-  button.setAttribute("aria-expanded", String(open));
-  button.setAttribute("aria-label", `${open ? "Collapse" : "Expand"} ${path}`);
-  button.addEventListener("click", () => setOpen(tab, path, !open));
-  return button;
+// What a change did to the file, when it did more than edit or add it.
+const describeChange = ({ type, prevName }: FileDiffMetadata): string => {
+  if (type === "deleted") return "removed";
+  return prevName === undefined ? "" : `renamed from ${prevName}`;
+};
+
+const countLines = ({ hunks }: FileDiffMetadata, side: "additionLines" | "deletionLines"): number =>
+  hunks.reduce((sum, hunk) => sum + hunk[side], 0);
+
+// A file's header, which folds the file: its whole path, what changed, and BESIDE at the right end.
+const fileHeader = (
+  view: CodeView,
+  diff: FileDiffMetadata,
+  beside: HTMLElement | null,
+): HTMLElement => {
+  const open = !view.closed.has(diff.name);
+  const fold = el(
+    "button",
+    "file-fold",
+    el("span", "fold-arrow", open ? "▾" : "▸"),
+    el("code", "", diff.name),
+  );
+  fold.type = "button";
+  fold.setAttribute("aria-expanded", String(open));
+  const label = `${open ? "Collapse" : "Expand"} ${diff.name}${diff.type === "new" ? ", new file" : ""}`;
+  fold.setAttribute("aria-label", label);
+  fold.title = label;
+  fold.addEventListener("click", () => setOpen(view, diff.name, !open));
+  const counts = el(
+    "span",
+    "pr-counts",
+    el("span", "add", `+${countLines(diff, "additionLines")}`),
+    " ",
+    el("span", "rem", `−${countLines(diff, "deletionLines")}`),
+  );
+  const change = describeChange(diff);
+  const about = el("span", "file-about", fold, counts);
+  if (change !== "") about.append(el("span", "hint", change));
+  if (view.files.get(diff.name)?.isBinary) about.append(el("span", "hint", "Binary file"));
+  const header = el("div", "file-header", about);
+  if (beside !== null) header.append(beside);
+  return header;
 };
 
 const readFileAt = async (tab: Tab, commit: string, path: string): Promise<string> => {
@@ -224,56 +498,159 @@ const withKnownLanguage = (fileDiff: FileDiffMetadata): FileDiffMetadata =>
     ? fileDiff
     : setLanguageOverride(fileDiff, "text");
 
-const drawFile = (
-  tab: Tab,
-  mergeBase: string,
-  fileDiff: FileDiffMetadata,
-  diffs: HTMLElement,
+// The library draws in a shadow root on the theme's own colours; the code stands on the page's. In
+// one column a row has the old number, which dressCode puts on its cell, then the new one. Git's @@
+// line stands over the code, wrapped like it.
+const CODE_CSS = `:host { --diffs-bg: var(--bg); --diffs-gap-style: none; }
+/* the library's bare 1fr lets what stands under a line take the other side's width */
+[data-diff] { --diffs-code-grid: var(--diffs-grid-number-column-width) minmax(0, 1fr); }
+[data-diff-type=single] {
+  --number: max(38px, calc(var(--diffs-min-number-column-width-default, 3ch) + 14px));
+  & [data-column-number] { display: grid; grid-template-columns: var(--number) var(--number); align-content: start; padding: 0; }
+  & [data-column-number]::before { content: attr(data-old); grid-area: 1 / 1; padding-right: 8px; }
+  & [data-line-number-content] { grid-area: 1 / 2; min-width: 0; padding-right: 8px; }
+  & [data-line-type=change-deletion] [data-line-number-content] { grid-column: 1; }
+  & [data-line] { padding-inline: 18px 0; }
+}
+[data-separator=metadata] { height: auto; background: none; }
+[data-gutter] [data-separator-wrapper], [data-additions] [data-separator-wrapper] { display: none; }
+:is([data-unified], [data-deletions]) [data-content] [data-separator-wrapper] {
+  display: block; position: static; height: auto; padding: 2px 14px 6px 18px; overflow: visible;
+  background: none; color: var(--faint); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+[data-separator-wrapper][role=button] { cursor: pointer; }
+[data-separator-wrapper][role=button]:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }`;
+
+// Opens the lines over a hunk and, at the last one, those after it: nothing else stands there to press.
+const openAround = (
+  instance: FileDiff<ThreadAnnotation["metadata"]>,
+  index: number,
+  count: number,
 ): void => {
+  instance.expandHunk(index, "down");
+  if (index === count - 1) instance.expandHunk(count, "up");
+};
+
+// What the library leaves out of the rows it has drawn: the old number beside the new one, and a
+// way to open more code from a hunk's @@ line, where the whole files can be read.
+const dressCode = (
+  host: HTMLElement,
+  instance: FileDiff<ThreadAnnotation["metadata"]>,
+  { hunks }: FileDiffMetadata,
+): void => {
+  const drawn = [...(host.shadowRoot?.querySelectorAll<HTMLElement>("[data-content] > *") ?? [])];
+  const oldNumbers = new Map(drawn.map(({ dataset }) => [dataset.lineIndex, dataset.altLine]));
+  for (const cell of host.shadowRoot?.querySelectorAll<HTMLElement>("[data-column-number]") ?? []) {
+    cell.dataset.old =
+      cell.dataset.lineType?.startsWith("context") === true
+        ? (oldNumbers.get(cell.dataset.lineIndex) ?? "")
+        : "";
+  }
+  if (instance.options.loadDiffFiles === undefined) return;
+  for (const separator of drawn) {
+    const line = separator.querySelector<HTMLElement>("[data-separator-wrapper]");
+    const index = hunks.findIndex(
+      ({ hunkSpecs }) => hunkSpecs?.trim() === line?.textContent?.trim(),
+    );
+    if (line === null || index === -1) continue;
+    const open = (): void => openAround(instance, index, hunks.length);
+    line.setAttribute("role", "button");
+    Object.assign(line, {
+      tabIndex: 0,
+      title: "Show more lines around",
+      onclick: open,
+    });
+    line.onkeydown = ({ key }) => {
+      if (key === "Enter") open();
+    };
+  }
+};
+
+const THEME = { light: "github-light", dark: "github-dark" } as const;
+
+// Colouring a file of thousands of lines takes seconds. The workers do it, so the code shows plain
+// at once and the page never waits; the pool starts with the first file drawn.
+const colourWorkers = (): WorkerPoolManager =>
+  getOrCreateWorkerPoolSingleton({
+    poolOptions: {
+      poolSize: 2,
+      workerFactory: () => new Worker("/assets/highlight-worker.js", { type: "module" }),
+    },
+    highlighterOptions: { theme: THEME, lineDiffType: "none" },
+  });
+
+// The heights a file is given before its lines are drawn, from .diffbox and .file-header.
+const CODE_METRICS = { lineHeight: 23, diffHeaderHeight: 51 };
+
+// Draws one file into its own box, which the caller places. extra: what a pull request's code offers
+// on top of being read.
+const drawFile = (
+  view: CodeView,
+  file: FilePatch,
+  extra: FileDiffOptions<ThreadAnnotation["metadata"], undefined> = {},
+): HTMLElement => {
+  const { name } = file.fileDiff;
   const box = el("section", "diffbox");
-  const fileSlot = el("div", "file-threads");
-  tab.threads.fileSlots.set(fileDiff.name, fileSlot);
-  diffs.append(fileSlot, box);
-  const instance = new FileDiff<ThreadAnnotation["metadata"]>({
-    theme: { light: "github-light", dark: "github-dark" },
+  const options: FileDiffOptions<ThreadAnnotation["metadata"], undefined> = {
+    theme: THEME,
     themeType: "system",
-    diffStyle: tab.diffStyle,
+    diffStyle: view.diffStyle,
     stickyHeader: true,
     overflow: "wrap",
+    diffIndicators: "classic",
+    lineDiffType: "none",
+    hunkSeparators: "metadata",
+    onPostRender: (host, drawn, phase) => {
+      if (phase !== "unmount") dressCode(host, drawn, file.fileDiff);
+    },
+    unsafeCSS: CODE_CSS,
+    renderCustomHeader: (diff) => fileHeader(view, diff, null),
+    ...extra,
+  };
+  const instance = new VirtualizedFileDiff(
+    options,
+    view.virtualizer,
+    CODE_METRICS,
+    colourWorkers(),
+  );
+  view.files.set(name, { ...file, instance, box });
+  instance.render({
+    fileDiff: file.fileDiff,
+    containerWrapper: box,
+    lineAnnotations: view.annotate(name),
+  });
+  return box;
+};
+
+const drawPullRequestFile = (
+  tab: Tab,
+  mergeBase: string,
+  file: FilePatch,
+  diffs: HTMLElement,
+): void => {
+  const { name } = file.fileDiff;
+  const fileSlot = el("div", "file-threads");
+  tab.threads.fileSlots.set(name, fileSlot);
+  const box = drawFile(tab, file, {
     expansionLineCount: 20,
     enableLineSelection: true,
     enableGutterUtility: true,
-    onLineSelectionEnd: (range) => offerLines(tab, fileDiff.name, range),
-    onGutterUtilityClick: (range) => offerLines(tab, fileDiff.name, range),
+    onLineSelectionEnd: (range) => void askOnLines(tab, name, range),
+    onGutterUtilityClick: (range) => commentOnLines(tab, name, range),
     loadDiffFiles: (diff) => loadWholeFiles(tab, mergeBase, diff),
-    renderHeaderPrefix: (diff) => foldButton(tab, diff.name),
-    renderHeaderMetadata: () => commentOnFileButton(tab, fileDiff.name),
+    renderCustomHeader: (diff) => fileHeader(tab, diff, commentOnFileButton(tab, name)),
     renderAnnotation: (annotation) => annotation.metadata.node,
   });
-  tab.files.set(fileDiff.name, { instance, fileDiff, box });
-  tab.threads.redrawFile.set(fileDiff.name, () => redraw(tab, fileDiff.name));
-  instance.render({
-    fileDiff,
-    containerWrapper: box,
-    lineAnnotations: annotateLines(tab.threads, fileDiff.name),
-  });
+  pickSelectedText(tab, name, box);
+  diffs.append(fileSlot, box);
+  tab.threads.redrawFile.set(name, () => redraw(tab, name));
 };
 
-// ---- posting to GitHub as the person
+// ---- commenting, to the run's agent or to the team on GitHub, as the person
 
-// A file thread has line null; a single line has startLine null.
-type CodePlace = Readonly<{
-  path: string;
-  side: "old" | "new";
-  startLine: number | null;
-  line: number | null;
-}>;
-
-const CHOICES_ID = "prChoices";
-const COMPOSER_ID = "prComposer";
 const SIDES = { deletions: "old", additions: "new" } as const;
 
-// @pierre/diffs reports a picked range but not where it is on screen, so menus open at the pointer.
+// @pierre/diffs reports a picked range but not where it is on screen, so the box opens at the pointer.
 const pointer = { x: 0, y: 0 };
 
 const describePlace = (place: CodePlace): string => {
@@ -298,24 +675,17 @@ const readSnippet = async (tab: Tab, place: CodePlace): Promise<string> => {
 };
 
 // The post goes against the head the diff was drawn from, even after someone pushes.
-const startThread = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> =>
-  sendPost(`${pullRequestPath(tab.runId, tab.entry.repo)}/threads`, {
+const startThread = async (tab: Tab, place: CodePlace, body: string): Promise<Posted> =>
+  postHostComment(`${pullRequestPath(tab.runId, tab.entry.repo)}/threads`, {
     ...place,
     commit: tab.shown.head,
     body,
     snippet: await readSnippet(tab, place),
   });
 
-// A GitHub post reads the threads again; a question shows through the live stream instead.
-const postThread = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> => {
-  const failed = await startThread(tab, place, body);
-  if (failed === null) await loadThreads(tab.threads);
-  return failed;
-};
-
 // The question keeps the head it was asked on and the code as it read then, so a later commit that
 // changes those lines makes it outdated.
-const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> => {
+const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<Posted> => {
   const at = { repo: tab.entry.repo, path: place.path, commit: tab.shown.head };
   const anchor =
     place.line === null
@@ -327,151 +697,160 @@ const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<strin
           endLine: place.line,
           snippet: await readSnippet(tab, place),
         };
-  const comment = {
-    place: { pullRequest: tab.entry.repo },
+  return postYokComment(tab.runId, {
+    place: { repo: tab.entry.repo },
     audience: "agent",
     kind: place.line === null ? "global" : "comment",
     text: body,
     anchor,
-  };
-  return sendPost(`/runs/${encodeURIComponent(tab.runId)}/comments`, { comments: [comment] });
-};
-
-type ComposerForm = Readonly<{
-  title: string;
-  send: (tab: Tab, place: CodePlace, body: string) => Promise<string | null>;
-}>;
-
-const GITHUB_FORM: ComposerForm = { title: "Comment on GitHub", send: postThread };
-const ASK_FORM: ComposerForm = { title: "Ask the agent", send: askAgent };
-
-const openComposer = (tab: Tab, place: CodePlace, kind: ComposerForm): void => {
-  document.getElementById(COMPOSER_ID)?.remove();
-  showCodeComments(tab.threads, true);
-  const text = el("textarea");
-  text.setAttribute("aria-label", "Your comment");
-  const error = errorLine();
-  const cancel = el("button", "btn ghost", "Cancel");
-  cancel.type = "button";
-  const send = el("button", "btn primary", "Send");
-  send.type = "submit";
-  const form = el(
-    "form",
-    "composer",
-    el("h3", "", kind.title),
-    el("p", "hint", describePlace(place)),
-    text,
-    error,
-    el("div", "row", cancel, send),
-  );
-  form.id = COMPOSER_ID;
-  cancel.onclick = () => form.remove();
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    const body = text.value.trim();
-    if (body === "") return;
-    markBusy(send, "Sending…");
-    const failed = await kind.send(tab, place, body);
-    markBusy(send, null);
-    if (failed !== null) {
-      error.textContent = failed;
-      return;
-    }
-    form.remove();
-  };
-  text.onkeydown = (event) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) form.requestSubmit();
-  };
-  form.style.left = `${Math.max(16, Math.min(pointer.x, innerWidth - 376))}px`;
-  form.style.top = `${Math.max(16, Math.min(pointer.y, innerHeight - 240))}px`;
-  document.body.append(form);
-  text.focus();
-};
-
-// refusal: why the choice is off now, or null.
-type Choice = Readonly<{
-  label: string;
-  refusal: () => string | null;
-  act: (tab: Tab, place: CodePlace) => void;
-}>;
-
-// What picked lines and "Comment on file" offer; the button pressed decides who reads the comment.
-const CODE_CHOICES: readonly Choice[] = [
-  {
-    label: "Ask agent",
-    refusal: readAgentRefusal,
-    act: (tab, place) => openComposer(tab, place, ASK_FORM),
-  },
-  {
-    label: "Comment on GitHub",
-    refusal: () => null,
-    act: (tab, place) => openComposer(tab, place, GITHUB_FORM),
-  },
-];
-
-const closeChoices = (): void => document.getElementById(CHOICES_ID)?.remove();
-
-const offerChoices = (tab: Tab, place: CodePlace): void => {
-  closeChoices();
-  const buttons = CODE_CHOICES.map(({ label, refusal, act }) => {
-    const button = el("button", "", label);
-    button.type = "button";
-    button.setAttribute("role", "menuitem");
-    const reason = refusal();
-    button.disabled = reason !== null;
-    button.title = reason ?? "";
-    button.onclick = () => {
-      closeChoices();
-      act(tab, place);
-    };
-    return button;
   });
-  // A disabled button shows no tooltip in every browser, so the reason is also written out.
-  const reasons = CODE_CHOICES.flatMap(({ refusal }) => refusal() ?? []).map((reason) =>
-    el("small", "selbar-why", reason),
-  );
-  const menu = el("div", "selbar", ...buttons, ...reasons);
-  menu.id = CHOICES_ID;
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", describePlace(place));
-  menu.style.left = `${pointer.x}px`;
-  menu.style.top = `${pointer.y}px`;
-  document.body.append(menu);
-  buttons.find((button) => !button.disabled)?.focus();
+};
+
+const TEAM_ON_GITHUB = {
+  placeholder: "Comment for teammates, posted on GitHub under your name",
+  send: "Post on GitHub ⌘↵",
+};
+
+const commentOnCode = (tab: Tab, place: CodePlace): void =>
+  openComposer({
+    title: place.line === null ? `Comment on ${place.path.split("/").at(-1)}` : "Comment",
+    quote: describePlace(place),
+    at: { left: pointer.x, top: pointer.y },
+    refusal: readAgentRefusal(),
+    team: TEAM_ON_GITHUB,
+    post: (audience, text) => (audience === "agent" ? askAgent : startThread)(tab, place, text),
+    sent: async (audience, id) => {
+      if (audience === "agent") return showSentInPanel(audience, id);
+      await loadThreads(tab.runId, tab.entry.repo);
+      return showSentInPanel(audience, findThreadId(tab.entry.repo, id));
+    },
+  });
+
+const commentOnPullRequest = (tab: Tab, button: HTMLElement): void => {
+  const { runId, entry } = tab;
+  const { left, bottom } = button.getBoundingClientRect();
+  openComposer({
+    title: `Comment on #${entry.number} · ${entry.repo}`,
+    quote: null,
+    at: { left, top: bottom + 10 },
+    refusal: readAgentRefusal(),
+    team: TEAM_ON_GITHUB,
+    post: (audience, text) =>
+      audience === "team"
+        ? postHostComment(`${pullRequestPath(runId, entry.repo)}/comments`, { body: text })
+        : postYokComment(runId, {
+            place: { repo: entry.repo },
+            audience,
+            kind: "global",
+            text,
+          }),
+    sent: async (audience, id) => {
+      if (audience === "team") {
+        await refreshPullRequestTab();
+        await threadsRead;
+      }
+      return showSentInPanel(audience, id);
+    },
+  });
 };
 
 // A drag can run upward, so the range's ends come in either order.
-const offerLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
-  if (range === null) return;
+const readRange = (path: string, range: SelectedLineRange): CodePlace => {
   const first = Math.min(range.start, range.end);
   const line = Math.max(range.start, range.end);
   const side = SIDES[range.side ?? "additions"];
-  offerChoices(tab, { path, side, startLine: first === line ? null : first, line });
+  return { path, side, startLine: first === line ? null : first, line };
+};
+
+const commentOnLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
+  if (range !== null) commentOnCode(tab, readRange(path, range));
+};
+
+const QUOTED_LINES = 4;
+
+// The picked code as the box shows it: without the indent its lines share, and cut when long.
+const quoteCode = (snippet: string): string | null => {
+  const lines = snippet.trimEnd().split("\n");
+  const indents = lines.filter((line) => line.trim() !== "").map((line) => line.search(/\S/));
+  if (indents.length === 0) return null;
+  const shown = lines.map((line) => line.slice(Math.min(...indents)));
+  if (shown.length <= QUOTED_LINES) return shown.join("\n");
+  const kept = shown.slice(0, QUOTED_LINES - 1);
+  return [...kept, `… ${shown.length - kept.length} more lines`].join("\n");
+};
+
+// Picked lines are what the panel's box asks about next. Where that box takes no question, the
+// comment box opens, which can also write to the team; not for selected words, which a person may
+// only want to copy.
+const askOnLines = async (
+  tab: Tab,
+  path: string,
+  range: SelectedLineRange | null,
+  isWords = false,
+): Promise<void> => {
+  if (range === null) {
+    pickForAgent(null);
+    return;
+  }
+  const place = readRange(path, range);
+  const lines = place.startLine === null ? place.line : `${place.startLine}-${place.line}`;
+  const picked = {
+    path,
+    label: `${path.split("/").at(-1)}:${lines}`,
+    quote: quoteCode(await readSnippet(tab, place)),
+    isWords,
+    post: (text: string) => askAgent(tab, place, text),
+    drop: () => tab.files.get(path)?.instance.setSelectedLines(null, { notify: false }),
+  };
+  if (!pickForAgent(picked) && !isWords) commentOnCode(tab, place);
+};
+
+type LineEnd = Readonly<{ line: number; side: "additions" | "deletions" }>;
+
+const lineUnder = (event: PointerEvent, attribute: string): LineEnd | null => {
+  const row = event
+    .composedPath()
+    .find(
+      (node): node is HTMLElement => node instanceof HTMLElement && node.hasAttribute(attribute),
+    );
+  if (row === undefined) return null;
+  const isOld =
+    row.dataset.lineType === "change-deletion" || row.closest("code[data-deletions]") !== null;
+  return { line: Number(row.getAttribute(attribute)), side: isOld ? "deletions" : "additions" };
+};
+
+// @pierre/diffs picks lines only from their numbers. Selecting the code's own text picks the lines
+// it passes too, and leaves the text selected.
+const pickSelectedText = (tab: Tab, path: string, box: HTMLElement): void => {
+  let from: LineEnd | null = null;
+  box.addEventListener("pointerdown", (event) => {
+    from = event.button === 0 ? lineUnder(event, "data-line") : null;
+  });
+  box.addEventListener("pointerup", (event) => {
+    const start = from;
+    const end = lineUnder(event, "data-line") ?? lineUnder(event, "data-column-number");
+    from = null;
+    if (start === null || end === null || String(getSelection()).trim() === "") return;
+    const range = { start: start.line, side: start.side, end: end.line, endSide: end.side };
+    tab.files.get(path)?.instance.setSelectedLines(range, { notify: false });
+    void askOnLines(tab, path, range, true);
+  });
 };
 
 const commentOnFileButton = (tab: Tab, path: string): HTMLButtonElement => {
-  const button = el("button", "btn ghost", "Comment on file");
+  const button = el("button", "button btn file-comment", "Comment on file");
   button.type = "button";
-  button.onclick = () => offerChoices(tab, { path, side: "new", startLine: null, line: null });
+  button.onclick = () => commentOnCode(tab, { path, side: "new", startLine: null, line: null });
   return button;
 };
 
 // Capture phase: @pierre/diffs reports a selection from its own pointerup on document, which a
-// bubbling listener would follow, opening the menu where the press before was.
+// bubbling listener would follow, opening the box where the press before was.
 document.addEventListener(
   "pointerup",
   (event) => {
     pointer.x = event.clientX;
     pointer.y = event.clientY;
-  },
-  true,
-);
-// The menu closes on a press anywhere outside it; composedPath reaches into the diff's shadow root.
-document.addEventListener(
-  "pointerdown",
-  (event) => {
-    const menu = document.getElementById(CHOICES_ID);
-    if (menu !== null && !event.composedPath().includes(menu)) menu.remove();
   },
   true,
 );
@@ -489,84 +868,247 @@ document.addEventListener(
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   closePops();
-  closeChoices();
-  document.getElementById(COMPOSER_ID)?.remove();
 });
 
-// ---- the top bar
+// ---- the buttons over the code
 
-const styleButtons = (tab: Tab): HTMLElement => {
+const styleButtons = (view: CodeView): HTMLElement => {
   const group = el("div", "segmented");
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", "Diff layout");
   for (const style of ["split", "unified"] as const) {
     const button = iconButton(style, style === "split" ? "Side by side" : "One column");
     button.dataset.style = style;
-    button.setAttribute("aria-pressed", String(style === tab.diffStyle));
+    button.setAttribute("aria-pressed", String(style === view.diffStyle));
     button.addEventListener("click", () => {
-      tab.diffStyle = style;
+      view.diffStyle = style;
       localStorage.setItem(DIFF_STYLE_KEY, style);
       for (const other of group.querySelectorAll<HTMLElement>("[data-style]")) {
         other.setAttribute("aria-pressed", String(other.dataset.style === style));
       }
-      for (const path of tab.files.keys()) redraw(tab, path);
+      for (const path of view.files.keys()) redraw(view, path);
     });
     group.append(button);
   }
   return group;
 };
 
-const foldAllButton = (tab: Tab): HTMLButtonElement => {
+const foldAllButton = (view: CodeView): HTMLButtonElement => {
   const button = iconButton("fold", "Collapse all");
   button.classList.add("fold-all");
   button.addEventListener("click", () => {
-    const open = tab.closed.size === tab.files.size;
-    for (const path of tab.files.keys()) setOpen(tab, path, open);
+    const open = view.closed.size === view.files.size;
+    for (const path of view.files.keys()) setOpen(view, path, open);
   });
   return button;
 };
 
-const panelButton = (
-  layout: HTMLElement,
-  hiddenClass: string,
-  icon: "files" | "threads",
-  name: string,
-) => {
-  const button = iconButton(icon, `Hide ${name}`);
+const filesButton = (layout: HTMLElement): HTMLButtonElement => {
+  const button = iconButton("files", "Hide files");
   button.setAttribute("aria-expanded", "true");
   button.addEventListener("click", () => {
-    const hidden = layout.classList.toggle(hiddenClass);
+    const hidden = layout.classList.toggle("no-files");
     button.setAttribute("aria-expanded", String(!hidden));
-    setTip(button, `${hidden ? "Show" : "Hide"} ${name}`);
+    setTip(button, `${hidden ? "Show" : "Hide"} files`);
   });
   return button;
 };
 
-// Refresh draws the PR again the way the picker does, so a new head is stored before its threads
-// are read, and a question whose code that head changed moves to Outdated.
-const refreshButton = (tab: Tab, entries: readonly PullRequestEntry[]): HTMLButtonElement => {
-  const button = el("button", "btn", "Refresh");
+// Reads everything again: the run's pull requests, each one's checks and comments, and the worktrees.
+// A new head is stored before its threads are read, so a question whose code that head changed moves
+// to Outdated.
+const refreshButton = (): HTMLButtonElement => {
+  const button = iconButton("refresh", "Refresh");
+  button.addEventListener("click", () => void refreshPullRequestTab(true));
+  return button;
+};
+
+const drawTools = (view: CodeView, layout: HTMLElement): void => {
+  mounted?.tools.replaceChildren(
+    el("div", "pr-code-only", styleButtons(view), foldAllButton(view), filesButton(layout)),
+    refreshButton(),
+  );
+};
+
+const FILES_WIDTH_KEY = "yok-viewer:files-width";
+
+// The list of files on the left and the code on the right, with an edge between them to drag. A
+// double-click puts back the width it starts with.
+const drawLayout = (files: HTMLElement, body: HTMLElement): HTMLElement => {
+  const grip = el("hr", "pr-grip");
+  grip.setAttribute("aria-orientation", "vertical");
+  grip.setAttribute("aria-label", "Resize the list of files");
+  grip.title = "Drag to resize · double-click to reset";
+  const layout = el("div", "pr-layout", files, body, grip);
+  const saved = Number(localStorage.getItem(FILES_WIDTH_KEY));
+  if (saved > 0) layout.style.setProperty("--files-w", `${saved}px`);
+  grip.addEventListener("pointerdown", (event) => grip.setPointerCapture(event.pointerId));
+  grip.addEventListener("pointermove", (event) => {
+    if (!grip.hasPointerCapture(event.pointerId)) return;
+    const box = layout.getBoundingClientRect();
+    const width = Math.round(Math.min(Math.max(event.clientX - box.left, 180), box.width * 0.45));
+    layout.style.setProperty("--files-w", `${width}px`);
+    localStorage.setItem(FILES_WIDTH_KEY, String(width));
+  });
+  grip.addEventListener("dblclick", () => {
+    layout.style.removeProperty("--files-w");
+    localStorage.removeItem(FILES_WIDTH_KEY);
+  });
+  return layout;
+};
+
+// ---- the cards
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+const readFacts = (url: string): Facts => facts.get(url) ?? UNREAD;
+
+const noteFacts = (url: string, read: Partial<Facts>): void => {
+  facts.set(url, { ...readFacts(url), ...read });
+  drawStrip();
+};
+
+const readShown = (url: string): PullRequestView | null => {
+  const { view } = readFacts(url);
+  return view === null || "error" in view ? null : view;
+};
+
+const markMerge = (pr: PullRequestView["pr"]): HTMLElement => {
+  const [state, text] = MERGE_MARKS[pr.state === "open" && pr.draft ? "draft" : pr.state];
+  const mark = statusMark(state, text);
+  mark.classList.add("pr-state");
+  return mark;
+};
+
+// Reads "yok/gift-cards into main · 9 files, +412 −38".
+const describeCode = (
+  branch: string,
+  base: string,
+  files: readonly PullRequestFile[] | null,
+): HTMLElement => {
+  const counts =
+    files === null
+      ? ""
+      : ` · ${plural(files.length, "file")}, +${sumLines(files, "additions")} −${sumLines(files, "deletions")}`;
+  return el("span", "pr-branch", el("code", "", branch), " into ", el("code", "", base), counts);
+};
+
+const markChecks = (reading: Reading): HTMLElement => {
+  if (reading === null) return statusMark("none", "Reading CI checks…");
+  if (typeof reading === "string") {
+    return statusMark("none", `CI checks could not be read: ${reading}`);
+  }
+  const { state, text } = describeChecks(reading);
+  return statusMark(state, text);
+};
+
+// The lines of a card under its name.
+const pullRequestLines = ({ url, branch, base }: PullRequestEntry): readonly HTMLElement[] => {
+  const { view, checks } = readFacts(url);
+  if (view === null) {
+    return [el("span", "", "Reading the pull request…"), describeCode(branch, base, null)];
+  }
+  if ("error" in view) {
+    return [
+      el("span", "pr-card-error", `This pull request could not be read: ${view.error}`),
+      describeCode(branch, base, null),
+    ];
+  }
+  const { pr, files, checkout } = view;
+  // Checks of a merged or closed pull request are never shown, so they are not read.
+  const running = pr.state === "open" ? [markChecks(checks)] : [];
+  for (const mark of running) mark.classList.add("pr-checks-sum");
+  return [
+    el("span", "", pr.title),
+    describeCode(pr.branch, pr.base, checkout ? files : null),
+    el("span", "pr-facts", ...running, markMerge(pr)),
+  ];
+};
+
+const cardLines = (card: RepoCard): readonly HTMLElement[] => {
+  if (card.kind === "pull-request") return pullRequestLines(card.entry);
+  if (card.kind === "link") return [el("span", "", "This pull request is on Bitbucket.")];
+  const { branch, base, gone, error, files } = card.changes;
+  const unread = error === null ? "No pull request yet" : `Its changes could not be read: ${error}`;
+  return [
+    el("span", error === null ? "" : "pr-card-error", gone ? "Its worktree is gone" : unread),
+    describeCode(branch, base, gone ? null : files),
+  ];
+};
+
+const cardNumber = (card: RepoCard): readonly HTMLElement[] => {
+  if (card.kind === "changes") return [];
+  const { number } = card.kind === "link" ? card.link : card.entry;
+  return [el("code", "", `#${number}`)];
+};
+
+const pullRequestCard = (card: RepoCard): HTMLButtonElement => {
+  const isShown = card.repo === picked;
+  const name = el(
+    "span",
+    "pr-card-name",
+    lineIcon("pull"),
+    el("strong", "", card.repo),
+    ...cardNumber(card),
+  );
+  const button = el("button", "pr-card", name, ...cardLines(card));
   button.type = "button";
-  button.title = "Read the pull request and its comments from GitHub again";
-  button.addEventListener("click", () => {
-    void showPullRequest(tab.root, tab.runId, entries, tab.entry);
-  });
+  button.dataset.key = card.repo;
+  button.setAttribute("role", "tab");
+  button.setAttribute("aria-selected", String(isShown));
+  button.onclick = () => {
+    if (card.repo !== picked) void takeStep(() => showRepo(card.repo));
+  };
   return button;
 };
 
-// ---- the header: title, checks and merging
+const describeStrip = (): readonly HTMLElement[] => {
+  const pulls = cards.flatMap((card) => (card.kind === "pull-request" ? [card.entry] : []));
+  const isStale = changesError !== null && cards.some((card) => card.kind === "changes");
+  const stale = isStale
+    ? [el("span", "pr-card-error", `The code could not be read again: ${changesError}`)]
+    : [];
+  if (pulls.length === 0) {
+    const [title, note] = cards.some((card) => card.kind === "link")
+      ? ["Pull requests", "yok shows the code and checks of GitHub pull requests only."]
+      : cards.every((card) => card.kind === "changes" && card.changes.gone)
+        ? ["Code", "No pull request was opened."]
+        : ["Code so far", "No pull request yet. This follows the code as it changes."];
+    return [el("h2", "", title), el("span", "hint", note), ...stale];
+  }
+  const merged = pulls.filter(({ url }) => readShown(url)?.pr.state === "merged").length;
+  return [
+    el("h2", "", plural(pulls.length, "pull request")),
+    el("span", "", `${merged} of ${pulls.length} merged`),
+    ...stale,
+  ];
+};
+
+const drawStrip = (): void => {
+  if (mounted === null) return;
+  replaceIfChanged(mounted.title, describeStrip());
+  mounted.cardList.classList.toggle("several", cards.length > 1);
+  redrawButtons(mounted.cardList, cards.map(pullRequestCard));
+};
+
+// ---- the header: the tabs, checks and merging
 
 type PrTab = "description" | "code";
 
 const TAB_KEY = "yok-viewer:pr-tab";
 const METHOD_KEY = "yok-viewer:merge-method";
-const STATE_LABELS = { open: "Open", merged: "Merged", closed: "Closed" } as const;
-const CHECK_WORDS = {
-  failed: "Failed",
-  pending: "Running",
-  passed: "Passed",
-  skipped: "Skipped",
+const MERGE_MARKS = {
+  open: ["none", "Not merged"],
+  draft: ["none", "Draft"],
+  merged: ["done", "Merged"],
+  closed: ["cancelled", "Closed"],
 } as const;
+const CHECK_MARKS = {
+  failed: ["failed", "Failed"],
+  pending: ["running", "Running"],
+  passed: ["done", "Passed"],
+  skipped: ["none", "Skipped"],
+} as const satisfies Record<PRCheck["state"], readonly [RunState | "none", string]>;
 type MergeChoice = Readonly<{ method: MergeMethod; label: string; hint: (base: string) => string }>;
 
 const SQUASH: MergeChoice = {
@@ -587,9 +1129,6 @@ const MERGES: readonly MergeChoice[] = [
     hint: (base) => `Every commit is replayed on top of ${base}.`,
   },
 ];
-
-// null while the checks load; the reason as text when they could not be read
-type Reading = readonly PRCheck[] | string | null;
 
 const POP = "pr-pop";
 const POP_WRAP = "pr-pop-wrap";
@@ -630,29 +1169,33 @@ const togglePop = (wrap: HTMLElement, trigger: HTMLElement, make: () => HTMLElem
 
 const popWrap = (...children: HTMLElement[]): HTMLElement => el("div", POP_WRAP, ...children);
 
+// The mark says the state, so only a check that did not pass writes it out too.
 const checkItem = (check: PRCheck): HTMLElement => {
+  const [state, word] = CHECK_MARKS[check.state];
+  const name =
+    check.url === null
+      ? el("span", "", check.name)
+      : Object.assign(el("a", "", check.name), {
+          href: check.url,
+          target: "_blank",
+          rel: "noreferrer",
+        });
   const item = el(
-    "div",
+    "li",
     "pr-check",
-    el("span", "word", CHECK_WORDS[check.state]),
-    el("span", "name", check.name),
+    statusMark(state, ""),
+    name,
+    el("span", check.state === "passed" ? "visually-hidden" : "word", ` ${word}`),
+    ...(check.tookMs === null ? [] : [el("span", "word", formatDuration(check.tookMs))]),
   );
   item.dataset.state = check.state;
-  if (check.url === null) return item;
-  item.append(
-    Object.assign(el("a", "pr-link", "Details"), {
-      href: check.url,
-      target: "_blank",
-      rel: "noreferrer",
-    }),
-  );
   return item;
 };
 
 // Checks load on their own, after the tab draws, so a slow CI host never holds the tab or its merge button.
-const readChecks = async (tab: Tab): Promise<readonly PRCheck[] | string> => {
+const readChecks = async (runId: string, repo: string): Promise<readonly PRCheck[] | string> => {
   try {
-    const res = await fetchSignedIn(`${pullRequestPath(tab.runId, tab.entry.repo)}/checks`);
+    const res = await fetchSignedIn(`${pullRequestPath(runId, repo)}/checks`);
     if (!res.ok) return await res.text();
     return ((await res.json()) as { checks: readonly PRCheck[] }).checks;
   } catch (error) {
@@ -660,38 +1203,13 @@ const readChecks = async (tab: Tab): Promise<readonly PRCheck[] | string> => {
   }
 };
 
-const countOf = (checks: readonly PRCheck[], state: PRCheck["state"]): number =>
-  checks.filter((check) => check.state === state).length;
-
-const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
-
-// The tone is the word the person reads first: failed beats running beats passed.
-const summarizeChecks = (reading: Reading): Readonly<{ text: string; tone: string }> => {
-  if (reading === null) return { text: "Reading CI checks…", tone: "muted" };
-  if (typeof reading === "string") {
-    return { text: `CI checks could not be read: ${reading}`, tone: "muted" };
-  }
-  if (reading.length === 0) return { text: "No CI checks", tone: "muted" };
-  const failed = countOf(reading, "failed");
-  if (failed > 0) return { text: `${failed} failed`, tone: "failed" };
-  const running = countOf(reading, "pending");
-  if (running > 0) return { text: `${plural(running, "check")} running`, tone: "pending" };
-  return { text: `${plural(reading.length, "check")} passed`, tone: "passed" };
-};
-
-const checksButton = (reading: Reading): HTMLElement => {
-  const { text, tone } = summarizeChecks(reading);
-  const label = el("span", "pr-checks-sum", text);
-  label.dataset.tone = tone;
-  if (typeof reading === "string" || reading === null || reading.length === 0) return label;
-  const button = el("button", "pr-checks-btn", label, " ▾");
-  button.type = "button";
-  button.setAttribute("aria-expanded", "false");
-  const wrap = popWrap(button);
-  button.onclick = () =>
-    togglePop(wrap, button, () => el("div", `${POP} pr-checks`, ...reading.map(checkItem)));
-  return wrap;
-};
+// The box above the files with every check of the pull request on screen.
+const drawChecks = (number: number, reading: Reading): readonly HTMLElement[] => [
+  el("h3", "", `Checks on #${number}`),
+  Array.isArray(reading) && reading.length > 0
+    ? el("ul", "", ...reading.map(checkItem))
+    : markChecks(reading),
+];
 
 const savedMethod = (): MergeMethod => {
   const saved = localStorage.getItem(METHOD_KEY);
@@ -711,17 +1229,20 @@ const refusalText = (failed: string): string =>
 
 // The split button reads the method and the checks each time it is drawn or tuned, so it can
 // stand from the first paint and change in place when the checks arrive.
-const tuneMerge = (wrap: HTMLElement, reading: Reading): void => {
-  const failing = Array.isArray(reading) && countOf(reading, "failed") > 0;
-  const ready = Array.isArray(reading) && !failing && countOf(reading, "pending") === 0;
-  const tone = ready ? "primary" : failing ? "danger" : "quiet";
+const tuneMerge = (wrap: HTMLElement, { number, url }: PullRequestEntry): void => {
+  const reading = readFacts(url).checks;
+  const states = Array.isArray(reading) ? reading.map((check) => check.state) : null;
+  const failing = states?.includes("failed") === true;
+  const settled = states !== null && !states.includes("pending");
+  const unfailed = settled ? "primary" : "quiet";
+  const tone = failing ? "danger" : unfailed;
   const main = wrap.querySelector<HTMLElement>(".pr-merge-main");
   const arrow = wrap.querySelector<HTMLElement>(".pr-merge-arrow");
   if (main === null || arrow === null) return;
-  main.className = `btn pr-merge-main ${tone}`;
-  arrow.className = `btn pr-merge-arrow ${tone}`;
+  main.className = `button pr-merge-main ${tone}`;
+  arrow.className = `button pr-merge-arrow ${tone}`;
   if (main.hasAttribute("aria-busy")) return;
-  main.textContent = failing ? "Merge anyway" : chosenMerge().label;
+  main.textContent = `${failing ? "Merge anyway" : chosenMerge().label} #${number}`;
 };
 
 const chosenMerge = (): MergeChoice =>
@@ -735,15 +1256,15 @@ const mergeControl = (
 ): HTMLElement => {
   const { pr, head } = tab.shown;
   const base = pr.base;
-  const main = el("button", "btn pr-merge-main", "");
+  const main = el("button", "button pr-merge-main", "");
   main.type = "button";
   main.setAttribute("aria-expanded", "false");
-  const arrow = el("button", "btn pr-merge-arrow", "▾");
+  const arrow = el("button", "button pr-merge-arrow", lineIcon("arrow"));
   arrow.type = "button";
   arrow.setAttribute("aria-label", "Choose how to merge");
   arrow.setAttribute("aria-expanded", "false");
   const wrap = popWrap(el("div", "pr-split", main, arrow));
-  tuneMerge(wrap, tab.reading);
+  tuneMerge(wrap, tab.entry);
 
   const send = async (confirmButton: HTMLButtonElement): Promise<void> => {
     const method = chosenMerge().method;
@@ -757,24 +1278,25 @@ const mergeControl = (
     });
     markBusy(main, null);
     arrow.disabled = false;
-    tuneMerge(wrap, tab.reading);
+    tuneMerge(wrap, tab.entry);
     closePops();
     if (failed !== null) {
       error.textContent = refusalText(failed);
       return;
     }
-    // The person may have picked another pull request while the merge was out.
-    if (picked !== tab.entry.repo) return;
+    document.dispatchEvent(new Event("yok:merged"));
+    // The person may have picked another pull request while the merge was out, so only the card is new.
+    if (picked !== tab.entry.repo) return readCard(tab.runId, tab.entry);
     await redraw(true);
   };
 
   main.onclick = () =>
     togglePop(wrap, main, () => {
       const choice = chosenMerge();
-      const cancel = el("button", "btn", "Cancel");
+      const cancel = el("button", "button btn", "Cancel");
       cancel.type = "button";
       cancel.onclick = () => closePops();
-      const go = el("button", "btn primary", choice.label);
+      const go = el("button", "button btn primary", choice.label);
       go.type = "button";
       go.onclick = () => void send(go);
       const box = el(
@@ -801,7 +1323,7 @@ const mergeControl = (
         item.setAttribute("aria-pressed", String(merge.method === chosenMerge().method));
         item.onclick = () => {
           localStorage.setItem(METHOD_KEY, merge.method);
-          tuneMerge(wrap, tab.reading);
+          tuneMerge(wrap, tab.entry);
           closePops();
         };
         return item;
@@ -830,67 +1352,12 @@ const mergeOutcome = (tab: Tab, queued: boolean): HTMLElement | null => {
   return null;
 };
 
-const repoPicker = (tab: Tab, entries: readonly PullRequestEntry[]): HTMLSelectElement => {
-  const options = entries.map(
-    (pr) => new Option(`${pr.repo} · #${pr.number} · ${pr.branch} → ${pr.base}`, pr.repo),
-  );
-  const select = el("select", "btn repo-pick", ...options);
-  select.setAttribute("aria-label", "Repository and pull request");
-  select.value = tab.entry.repo;
-  select.addEventListener("change", () => {
-    const entry = entries.find((pr) => pr.repo === select.value);
-    if (entry !== undefined) void showPullRequest(tab.root, tab.runId, entries, entry);
-  });
-  return select;
-};
-
-const drawHeader = (
-  tab: Tab,
-  entries: readonly PullRequestEntry[],
-  queued: boolean,
-  redraw: (queued: boolean) => Promise<void>,
-): HTMLElement => {
-  const { pr } = tab.shown;
-  const draft = pr.state === "open" && pr.draft;
-  const badge = el("span", "badge pr-state", draft ? "Draft" : STATE_LABELS[pr.state]);
-  badge.dataset.state = draft ? "draft" : pr.state;
-  const onGitHub = Object.assign(el("a", "pr-link", `#${pr.number} on GitHub`), {
-    href: pr.url,
-    target: "_blank",
-    rel: "noreferrer",
-  });
-  const about = el(
-    "div",
-    "pr-about",
-    badge,
-    el("span", "pr-branch", `${pr.branch} → ${pr.base}`),
-    el("span", "", `by ${pr.author ?? "ghost"}`),
-    onGitHub,
-  );
-  const title = el(
-    "div",
-    "pr-titlebox",
-    ...(entries.length > 1 ? [repoPicker(tab, entries)] : []),
-    el("h1", "pr-title", pr.title),
-    about,
-  );
-  const error = errorLine();
-  const outcome = mergeOutcome(tab, queued);
-  // Checks of a merged or closed pull request are never shown, so they are not read.
-  if (pr.state !== "open") {
-    const actions = el("div", "pr-actions", ...(outcome === null ? [] : [outcome]));
-    return el("header", "pr-head", el("div", "pr-headline", title, actions), error);
-  }
-  const checks = el("span", "pr-checks-slot", checksButton(null));
-  const merge = outcome ?? mergeControl(tab, error, redraw);
-  const actions = el("div", "pr-actions", checks, merge);
-  void readChecks(tab).then((reading) => {
-    if (!actions.isConnected) return;
-    tab.reading = reading;
-    checks.replaceChildren(checksButton(reading));
-    tuneMerge(merge, reading);
-  });
-  return el("header", "pr-head", el("div", "pr-headline", title, actions), error);
+const commentButton = (tab: Tab): HTMLButtonElement => {
+  const button = el("button", "button", "Comment on pull request");
+  button.type = "button";
+  button.id = "prCommentBtn";
+  button.onclick = () => commentOnPullRequest(tab, button);
+  return button;
 };
 
 // ---- the tabs
@@ -905,155 +1372,539 @@ const showTab = (root: HTMLElement, which: PrTab): void => {
 
 const savedTab = (): PrTab => (localStorage.getItem(TAB_KEY) === "code" ? "code" : "description");
 
-const drawTabs = (
-  tab: Tab,
-  layout: HTMLElement,
-  entries: readonly PullRequestEntry[],
-): HTMLElement => {
-  const { files } = tab.shown;
-  const added = files.reduce((sum, file) => sum + file.additions, 0);
-  const removed = files.reduce((sum, file) => sum + file.deletions, 0);
+const drawTabs = ({ root, entry, shown }: Tab): HTMLElement => {
   const tabButton = (which: PrTab, ...children: (string | HTMLElement)[]): HTMLButtonElement => {
     const button = el("button", "pr-tab", ...children);
     button.type = "button";
     button.setAttribute("role", "tab");
     button.dataset.tab = which;
-    button.onclick = () => showTab(tab.root, which);
+    button.onclick = () => takeStep(() => showTab(root, which));
     return button;
   };
   const list = el(
     "div",
     "pr-tabs",
     tabButton("description", "Description"),
-    tabButton(
-      "code",
-      "Code ",
-      el(
-        "span",
-        "pr-counts",
-        `${plural(files.length, "file")} `,
-        el("span", "add", `+${added}`),
-        " ",
-        el("span", "rem", `−${removed}`),
-      ),
-    ),
+    tabButton("code", "Code ", el("span", "pr-counts", plural(shown.files.length, "file"))),
   );
   list.setAttribute("role", "tablist");
-  return el(
-    "div",
-    "pr-bar",
-    list,
-    el("span", "spacer"),
-    el(
-      "div",
-      "pr-code-only",
-      styleButtons(tab),
-      tab.threads.toggle,
-      foldAllButton(tab),
-      panelButton(layout, "no-files", "files", "files"),
-      panelButton(layout, "no-threads", "threads", "comments panel"),
-    ),
-    refreshButton(tab, entries),
-  );
+  list.setAttribute("aria-label", `${entry.repo} #${entry.number}`);
+  return list;
+};
+
+// The picked pull request's tabs, with what a person does to the whole of it on the right.
+const drawBar = (tab: Tab, queued: boolean): readonly HTMLElement[] => {
+  const error = errorLine();
+  const again = (isQueued: boolean): Promise<void> => showRepo(tab.entry.repo, isQueued);
+  const merge = mergeOutcome(tab, queued) ?? mergeControl(tab, error, again);
+  merge.classList.add("pr-merge");
+  return [el("div", "pr-bar", drawTabs(tab), el("div", "pr-actions", merge)), error];
 };
 
 // ---- the tab
 
-const drawBody = ({ descriptionHtml }: PullRequestView): HTMLElement => {
+const drawBody = ({ descriptionHtml, pr }: PullRequestView): readonly HTMLElement[] => {
+  const about = el(
+    "p",
+    "pr-about",
+    `by ${pr.author ?? "ghost"} · `,
+    Object.assign(el("a", "link", `#${pr.number} on GitHub`), {
+      href: pr.url,
+      target: "_blank",
+      rel: "noreferrer",
+    }),
+  );
   const body = el("div", "doc pr-desc-body");
   body.append(
     descriptionHtml === ""
       ? el("p", "hint", "No description.")
       : parseRenderedHtml(descriptionHtml),
   );
-  return body;
+  return [about, body];
 };
 
-const showPullRequest = async (
-  root: HTMLElement,
-  runId: string,
-  entries: readonly PullRequestEntry[],
+const newCodeView = (root: HTMLElement, annotate: CodeView["annotate"]): CodeView => ({
+  root,
+  files: new Map(),
+  virtualizer: new Virtualizer(),
+  closed: new Set(),
+  foldedFolders: new Set(),
+  annotate,
+  openPath: null,
+  diffStyle: readDiffStyle(),
+});
+
+const drawPullRequest = (
+  { root, runId, detail }: Mounted,
   entry: PullRequestEntry,
-  queued = false,
-): Promise<void> => {
-  const load = ++loads;
-  picked = entry.repo;
-  localStorage.setItem(pickedKey(runId), entry.repo);
-  showMessage(root, `Reading pull request #${entry.number}…`);
-  const res = await fetchSignedIn(`/runs/${runId}/pull-requests/${encodeURIComponent(entry.repo)}`);
-  if (load !== loads) return;
-  if (!res.ok) return showMessage(root, await res.text());
-  const shown = (await res.json()) as PullRequestView;
-  if (load !== loads) return;
-  const diffStyle = localStorage.getItem(DIFF_STYLE_KEY) === "unified" ? "unified" : "split";
+  shown: PullRequestView,
+  queued: boolean,
+): Tab => {
+  cleanUp();
   const hasDiff = shown.checkout && shown.mergeBase !== null;
   const threads = createThreadsView({
     runId,
     repo: entry.repo,
     head: shown.head,
     hasDiff,
-    unchanged: new Set(shown.unchangedQuestions),
-    root,
-    toggle: iconButton("comments", "Hide comments in code"),
-    openFile: (path) => setOpen(tab, path, true),
-    showTab: (which) => showTab(root, which),
+    showLine: (path, at, shown) => showLine(tab, path, at, shown),
+    ask: async (place, text) => {
+      const posted = await askAgent(tab, place, text);
+      if (!posted.ok) return posted.error;
+      showSentInPanel("agent", posted.id);
+      return null;
+    },
+    showCode: () => showTab(root, "code"),
   });
-  const tab: Tab = {
-    root,
-    runId,
-    entry,
-    shown,
-    files: new Map(),
-    closed: new Set(),
-    threads,
-    diffStyle,
-    reading: null,
-  };
-  root.classList.remove("no-code-comments");
+  const view = newCodeView(root, (path) => annotateLines(threads, path));
+  const tab: Tab = Object.assign(view, { runId, entry, shown, threads });
   current = tab;
+  code = tab;
   const diffs = el("div", "pr-diffs");
-  const header = drawHeader(tab, entries, queued, (again) =>
-    showPullRequest(root, runId, entries, entry, again),
-  );
-  const description = el("div", "pr-desc-pane", drawBody(shown), threads.prSlot);
-  const content = el("div", "pr-body", description, diffs);
-  const tree = el("ul", "file-list", ...treeItems(tab, buildTree(shown.files)));
-  const files = el("nav", "pr-files", el("div", "side-label", "Files changed"), tree);
-  const layout = el("div", "pr-layout", files, content, threads.panel);
-  root.replaceChildren(header, drawTabs(tab, layout, entries), layout);
+  const description = el("div", "pr-desc-pane", ...drawBody(shown), commentButton(tab));
+  const files = el("nav", "pr-files", ...drawFiles(tab, shown.files));
+  files.setAttribute("aria-label", "Files changed");
+  const layout = drawLayout(files, el("div", "pr-body", description, diffs));
+  const checks = shown.pr.state === "open" ? [el("section", "pr-checks")] : [];
+  detail.replaceChildren(...drawBar(tab, queued), ...checks, layout);
+  drawPicked(tab);
+  drawTools(tab, layout);
   showTab(root, savedTab());
   if (!hasDiff || shown.mergeBase === null) {
     diffs.append(
       el("p", "empty", `The checkout of ${entry.repo} is gone, so its changes cannot be shown.`),
     );
-  } else {
-    const mergeBase = shown.mergeBase;
-    for (const patch of parsePatchFiles(shown.patch)) {
-      for (const fileDiff of patch.files) {
-        drawFile(tab, mergeBase, withKnownLanguage(fileDiff), diffs);
-      }
-    }
+    return tab;
   }
-  await loadThreads(threads);
+  followScroll(tab, diffs);
+  for (const file of inListOrder(splitPatch(shown.patch), shown.files)) {
+    drawPullRequestFile(tab, shown.mergeBase, file, diffs);
+  }
+  return tab;
 };
 
-// Re-reads the run's pull requests and the picked one into the mounted root.
-export const refreshPullRequestTab = async (): Promise<void> => {
-  if (mounted === null) return;
-  const { root, runId } = mounted;
+// The parts of the picked pull request that wait on its checks.
+const drawPicked = ({ root, entry }: Tab): void => {
+  const checks = root.querySelector<HTMLElement>(".pr-checks");
+  checks?.replaceChildren(...drawChecks(entry.number, readFacts(entry.url).checks));
+  const merge = root.querySelector<HTMLElement>(".pr-merge");
+  if (merge !== null) tuneMerge(merge, entry);
+};
+
+// A pull request's page as the server reads it, or why it could not be read.
+const readView = async (
+  runId: string,
+  repo: string,
+): Promise<PullRequestView | Readonly<{ error: string }>> => {
+  const res = await fetchSignedIn(pullRequestPath(runId, repo)).catch(() => null);
+  if (res === null) return { error: "the yok server did not answer" };
+  return res.ok ? ((await res.json()) as PullRequestView) : { error: await res.text() };
+};
+
+const showPullRequest = async (
+  page: Mounted,
+  entry: PullRequestEntry,
+  queued: boolean,
+): Promise<void> => {
   const load = ++loads;
-  const res = await fetchSignedIn(`/runs/${runId}/pull-requests`);
+  noteFacts(entry.url, { checks: null });
+  showNote(page, `Reading pull request #${entry.number}…`);
+  const view = await readView(page.runId, entry.repo);
+  await refreshQuestions();
   if (load !== loads) return;
-  if (!res.ok) return showMessage(root, await res.text());
-  const { pullRequests } = (await res.json()) as { pullRequests: readonly PullRequestEntry[] };
-  if (load !== loads) return;
-  const saved = localStorage.getItem(pickedKey(runId));
-  const entry = pullRequests.find((pr) => pr.repo === saved) ?? pullRequests[0];
-  if (entry === undefined) return showMessage(root, "This run has no pull request.");
-  await showPullRequest(root, runId, pullRequests, entry);
+  noteFacts(entry.url, { view });
+  if ("error" in view) return showNote(page, view.error);
+  const tab = drawPullRequest(page, entry, view, queued);
+  // Checks load on their own, so a slow CI host never holds the tab or its merge button.
+  if (view.pr.state === "open") {
+    void readChecks(page.runId, entry.repo).then((checks) => {
+      noteFacts(entry.url, { checks });
+      if (current === tab) drawPicked(tab);
+    });
+  }
+  threadsRead = loadThreads(page.runId, entry.repo);
 };
 
-export const mountPullRequestTab = async (root: HTMLElement, runId: string): Promise<void> => {
-  mounted = { root, runId };
+// A pull request that is not on screen is read once, for its card alone.
+const readCard = async (runId: string, { repo, url }: PullRequestEntry): Promise<void> => {
+  const view = await readView(runId, repo);
+  noteFacts(url, { view });
+  if ("error" in view) return;
+  void loadThreads(runId, repo);
+  if (view.pr.state === "open") noteFacts(url, { checks: await readChecks(runId, repo) });
+};
+
+// ---- a worktree's changes, until its pull request exists
+
+// Draws only the files whose part of the patch changed, so the open file, the folded files and the
+// scroll place stay.
+const updateFiles = (
+  view: CodeView,
+  { patch, files: listed }: Pick<RepoChanges, "patch" | "files">,
+  diffs: HTMLElement,
+): void => {
+  const files = inListOrder(splitPatch(patch), listed);
+  const kept = new Set(files.map(({ fileDiff }) => fileDiff.name));
+  for (const [path, { instance, box }] of view.files) {
+    if (kept.has(path)) continue;
+    instance.cleanUp();
+    box.remove();
+    view.files.delete(path);
+    view.closed.delete(path);
+  }
+  for (const [at, file] of files.entries()) {
+    const path = file.fileDiff.name;
+    const drawn = view.files.get(path);
+    if (drawn !== undefined && drawn.text !== file.text) {
+      view.files.set(path, { ...drawn, ...file });
+      redraw(view, path);
+    }
+    const box = drawn?.box ?? drawFile(view, file);
+    if (diffs.children[at] !== box) diffs.insertBefore(box, diffs.children[at] ?? null);
+  }
+};
+
+const showChanges = (page: Mounted, { repo, gone, error, files, patch }: RepoChanges): void => {
+  const { root, detail } = page;
+  root.dataset.tab = "code";
+  if (gone) {
+    showNote(page, `The worktree of ${repo} is gone, so its changes cannot be shown.`);
+    return;
+  }
+  if (files.length === 0) {
+    const unread = `The changes of ${repo} could not be read: ${error}`;
+    showNote(page, error === null ? "No changes yet" : unread);
+    return;
+  }
+  const layout = detail.querySelector<HTMLElement>(`[data-changes="${CSS.escape(repo)}"]`);
+  if (layout === null || code === null) {
+    drawChanges(root, detail, { repo, files, patch });
+    return;
+  }
+  const [tree, diffs] = [".pr-files", ".pr-diffs"].map((part) =>
+    layout.querySelector<HTMLElement>(part),
+  );
+  if (tree) redrawButtons(tree, drawFiles(code, files));
+  if (diffs) updateFiles(code, { patch, files }, diffs);
+};
+
+const drawChanges = (
+  root: HTMLElement,
+  detail: HTMLElement,
+  { repo, files, patch }: Pick<RepoChanges, "repo" | "files" | "patch">,
+): void => {
+  cleanUp();
+  const view = newCodeView(root, () => []);
+  code = view;
+  const tree = el("nav", "pr-files", ...drawFiles(view, files));
+  tree.setAttribute("aria-label", "Files changed");
+  const diffs = el("div", "pr-diffs");
+  const layout = drawLayout(tree, el("div", "pr-body", diffs));
+  layout.dataset.changes = repo;
+  detail.replaceChildren(layout);
+  drawTools(view, layout);
+  followScroll(view, diffs);
+  updateFiles(view, { patch, files }, diffs);
+};
+
+// ---- which repository shows
+
+let loading: Promise<void> = Promise.resolve();
+
+// Resolves once nothing newer is being drawn: a load that a newer one overtook ends with the tab
+// still empty.
+const newestLoad = async (): Promise<void> => {
+  const last = loading;
+  await last.catch(() => undefined);
+  if (last !== loading) await newestLoad();
+};
+
+const showRepo = (repo: string, queued = false): Promise<void> => {
+  loading = drawRepo(repo, queued);
+  return loading;
+};
+
+const drawRepo = async (repo: string, queued: boolean): Promise<void> => {
+  const card = cards.find((item) => item.repo === repo);
+  if (mounted === null || card === undefined) return;
+  picked = repo;
+  localStorage.setItem(pickedKey(mounted.runId), repo);
+  tellPlaceChanged();
+  if (card.kind === "pull-request") return showPullRequest(mounted, card.entry, queued);
+  // a pull request still being read must not draw over this
+  loads += 1;
+  drawStrip();
+  if (card.kind === "changes") return showChanges(mounted, card.changes);
+  const link = el("a", "link", `Open pull request #${card.link.number}`);
+  Object.assign(link, { href: card.link.url, target: "_blank", rel: "noreferrer" });
+  showNote(mounted, link);
+};
+
+const buildCards = (entries: readonly PullRequestEntry[], isGitHub: boolean): RepoCard[] => {
+  const opened = entries.map((entry) => ({
+    kind: "pull-request" as const,
+    repo: entry.repo,
+    entry,
+  }));
+  const linked = isGitHub
+    ? []
+    : links.map((link) => {
+        const repo = changes.repos.find((item) => isLinkFor(link, item))?.repo ?? link.repo;
+        return { kind: "link" as const, repo, link };
+      });
+  const taken = new Set([...opened, ...linked].map(({ repo }) => repo));
+  const open = changes.repos
+    .filter(({ repo }) => !taken.has(repo))
+    .map((item) => ({ kind: "changes" as const, repo: item.repo, changes: item }));
+  return [...opened, ...linked, ...open];
+};
+
+// Compressing an answer marks its tag as weak; the stream names it without that mark.
+const readTag = (res: Response): string => (res.headers.get("etag") ?? "").replace(/^W\//, "");
+
+// Keeps the last read when nothing changed since, or when this one fails.
+const readChanges = async (runId: string, isAnew: boolean): Promise<void> => {
+  const headers = {
+    "if-none-match": changes.etag,
+    ...(isAnew ? { "cache-control": "no-cache" } : {}),
+  };
+  const res = await fetchSignedIn(`/runs/${encodeURIComponent(runId)}/changes`, { headers });
+  changesError = res.ok || res.status === 304 ? null : await res.text();
+  if (!res.ok) return;
+  const { repos } = (await res.json()) as { repos: readonly RepoChanges[] };
+  // a repository that cannot be read just now keeps the code already on screen
+  const kept = repos.map((item) => {
+    const before = changes.repos.find(({ repo }) => repo === item.repo);
+    return item.error === null || before === undefined ? item : { ...before, error: item.error };
+  });
+  changes = { repos: kept, etag: readTag(res) };
+};
+
+// A connection can also drop while the body, which holds a whole patch, is on its way.
+const tryReadChanges = (runId: string, isAnew = false): Promise<void> =>
+  readChanges(runId, isAnew).catch(() => {
+    changesError = "the yok server did not answer";
+  });
+
+type Listed = Readonly<{ entries: readonly PullRequestEntry[]; isGitHub: boolean }>;
+
+// A run on another host has links for pull requests.
+const readPullRequests = async (runId: string): Promise<Listed | Readonly<{ error: string }>> => {
+  const res = await fetchSignedIn(`/runs/${encodeURIComponent(runId)}/pull-requests`);
+  if (!res.ok) {
+    const refusal = await res.text();
+    if (refusal === GITHUB_ONLY) return { entries: [], isGitHub: false };
+    return { error: res.status === 404 ? "This run was deleted." : refusal };
+  }
+  const { pullRequests } = (await res.json()) as { pullRequests: readonly PullRequestEntry[] };
+  return { entries: pullRequests, isGitHub: true };
+};
+
+const listPullRequests = (runId: string): ReturnType<typeof readPullRequests> =>
+  readPullRequests(runId).catch(() => ({ error: "the yok server did not answer" }));
+
+let listed: Listed = { entries: [], isGitHub: true };
+
+const readOtherCards = (runId: string, known: ReadonlySet<string>): void => {
+  for (const card of cards) {
+    if (card.kind !== "pull-request" || card.repo === picked || known.has(card.entry.url)) continue;
+    void readCard(runId, card.entry);
+  }
+};
+
+// Reads the run's pull requests and worktrees again and draws the picked one into the mounted root.
+// IS_ANEW has the server ask git, not hand back its latest reading.
+export const refreshPullRequestTab = (isAnew = false): Promise<void> => {
+  loading = readTab(isAnew);
+  return loading;
+};
+
+const readTab = async (isAnew: boolean): Promise<void> => {
+  if (mounted === null) return;
+  const { root, runId, title, tools, cardList, detail } = mounted;
+  const load = ++loads;
+  const [found] = await Promise.all([listPullRequests(runId), tryReadChanges(runId, isAnew)]);
+  if (load !== loads) return;
+  if (!detail.isConnected) {
+    const head = el("div", "pr-strip-head", title, tools);
+    root.replaceChildren(el("section", "pr-strip", head, cardList), detail);
+  }
+  if ("error" in found) return showNote(mounted, found.error);
+  listed = found;
+  cards = buildCards(found.entries, found.isGitHub);
+  const saved = localStorage.getItem(pickedKey(runId));
+  const card = cards.find(({ repo }) => repo === saved) ?? cards[0];
+  if (card === undefined) {
+    if (changesError !== null) {
+      return showNote(mounted, `The changes could not be read: ${changesError}`);
+    }
+    return showMessage(root, "This run has no code of its own to show.");
+  }
+  picked = card.repo;
+  readOtherCards(runId, new Set());
+  await showRepo(card.repo);
+};
+
+const hasEveryPullRequest = (): boolean =>
+  cards.length > 0 && cards.every((card) => card.kind !== "changes");
+
+// viewer.html calls this as the run's steps change: a repository whose pull request now exists turns
+// from its changes into that pull request, and the others stay as they are.
+export const checkPullRequests = async (): Promise<void> => {
+  if (mounted === null || hasEveryPullRequest()) return;
+  const { runId } = mounted;
+  const found = await listPullRequests(runId);
+  if ("error" in found) return;
+  const before = new Map(cards.map((card) => [card.repo, card.kind]));
+  const known = new Set(listed.entries.map(({ url }) => url));
+  listed = found;
+  cards = buildCards(found.entries, found.isGitHub);
+  const shown = cards.find((card) => card.repo === picked);
+  if (shown === undefined) return refreshPullRequestTab();
+  if (cards.every((card) => before.get(card.repo) === card.kind)) return;
+  readOtherCards(runId, known);
+  if (before.get(shown.repo) === shown.kind) return drawStrip();
+  // the person was reading this code, so its pull request opens on its code too
+  localStorage.setItem(TAB_KEY, "code");
+  await showRepo(shown.repo);
+};
+
+export const setPullRequestLinks = (found: readonly RunPullRequest[]): void => {
+  if (JSON.stringify(found) === JSON.stringify(links)) return;
+  links = found;
+  void checkPullRequests();
+};
+
+let isReadingChanges = false;
+
+// Reads the changes again when the server has newer ones and the tab is on screen. viewer.html calls
+// this as the tab opens again, and with the ETag of each "changes" event.
+export const followChanges = async (etag = newestEtag): Promise<void> => {
+  newestEtag = etag;
+  if (mounted === null || mounted.root.hidden || document.visibilityState !== "visible") return;
+  if (isReadingChanges || hasEveryPullRequest()) return;
+  if (etag === changes.etag && changesError === null) return;
+  isReadingChanges = true;
+  const before = changes;
+  await tryReadChanges(mounted.runId);
+  // With no card yet, the first read of the pull requests failed: nothing is known to draw a strip of.
+  const isUnread = cards.length === 0 && mounted.detail.isConnected;
+  const found = isUnread ? await listPullRequests(mounted.runId) : null;
+  isReadingChanges = false;
+  // an event that came meanwhile was only noted
+  if (newestEtag !== etag) void followChanges();
+  if (found !== null) return "error" in found ? undefined : refreshPullRequestTab();
+  if (changes === before) return drawStrip();
+  if (!mounted.detail.isConnected) return refreshPullRequestTab();
+  cards = buildCards(listed.entries, listed.isGitHub);
+  const shown = cards.find((card) => card.repo === picked);
+  if (shown === undefined) return refreshPullRequestTab();
+  drawStrip();
+  if (shown.kind === "changes") showChanges(mounted, shown.changes);
+};
+
+document.addEventListener("visibilitychange", () => void followChanges());
+
+// REPO is the one to open on, when the page's address names one; else the last one picked shows.
+export const mountPullRequestTab = async (
+  root: HTMLElement,
+  runId: string,
+  repo: string | null,
+): Promise<void> => {
+  if (repo !== null) localStorage.setItem(pickedKey(runId), repo);
+  const cardList = el("div", "pr-cards");
+  cardList.setAttribute("role", "tablist");
+  cardList.setAttribute("aria-label", "Repositories of this run");
+  mounted = {
+    root,
+    runId,
+    title: el("div", "pr-count"),
+    tools: el("div", "pr-tools"),
+    cardList,
+    detail: el("div", "pr-detail"),
+  };
   await refreshPullRequestTab();
+};
+
+// Where the reader stands in the tab, which the page's address names.
+export type ReaderPlace = Readonly<{ repo: string | null; tab: PrTab; path: string | null }>;
+
+const findBody = (root: HTMLElement): HTMLElement | null => root.querySelector(".pr-body");
+
+export const readCodePlace = (): ReaderPlace | null => {
+  if (mounted === null || picked === null) return null;
+  const tab = mounted.root.dataset.tab === "code" ? "code" : "description";
+  return { repo: picked, tab, path: code?.openPath ?? null };
+};
+
+// Shows REPO and answers whether the reader is still there: IS_CURRENT says no once they pressed
+// something else. Only the tab's first read puts its frame on the page, so a load that overtook that
+// one would draw where nobody sees it.
+export const openRepo = async (repo: string, isCurrent: () => boolean): Promise<boolean> => {
+  const isListed = mounted?.detail.isConnected && cards.some((card) => card.repo === repo);
+  if (!isListed) await newestLoad();
+  if (!isCurrent()) return false;
+  if (picked !== repo) await showRepo(repo);
+  if (code === null) await newestLoad();
+  return isCurrent() && picked === repo;
+};
+
+// Shows the repository, the part of its pull request and the file an address names. TO_FILE brings
+// the file under the top of the code; without it the caller puts the code where it was scrolled.
+export const showCodePlace = async (
+  place: ReaderPlace,
+  { toFile, isCurrent }: Readonly<{ toFile: boolean; isCurrent: () => boolean }>,
+): Promise<void> => {
+  if (place.repo === null || !(await openRepo(place.repo, isCurrent)) || mounted === null) return;
+  if (current !== null) showTab(mounted.root, place.tab);
+  if (code === null) return;
+  const path = place.path !== null && code.files.has(place.path) ? place.path : null;
+  if (path !== null && toFile) return openTreeFile(code, path);
+  markTreeFile(code, path);
+};
+
+// The file at the top of the code and how far the reader has scrolled past its start. A file off
+// screen counts with a guessed height until it is drawn, so only a place kept this way is the same
+// place after the code is drawn again.
+export type CodeScroll = Readonly<{ path: string; past: number }>;
+
+export const readCodeScroll = (): CodeScroll | null => {
+  if (mounted === null || code === null || mounted.root.dataset.tab !== "code") return null;
+  const top = Math.max(0, findBody(mounted.root)?.getBoundingClientRect().top ?? 0);
+  const first = [...code.files].find(([, { box }]) => box.getBoundingClientRect().bottom > top);
+  if (first === undefined) return null;
+  const [path, { box }] = first;
+  return { path, past: top - box.getBoundingClientRect().top };
+};
+
+export const showCodeScroll = ({ path, past }: CodeScroll): void => {
+  const box = code?.files.get(path)?.box;
+  if (box !== undefined) bringToTop(box, past);
+};
+
+// The repository on screen, with its branch and its pull request's address; null while none is
+// drawn, and for one known by a link alone, which the run's workspace may not hold.
+export const readShownRepo = (): Readonly<{
+  repo: string;
+  branch: string;
+  url: string | null;
+}> | null => {
+  const card = cards.find(({ repo }) => repo === picked);
+  if (card === undefined || card.kind === "link") return null;
+  const { repo } = card;
+  return card.kind === "changes"
+    ? { repo, branch: card.changes.branch, url: null }
+    : { repo, branch: card.entry.branch, url: card.entry.url };
+};
+
+// Shows a comment on REPO's pull request at its place, drawing that pull request first when
+// another one is on screen.
+export const showThread = async (
+  repo: string,
+  id: string,
+  isCurrent: () => boolean,
+): Promise<void> => {
+  if (!(await openRepo(repo, isCurrent))) return;
+  await threadsRead;
+  if (isCurrent() && current !== null) goToMark(current.threads, id);
 };

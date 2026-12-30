@@ -4,7 +4,13 @@ description: >
   Create or update a pull request with a clear title, visual change outline, and validation
   evidence. Runs as the pipeline's pr stage, after commit, where it also pushes the branch; also
   use it when asked to raise a PR or improve a PR description.
-summary: Say which PRs were opened or updated, one repo at a time.
+summary: |-
+  Name each pull request opened or updated on its own line, by repo, number and what it changes
+  for the user. Add what is still open, when anything is.
+  For example:
+    Opened 1 pull request
+    checkout-web #204: customers can pay with a saved card
+    Still open: 1 review finding
 mode: inline
 allowed-tools: [Bash, Read, Write, Grep, Glob]
 tier: deep
@@ -16,6 +22,7 @@ consumes:
 produces:
   - artifact: pr-description
     optional: true
+    internal: true
 protocols: []
 scopes: []
 references:

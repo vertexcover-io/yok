@@ -4,7 +4,13 @@ description: >
   Read an open pull request and turn the run's prompt into a work list: the review threads,
   comments, conflict and requests the prompt asks for, and the open items it leaves alone.
   Collects, and decides nothing about the code. Runs as the first stage of the pr-fix workflow.
-summary: Name the pull request, how many items the run will work on, and how many it leaves alone.
+summary: |-
+  Name the pull request, then count the items: to fix now, and left alone. Say what the ones to
+  fix ask for.
+  For example:
+    checkout-web #204
+    To fix: 2    Left alone: 1
+    To fix: both comments are about empty coupon lists
 mode: inline
 allowed-tools: [Bash, Read, Write]
 tier: fast
@@ -19,6 +25,7 @@ outputs:
   module: scripts/pr.ts
 produces:
   - artifact: pr-triage
+    internal: true
   - artifact: pull-request
 protocols: []
 scopes: []
@@ -89,4 +96,4 @@ the run takes from the pull request's host.
    | repo | its `OWNER/NAME` on the git host, the facts' `repo` | `acme/api-server` |
 
    NAME is the name, here `api`. Leave the repo out: yok reads it from PR_URL. The runs list and
-   the run page's PR tab take the run's pull request from this artifact.
+   the run page's Code tab take the run's pull request from this artifact.

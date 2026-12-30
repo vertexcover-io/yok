@@ -76,7 +76,7 @@ const finished: State = {
     }),
     pr: nodeRun("pr-1", {
       completedAt: "2026-10-02T12:10:00Z",
-      summary: "Opened a PR in lydia.",
+      summary: "Opened a PR in lydia.\nlydia: 2 files changed",
       artifacts: [PR],
     }),
     retro: nodeRun("retro-1", { completedAt: "2026-10-02T12:16:00Z", notify: false }),
@@ -175,7 +175,7 @@ describe("describeEvent", () => {
       event("workflow.node.completed", { nodeType: "agent", attempts: 1 }, "pr"),
       finished,
       notice("✓ pr · done", {
-        body: "Opened a PR in lydia.\nlydia · https://github.com/refrens/lydia/pull/5442",
+        body: "Opened a PR in lydia.\nlydia: 2 files changed\nlydia · https://github.com/refrens/lydia/pull/5442",
       }),
     ],
     [
@@ -243,12 +243,12 @@ describe("describeEvent", () => {
       }),
     ],
     [
-      "SC814: the run's end shows the duration, the last summary, every link and ends with the resume line",
+      "SC814: the run's end shows the duration, the whole last summary, every link and ends with the resume line",
       event("workflow.completed"),
       finished,
       notice("✅ Run complete · 2h 17m", {
         mention: true,
-        body: "Opened a PR in lydia.\nlydia · https://github.com/refrens/lydia/pull/5442\nRun demo completed. Resume it with: yok resume demo",
+        body: "Opened a PR in lydia.\nlydia: 2 files changed\nlydia · https://github.com/refrens/lydia/pull/5442\nRun demo completed. Resume it with: yok resume demo",
       }),
     ],
     [

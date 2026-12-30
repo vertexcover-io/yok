@@ -4,7 +4,13 @@ description: >
   Build a requested change, an approved plan or one of its phases test-first,
   one phase at a time, commit each phase and push the branch. Runs as the
   pipeline's implement stage after planning; also use it directly to build any change.
-summary: Say which phases were built and whether their tests pass.
+summary: |-
+  Say how many of the plan's phases are built, then how the tests stand. Name each phase or part
+  that is not built, and why.
+  For example:
+    Built 2 of 3 phases
+    Tests: 412 passed, 0 failed
+    Not built: deleting a saved card, which waits for the gateway's new API
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep

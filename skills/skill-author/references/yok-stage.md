@@ -19,7 +19,7 @@ what to do in both cases.
 |---|---|---|
 | `name` | yes | the skill's name. It must equal the folder name. |
 | `description` | yes | what the stage does and when it runs; end with "Runs as the X stage of the Y workflow" when it has one. |
-| `summary` | no | what the one-line summary at `done` must cover, such as "Say how many items were fixed and left." |
+| `summary` | no | a prompt for the summary at `done`, which people read in Slack and on the run's page: which facts to give, then `For example:` and one good summary, a headline with a labelled line for each fact, at most 10 lines |
 | `mode` | yes | `inline` runs in the run's main session; `subagent` hands the whole stage to a subagent. A stage that starts its own subagents stays `inline`, since a subagent cannot start subagents. |
 | `tags` | no | unique slugs for grouping stages. |
 | `allowed-tools` | yes | every tool the body uses, by its Claude Code name: `Bash`, `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Agent`, `Skill`, `AskUserQuestion`, `WebSearch`, `WebFetch`. Other agents map these by what they do. |
@@ -27,7 +27,7 @@ what to do in both cases.
 | `inputs` | no | `{ description, schema }`: documents the node input. Nothing parses it yet. |
 | `outputs` | no | `{ description, schema, module }`: `done` parses the stage's JSON reply with `schemas[schema]` exported by `module`. Without it the reply is plain text. |
 | `consumes` | no | `[{ artifact, optional }]`: artifacts an earlier node must have written. `next` will not start the stage while a required one is missing. |
-| `produces` | no | `[{ artifact, optional }]`: artifacts this stage writes. A required one must be passed to `done`. |
+| `produces` | no | `[{ artifact, optional, internal }]`: artifacts this stage writes. A required one must be passed to `done`. `internal: true` keeps a file a person rarely opens under Internal files on the run's page; a file passed to `done` that is not listed here goes there too. `{ files, name, internal }` names a group the agent does not pass, such as `{ files: screenshots/*, name: Screenshots, internal: true }`: a path under `artifacts/` with a `*` in its file name. |
 | `protocols` | yes | `[]`. Parsed and checked, not read yet. |
 | `scopes` | yes | `[]`. Parsed and checked, not read yet. |
 | `references` | no | `NAME: { path, description }` for each bundled file, `path` relative to the skill folder. A script is a reference too, described as a script. |

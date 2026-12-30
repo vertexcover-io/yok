@@ -2,18 +2,20 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { type Browser, chromium, type Page, type Route } from "playwright";
 import {
+  arrangePanel,
   authorOf,
   type CardThread,
-  countOpen,
-  describeThread,
+  describeHead,
   fromHostComment,
   fromHostThread,
   fromYokComment,
+  type PanelItem,
+  type PanelSection,
   type ShownComment,
-  timeAgo,
   type YokPlace,
 } from "./comment-card.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
+import { becomes, expectPage } from "./test-browser.ts";
 
 const NOW = new Date("2026-11-30T12:00:00Z");
 const hoursBefore = (hours: number): string =>
@@ -37,6 +39,8 @@ const place = (fields: Partial<YokPlace> = {}): YokPlace => ({
 const c1: ShownComment = {
   id: "c1",
   artifactId: null,
+  outdated: false,
+  now: null,
   file: "",
   audience: "agent",
   userId: "u1",
@@ -126,22 +130,12 @@ describe("turning comments into card threads", () => {
       refusal: null,
     });
 
-    // O3: status from the delivery state, and the compact line
+    // O3: status from the delivery state
     const statusFor = (c: ShownComment, waiting: string | null): CardThread["status"] =>
       fromYokComment(c, place({ waiting })).status;
     expect(statusFor({ ...c1, status: "sent" }, "agent busy").label).toBe("Waiting: agent busy");
     expect(statusFor(c1, null).label).toBe("Answered");
-    expect(team.status.label).toBe("For the team");
-    expect(describeThread(team)).toBe("No replies · For the team");
-    expect(describeThread(asked)).toBe("1 reply · Answered");
-    expect(describeThread(ghThread)).toBe("Resolved");
-    const folded = { open: false, toggled: () => {} };
-    expect(
-      countOpen([
-        { label: null, threads: [asked, team, ghThread, ghReview], mode: "compact", fold: null },
-        { label: "Outdated", threads: [asked], mode: "inline", fold: folded },
-      ]),
-    ).toBe(3);
+    expect(describeHead(ghThread).label).toBe("Resolved");
 
     // O4: GitHub's routes take { body }; only a review thread resolves
     expect(ghThread.reply).toMatchObject({ url: `${BASE}/comments/55/replies`, field: "body" });
@@ -152,25 +146,172 @@ describe("turning comments into card threads", () => {
     expect(ghReview.resolveUrl).toBeNull();
   });
 
-  test("a resolved agent question reads Resolved with its delivery status, so a later answer shows, while resolved team and GitHub threads read only Resolved", () => {
-    const resolvedAt = hoursBefore(0.5);
-    const asked = (status: ShownComment["status"]): string =>
-      describeThread(fromYokComment({ ...c1, status, resolvedAt }, place()));
-    expect([asked("delivered"), asked("answered")]).toEqual([
-      "Resolved · With the agent",
-      "Resolved · Answered",
-    ]);
-    expect(describeThread(fromYokComment({ ...c2, resolvedAt }, place()))).toBe("Resolved");
-    expect(describeThread(fromHostThread(resolvedThread, BASE, "src/a.ts:20", null))).toBe(
-      "Resolved",
+  test.each([
+    [
+      "a file comment the agent has",
+      { status: "delivered" },
+      { place: "", isOnWords: true },
+      "Sent",
+    ],
+    ["an answered file comment", { status: "answered" }, { place: "", isOnWords: true }, "Sent"],
+    ["a file comment on its way", { status: "sent" }, {}, ""],
+    ["a declined file comment", { status: "declined" }, {}, "Declined"],
+    ["a question on the whole run the agent has", { status: "delivered" }, { place: "" }, ""],
+    ["an answered question on the whole run", { status: "answered" }, { place: "" }, ""],
+    ["an answered question on a line of code", { status: "answered" }, {}, ""],
+    [
+      "a resolved question",
+      { status: "delivered", resolvedAt: hoursBefore(0.5) },
+      {},
+      "Resolved · Waiting for a reply",
+    ],
+  ] as const)("%s reads %j %j as %j at the end of its first line", (_label, given, at, words) => {
+    const isOnWords = "isOnWords" in at;
+    const thread = fromYokComment(
+      { ...c1, ...given },
+      place("isOnWords" in at ? { place: "" } : at),
     );
+    expect(describeHead({ ...thread, isOnWords }).label).toBe(words);
   });
 
-  test("SC9204: times read just now, minutes, hours and days ago", () => {
-    expect(timeAgo(hoursBefore(0), NOW)).toBe("just now");
-    expect(timeAgo(hoursBefore(0.5), NOW)).toBe("30m ago");
-    expect(timeAgo(hoursBefore(5), NOW)).toBe("5h ago");
-    expect(timeAgo(hoursBefore(50), NOW)).toBe("2d ago");
+  test.each([
+    ["sent", {}, {}, true],
+    ["with the agent", { status: "delivered" }, {}, true],
+    ["held back", { status: "sent" }, { waiting: "run has no name yet" }, false],
+    [
+      "never answered by an agent that takes nothing now",
+      { status: "delivered" },
+      { refusal: "this run has no session to ask" },
+      false,
+    ],
+    ["answered", { status: "answered" }, {}, null],
+    ["an approval", { status: "delivered", kind: "approve" }, {}, null],
+    ["for the team", { status: "sent", audience: "team" }, {}, null],
+  ] as const)(
+    "a comment %s keeps a place for its reply only while one can come, and the dots move only then",
+    (_label, given, at, isMoving) => {
+      const comment = { ...c1, status: "sent" as const, ...given };
+      const { awaited } = fromYokComment(comment, place({ refusal: null, ...at }));
+      expect(awaited?.isMoving ?? null).toBe(isMoving);
+    },
+  );
+
+  test("a question waits since its last words were written, and one no agent will answer does not wait", () => {
+    const asked = { by: "user", text: "And now?", at: hoursBefore(0.25), html: "" } as const;
+    const comment: ShownComment = {
+      ...c1,
+      status: "delivered",
+      thread: [...c1.thread, asked],
+    };
+    const since = (refusal: string | null) =>
+      fromYokComment(comment, place({ refusal })).awaited?.since;
+    expect(since(null)).toBe(asked.at);
+    expect(since("this run has no session to ask")).toBeNull();
+  });
+
+  test("a team comment says nothing there, and a resolved one or a resolved GitHub thread says Resolved", () => {
+    const resolvedAt = hoursBefore(0.5);
+    expect(describeHead(fromYokComment(c2, place())).label).toBe("");
+    expect(describeHead(fromYokComment({ ...c2, resolvedAt }, place())).label).toBe("Resolved");
+    const github = fromHostThread(resolvedThread, BASE, "src/a.ts:20", null);
+    expect(describeHead(github).label).toBe("Resolved");
+  });
+});
+
+describe("arranging the panel", () => {
+  const item = (
+    id: string,
+    { isHere = true, ...thread }: Partial<CardThread> & Readonly<{ isHere?: boolean }> = {},
+  ): PanelItem => ({
+    thread: { ...fromYokComment(c1, place()), id, ...thread },
+    isHere,
+    on: "Code",
+  });
+  const items = [
+    item("open"),
+    item("done", { resolved: true }),
+    item("gone", { outdated: true }),
+    item("gone and done", { outdated: true, resolved: true }),
+    item("other", { isHere: false }),
+    item("other done", { isHere: false, resolved: true }),
+  ];
+  const arrange = (
+    state: Partial<Parameters<typeof arrangePanel>[1]> = {},
+    some: readonly PanelItem[] = items,
+  ) =>
+    arrangePanel(some, {
+      isAll: false,
+      folds: new Map(),
+      focused: null,
+      toggled: () => {},
+      ...state,
+    });
+  const read = (sections: readonly PanelSection[]) =>
+    sections.map(({ label, fold, threads }) => [
+      label,
+      fold === null ? "list" : fold.open ? "open" : "folded",
+      threads.map(({ id }) => id),
+    ]);
+
+  test("the panel lists the comments on what is on screen, with Outdated and Resolved folded", () => {
+    const sections = arrange();
+    expect(read(sections)).toEqual([
+      [null, "list", ["open"]],
+      ["Outdated", "folded", ["gone"]],
+      ["Resolved", "folded", ["done", "gone and done"]],
+    ]);
+  });
+
+  test("every list stands in the order its threads were begun, wherever each is on, and a reply moves none", () => {
+    const [first] = item("any").thread.messages;
+    if (first === undefined) throw new Error("the thread has no message");
+    const begun = (id: string, hours: number, fields: Parameters<typeof item>[1] = {}) =>
+      item(id, { ...fields, messages: [{ ...first, at: hoursBefore(hours) }] });
+    const replied = begun("oldest", 9);
+    const github = fromHostThread(
+      { ...resolvedThread, id: "github", resolved: false },
+      BASE,
+      "",
+      null,
+    );
+    const mixed = [
+      item("unsent", { messages: [{ ...first, at: null }] }),
+      begun("newest", 1),
+      { ...item("github"), thread: github },
+      {
+        ...replied,
+        thread: { ...replied.thread, messages: [...replied.thread.messages, first] },
+      },
+      begun("done late", 2, { resolved: true }),
+      begun("done early", 8, { resolved: true }),
+      begun("gone late", 2, { outdated: true }),
+      begun("gone early", 8, { outdated: true }),
+      begun("away late", 2, { isHere: false }),
+      begun("away early", 8, { isHere: false, resolved: true }),
+    ];
+    expect(read(arrange({ isAll: true }, mixed)).map(([, , ids]) => ids)).toEqual([
+      ["oldest", "github", "newest", "unsent"],
+      ["gone early", "gone late"],
+      ["done early", "done late"],
+      ["away early", "away late"],
+    ]);
+  });
+
+  test("the comments made elsewhere stand under the others, by the tab they are on", () => {
+    expect(read(arrange({ isAll: true }))).toEqual([
+      [null, "list", ["open"]],
+      ["Outdated", "folded", ["gone"]],
+      ["Resolved", "folded", ["done", "gone and done"]],
+      ["Code", "list", ["other", "other done"]],
+    ]);
+  });
+
+  test("a fold stays as a person left it, and opens for the comment in focus", () => {
+    const isOpen = (sections: readonly PanelSection[]) =>
+      sections.find((section) => section.label === "Resolved")?.fold?.open;
+    expect(isOpen(arrange())).toBe(false);
+    expect(isOpen(arrange({ folds: new Map([["Resolved", true]]) }))).toBe(true);
+    expect(isOpen(arrange({ focused: "done" }))).toBe(true);
   });
 });
 
@@ -181,7 +322,13 @@ describe("a card drawn in a browser", () => {
   }, 30_000);
   afterAll(() => chrome.close());
 
-  type Drawn = Readonly<{ messages: number; replyBox: boolean; status: string; buttons: string[] }>;
+  type Drawn = Readonly<{
+    atRest: string[];
+    messages: number;
+    replyBox: boolean;
+    status: string;
+    buttons: string[];
+  }>;
 
   // drawCard needs a DOM, so the built card bundle draws the thread in a page of its own; POST
   // answers every post the card makes.
@@ -198,20 +345,27 @@ describe("a card drawn in a browser", () => {
     return page;
   };
 
-  const drawInline = async (thread: CardThread): Promise<Drawn> => {
+  const drawOnPage = async (thread: CardThread): Promise<Drawn> => {
     const page = await openCardPage((route) => route.abort());
     const drawn = await page.evaluate(
       async ([shown, src]) => {
         const cards: typeof import("./comment-card.ts") = await import(src);
-        const card: HTMLElement = cards.drawCard(shown, "inline", {
+        const card: HTMLElement = cards.drawCard(shown, {
           changed: () => {},
           go: () => {},
         });
+        const listButtons = () =>
+          [...card.querySelectorAll(".card-foot button")].map((b) => b.textContent ?? "");
+        const atRest = listButtons();
+        [...card.querySelectorAll<HTMLElement>(".card-foot button")]
+          .find((button) => button.textContent === "Reply")
+          ?.click();
         return {
+          atRest,
           messages: card.querySelectorAll(".msg").length,
           replyBox: card.querySelector(".reply-box") !== null,
-          status: card.querySelector(".card-foot .status")?.textContent ?? "",
-          buttons: [...card.querySelectorAll(".card-foot button")].map((b) => b.textContent ?? ""),
+          status: card.querySelector(".card-head .status")?.textContent ?? "",
+          buttons: listButtons(),
         };
       },
       [thread, "/comment-card.js"] as const,
@@ -220,7 +374,7 @@ describe("a card drawn in a browser", () => {
     return drawn;
   };
 
-  test("SC9716: a yok thread with a resolved time becomes a resolved card with Unresolve, and one without stays open with Resolve", async () => {
+  test("SC9716: a yok thread with a resolved time becomes a resolved card with Unresolve, and one without offers Resolve, with Reply giving way to the reply box", async () => {
     const resolved = fromYokComment({ ...c1, resolvedAt: hoursBefore(0.5) }, place());
     const open = fromYokComment(c2, place());
 
@@ -229,13 +383,15 @@ describe("a card drawn in a browser", () => {
       "/runs/RUN/comments/c1/resolve",
     ]);
     expect([open.resolved, open.resolveUrl]).toEqual([false, "/runs/RUN/comments/c2/resolve"]);
-    expect(await drawInline(resolved)).toEqual({
+    expect(await drawOnPage(resolved)).toEqual({
+      atRest: ["Unresolve"],
       messages: 1,
       replyBox: false,
       status: "Resolved · Answered",
       buttons: ["Unresolve"],
     });
-    expect((await drawInline(open)).buttons).toEqual(["Resolve"]);
+    const drawn = await drawOnPage(open);
+    expect([drawn.atRest, drawn.buttons]).toEqual([["Reply", "Resolve"], ["Resolve"]]);
   });
 
   test("a second click on Send while a reply posts sends nothing more, a redraw meanwhile keeps the box shut, and a refused post's words show on the redrawn card", async () => {
@@ -249,14 +405,13 @@ describe("a card drawn in a browser", () => {
       async ([shown, src]) => {
         const cards: typeof import("./comment-card.ts") = await import(src);
         const draw = (): void =>
-          document.body.replaceChildren(
-            cards.drawCard(shown, "inline", { changed: draw, go: () => {} }),
-          );
+          document.body.replaceChildren(cards.drawCard(shown, { changed: draw, go: () => {} }));
         const box = () => ({
           input: document.querySelector<HTMLInputElement>(".reply-box input"),
           send: document.querySelector<HTMLButtonElement>(".reply-box button"),
         });
         draw();
+        document.querySelector<HTMLElement>(".card-foot button")?.click();
         const first = box();
         if (first.input) first.input.value = "Once";
         first.input?.dispatchEvent(new Event("input"));
@@ -283,4 +438,312 @@ describe("a card drawn in a browser", () => {
       error: "GitHub said no",
     });
   });
+
+  const answer = c1.thread.slice(1);
+  const agentThread = (id: string, replies: number, fields: Partial<ShownComment> = {}) =>
+    fromYokComment(
+      {
+        ...c1,
+        id,
+        thread: [...c1.thread.slice(0, 1), ...Array.from({ length: replies }, () => answer).flat()],
+        ...fields,
+      },
+      place({ refusal: null }),
+    );
+  const githubThread = (id: string): CardThread =>
+    fromHostThread({ ...resolvedThread, id, resolved: false }, BASE, "src/a.ts:20", null);
+  type Panel = Readonly<{
+    agent?: readonly CardThread[];
+    team?: readonly CardThread[];
+    // comments made on what is not on screen
+    elsewhere?: readonly CardThread[];
+  }>;
+
+  // Draws the whole panel, as the run's stream does each time something changed.
+  const drawPanel = (
+    page: Page,
+    { agent = [], team = [], elsewhere = [] }: Panel,
+    tab: "agent" | "team",
+  ) =>
+    page.evaluate(
+      async ([lists, shownTab, src]) => {
+        const cards: typeof import("./comment-card.ts") = await import(src);
+        const list = (threads: readonly CardThread[]) => [{ label: null, threads, fold: null }];
+        cards.drawPanel(document.body, {
+          tab: shownTab,
+          hasTabs: true,
+          sections: { agent: list(lists.agent), team: list(lists.team) },
+          known: [...lists.agent, ...lists.team, ...lists.elsewhere],
+          draw: () => null,
+          after: { agent: [], team: [] },
+          focused: null,
+          pick: () => {},
+          actions: {
+            changed: () => {},
+            go: ({ id }) => {
+              document.title += `[${id}]`;
+            },
+          },
+        });
+      },
+      [{ agent, team, elsewhere }, tab, "/comment-card.js"] as const,
+    );
+  const openCard = (page: Page, id: string) =>
+    page.evaluate(
+      async ([cid, src]) => {
+        const cards: typeof import("./comment-card.ts") = await import(src);
+        cards.openCard(cid);
+      },
+      [id, "/comment-card.js"] as const,
+    );
+  const cardOn = (page: Page, id: string) => {
+    const card = page.locator(`.card[data-cid="${id}"]`);
+    const line = card.locator(".fold-line");
+    return {
+      card,
+      line,
+      replies: card.locator(".replies .msg:not(.awaited)"),
+      buttons: card.locator(".card-foot button"),
+      reply: card.getByRole("button", { name: "Reply", exact: true }),
+      box: card.getByRole("textbox"),
+      isOpen: async () => (await line.getAttribute("aria-expanded")) === "true",
+    };
+  };
+  const onPage = async (run: (page: Page) => Promise<void>, posts: string[] = []) => {
+    const page = await openCardPage(async (route) => {
+      posts.push(route.request().postData() ?? "");
+      await route.fulfill({ status: 200, body: "{}" });
+    });
+    try {
+      await run(page);
+    } finally {
+      await page.close();
+    }
+  };
+
+  test.each([
+    ["agent", agentThread("t", 4), "4", "Agent"],
+    ["team", githubThread("t"), "1", "sam"],
+  ] as const)(
+    "on the %s tab a thread shows its first message and how many replies it has, and its line opens and closes it by mouse and by keyboard",
+    (tab, thread, count, last) =>
+      onPage(async (page) => {
+        await drawPanel(page, { [tab]: [thread] }, tab);
+        const { card, line, replies, buttons, isOpen } = cardOn(page, "t");
+        await expectPage(card.locator(".msg")).toHaveCount(1);
+        await becomes(async () => [await isOpen(), await buttons.count()], [false, 0]);
+        await expectPage(line).toContainText(count);
+        await expectPage(line.locator(".who")).toHaveText(last);
+
+        await line.click();
+        await becomes(async () => [await isOpen(), await replies.count()], [true, Number(count)]);
+        await expectPage(buttons).not.toHaveCount(0);
+        await expectPage(line.locator(".who")).toHaveCount(0);
+        await line.click();
+        await becomes(async () => [await isOpen(), await replies.count()], [false, 0]);
+
+        await line.focus();
+        await page.keyboard.press("Enter");
+        expect(await isOpen()).toBe(true);
+        await page.keyboard.press("Space");
+        expect(await isOpen()).toBe(false);
+      }),
+  );
+
+  test("a press on a thread's first line or its words opens and closes it, and a press on a link, a control or selected words does not", () =>
+    onPage(async (page) => {
+      const linked = {
+        ...agentThread("t", 1),
+        messages: agentThread("t", 1).messages.map((m) => ({
+          ...m,
+          html: '<p>Some words <a href="https://example.com/">a link</a></p>',
+        })),
+      };
+      await page.route("https://example.com/**", (route) => route.abort());
+      await drawPanel(page, { agent: [linked] }, "agent");
+      const { card, line, reply, box, isOpen } = cardOn(page, "t");
+      await card.locator(".card-head").click();
+      expect(await isOpen()).toBe(true);
+      await card
+        .locator(".md")
+        .first()
+        .click({ position: { x: 5, y: 5 } });
+      expect(await isOpen()).toBe(false);
+
+      await card.locator("a").first().click();
+      expect(await isOpen()).toBe(false);
+      await card
+        .locator(".md p")
+        .first()
+        .dblclick({ position: { x: 10, y: 5 } });
+      const before = await isOpen();
+      await becomes(() => page.evaluate(() => getSelection()?.toString().trim() !== ""), true);
+      await card.locator(".md p").first().dispatchEvent("click");
+      expect(await isOpen()).toBe(before);
+      // the line is a button of its own, whatever is selected
+      await line.press("Enter");
+      expect(await isOpen()).toBe(!before);
+      await page.evaluate(() => getSelection()?.removeAllRanges());
+
+      if (!(await isOpen())) await card.locator(".card-head").click();
+      await reply.click();
+      await box.click();
+      expect(await isOpen()).toBe(true);
+    }));
+
+  test("a waiting thread is open and stays open once its answer comes, also while the other tab was on screen", () =>
+    onPage(async (page) => {
+      const waiting = agentThread("t", 0, { status: "delivered" });
+      const more = agentThread("more", 2, { status: "sent" });
+      await drawPanel(page, { agent: [waiting, more] }, "agent");
+      const first = cardOn(page, "t");
+      await expectPage(first.line).toHaveCount(0);
+      await expectPage(first.card.locator(".awaited")).toHaveCount(1);
+      await expectPage(first.buttons).not.toHaveCount(0);
+      const second = cardOn(page, "more");
+      await becomes(async () => [await second.isOpen(), await second.replies.count()], [true, 2]);
+      // nothing of it can fold yet, so this press must not hide the answer
+      await first.card.locator(".card-head").click();
+
+      const unseen = agentThread("unseen", 0, { status: "sent" });
+      await drawPanel(page, { agent: [waiting, more, unseen] }, "team");
+      await drawPanel(
+        page,
+        { agent: [agentThread("t", 1), agentThread("more", 3), agentThread("unseen", 1)] },
+        "agent",
+      );
+      await becomes(async () => [await first.isOpen(), await first.replies.count()], [true, 1]);
+      await becomes(async () => [await second.isOpen(), await second.replies.count()], [true, 3]);
+      expect(await cardOn(page, "unseen").isOpen()).toBe(true);
+    }));
+
+  test("each tab counts every comment nobody resolved, those made elsewhere too", () =>
+    onPage(async (page) => {
+      const elsewhere = [githubThread("away"), { ...agentThread("done", 1), resolved: true }];
+      await drawPanel(page, { agent: [agentThread("t", 1)], elsewhere }, "agent");
+      await expectPage(page.locator("[data-tab] .count")).toHaveText(["1", "1"]);
+    }));
+
+  test("a thread a person closed while it waited stays closed when the answer comes, and opens for the next wait", () =>
+    onPage(async (page) => {
+      const waiting = agentThread("t", 1, { status: "sent" });
+      const { line, isOpen } = cardOn(page, "t");
+      await drawPanel(page, { agent: [waiting] }, "agent");
+      await line.click();
+      await drawPanel(page, { agent: [waiting] }, "agent");
+      expect(await isOpen()).toBe(false);
+      await drawPanel(page, { agent: [agentThread("t", 2)] }, "agent");
+      expect(await isOpen()).toBe(false);
+      await drawPanel(page, { agent: [agentThread("t", 3, { status: "sent" })] }, "agent");
+      expect(await isOpen()).toBe(true);
+    }));
+
+  test("a redraw keeps an open thread, the typed words and the keyboard's place, and typed words hold the thread open", () =>
+    onPage(async (page) => {
+      const { card, line, reply, box, isOpen } = cardOn(page, "t");
+      const redraw = (replies: number) =>
+        drawPanel(page, { agent: [agentThread("t", replies), agentThread("other", 1)] }, "agent");
+      const holdsFocus = (selector: string) =>
+        card.locator(selector).evaluate((node) => node === document.activeElement);
+      await redraw(1);
+      await line.focus();
+      await page.keyboard.press("Enter");
+      await redraw(2);
+      expect([await isOpen(), await holdsFocus(".fold-line")]).toEqual([true, true]);
+      expect(await cardOn(page, "other").isOpen()).toBe(false);
+
+      await page.keyboard.press("Tab");
+      await redraw(3);
+      expect(await reply.evaluate((node) => node === document.activeElement)).toBe(true);
+      await page.keyboard.press("Enter");
+      const boxHasFocus = () =>
+        page.waitForFunction(() => document.activeElement?.matches(".reply-box input"));
+      await boxHasFocus();
+      await page.keyboard.type("half");
+      await redraw(4);
+      await boxHasFocus();
+      await page.keyboard.type(" typed");
+      await expectPage(box).toHaveValue("half typed");
+
+      await line.click();
+      await becomes(async () => [await isOpen(), await box.inputValue()], [true, "half typed"]);
+    }));
+
+  test("closing a thread puts its empty reply box away", () =>
+    onPage(async (page) => {
+      const { line, reply, box, isOpen } = cardOn(page, "t");
+      await drawPanel(page, { agent: [agentThread("t", 1)] }, "agent");
+      await line.click();
+      await reply.click();
+      await line.click();
+      await becomes(async () => [await isOpen(), await box.count()], [false, 0]);
+      await line.click();
+      await becomes(async () => [await isOpen(), await box.count()], [true, 0]);
+    }));
+
+  test("the first reply to a comment leaves its thread open for the person who sent it", async () => {
+    const posts: string[] = [];
+    await onPage(async (page) => {
+      const { reply, box, replies, isOpen } = cardOn(page, "c2");
+      const team = fromYokComment(c2, place());
+      await drawPanel(page, { team: [team] }, "team");
+      await reply.click();
+      await box.fill("Yes");
+      await box.press("Enter");
+      await page.waitForFunction(
+        () => document.querySelector<HTMLInputElement>(".reply-box input")?.value === "",
+      );
+      const replied = { ...team, messages: [...team.messages, ...team.messages] };
+      await drawPanel(page, { team: [replied] }, "team");
+      await becomes(async () => [await isOpen(), await replies.count()], [true, 1]);
+    }, posts);
+    expect(posts).toEqual(['{"text":"Yes"}']);
+  });
+
+  test("a comment reached by its mark opens, and a press on a card with nothing to fold goes to its place", () =>
+    onPage(async (page) => {
+      const resolved = agentThread("done", 2, { resolvedAt: hoursBefore(0.5) });
+      const threads = [agentThread("t", 1), agentThread("bare", 0), resolved];
+      await openCard(page, "t");
+      await drawPanel(page, { agent: threads }, "agent");
+      expect(await cardOn(page, "t").isOpen()).toBe(true);
+      for (const id of ["bare", "done"]) {
+        const { card, line, buttons } = cardOn(page, id);
+        await becomes(async () => [await line.count(), await card.locator(".msg").count()], [0, 1]);
+        await expectPage(buttons).not.toHaveCount(0);
+        await card.locator(".card-head").click();
+      }
+      await cardOn(page, "t").card.locator(".card-head").click();
+      expect(await page.title()).toBe("[bare][done]");
+    }));
+
+  test("a GitHub thread and a resolved one open large with every reply, share the words typed on the card, and close once the comment is gone", () =>
+    onPage(async (page) => {
+      const [first] = githubThread("t").messages;
+      if (first === undefined) throw new Error("the thread has no message");
+      const github = { ...githubThread("t"), messages: [first, first, first] };
+      const done = { ...agentThread("done", 2), resolved: true };
+      const threads = [github, done];
+      const whole = page.locator("dialog");
+      await drawPanel(page, { team: threads }, "team");
+
+      await cardOn(page, "done").card.locator(".card-open").click();
+      await expectPage(whole.locator(".msg")).toHaveCount(3);
+      await expectPage(whole.getByRole("textbox")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await whole.waitFor({ state: "detached" });
+
+      const { card, line, reply, box } = cardOn(page, "t");
+      await line.click();
+      await reply.click();
+      await box.fill("From the card");
+      await card.locator(".card-open").click();
+      await expectPage(whole.locator(".msg")).toHaveCount(3);
+      const large = whole.getByRole("textbox");
+      await expectPage(large).toHaveValue("From the card");
+      await large.fill("From the dialog");
+      await expectPage(box).toHaveValue("From the dialog");
+      await drawPanel(page, { team: [done] }, "team");
+      await whole.waitFor({ state: "detached" });
+    }));
 });

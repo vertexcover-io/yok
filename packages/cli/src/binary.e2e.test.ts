@@ -18,6 +18,7 @@ import { DoctorJsonSchema } from "@yok/core";
 import type { WorkflowRun } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { chromium } from "playwright";
+import { expect as expectPage } from "playwright/test";
 import {
   isLaunch,
   makeEnv,
@@ -525,13 +526,17 @@ describe("the compiled yok binary", () => {
       const box = (path: string) =>
         page
           .locator(".diffbox")
-          .filter({ has: page.locator(`[data-title] bdi:text-is("${path}")`) });
+          .filter({ has: page.locator(`.file-fold code:text-is("${path}")`) });
       const added = '[data-line][data-line-type="change-addition"]';
       const token = 'span[style*="--diffs-token"]';
       await box("src/app.ts").locator(added).first().waitFor();
-      expect(await box("src/app.ts").locator(`${added} ${token}`).count()).toBeGreaterThan(0);
+      await box("src/app.ts").locator(`${added} ${token}`).first().waitFor();
+      // with no worker the page would colour the code itself, and stand still meanwhile
+      expect(page.workers().map((worker) => new URL(worker.url()).pathname)).toContain(
+        "/assets/highlight-worker.js",
+      );
       await box("lib/tool.rb").locator(added).first().waitFor();
-      expect(await box("lib/tool.rb").locator(`[data-line] ${token}`).count()).toBe(0);
+      await expectPage(box("lib/tool.rb").locator(`[data-line] ${token}`)).toHaveCount(0);
       // the run page's own web fonts come from Google; nothing else leaves the binary's origin
       expect(
         leaving.filter((at) => !/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(at)),

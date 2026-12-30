@@ -37,7 +37,7 @@
 | `--status blocked,failed` | only these [statuses](./life-of-a-run.md#statuses) |
 | `--project NAME` | only this project |
 | `--by WHO` | only this person's runs: a GitHub login or email |
-| `--limit N`, `--all` | how many to show. Default: the newest 20. |
+| `--limit N`, `--all` | how many to show, 100 at most, or every one. Default: the newest 20. |
 | `--json` | print it as JSON |
 
 ### Options of the others

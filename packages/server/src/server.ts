@@ -25,8 +25,11 @@ import type {
 } from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
 import { openSessionStore, openStorage, processEnv, VERSION } from "@yok/sdk/internal";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { websocket } from "hono/bun";
+import { except } from "hono/combine";
+import { compress } from "hono/compress";
+import { etag } from "hono/etag";
 import prettyFactory from "pino-pretty";
 import type { Vars } from "./api.ts";
 import { type ApiDeps, createApi } from "./app.ts";
@@ -38,6 +41,7 @@ import {
   stopDeliveries,
 } from "./delivery.ts";
 import { identityRoutes, missingSignInKeys, requireCaller } from "./identity.ts";
+import { integrationRoutes } from "./integrations.ts";
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
 import { isGated, pidPath, portPath, publicOrigin, readPort, serverDomain } from "./protocol.ts";
 import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.ts";
@@ -45,6 +49,7 @@ import { startSessionSync, stopSessionSync } from "./session-sync.ts";
 import { slackHookRoutes } from "./slack.ts";
 import { startScheduler, stopScheduler } from "./trigger.ts";
 import { hostGuard, openInEditor, viewerRoutes } from "./viewer.ts";
+import { changesRoutes } from "./worktree-changes.ts";
 
 export type CheckCheckout = (
   // env: the env the session will get, checked instead of the checkout's when given
@@ -125,8 +130,20 @@ export type RootDeps = ApiDeps &
     // SERVER_DOMAIN was set when the server started: every route then needs a caller
     gated: boolean;
     slackFetch?: notifierHooks.Fetch;
-    githubFetch?: notifierHooks.Fetch;
   }>;
+
+// These answer for as long as the page is open: etag() would wait for an end that never comes.
+const LIVE_ROUTES = ["/stream", "/runs/:id/stream", "/api/runs/:id/terminal"];
+
+// The browser keeps its copy but asks each time whether it is still right, since the agent rewrites
+// files at any moment. private: no proxy on the way may keep what one person is allowed to see.
+const keepInBrowser: MiddlewareHandler = async (c, next) => {
+  await next();
+  const isRead = c.req.method === "GET" && (c.res.ok || c.res.status === 304);
+  if (isRead && !c.res.headers.has("cache-control")) {
+    c.header("cache-control", "private, no-cache");
+  }
+};
 
 // The API sits under /api so its routes never shadow a dashboard page: the API's GET /runs/view
 // once also matched the dashboard's GET /runs/:id. The Slack hook is added before the API, whose
@@ -141,24 +158,22 @@ export const createRoot = (deps: RootDeps) => {
     url: "http://yok.internal",
     send: async (input, init) => self.request(input, init),
   });
+  const identityDeps = {
+    ...deps,
+    publicOrigin: publicOrigin(deps.domain),
+    log: deps.log.child({ component: "identity" }),
+  };
   return new Hono<{ Variables: Vars }>()
     .use("*", hostGuard(deps.port, deps.domain))
     .use("*", requireCaller(deps))
+    .use("*", except(LIVE_ROUTES, compress(), keepInBrowser, etag()))
     .route("/api/hooks/slack", slackHookRoutes({ ...deps, client }))
     .route("/api", api)
-    .route(
-      "/",
-      identityRoutes({
-        ...deps,
-        publicOrigin: publicOrigin(deps.domain),
-        log: deps.log.child({ component: "identity" }),
-      }),
-    )
+    .route("/", identityRoutes(identityDeps))
+    .route("/", integrationRoutes({ ...identityDeps, exec: deps.gitExec }))
     .route("/", viewerRoutes({ ...deps, log: deps.log.child({ component: "viewer" }) }))
-    .route(
-      "/",
-      pullRequestRoutes({ ...deps, log: deps.log.child({ component: "pull-requests" }) }),
-    );
+    .route("/", pullRequestRoutes({ ...deps, log: deps.log.child({ component: "pull-requests" }) }))
+    .route("/", changesRoutes({ ...deps, log: deps.log.child({ component: "changes" }) }));
 };
 
 // A port the caller names must be free: a service manager or a TLS proxy points at it. The saved

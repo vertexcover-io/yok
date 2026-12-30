@@ -7,7 +7,7 @@ When an agent says "I'm finished", that is a claim. In a run, a step is done onl
 | | For | Example |
 |---|---|---|
 | **Output** | a small value that later steps need | the branch name, or a verdict such as `APPROVED` |
-| **Summary** | one sentence for people | "Chose two buttons for the header." Your team chat shows it when the step ends. |
+| **Summary** | a headline and a few labelled facts, for people | "Chose two buttons for the header." Your team chat shows it when the step ends. |
 | **Artifact** | a document, for a person or a later step | `design.md`, `plan.md`, `proof-report.html` |
 
 Artifacts live in `.yok/RUN_NAME/artifacts/`, and you read them on the run's page, under **Artifacts**.
@@ -24,6 +24,19 @@ consumes:
 
 yok will not start this step until an earlier step has handed in a `design`, and will not accept it as done without a `plan`. Add `optional: true` to one that may be missing.
 
+On the run's page, a document stands on top of the list. Add `internal: true` to one a person rarely opens, and it goes under **Internal files**. To show files the agent does not hand in one by one, name them as a group:
+
+```yaml
+produces:
+  - artifact: plan
+    internal: true
+  - files: phases/*
+    name: Phases
+    internal: true
+```
+
+`*` stands for any part of a file's name, so `verification/*.mp4` is every video in that folder. The page shows only documents a step handed in and groups it named. A document waiting for your approval is always on top.
+
 A later step reads the document, not what the agent remembers of writing it. That is why yok can [clear the agent's memory](./models-and-memory.md) between steps.
 
 ## The checks
@@ -32,7 +45,7 @@ When the agent hands in a step, the engine checks:
 
 1. **The output** has the shape the step declares, if it declares one.
 2. **The artifacts** it promised are there, and each is a real file inside the run's `artifacts/` folder.
-3. **The summary** is one plain sentence, at most 200 characters.
+3. **The summary** is a headline with a line for each fact under it, at most 10 lines and 700 characters.
 4. **Its verifiers** pass. They run only once the first three are right.
 
 If anything is wrong, yok refuses the result and tells the agent what to fix. The step stays open, and the agent hands it in again. The third refusal fails the step.

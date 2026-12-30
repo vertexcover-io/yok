@@ -66,8 +66,9 @@ The agent also reads from what you connect: your [issue tracker](./issue-tracker
 The same program runs on one machine for a whole team, and everything above happens there, not on your laptop.
 
 - People sign in with GitHub. You choose which GitHub organization may.
-- Runs use the server's own logins: its agent account and its git access. A run started from Slack uses the GitHub login of the person who started it.
+- Runs use the server's own logins: its agent account and its git access. A run started from Slack or from the **Home** page uses the GitHub login of the person who started it.
 - Anyone who signs in can type to a running agent, and that agent can do whatever the server's user can. Let in only people you trust.
+- That includes a run you started. A teammate who types in its terminal, or asks its agent for something, makes it act with **your** GitHub login.
 
 [yok for teams](./teams.md) has the reasons to run one, and [Set up a server](./shared-server.md) has the steps.
 

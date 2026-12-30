@@ -15,7 +15,7 @@ waits for that answer.
 - Sort each open question:
   - An assumption has a sensible answer from the task or the code. Use it, and write it down
     where the stage's document lists assumptions. A stage with no document says it in its
-    `--summary`.
+    `--summary`, on a line that starts "Assumed:".
   - A question needs a call only a person can make, such as a security trade-off or a product
     call. In the code-review, qa and fix stages, ask it as the next item says. In any other
     stage, such as design or planning, it is a blocker. It is a blocker in every stage on

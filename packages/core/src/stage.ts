@@ -31,6 +31,22 @@ const ArtifactDeclarationSchema = z.strictObject({
   optional: z.boolean().default(false),
 });
 
+// internal: the run page folds the file under Internal files.
+const ProducedArtifactSchema = ArtifactDeclarationSchema.extend({
+  internal: z.boolean().default(false),
+});
+
+// Files the agent does not hand in one by one, such as every screenshot, named as one group. The
+// pattern is under artifacts/, and its * stands for any part of a file's name, never of a folder's.
+const ProducedFilesSchema = z.strictObject({
+  files: NonEmptyStringSchema.refine(
+    (value) => isNormalizedRelativePath(value) && /^[^*]*\*[^/]*$/.test(value),
+    "files must be a path under artifacts/ with a * in its file name, such as phases/*",
+  ),
+  name: NonEmptyStringSchema,
+  internal: z.boolean().default(false),
+});
+
 const StagePortSchema = z.strictObject({
   description: NonEmptyStringSchema,
   schema: SchemaKeySchema,
@@ -78,7 +94,7 @@ export type AgentMode = z.infer<typeof AgentModeSchema>;
 export const StageSchema = z.strictObject({
   name: SlugSchema,
   description: NonEmptyStringSchema,
-  // what the one-line summary at done must cover; without it, the orchestrate skill's rule applies
+  // what the summary at done must cover; without it, the orchestrate skill's rule applies
   summary: NonEmptyStringSchema.optional(),
   mode: AgentModeSchema,
   tags: UniqueSlugsSchema.optional(),
@@ -87,7 +103,7 @@ export const StageSchema = z.strictObject({
   inputs: StagePortSchema.optional(),
   outputs: StagePortSchema.extend({ module: NonEmptyStringSchema.optional() }).optional(),
   consumes: z.array(ArtifactDeclarationSchema).optional(),
-  produces: z.array(ArtifactDeclarationSchema).optional(),
+  produces: z.array(z.union([ProducedArtifactSchema, ProducedFilesSchema])).optional(),
   protocols: UniqueSlugsSchema,
   scopes: UniqueSlugsSchema,
   references: z.record(SlugSchema, ReferenceSchema).default({}),
@@ -104,6 +120,8 @@ export const StageSchema = z.strictObject({
 });
 export type Stage = z.infer<typeof StageSchema>;
 export type ArtifactDeclaration = z.infer<typeof ArtifactDeclarationSchema>;
+export type ProducedArtifact = z.infer<typeof ProducedArtifactSchema>;
+export type ProducedFiles = z.infer<typeof ProducedFilesSchema>;
 
 // Parsed records inherit Object.prototype, so a key like "constructor" must not read through to it.
 export const own = <T>(record: Readonly<Record<string, T>>, key: string): T | undefined =>

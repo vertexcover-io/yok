@@ -129,7 +129,7 @@ const formatDuration = (state: State): string => {
 const byCompletion = (a: PlacedRun, b: PlacedRun): number =>
   (a.run.completedAt ?? "").localeCompare(b.run.completedAt ?? "");
 
-// The summary of the last node that posted to the thread: the run's result in one line.
+// The summary of the last node that posted to the thread: the run's result.
 const lastSummary = (state: State): readonly string[] => {
   const posted = flattenRuns(state.nodeRuns)
     .filter(({ run }) => run.notify === true && run.summary !== undefined)

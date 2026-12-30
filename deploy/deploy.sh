@@ -46,15 +46,21 @@ install_yok() {
   say "yok $TAG"
   version="${TAG#v}"
   npm config set prefix "$NPM_PREFIX"
-  # npm can take a few minutes to serve a version it has just accepted. The binary is an optional
+  # npm can take minutes to serve a version it has just accepted. The binary is an optional
   # dependency, which npm skips without an error while it is missing, so yok must also run.
-  tries=1
-  until npm install -g --silent --prefer-online "$PACKAGE@$version" &&
-    "$YOK" --version >/dev/null 2>&1; do
-    [ "$tries" -lt 30 ] ||
+  # The pauses double from 5 seconds to a minute, until 10 minutes have gone by in them.
+  pause=5
+  waited=0
+  until output=$(npm install -g --loglevel=error --prefer-online "$PACKAGE@$version" 2>&1 &&
+    "$YOK" --version 2>&1 >/dev/null); do
+    if [ "$waited" -ge 600 ]; then
+      printf '%s\n' "$output" >&2
       die "could not install a working $PACKAGE@$version; the server still runs the version it had"
-    tries=$((tries + 1))
-    sleep 10
+    fi
+    sleep "$pause"
+    waited=$((waited + pause))
+    pause=$((pause * 2))
+    [ "$pause" -le 60 ] || pause=60
   done
   "$YOK" plugin install
   installed=$("$YOK" --version)

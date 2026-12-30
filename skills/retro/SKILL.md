@@ -6,12 +6,19 @@ description: >
   build yok. Runs as the last stage of every task run, failed runs included. Also use
   it whenever the user says "retro", "post-mortem", "what went wrong in that run", "why did
   yok stop", or supplies a session transcript path.
+summary: |-
+  Count the problems yok itself had in this run, by severity, then give the worst one and what it
+  cost. Do not describe the run's own work.
+  For example:
+    2 major and 4 minor yok problems
+    Worst: a question waited 9 hours, because its Slack message failed silently
 mode: subagent
 allowed-tools: [Agent, Bash, Read, Write, Grep, Glob, Skill]
 tier: deep
 produces:
   - artifact: retro
     optional: true
+    internal: true
 protocols: []
 scopes: []
 references:

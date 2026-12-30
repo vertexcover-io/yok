@@ -1,11 +1,14 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { noopLogger } from "@yok/sdk";
+import { type Exec, noopLogger } from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
+import { seedUser } from "./fake-host.ts";
 import {
+  checkGitHubConnected,
   dropGitHubToken,
   hashToken,
   identityRoutes,
@@ -16,10 +19,30 @@ import {
   signValue,
   verifyValue,
 } from "./identity.ts";
+import { integrationRoutes } from "./integrations.ts";
 
 const SECRET = "s3cret";
 const NOW = new Date("2026-11-04T00:00:00Z");
 const base = { sub: "", purpose: "login" as const, exp: NOW.getTime() + 60_000 };
+
+test("a start waits a few seconds at most for a GitHub that never answers, and keeps the person connected", async () => {
+  const storage = memoryStorage();
+  const github = { id: 1, login: "ada", token: "gho_ada" };
+  const userId = await seedUser(storage, { name: "Ada", github });
+  const user = await storage.users.find(userId);
+  if (user === undefined) throw new Error("the user was not stored");
+  const deps = {
+    storage,
+    publicOrigin: "https://yok.test",
+    githubFetch: (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      }),
+  };
+
+  expect(await checkGitHubConnected(deps, [userId, user])).toBeNull();
+  expect((await storage.users.find(userId))?.accounts.github?.token).toBe("gho_ada");
+}, 5000);
 
 describe("signed values", () => {
   test("SC1: a signed value reads back only for its own purpose, unaltered, unexpired and under its own secret", () => {
@@ -60,6 +83,7 @@ describe("signed values", () => {
     ["a newline a browser drops before /evil.com", "/\n/evil.com", "/"],
     ["the device link", "/device?code=ABCD-1234", "/device?code=ABCD-1234"],
     ["the Slack link", "/link/slack?state=a.b_c-d", "/link/slack?state=a.b_c-d"],
+    ["a file of a run", "/runs/r-1#artifacts/plan.md", "/runs/r-1#artifacts/plan.md"],
   ])("safeNext given %s, %p, sends the browser to %p", (_label, next, expected) => {
     expect(safeNext(next)).toBe(expected);
   });
@@ -69,7 +93,9 @@ type Call = Readonly<{ url: string; method: string; body: string }>;
 
 const OAUTH_APP = "GITHUB_CLIENT_ID=cid\nGITHUB_CLIENT_SECRET=csecret\n";
 
-const setup = (env = OAUTH_APP, gated = false) => {
+const noLogin: Exec = async () => ({ code: 1, stdout: "", stderr: "not logged in" });
+
+const setup = (env = OAUTH_APP, gated = false, exec = noLogin) => {
   const home = mkdtempSync(join(tmpdir(), "identity-"));
   writeFileSync(join(home, ".env"), env);
   const calls: Call[] = [];
@@ -119,22 +145,30 @@ const setup = (env = OAUTH_APP, gated = false) => {
   let clock = NOW;
   const storage = memoryStorage();
   const now = () => clock;
-  const app = new Hono().use("*", requireCaller({ home, storage, now, gated })).route(
-    "/",
-    identityRoutes({
-      home,
-      storage,
-      publicOrigin: "http://localhost:4000",
-      now,
-      log: noopLogger,
-      githubFetch,
-      gated,
-    }),
-  );
+  const deps = {
+    home,
+    storage,
+    publicOrigin: "http://localhost:4000",
+    now,
+    log: noopLogger,
+    githubFetch,
+    gated,
+  };
+  const app = new Hono()
+    .use("*", requireCaller(deps))
+    .route("/", identityRoutes(deps))
+    .route("/", integrationRoutes({ ...deps, exec }));
   return { app, home, storage, calls, github, setClock: (at: Date) => (clock = at) };
 };
 
 type Setup = ReturnType<typeof setup>;
+
+// Each service on the Integrations page with the words of its mark.
+const readServices = async ({ app }: Setup, headers: Record<string, string> = {}) => {
+  const page = await (await app.request("/integrations", { headers })).text();
+  const rows = page.matchAll(/<h2>(\w+)<\/h2>[\s\S]*?<\/svg>([^<]*)<\/span>/g);
+  return Object.fromEntries([...rows].map(([, service, state]) => [service, state]));
+};
 
 const cookieOf = (res: Response, name = "yok_session"): string =>
   res.headers
@@ -548,7 +582,7 @@ describe("Slack link page", () => {
     expect(await s.storage.users.list()).toEqual(before);
   });
 
-  test("SC122: settings shows linked member U7 with Unlink Slack, and unlinking leaves it Not linked", async () => {
+  test("SC122: integrations shows linked member U7 with Disconnect, and unlinking leaves it Not connected", async () => {
     const s = setup();
     const { done } = await signIn(s);
     const headers = { cookie: cookieOf(done) };
@@ -557,15 +591,13 @@ describe("Slack link page", () => {
       headers: { ...headers, "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ state: await linkState(s.home) }),
     });
-    expect(await (await s.app.request("/settings", { headers })).text()).toContain(
-      "Member <code>U7</code>",
-    );
+    expect(await readServices(s, headers)).toMatchObject({ Slack: "Connected" });
 
-    const unlink = await s.app.request("/settings/slack/unlink", { method: "POST", headers });
+    const unlink = await s.app.request("/integrations/slack/unlink", { method: "POST", headers });
 
-    expect(unlink.headers.get("location")).toBe("/settings");
+    expect(unlink.headers.get("location")).toBe("/integrations");
     expect((await s.storage.users.list())[0]?.[1]?.slack).toBeUndefined();
-    expect(await (await s.app.request("/settings", { headers })).text()).toContain("Not linked");
+    expect(await readServices(s, headers)).toMatchObject({ Slack: "Not connected" });
   });
 
   test("a CLI token cannot unlink Slack or disconnect GitHub: those routes take a cookie only", async () => {
@@ -576,13 +608,13 @@ describe("Slack link page", () => {
     await s.storage.users.createToken(userId, "laptop", hashToken("yok_abc"));
     const bearer = { authorization: "Bearer yok_abc" };
 
-    for (const path of ["/settings/slack/unlink", "/settings/github/disconnect"]) {
+    for (const path of ["/integrations/slack/unlink", "/integrations/github/disconnect"]) {
       const res = await s.app.request(path, { method: "POST", headers: bearer });
       expect([path, res.status]).toEqual([path, 401]);
     }
     expect((await s.storage.users.find(userId))?.slack).toBe("U7");
     expect((await s.storage.users.find(userId))?.accounts.github?.token).toBe("gho_a");
-    const unlink = await s.app.request("/settings/slack/unlink", {
+    const unlink = await s.app.request("/integrations/slack/unlink", {
       method: "POST",
       headers: { cookie: cookieOf(done) },
     });
@@ -637,10 +669,10 @@ describe("a CLI token's last use", () => {
 describe("the identity pages look like the dashboard", () => {
   // Every colour token the dashboard sets, light and dark, as `--name: value` pairs.
   const dashboardTokens = (): string[] =>
-    readFileSync(join(import.meta.dir, "runs.html"), "utf8").match(/--[a-z0-9-]+: #[0-9a-f]{6}/g) ??
+    readFileSync(join(import.meta.dir, "theme.css"), "utf8").match(/--[a-z0-9-]+: #[0-9a-f]{6}/g) ??
     [];
 
-  test("sign-in and settings carry the dashboard's colour tokens and its brand bar back to the dashboard", async () => {
+  test("sign-in and settings carry the dashboard's colour tokens and its brand back to the dashboard", async () => {
     const s = setup();
     const login = await (await s.app.request("/login")).text();
     const headers = { cookie: cookieOf((await signIn(s)).done) };
@@ -649,7 +681,7 @@ describe("the identity pages look like the dashboard", () => {
     expect(dashboardTokens().length).toBeGreaterThan(20);
     for (const page of [login, settings]) {
       for (const token of dashboardTokens()) expect(page).toContain(token);
-      expect(page).toContain('<a class="brand" href="/">');
+      expect(page).toContain('<div class="side-brand"><a href="/"');
     }
   });
 
@@ -661,33 +693,33 @@ describe("the identity pages look like the dashboard", () => {
 
     expect(login).toContain('class="button primary" href="/auth/github?next=%2F"');
     expect(settings).not.toMatch(/class="[^"]*primary/);
-    expect(settings).toContain("<button>Sign out</button>");
+    expect(settings).toContain('<button class="button">Sign out</button>');
   });
 });
 
-describe("GitHub access in settings", () => {
-  test("SC19: settings says Connected as ritesh-gh with Disconnect, and once the connector is gone says Not connected with a Connect GitHub link", async () => {
+describe("GitHub access in integrations", () => {
+  test("SC19: integrations says Connected as ritesh-gh with Disconnect, and once the connector is gone says Not connected with a Connect GitHub link", async () => {
     const s = setup();
     const headers = { cookie: cookieOf((await signIn(s)).done) };
 
-    const connected = await (await s.app.request("/settings", { headers })).text();
-    expect(connected).toContain("Connected as <code>ritesh-gh</code>");
-    expect(connected).toContain('action="/settings/github/disconnect"');
+    const connected = await (await s.app.request("/integrations", { headers })).text();
+    expect(connected).toContain("Connected as ritesh-gh");
+    expect(connected).toContain('action="/integrations/github/disconnect"');
 
     for (const entry of await s.storage.users.list()) await dropGitHubToken(s.storage, entry);
-    const disconnected = await (await s.app.request("/settings", { headers })).text();
+    const disconnected = await (await s.app.request("/integrations", { headers })).text();
     expect(disconnected).toContain("Not connected");
-    expect(disconnected).toContain('href="/auth/github?next=%2Fsettings"');
+    expect(disconnected).toContain('href="/auth/github?next=%2Fintegrations"');
   });
 
-  test("SC123 (SC20): Disconnect sends gho_a to GitHub's revoke endpoint, drops the GitHub token, keeps the GitHub account and slack, and returns to /settings", async () => {
+  test("SC123 (SC20): Disconnect sends gho_a to GitHub's revoke endpoint, drops the GitHub token, keeps the GitHub account and slack, and returns to /integrations", async () => {
     const s = setup();
     const headers = { cookie: cookieOf((await signIn(s)).done) };
     for (const [id] of await s.storage.users.list()) {
       await s.storage.users.addUserAccount(id, { provider: "slack", providerId: "U7" });
     }
 
-    const res = await s.app.request("/settings/github/disconnect", { method: "POST", headers });
+    const res = await s.app.request("/integrations/github/disconnect", { method: "POST", headers });
 
     const revoke = s.calls.find((call) => call.url.endsWith("/applications/cid/token"));
     expect(revoke?.method).toBe("DELETE");
@@ -696,31 +728,31 @@ describe("GitHub access in settings", () => {
     expect(user?.accounts.github).toEqual({ id: 8675309, login: "ritesh-gh" });
     expect(user?.slack).toBe("U7");
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/settings");
+    expect(res.headers.get("location")).toBe("/integrations");
   });
 
-  test("SC123 (SC21): Disconnect still drops the GitHub token and returns to /settings when the revoke call throws a network error", async () => {
+  test("SC123 (SC21): Disconnect still drops the GitHub token and returns to /integrations when the revoke call throws a network error", async () => {
     const s = setup();
     const headers = { cookie: cookieOf((await signIn(s)).done) };
     s.github.down = true;
 
-    const res = await s.app.request("/settings/github/disconnect", { method: "POST", headers });
+    const res = await s.app.request("/integrations/github/disconnect", { method: "POST", headers });
 
     expect((await s.storage.users.list())[0]?.[1]?.accounts.github?.token).toBeUndefined();
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/settings");
+    expect(res.headers.get("location")).toBe("/integrations");
   });
 
-  test("SC123 (SC22): Disconnect with no session cookie goes to /login?next=%2Fsettings, leaves the stored users as they were and never calls GitHub", async () => {
+  test("SC123 (SC22): Disconnect with no session cookie goes to /login?next=%2Fintegrations, leaves the stored users as they were and never calls GitHub", async () => {
     const s = setup();
     await signIn(s);
     const before = await s.storage.users.list();
     const callsBefore = s.calls.length;
 
-    const res = await s.app.request("/settings/github/disconnect", { method: "POST" });
+    const res = await s.app.request("/integrations/github/disconnect", { method: "POST" });
 
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/login?next=%2Fsettings");
+    expect(res.headers.get("location")).toBe("/login?next=%2Fintegrations");
     expect(await s.storage.users.list()).toEqual(before);
     expect(s.calls.length).toBe(callsBefore);
   });
@@ -962,10 +994,10 @@ describe("tokens in settings", () => {
 
     const page = await (await s.app.request("/settings", { headers })).text();
 
-    expect(page).toContain("<code>laptop</code>");
-    expect(page).toContain("Last used 2026-11-04");
-    expect(page).toContain("<code>ci</code>");
-    expect(page).toContain("Never used");
+    expect(page).toContain("<span>laptop</span>");
+    expect(page).toContain(">2026-11-04 00:00 UTC</time>");
+    expect(page).toContain("<span>ci</span>");
+    expect(page).toContain("never used");
     expect(page).toContain(`action="/settings/tokens/${idle.id}/revoke"`);
   });
 
@@ -1029,5 +1061,122 @@ describe("tokens in settings", () => {
     expect(own.headers.get("location")).toBe("/settings");
     expect(await s.storage.users.findToken(hashToken("yok_mine"))).toBeUndefined();
     expect(await s.storage.users.findToken(hashToken("yok_theirs"))).toBeDefined();
+  });
+});
+
+describe("the Integrations page", () => {
+  const NONE = { GitHub: "Not connected", Bitbucket: "Not connected", Slack: "Not connected" };
+
+  const addProject = async (s: Setup, name: string, files: Readonly<Record<string, string>>) => {
+    const path = mkdtempSync(join(tmpdir(), "integrations-"));
+    execFileSync("git", ["init", "-q"], { cwd: path });
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(path, file), text);
+    await s.storage.projects.add(name, {
+      path,
+      addedBy: { channel: "cli" },
+      addedAt: NOW.toISOString(),
+    });
+  };
+
+  test("SC9: a person on a shared server sees GitHub and Slack connected under their names, and nothing once both are gone", async () => {
+    const s = setup(`${OAUTH_APP}SUPER_ADMIN_LOGINS=ritesh-gh\n`, true);
+    const headers = { cookie: cookieOf((await signIn(s)).done) };
+    const [[userId] = [""]] = await s.storage.users.list();
+    await s.storage.users.addUserAccount(userId, { provider: "slack", providerId: "U7" });
+
+    expect(await readServices(s, headers)).toEqual({
+      GitHub: "Connected as ritesh-gh",
+      Bitbucket: "Not connected",
+      Slack: "Connected",
+    });
+
+    await s.storage.users.removeUserAccount(userId, "slack");
+    for (const entry of await s.storage.users.list()) await dropGitHubToken(s.storage, entry);
+    expect(await readServices(s, headers)).toEqual(NONE);
+  });
+
+  test("SC9: a local server shows nothing connected, then Bitbucket once both its keys are in the home's .env, with no four letters of either in the page", async () => {
+    expect(await readServices(setup(""))).toEqual(NONE);
+
+    const keys = ["zq7x@vk9j.qz", "ATBBw8Zk3Xq5Jv"] as const;
+    const s = setup(`BITBUCKET_EMAIL=${keys[0]}\nBITBUCKET_API_TOKEN=${keys[1]}\n`);
+
+    expect(await readServices(s)).toEqual({ ...NONE, Bitbucket: "Connected" });
+    const page = await (await s.app.request("/integrations")).text();
+    for (const key of keys) {
+      for (let at = 0; at + 4 <= key.length; at++) {
+        expect(page).not.toContain(key.slice(at, at + 4));
+      }
+    }
+  });
+
+  test("SC9: with no sign-in, GitHub is the machine's gh login and Slack and Bitbucket come from any project, one whose config is broken left out", async () => {
+    const ran: string[] = [];
+    const s = setup("", false, async (command, args) => {
+      ran.push([command, ...args].join(" "));
+      return { code: 0, stdout: "gho_machine", stderr: "" };
+    });
+    await addProject(s, "broken", {
+      "orchestrate.config.yaml": "version: nope\nnotifier: { type: slack }\n",
+      ".env": "SLACK_BOT_TOKEN=xoxb-1\n",
+    });
+    // a run posts to Slack only with the notifier on and the token set; the empty one hides a token
+    // the machine running the tests may have
+    await addProject(s, "no-token", {
+      "orchestrate.config.yaml": "version: 2\nnotifier: { type: slack }\n",
+      ".env": "SLACK_BOT_TOKEN=\n",
+    });
+    await addProject(s, "no-notifier", {
+      "orchestrate.config.yaml": "version: 2\n",
+      ".env": "SLACK_BOT_TOKEN=xoxb-3\n",
+    });
+    expect(await readServices(s)).toEqual({ ...NONE, GitHub: "Connected" });
+
+    await addProject(s, "shop", {
+      "orchestrate.config.yaml": "version: 2\nnotifier: { type: slack }\n",
+      ".env": "SLACK_BOT_TOKEN=xoxb-2\nBITBUCKET_EMAIL=a@b.c\nBITBUCKET_API_TOKEN=bbt\n",
+    });
+    expect(await readServices(s)).toEqual({
+      GitHub: "Connected",
+      Bitbucket: "Connected",
+      Slack: "Connected",
+    });
+
+    const page = await (await s.app.request("/integrations")).text();
+    // the keys live in the person's own files, so a connected row says how to set new ones
+    for (const how of ["gh auth login", "BITBUCKET_API_TOKEN", "SLACK_BOT_TOKEN"]) {
+      expect(page).toContain(`<code>${how}</code>`);
+    }
+    expect(page).not.toContain("gho_machine");
+    expect(page).not.toContain("xoxb-");
+    expect(page).not.toMatch(/<form|href="\/auth\/github/);
+    expect(new Set(ran)).toEqual(new Set(["gh auth token"]));
+  });
+
+  test("SC10: connecting, disconnecting and unlinking end on /integrations, and Settings keeps the login, the tokens and Sign out alone", async () => {
+    const s = setup();
+    const { done } = await signIn(s, "/integrations");
+    const headers = { cookie: cookieOf(done) };
+    const [[userId] = [""]] = await s.storage.users.list();
+    await s.storage.users.addUserAccount(userId, { provider: "slack", providerId: "U7" });
+    await madeToken(s, userId, "laptop", "yok_a");
+
+    // O23, while both are connected
+    const settings = await (await s.app.request("/settings", { headers })).text();
+    for (const text of ["ritesh-gh", "laptop", "Sign out"]) expect(settings).toContain(text);
+    expect(settings).not.toMatch(/Disconnect|Unlink/);
+
+    // O22
+    const post = (path: string) => s.app.request(path, { method: "POST", headers });
+    const ends = [
+      done,
+      await post("/integrations/github/disconnect"),
+      await post("/integrations/slack/unlink"),
+    ];
+    expect(ends.map((res) => res.headers.get("location"))).toEqual([
+      "/integrations",
+      "/integrations",
+      "/integrations",
+    ]);
   });
 });

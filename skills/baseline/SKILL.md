@@ -4,12 +4,22 @@ description: >
   Record how the project's checks stand before any code changes: run the config's baseline scripts
   in the run's workspace and save their output as the run's baseline artifact. Runs as the
   pipeline's baseline stage, right after the workspace exists.
+summary: |-
+  Lead with what already fails before any change, since the run did not cause it. Then give a line
+  for each check that ran, with its counts. When no baseline is configured, say that nothing was
+  checked.
+  For example:
+    2 tests already fail before any change
+    Typecheck: passed
+    Lint: passed, 10 warnings
+    Tests: 3514 passed, 2 failed
 mode: inline
 allowed-tools: [Bash]
 tier: fast
 produces:
   - artifact: baseline
     optional: true
+    internal: true
 protocols: []
 scopes: []
 references:

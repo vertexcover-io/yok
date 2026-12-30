@@ -6,7 +6,13 @@ description: >
   approves in a minute: problem, approach, non-goals, the few decisions and risks that matter,
   and how the build is judged done. Runs as the pipeline's design stage; also use it
   for "design this", "grill me on this", "help me think this through".
-summary: Say which approach the design chose and what it changes for the user.
+summary: |-
+  Give the problem as the user has it, then the solution that was chosen. Add a line for a
+  decision the person made or left open. Leave out file and function names.
+  For example:
+    Problem: customers type their card again at every checkout
+    Solution: they can save a card, which the gateway keeps, and pay with it later
+    Decided: a saved card is removed after 12 months without use
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, WebSearch, WebFetch]
 tier: deep

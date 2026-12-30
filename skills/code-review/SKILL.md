@@ -9,7 +9,19 @@ description: >
   the `fix` skill takes it from `review-fixes.json`.
   Runs as the pipeline's code-review stage, after implement; also use it when the user says
   "/yok:code-review", asks for a review by personas, or "review this against the plan".
-summary: Say the verdict, which pass this was, and how many findings are still open or left.
+summary: |-
+  Start with the verdict in plain words and the number of rounds. Then count the findings over all
+  rounds: found, fixed and open; found is the sum of the other two. When any are open, say how
+  many are new, how many were left on purpose and why, and give the severity and effect of the
+  worst one.
+  For example:
+    Changes requested after 2 rounds
+    Found: 14    Fixed: 11    Open: 3
+    Open: 2 new and small, 1 left because it needs a product decision
+    Worst open: High, a customer is charged twice when they press Pay again
+  When a finding at Medium or above was left by the fixer, say so on the verdict line, such as
+  "Approved with 2 findings left unfixed, worst High". Never let an approval read as "nothing is
+  wrong".
 mode: inline
 allowed-tools: [Agent, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep

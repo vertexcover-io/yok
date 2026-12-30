@@ -76,7 +76,7 @@ The model does the work. Code decides what comes next, so a long run doesn't los
 
 Put yok on a server, and everyone works from the same factory floor.
 
-- **Start work from anywhere:** the terminal, Slack, a GitHub pull request comment, or a schedule.
+- **Start work from anywhere:** the terminal, your browser, Slack, a GitHub pull request comment, or a schedule.
 - **See every run in one place,** live, with who started it and what needs a person.
 - **Keep it yours.** Your server, your agent accounts, your workflows in your repo.
 

@@ -5,7 +5,10 @@ export {
   compileRunWorkflow,
   compileWithProjectConfig,
   compileWorkflow,
+  type ListedWorkflow,
+  listWorkflows,
   readWorkflowFile,
+  type WorkflowList,
 } from "./compile.ts";
 export { type Decision, decideNext, type StartedLeaf } from "./next.ts";
 export * from "./types.ts";

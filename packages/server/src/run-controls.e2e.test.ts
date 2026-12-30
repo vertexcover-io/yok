@@ -14,7 +14,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { yokTerminalHost } from "@yok/core";
 import type { IStorage, State, WorkflowRun } from "@yok/sdk";
-import { createGit, noopLogger } from "@yok/sdk";
+import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { memorySessionStore, memoryStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
@@ -26,8 +26,10 @@ import { claudeOver, EMPTY_BOX, fakeHost, fakePane, seedRun, seedState } from ".
 import { forgetFinishedRun } from "./overview.ts";
 import { terminalRoutes } from "./terminal.ts";
 import {
+  becomes,
   DESIGN,
   evaluate,
+  expectPage,
   openBrowser,
   page,
   QUESTION_HOME,
@@ -122,9 +124,11 @@ describe("terminal tab in a browser", () => {
       .route(
         "/",
         viewerRoutes({
+          gitExec: execWithTimeout(60_000),
           providerFor: () => claudeOver(host),
           host,
           home: QUESTION_HOME,
+          gated: false,
           log: noopLogger,
           now: () => new Date(),
           storage,
@@ -168,7 +172,7 @@ describe("terminal tab in a browser", () => {
     await until(`${screen}.includes("pane-ready") && ${stateHidden}`, 20_000);
     await waitFor(() => clientCount() === 1);
 
-    expect(await evaluate("document.querySelectorAll('#termHost .xterm').length")).toBe(1);
+    await expectPage(page.locator("#termHost .xterm")).toHaveCount(1);
   }, 60000);
 
   const couldNotLoad = `${stateText}.startsWith("Could not load the terminal")`;
@@ -214,7 +218,7 @@ describe("terminal tab in a browser", () => {
       await page.click("#tabTerminal");
 
       await until(couldNotLoad, 20_000);
-      expect(await evaluate("document.querySelectorAll('#termHost .xterm').length")).toBe(0);
+      await expectPage(page.locator("#termHost .xterm")).toHaveCount(0);
     } finally {
       await page.unroute(cssUrl);
     }
@@ -256,13 +260,16 @@ describe("terminal tab in a browser", () => {
     await stub(false);
     await clickLink();
     await until("window.asked.length + window.opened.length > 0");
-    expect(await evaluate("window.opened")).toEqual([]);
-    expect(await evaluate("window.asked[0]")).toContain("https://evil.example/");
+    await becomes(() => evaluate("window.opened"), []);
+    await becomes(
+      async () => String(await evaluate("window.asked[0]")).includes("https://evil.example/"),
+      true,
+    );
 
     await stub(true);
     await clickLink();
     await until("window.opened.length === 1");
-    expect(await evaluate("window.opened")).toEqual(["https://evil.example/"]);
+    await becomes(() => evaluate("window.opened"), ["https://evil.example/"]);
   }, 60000);
 
   test("SC20: a program in the pane can copy to the browser's clipboard but not read it", async () => {
@@ -281,7 +288,7 @@ describe("terminal tab in a browser", () => {
 
     const sent = (await evaluate("window.sentFrames.join('\\n')")) as string;
     expect(sent).not.toContain(btoa("secret-clip"));
-    expect(await evaluate("window.copied")).toEqual(["copied-out"]);
+    await becomes(() => evaluate("window.copied"), ["copied-out"]);
   }, 60000);
 
   // tmux leaves the selection field of its OSC 52 empty, as a mouse-drag copy does.
@@ -300,7 +307,8 @@ describe("terminal tab in a browser", () => {
   }, 60000);
 
   // The fitted terminal must fit the window both ways: a row or column too many hides Claude's
-  // mode line or scrolls the page sideways.
+  // mode line or scrolls the page sideways. The run's header and, when narrow, the agent panel share
+  // the page, so a small window scrolls down to the terminal.
   test.each([
     ["1280", "800"],
     ["900", "700"],
@@ -309,6 +317,8 @@ describe("terminal tab in a browser", () => {
     "SC15: at %sx%s the fitted terminal stays inside the window",
     async (width, height) => {
       await page.setViewportSize({ width: Number(width), height: Number(height) });
+      // What earlier tests typed wraps in a narrow terminal and pushes pane-ready off its top.
+      tmux("send-keys", "-t", `=${pane}:`, "clear; echo pane-ready", "Enter");
       await openTerminal();
       const deadline = Date.now() + 10_000;
       while ((await evaluate("window.yokTerminal.cols")) !== windowWidth()) {
@@ -317,13 +327,14 @@ describe("terminal tab in a browser", () => {
       }
 
       const fit = (await evaluate(`(() => {
+        document.querySelector('#terminalPane').scrollIntoView();
         const s = document.querySelector('#termHost .xterm-screen').getBoundingClientRect();
         const d = document.documentElement;
-        return { bottom: s.bottom, right: s.right, tall: d.scrollHeight - innerHeight, wide: d.scrollWidth - d.clientWidth };
-      })()`)) as { bottom: number; right: number; tall: number; wide: number };
+        return { top: s.top, bottom: s.bottom, right: s.right, wide: d.scrollWidth - d.clientWidth };
+      })()`)) as { top: number; bottom: number; right: number; wide: number };
+      expect(fit.top).toBeGreaterThanOrEqual(0);
       expect(fit.bottom).toBeLessThanOrEqual(Number(height));
       expect(fit.right).toBeLessThanOrEqual(Number(width));
-      expect(fit.tall).toBeLessThanOrEqual(0);
       expect(fit.wide).toBe(0);
     },
     60000,
@@ -367,7 +378,7 @@ describe("terminal tab in a browser", () => {
 
     await page.keyboard.press("Control+\\");
     await until(`${stateText} === "Detached from the run's session."`);
-    expect(await evaluate("!document.querySelector('#reattachBtn').hidden")).toBe(true);
+    await expectPage(page.locator("#reattachBtn").first()).toBeVisible();
     const seen: number[] = [];
     for (let i = 0; i < 30; i++) {
       seen.push(clientCount());
@@ -391,7 +402,7 @@ describe("terminal tab in a browser", () => {
     await waitFor(() => clientCount() === 1);
   }, 60000);
 
-  test("SC18: a session that ends shows the attach wording, with no reconnect loop, and the tab hides", async () => {
+  test("SC18: a session that ends shows the attach wording, with no reconnect loop, and the page returns to the Overview as the tab hides", async () => {
     // its own session and run, since it ends the session it attaches to
     await startSession("term-e2e-end", "r2", "ending");
     await openTerminal(`${origin}/runs/r2`, "term-e2e-end");
@@ -408,16 +419,24 @@ describe("terminal tab in a browser", () => {
       };
       return true;
     })()`);
-    await page.click("#reattachBtn");
+    // pressed from here: the page may already have left the tab
+    await evaluate("document.querySelector('#reattachBtn').click()");
     await until("window.ended > 0");
     await page.clock.runFor(30_000);
 
-    expect(await evaluate(stateText)).toBe(
+    await expectPage(page.locator("#termStateText").first()).toHaveText(
       "Run ending has no running session. Resume it with: yok resume ending",
     );
-    expect(await evaluate("window.sockets")).toBe(1);
+    await becomes(() => evaluate("window.sockets"), 1);
     await until("document.querySelector('#pillText').textContent === 'Agent not running'", 10_000);
-    expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
+    await expectPage(page.locator("#tabTerminal").first()).toBeHidden();
+    await becomes(
+      () =>
+        evaluate(
+          "['terminalPane', 'overviewPane'].map((id) => document.getElementById(id).hidden)",
+        ),
+      [true, false],
+    );
   }, 60000);
 });
 
@@ -464,9 +483,11 @@ describe("resume and retry buttons in a browser", () => {
         : answer();
     });
     const views = viewerRoutes({
+      gitExec: execWithTimeout(60_000),
       providerFor: () => claudeOver(host),
       host,
       home: QUESTION_HOME,
+      gated: false,
       log: noopLogger,
       now: () => new Date(),
       storage,
@@ -524,7 +545,7 @@ describe("resume and retry buttons in a browser", () => {
       alive = running;
 
       await open();
-      await until(`!!document.querySelector('#runSummary').textContent`);
+      await until(`!!document.querySelector('#runLine').textContent`);
 
       expect({ resume: !(await hidden("resumeBtn")), retry: !(await hidden("retryBtn")) }).toEqual(
         shown,
@@ -551,7 +572,7 @@ describe("resume and retry buttons in a browser", () => {
     await until("document.title === '● demo · yok'");
   }, 30000);
 
-  test("SC7116: Retry reads Retrying… with both buttons disabled while the request runs, then toasts and hands over to the running agent", async () => {
+  test("SC7116: Retry reads Retrying… with both buttons disabled while the request runs, then says so and hands over to the running agent", async () => {
     await seedStatus("failed");
     const held = Promise.withResolvers<void>();
     answers = [
@@ -566,14 +587,12 @@ describe("resume and retry buttons in a browser", () => {
     await page.click("#retryBtn");
     await until("document.querySelector('#retryBtn').textContent === 'Retrying…'");
 
-    expect(await evaluate("document.querySelector('#retryBtn').disabled")).toBe(true);
-    expect(await evaluate("document.querySelector('#resumeBtn').disabled")).toBe(true);
+    await expectPage(page.locator("#retryBtn").first()).toBeDisabled();
+    await expectPage(page.locator("#resumeBtn").first()).toBeDisabled();
     expect(posted).toEqual([{ path: "/api/runs/retry", body: { run: { id: "r1" } } }]);
 
     held.resolve();
-    await until(
-      "document.querySelector('#toast').textContent === 'Run retried; the agent is starting'",
-    );
+    await page.locator(".notice", { hasText: "Run retried; the agent is starting" }).waitFor();
     alive = true;
     await until("!document.querySelector('#tabTerminal').hidden", 10_000);
     expect(await hidden("retryBtn")).toBe(true);
@@ -608,15 +627,16 @@ describe("resume and retry buttons in a browser", () => {
 
     await page.click("#resumeBtn");
     await until("!document.querySelector('#relaunchError').hidden");
-    // past the toast's 3.2 s, the way a message that hides itself would go
+    // longer than a notice stays, the way a message that hides itself would go
     await page.clock.runFor(10_000);
 
     expect(await hidden("relaunchError")).toBe(false);
-    expect(await evaluate("document.querySelector('#relaunchErrorText').textContent")).toBe(
+    await becomes(
+      () => evaluate("document.querySelector('#relaunchErrorText').textContent"),
       "BLOCKED LINEAR_API_KEY\nLINEAR_API_KEY: not set\n  fix: add it to .env",
     );
     expect(await hidden("answeredBtn")).toBe(true);
-    expect(await evaluate("document.querySelector('#resumeBtn').disabled")).toBe(false);
+    await expectPage(page.locator("#resumeBtn").first()).toBeEnabled();
   }, 30000);
 
   test("SC7118: a retry refused for a step waiting on an answer offers Retry as answered, which sends answered: true", async () => {
@@ -632,14 +652,10 @@ describe("resume and retry buttons in a browser", () => {
 
     await page.click("#retryBtn");
     await until("!document.querySelector('#answeredBtn').hidden");
-    expect(await evaluate("document.querySelector('#relaunchErrorText').textContent")).toBe(
-      needsInput,
-    );
+    await expectPage(page.locator("#relaunchErrorText").first()).toHaveText(needsInput);
 
     await page.click("#answeredBtn");
-    await until(
-      "document.querySelector('#toast').textContent === 'Run retried; the agent is starting'",
-    );
+    await page.locator(".notice", { hasText: "Run retried; the agent is starting" }).waitFor();
 
     expect(posted.map((call) => call.body)).toEqual([
       { run: { id: "r1" } },
@@ -648,20 +664,21 @@ describe("resume and retry buttons in a browser", () => {
     expect(await hidden("relaunchError")).toBe(true);
   }, 30000);
 
-  test("on a 390px phone a failed run's Resume and Retry sit on one row with the agent pill", async () => {
+  test("on a 390px phone a failed run's Retry and Resume both stand whole inside the window", async () => {
     await seedStatus("failed");
     await page.setViewportSize({ width: 390, height: 844 });
     try {
       await open();
       await until("!document.querySelector('#retryBtn').hidden");
 
-      const middles = await evaluate(
-        "['resumeBtn', 'retryBtn', 'agentPill'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return Math.round(r.top + r.height / 2); })",
-      );
+      const boxes = (await evaluate(
+        "['retryBtn', 'resumeBtn'].map((id) => { const { left, right, top, bottom } = document.getElementById(id).getBoundingClientRect(); return { left, right, top, bottom }; })",
+      )) as { left: number; right: number; top: number; bottom: number }[];
 
-      const [resume, retry, pill] = middles as number[];
-      expect(Math.abs((resume ?? 0) - (retry ?? 0))).toBeLessThanOrEqual(2);
-      expect(Math.abs((retry ?? 0) - (pill ?? 0))).toBeLessThanOrEqual(2);
+      for (const { left, right } of boxes) {
+        expect(left).toBeGreaterThanOrEqual(0);
+        expect(right).toBeLessThanOrEqual(390);
+      }
     } finally {
       await page.setViewportSize({ width: 1280, height: 800 });
     }
@@ -685,11 +702,11 @@ describe("resume and retry buttons in a browser", () => {
       await page.click("#retryBtn");
       await until("!document.querySelector('#relaunchError').hidden");
 
-      expect(
-        await evaluate(
-          "document.documentElement.scrollWidth - document.documentElement.clientWidth",
-        ),
-      ).toBe(0);
+      await becomes(
+        () =>
+          evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"),
+        0,
+      );
     } finally {
       await page.setViewportSize({ width: 1280, height: 800 });
     }
@@ -805,9 +822,11 @@ describe("stop and delete in a browser", () => {
       .route(
         "/",
         viewerRoutes({
+          gitExec: execWithTimeout(60_000),
           providerFor: () => claudeOver(host),
           host,
           home: QUESTION_HOME,
+          gated: false,
           log: noopLogger,
           now: () => new Date(),
           storage,
@@ -827,14 +846,13 @@ describe("stop and delete in a browser", () => {
   const openRun = async (env: Env, id: string): Promise<void> => {
     await page.goto(`${env.origin}/runs/${id}`);
     await until("document.querySelector('#pillText').textContent !== 'Agent starting'", 10_000);
-    await until("!!document.querySelector('#runSummary').textContent");
+    await until("!!document.querySelector('#runLine').textContent");
   };
 
   const shown = async (id: string): Promise<boolean> =>
     !(await evaluate(`document.querySelector('#${id}').hidden`));
 
-  const summaryStatus =
-    "[...document.querySelectorAll('#runSummary > div')].find((cell) => cell.querySelector('.k')?.textContent === 'status')?.querySelector('.v')?.textContent";
+  const summaryStatus = "document.querySelector('#runStatus').textContent";
 
   const refusal = (name: string) => ({
     status: 409,
@@ -859,8 +877,8 @@ describe("stop and delete in a browser", () => {
     page.once("dialog", (dialog) => dialog.accept());
     await page.click("#stopBtn");
 
-    await until("document.querySelector('#toast').textContent === 'Run stopped'");
-    await until(`${summaryStatus} === 'cancelled'`, 10_000);
+    await page.locator(".notice", { hasText: "Run stopped" }).waitFor();
+    await until(`${summaryStatus} === 'Cancelled at Two'`, 10_000);
     await until("!document.querySelector('#resumeBtn').hidden", 10_000);
     expect({
       stop: await shown("stopBtn"),
@@ -888,9 +906,9 @@ describe("stop and delete in a browser", () => {
     await page.click("#stopBtn");
     await dismissed;
 
-    expect(await evaluate("window.sent")).toEqual([]);
+    await becomes(() => evaluate("window.sent"), []);
     expect(env.requests).not.toContain("POST /api/runs/r1/stop");
-    expect(await evaluate(summaryStatus)).toBe("running");
+    await expectPage(page.locator("#runStatus").first()).toHaveText("Running: Two");
     expect(env.killed).toEqual([]);
   }, 30000);
 
@@ -902,9 +920,9 @@ describe("stop and delete in a browser", () => {
     page.once("dialog", (dialog) => dialog.accept());
     await page.click("#deleteBtn");
 
-    await page.waitForURL(`${env.origin}/`);
+    await page.waitForURL(`${env.origin}/runs`);
     await until("!document.querySelector('#list .empty')?.textContent.startsWith('Loading')");
-    expect(await evaluate("!!document.querySelector('#list a[href=\"/runs/r2\"]')")).toBe(false);
+    await expectPage(page.locator('#list a[href="/runs/r2"]')).toHaveCount(0);
     expect(await env.storage.runs.findRun("r2")).toBeUndefined();
   }, 30000);
 
@@ -917,7 +935,7 @@ describe("stop and delete in a browser", () => {
     page.once("dialog", (dialog) => dialog.accept());
     await page.click("#deleteBtn");
 
-    await page.waitForURL(`${env.origin}/`);
+    await page.waitForURL(`${env.origin}/runs`);
     expect(env.requests.filter((r) => r.includes("/runs/r3/") || r.endsWith("/runs/r3"))).toEqual([
       "POST /api/runs/r3/stop",
       "DELETE /api/runs/r3",
@@ -934,7 +952,7 @@ describe("stop and delete in a browser", () => {
     await page.click("#stopBtn");
 
     await until("!document.querySelector('#relaunchError').hidden");
-    expect(await evaluate("document.querySelector('#relaunchErrorText').textContent")).toBe(
+    await expectPage(page.locator("#relaunchErrorText").first()).toHaveText(
       "run demo is completed; only a run still going can be stopped",
     );
   }, 30000);
@@ -963,7 +981,7 @@ describe("stop and delete in a browser", () => {
       );
     const clickAct = (id: string, act: string) =>
       page.click(`#list .item:has(a[href="/runs/${id}"]) [data-act="${act}"]`);
-    await page.goto(`${env.origin}/`);
+    await page.goto(`${env.origin}/runs`);
     await until(`!!${item("r4")}`);
 
     // O22
@@ -981,7 +999,7 @@ describe("stop and delete in a browser", () => {
       "DELETE /api/runs/r1",
     ]);
     expect(env.killed).toEqual(["t-r1"]);
-    expect(new URL(page.url()).pathname).toBe("/");
+    expect(new URL(page.url()).pathname).toBe("/runs");
 
     // O24
     await clickAct("r2", "delete");
@@ -1003,10 +1021,10 @@ describe("stop and delete in a browser", () => {
     // stop says r4 finished, so the delete goes on; the server still holds r4, so it refuses
     expect(alerts).toEqual(["run other is still going; stop it first with yok stop other"]);
     expect(env.requests).toContain("DELETE /api/runs/r4");
-    expect(await evaluate(`!!${item("r4")}`)).toBe(true);
+    await becomes(() => evaluate(`!!${item("r4")}`), true);
   }, 30000);
 
-  // done (r2) is completed and other (r4) is gone, both Recent rows; demo (r1) is an Active card.
+  // demo (r1) is running, done (r2) is completed and other (r4) is gone.
   const startMixed = (): Promise<Env> =>
     start(
       [
@@ -1018,14 +1036,14 @@ describe("stop and delete in a browser", () => {
     );
   const listItem = (id: string) => `#list .item:has(a[href="/runs/${id}"])`;
 
-  test("SC1: the Recent header and rows start every column within 1px at 1040px and 600px, the last column reads ACTIONS, and every action is a labelled icon button with no text", async () => {
+  test("SC1: the list's header and rows start every column within 1px at 1440px and 1300px, a phone shows no header, the last column reads Actions, and every action is an icon button named by its tooltip, or by its word on a phone", async () => {
     const env = await startMixed();
-    await page.goto(`${env.origin}/`);
+    await page.goto(`${env.origin}/runs`);
     await until(`!!document.querySelector('${listItem("r4")}')`);
 
     // the columns whose cells' left edges spread more than 1px across the header and the rows
     const misaligned = `(() => {
-      const lines = [...document.querySelectorAll('.rows > .row')].map((row) =>
+      const lines = [...document.querySelectorAll('#list li')].map((row) =>
         [...row.children].filter((cell) => getComputedStyle(cell).display !== 'none').map((cell) => cell.getBoundingClientRect().left));
       return lines[0].map((_, i) => i).filter((i) => {
         const lefts = lines.map((line) => line[i]);
@@ -1033,88 +1051,68 @@ describe("stop and delete in a browser", () => {
       });
     })()`;
     const shownColumns =
-      "[...document.querySelector('.rows > .row').children].filter((cell) => getComputedStyle(cell).display !== 'none').length";
+      "[...document.querySelector('#list .head').children].filter((cell) => getComputedStyle(cell).display !== 'none').length";
     for (const [width, columns] of [
-      [1040, 9],
-      [600, 4],
+      [1440, 9],
+      [1300, 8],
     ] as const) {
       // O1, O2
       await page.setViewportSize({ width, height: 800 });
-      expect({
-        width,
-        columns: await evaluate(shownColumns),
-        misaligned: await evaluate(misaligned),
-      }).toEqual({
-        width,
-        columns,
-        misaligned: [],
-      });
+      await becomes(
+        async () => ({
+          width,
+          columns: await evaluate(shownColumns),
+          misaligned: await evaluate(misaligned),
+        }),
+        {
+          width,
+          columns,
+          misaligned: [],
+        },
+      );
     }
+    await page.setViewportSize({ width: 390, height: 800 });
+    await becomes(
+      () => evaluate("getComputedStyle(document.querySelector('#list .head')).display"),
+      "none",
+    );
 
     // O3
-    await page.setViewportSize({ width: 1040, height: 800 });
-    expect(
-      await evaluate("document.querySelector('.rows > .head').lastElementChild.innerText"),
-    ).toBe("ACTIONS");
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await becomes(
+      () => evaluate("document.querySelector('#list .head').lastElementChild.innerText"),
+      "Actions",
+    );
 
     // O4
     const buttons = (id: string) =>
       evaluate(
-        `[...document.querySelector('${listItem(id)}').querySelectorAll('button')].map((b) => ({ svg: !!b.querySelector('svg'), label: b.getAttribute('aria-label'), title: b.title, text: b.textContent.trim() }))`,
+        `[...document.querySelector('${listItem(id)}').querySelectorAll('button')].map((b) => ({ svg: !!b.querySelector('svg'), label: b.getAttribute('aria-label'), tip: b.dataset.tip, text: b.innerText.trim() }))`,
       );
-    const icon = (label: string, title = label) => ({ svg: true, label, title, text: "" });
-    const stop = icon("Stop this run");
-    const del = icon("Delete this run");
+    const icon = (label: string, tip: string) => ({ svg: true, label, tip, text: "" });
     expect({
       done: await buttons("r2"),
       other: await buttons("r4"),
       demo: await buttons("r1"),
     }).toEqual({
-      done: [icon("Copy yok resume --run-id r2", "yok resume --run-id r2"), del],
-      other: [icon("Copy yok attach --run-id r4", "yok attach --run-id r4"), stop, del],
-      demo: [icon("Copy yok attach --run-id r1", "yok attach --run-id r1"), stop, del],
+      done: [icon("Delete done", "Delete run")],
+      other: [icon("Stop other", "Stop run"), icon("Delete other", "Delete run")],
+      demo: [icon("Stop demo", "Stop run"), icon("Delete demo", "Delete run")],
     });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await buttons("r2")).toEqual([{ ...icon("Delete done", "Delete run"), text: "Delete" }]);
   }, 30000);
 
-  test("SC2: copy on done's row marks itself copied with the command on the clipboard, or failed when writeText rejects, and shows its copy icon again after 1.5 seconds", async () => {
+  test("SC2: pressing the id on done's page copies the command that resumes it, and says so", async () => {
     const env = await startMixed();
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    const copy = `${listItem("r2")} button[aria-label^="Copy"]`;
-    const copyState = `document.querySelector('${copy}').dataset.state`;
-    const copyIcon = `document.querySelector('${copy}').innerHTML`;
-    await page.clock.install();
-    for (const { name, rejects, state } of [
-      { name: "granted", rejects: false, state: "copied" },
-      { name: "rejected", rejects: true, state: "failed" },
-    ]) {
-      if (rejects) {
-        await page.addInitScript(() => {
-          navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
-        });
-      }
-      await page.goto(`${env.origin}/`);
-      await until(`!!document.querySelector('${copy}')`);
-      const idle = await evaluate(copyIcon);
-      await page.clock.pauseAt(((await evaluate("Date.now()")) as number) + 1000);
-      await page.click(copy);
-      // O5, O6
-      await until(`${copyState} !== undefined`);
-      expect({ name, state: await evaluate(copyState) }).toEqual({ name, state });
-      if (!rejects) {
-        expect(await evaluate("navigator.clipboard.readText()")).toBe("yok resume --run-id r2");
-      }
-      // O7
-      await page.clock.runFor(1500);
-      expect({ name, state: await evaluate(copyState), icon: await evaluate(copyIcon) }).toEqual({
-        name,
-        state: undefined,
-        icon: idle,
-      });
-      await page.clock.resume();
-    }
+    await page.goto(`${env.origin}/runs/r2`);
+    await page.locator("#runId", { hasText: "r2" }).click();
+    await page.locator(".notice", { hasText: "Copied yok resume --run-id r2" }).waitFor();
+    await becomes(() => evaluate("navigator.clipboard.readText()"), "yok resume --run-id r2");
   }, 30000);
 
-  test("SC5: rows read project demo or beta with the folder's path as title, broke reads PR #7 then failed · two, other its status with two, done no step, and searching demo hides elsewhere", async () => {
+  test("SC5: rows read project demo or beta with the folder's path as title, broke reads Failed at Two and links #7, other reads Agent gone at Two, done no step, and searching demo hides elsewhere", async () => {
     const pr = "https://github.com/o/r/pull/7";
     const prThenTwoFailed: State["nodeRuns"] = {
       pr: {
@@ -1147,21 +1145,22 @@ describe("stop and delete in a browser", () => {
     const folders = Object.fromEntries(
       (await env.storage.runs.listRuns()).map((run) => [run.id, run.cwd]),
     );
-    await page.setViewportSize({ width: 1040, height: 800 });
-    await page.goto(`${env.origin}/`);
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto(`${env.origin}/runs`);
     await until(`!!document.querySelector('${listItem("r5")}')`);
-    const cell = (id: string, column: number) =>
-      `document.querySelector('${listItem(id)}').children[${column}]`;
     const projectCell = (id: string) =>
-      evaluate(`({ text: ${cell(id, 2)}.textContent, title: ${cell(id, 2)}.title })`);
-    const resultCell = (id: string) =>
       evaluate(
-        `({ parts: [...${cell(id, 7)}.childNodes].map((n) => n.textContent).filter((t) => t.trim() !== ''), title: ${cell(id, 7)}.title })`,
+        `(({ textContent: text, title }) => ({ text, title }))(document.querySelector('${listItem(id)}').querySelector('.project').lastElementChild)`,
+      );
+    const resultCells = (id: string) =>
+      evaluate(
+        `((row) => ({ state: [...row.querySelector('.state').children].map((n) => n.textContent), pulls: [...row.querySelectorAll('.pull')].map((a) => [a.textContent, a.href]) }))(document.querySelector('${listItem(id)}'))`,
       );
 
     // O15
-    expect(await evaluate("document.querySelector('.rows > .head').children[2].innerText")).toBe(
-      "PROJECT",
+    await becomes(
+      () => evaluate("document.querySelector('#list .head').children[2].textContent"),
+      "Project",
     );
     expect({
       done: await projectCell("r2"),
@@ -1177,26 +1176,22 @@ describe("stop and delete in a browser", () => {
 
     // O16, O17, O18
     expect({
-      broke: await resultCell("r3"),
-      other: await resultCell("r4"),
-      done: await resultCell("r2"),
+      broke: await resultCells("r3"),
+      other: await resultCells("r4"),
+      done: await resultCells("r2"),
     }).toEqual({
-      broke: { parts: ["PR #7 ↗", "failed · two"], title: "failed · two" },
-      other: { parts: ["agent gone · two"], title: "agent gone · two" },
-      done: { parts: [], title: "" },
+      broke: { state: ["Failed", "Two · exit 1"], pulls: [["#7", pr]] },
+      other: { state: ["Agent gone", "Two"], pulls: [] },
+      done: { state: ["Done"], pulls: [] },
     });
 
     // O19
     await page.fill("#search", "demo");
     await until(`!document.querySelector('${listItem("r5")}')`);
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#list .item a.open')].map((a) => a.textContent)",
-      ),
-    ).toEqual(["done", "broke", "other"]);
+    await expectPage(page.locator("#list .item a.open")).toHaveText(["done", "broke", "other"]);
   }, 30000);
 
-  test("qa-2 06: at 1040px a run that failed inside its review loop reads failed · review-loop.code-review whole in its result", async () => {
+  test("qa-2 06: at 1440px a run that failed inside its review loop reads Review loop, round 1 whole under its status, with the failed step in its title", async () => {
     const step = (status: "completed" | "failed", extra: object = {}) => ({
       nodeRunId: `nr-${status}`,
       nodeType: "exec" as const,
@@ -1227,14 +1222,20 @@ describe("stop and delete in a browser", () => {
       ],
       [],
     );
-    await page.setViewportSize({ width: 1040, height: 800 });
-    await page.goto(`${env.origin}/`);
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto(`${env.origin}/runs`);
     await until(`!!document.querySelector('${listItem("r3")}')`);
-    // the result cell's text, and whether all of it shows with nothing cut off
-    expect(
-      await evaluate(
-        `(() => { const cell = document.querySelector('${listItem("r3")}').children[7]; return { text: cell.innerText.trim(), whole: cell.scrollWidth <= cell.clientWidth }; })()`,
-      ),
-    ).toEqual({ text: "failed · review-loop.code-review", whole: true });
+    // the words under the status, and whether all of them show with nothing cut off
+    await becomes(
+      () =>
+        evaluate(
+          `(() => { const words = document.querySelector('${listItem("r3")} .state .sub'); return { text: words.innerText, title: words.title, whole: words.scrollWidth <= words.clientWidth }; })()`,
+        ),
+      {
+        text: "Review loop · round 1",
+        title: "exit 1 · review-loop.code-review",
+        whole: true,
+      },
+    );
   }, 30000);
 });

@@ -4,11 +4,16 @@ description: >
   Fix the findings a skill audit reported in an agent skill, one at a time, and record what
   happened to each. Runs as the fix step of the skill workflow's audit loop, after
   skill-audit; also use it when handed a skill-audit.json to fix.
-summary: Say how many findings were fixed and how many were left, and the main reason any were left.
+summary: |-
+  Count the findings: fixed and left. Name the most important fix, and why any were left.
+  For example:
+    Fixed: 3    Left: 0
+    Most important: it now says what to do when no campaign fits
 mode: inline
 allowed-tools: [Bash, Read, Write, Edit, Grep, Glob]
 produces:
   - artifact: skill-fix
+    internal: true
 protocols: []
 scopes: []
 ---

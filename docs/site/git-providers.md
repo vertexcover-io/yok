@@ -40,13 +40,15 @@ yok doctor --workflow quick
 
 **It worked when** the `git-host` row says `OK`. Your branch is pushed with plain `git push`, so that must work from your terminal too.
 
+The **Integrations** page in your browser says which of the two is connected. For Bitbucket, it says only whether the keys are set, and never shows them.
+
 ## What works where
 
 | | GitHub | Bitbucket |
 |---|---|---|
 | open a pull request | yes | yes |
 | fix a pull request with `pr-fix` | yes | yes |
-| the PR tab on a run's page | yes | no |
+| read, comment on and merge a pull request on [the run's page](./follow-your-runs.md#watch-the-code) | yes | no, only a link to it |
 | [start a run from a comment](#start-a-run-from-a-pull-request-comment) | yes | no |
 
 ## If you use neither
@@ -69,7 +71,7 @@ It works on that pull request's own branch, then replies with what it did. It ne
 yok --remote project add web --git git@github.com:acme/web.git
 ```
 
-**2.** Copy [yok.yml](https://github.com/vertexcover-io/yok/blob/main/.github/workflows/yok.yml) to `.github/workflows/yok.yml` on the repository's default branch.
+**2.** Copy [yok.yml](https://github.com/vertexcover-io/yok/blob/main/.github/workflows/yok.yml) to `.github/workflows/yok.yml` on the repository's default branch. If you copied it before the **Runs** page had a **Source** column, copy it again: runs from an older copy show no source.
 
 **3.** In the repository, under **Settings → Secrets and variables → Actions**, add:
 
@@ -77,7 +79,7 @@ yok --remote project add web --git git@github.com:acme/web.git
 |---|---|---|
 | variable | `YOK_SERVER_URL` | your server's address |
 | variable | `YOK_PROJECT` | `web`, the name from step 1 |
-| secret | `YOK_TOKEN` | a token you create on your server's `/settings` page. It is shown once. |
+| secret | `YOK_TOKEN` | a token you create on your server's **Settings** page. It is shown once. |
 
 **4.** Comment `/yok fix the typo` on a pull request. A reply links to the run.
 

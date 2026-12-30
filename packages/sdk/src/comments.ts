@@ -10,8 +10,8 @@ import {
 } from "./events.ts";
 import type { SessionRef } from "./registry.ts";
 
-// file is the path of the artifact the comment is on, or the pull request's url; "" for the whole
-// run.
+// file is the path of the artifact the comment is on; "" for the whole run and for a repository,
+// which the anchor names. Older comments on a pull request have its url.
 export const CommentSchema = z.strictObject({
   id: NonEmptyStringSchema,
   artifactId: z.string().nullable(),
@@ -53,17 +53,20 @@ export const isOpen = (comment: Comment): boolean =>
   comment.status === "sent" || comment.status === "delivered";
 
 const QUOTE_LIMIT = 80;
-const cut = (quote: string): string =>
-  quote.length > QUOTE_LIMIT ? `${quote.slice(0, QUOTE_LIMIT)}…` : quote;
+// On one line: a diagram's quote is its source.
+const cut = (quote: string): string => {
+  const line = quote.replace(/\s+/g, " ");
+  return line.length > QUOTE_LIMIT ? `${line.slice(0, QUOTE_LIMIT)}…` : line;
+};
 
-type CodeAnchor = Exclude<NonNullable<Comment["anchor"]>, Anchor>;
+type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { path: string }>;
 
-// A quote in an artifact's text; an anchor on code carries a repo instead.
+// A quote in an artifact's text; an anchor on code or a repository carries a repo instead.
 const findQuoteAnchor = (c: Comment): Anchor | undefined =>
   c.anchor !== undefined && "quote" in c.anchor ? c.anchor : undefined;
 
 const findCodeAnchor = (c: Comment): CodeAnchor | undefined =>
-  c.anchor !== undefined && "repo" in c.anchor ? c.anchor : undefined;
+  c.anchor !== undefined && "path" in c.anchor ? c.anchor : undefined;
 
 const placeOf = (c: Comment): string => {
   const [from, to] = findQuoteAnchor(c)?.lines ?? [];
@@ -102,13 +105,20 @@ const codeBlock = (c: Comment, code: CodeAnchor): string => {
 const firstBlock = (c: Comment): string => {
   const code = findCodeAnchor(c);
   if (code !== undefined) return codeBlock(c, code);
+  if (c.anchor !== undefined && "branch" in c.anchor) {
+    return `${c.id} · ${c.anchor.repo} on branch ${c.anchor.branch} · whole repository\n  ${c.text}`;
+  }
   if (c.artifactId === null) return `${c.id} · whole run\n  ${c.text}`;
   const anchor = findQuoteAnchor(c);
   const quote = cut(anchor?.quote ?? "");
   const words = `\n  ${c.text}`;
   if (c.kind === "approve")
     return `${c.id} · ${c.file} · approved: finish the stage that waits on it`;
-  if (c.kind === "global") return `${c.id} · ${c.file} · whole file${words}`;
+  if (c.kind === "global") {
+    // a pull request's comment has its address for a file
+    const whole = c.file.startsWith("https://") ? "whole pull request" : "whole file";
+    return `${c.id} · ${c.file} · ${whole}${words}`;
+  }
   if (c.kind === "delete") {
     return `${placeOf(c)} · delete "${quote}"${c.text.trim() === "" ? "" : words}`;
   }
