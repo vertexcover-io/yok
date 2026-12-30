@@ -22,18 +22,17 @@ const findAskedCall = (state: State, questions: readonly AskedQuestion[]): strin
         details.questions.every((asked, i) => asked.question === questions[i]?.question),
     )?.details.toolUseId;
 
+type Wait = Readonly<{ run: RunRef; toolUseId: string; since: number; agentPid: number }>;
+
 // Looks for new events once a second, each time in a read of its own, until the run holds the
 // person's answers or no longer waits on the question. An agent that is killed leaves this process
 // to another parent, and with it nobody to answer to.
 const waitForAnswers = async (
-  run: RunRef,
-  toolUseId: string,
-  since: number,
+  { run, toolUseId, since, agentPid }: Wait,
   deps: HookDeps,
 ): Promise<readonly AnsweredQuestion[] | undefined> => {
-  const agent = process.ppid;
   let seen = since;
-  while (process.ppid === agent) {
+  while (process.ppid === agentPid) {
     const last = (await deps.storage.runs.readEvents(run.id, seen)).at(-1);
     if (last !== undefined) {
       seen = last.seq;
@@ -51,6 +50,8 @@ const waitForAnswers = async (
 export const answerWait: PermissionRequestHandler = {
   name: "answer-wait",
   run: async ({ agent, sessionId, questions }, deps) => {
+    // read before the slow database calls: an agent killed during them already has another pid here
+    const agentPid = process.ppid;
     const found = await findSessionState({ agent, sessionId }, deps);
     if (found === undefined) return undefined;
     const toolUseId = findAskedCall(found.state, questions);
@@ -65,7 +66,7 @@ export const answerWait: PermissionRequestHandler = {
       (state) => state !== null && findQuestion(state, toolUseId) !== undefined,
     );
     if (waiting === undefined) return undefined;
-    return waitForAnswers(found.run, toolUseId, waiting.seq, deps);
+    return waitForAnswers({ run: found.run, toolUseId, since: waiting.seq, agentPid }, deps);
   },
 };
 

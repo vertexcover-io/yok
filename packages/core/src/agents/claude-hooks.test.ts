@@ -828,6 +828,20 @@ describe("answering a question on Overview: the waiting hook", () => {
     },
   );
 
+  test("SC11: a hook whose Claude is killed while it records its wait ends within 2 seconds", async () => {
+    const run = await askedRun();
+    const parent = Object.getOwnPropertyDescriptor(process, "ppid");
+    if (parent === undefined) throw new Error("process has no ppid");
+    try {
+      const reply = run.wait();
+      Object.defineProperty(process, "ppid", { ...parent, get: () => 1 });
+
+      expect(await Promise.race([reply, Bun.sleep(2000).then(() => "still waiting")])).toBe("");
+    } finally {
+      Object.defineProperty(process, "ppid", parent);
+    }
+  });
+
   const interactionOff: SavedPolicies = {
     values: { interaction: false, learning: true },
     sources: { interaction: "cli" },
