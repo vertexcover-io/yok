@@ -17,7 +17,15 @@ import { runDirOf } from "@yok/sdk";
 import { appendRunEvent } from "@yok/sdk/internal";
 import type { Locator, Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
-import { fakePullRequests, git, gitOrigin, seedUser, writeTree } from "./fake-host.ts";
+import {
+  fakePullRequests,
+  git,
+  gitOrigin,
+  type HeadlessCall,
+  MERGE_WAIT,
+  seedUser,
+  writeTree,
+} from "./fake-host.ts";
 import {
   addTestProject,
   addTestRun,
@@ -1351,10 +1359,19 @@ describe("a run's page", () => {
     JOURNEY_MS,
   );
 
+  // The headless call, which takes a comment that says Rename for a change request.
+  const sortComments: HeadlessCall = async ({ prompt }) => {
+    const said = prompt.includes("Rename")
+      ? { status: "requested", text: "The run takes this on now." }
+      : { status: "answered", text: "Yes." };
+    const answers = (prompt.match(/^c\d+/gm) ?? []).map((id) => ({ id, ...said }));
+    return { ok: true, sessionId: "s-question", output: JSON.stringify({ answers }) };
+  };
+
   test(
-    "SC23: the agent panel keeps its words and place on every tab, answers during and after the run, and takes questions on a run that asks none",
+    "SC23: the agent panel keeps its words and place on every tab, answers during and after the run, takes a change on a run that waits for its merge, and takes questions on a run that asks none",
     async () => {
-      const app = await start();
+      const app = await start({ answer: sortComments });
       const cwd = await addTestProject(app, "shop");
       // the terminal's own script comes from a CDN, which this journey does not need
       await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
@@ -1423,6 +1440,27 @@ describe("a run's page", () => {
       await agentPanel.card("Did it ship?").filter({ hasText: "Yes." }).waitFor();
       expect((await asked("Did it ship?"))?.artifactId).toBeNull();
 
+      const review = await addTestRun(app, {
+        name: "in-review",
+        project: "shop",
+        cwd,
+        live: false,
+        state: { status: "blocked", blockers: [MERGE_WAIT] },
+      });
+      await runPage.open(app.origin, review.id);
+      await runPage.status().filter({ hasText: "Waiting for merge" }).waitFor();
+      await agentPanel.ask("Is it safe to merge?");
+      await agentPanel.card("Is it safe to merge?").filter({ hasText: "Yes." }).waitFor();
+      await agentPanel.ask("Rename total to sum");
+      const change = agentPanel.card("Rename total to sum");
+      await change.filter({ hasText: "Change requested" }).waitFor();
+      await change.filter({ hasText: "The run takes this on now." }).waitFor();
+      await expectPage(runPage.status()).toHaveText("Waiting for merge");
+      const done = { status: "changed", text: "Renamed in abc1234." } as const;
+      await app.storage.comments.reply(review.id, "c2", done);
+      await change.filter({ hasText: "Renamed in abc1234." }).waitFor();
+      await expectPage(agentPanel.header("Rename total to sum")).toContainText("Changed");
+
       await addTestRun(app, {
         name: "nightly",
         project: "shop",
@@ -1441,6 +1479,69 @@ describe("a run's page", () => {
       await expectPage(runPage.fact("Asks questions")).toHaveText("No");
       await expectPage(agentPanel.note()).toHaveText("");
       await agentPanel.ask("Is it nearly done?");
+    },
+    JOURNEY_MS,
+  );
+
+  const addRunWaitingForMerge = async (app: TestApp): Promise<WorkflowRun> =>
+    addTestRun(app, {
+      name: "in-review",
+      project: "shop",
+      cwd: await addTestProject(app, "shop"),
+      live: false,
+      state: { status: "blocked", blockers: [MERGE_WAIT] },
+      files: { "artifacts/design.md": DESIGN },
+    });
+
+  test(
+    "a question written under an earlier approval, on a run that waits for its merge, is answered",
+    async () => {
+      const app = await start({ answer: sortComments });
+      const run = await addRunWaitingForMerge(app);
+      const { id: artifactId } = await app.storage.artifacts.ensureForPath(
+        run.id,
+        "artifacts/design.md",
+      );
+      const approval = {
+        artifactId,
+        audience: "agent",
+        kind: "approve",
+        text: "Approved",
+      } as const;
+      await app.storage.comments.add(run.id, [approval], { runState: "running" });
+      const thanks = { status: "answered", text: "Going on." } as const;
+      await app.storage.comments.reply(run.id, "c1", thanks);
+
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      await agentPanel.replies("Approved").click();
+      await agentPanel.reply("Approved", "Are prices rounded?");
+      await agentPanel.card("Approved").filter({ hasText: "Yes." }).waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a second comment on a run that waits for its merge is on its way while the first is answered, and its card does not say the agent is away",
+    async () => {
+      const first = Promise.withResolvers<void>();
+      const app = await start({
+        answer: async (request) => {
+          await first.promise;
+          return sortComments(request);
+        },
+      });
+      const run = await addRunWaitingForMerge(app);
+      await runPage.open(app.origin, run.id);
+      await agentPanel.ask("Is it safe to merge?");
+      await agentPanel
+        .card("Is it safe to merge?")
+        .filter({ hasText: "Waiting for a reply" })
+        .waitFor();
+      await agentPanel.ask("And tomorrow?");
+      await expectPage(agentPanel.card("And tomorrow?")).toContainText("Sending");
+      await expectPage(agentPanel.card("And tomorrow?")).not.toContainText("the agent is away");
+      first.resolve();
+      await agentPanel.card("And tomorrow?").filter({ hasText: "Yes." }).waitFor();
     },
     JOURNEY_MS,
   );

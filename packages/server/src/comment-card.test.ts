@@ -156,6 +156,7 @@ describe("turning comments into card threads", () => {
     ["an answered file comment", { status: "answered" }, { place: "", isOnWords: true }, "Sent"],
     ["a file comment on its way", { status: "sent" }, {}, ""],
     ["a declined file comment", { status: "declined" }, {}, "Declined"],
+    ["a change the waiting run takes on", { status: "requested" }, {}, "Change requested"],
     ["a question on the whole run the agent has", { status: "delivered" }, { place: "" }, ""],
     ["an answered question on the whole run", { status: "answered" }, { place: "" }, ""],
     ["an answered question on a line of code", { status: "answered" }, {}, ""],

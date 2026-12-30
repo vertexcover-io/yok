@@ -6,7 +6,7 @@ The work is not what you wanted. The earlier you say so, the cheaper it is to ch
 |---|---|
 | [the design or the plan](#at-the-design-or-the-plan) | comment on the document |
 | [the build](#while-it-is-building) | tell the agent |
-| [a pull request, and the run says `Waiting for merge`](#on-the-pull-request) | comment on the pull request |
+| [a pull request, and the run says `Waiting for merge`](#on-the-pull-request) | comment on the pull request, or ask on the run's page |
 | [a pull request whose run has ended, one small change](#one-small-change-after-the-run-has-ended) | `yok resume`, and ask |
 | [any other pull request, or a bigger change](#any-other-pull-request) | `yok run pr-fix` |
 
@@ -39,6 +39,8 @@ A `task` or `quick` run stays on its pull request until it is merged, on GitHub.
 Failed checks and conflicts need no comment: the agent [works on them by itself](./life-of-a-run.md#while-it-waits-for-the-merge). When a comment asks for too much for one round, such as something that needs a design, the answer says so and leaves it to you.
 
 Only people who can write to the repository, and bots such as a review app, can ask for changes this way.
+
+You can also ask on the run's page, in the box beside it or in a comment on a document or a line of code. There is no wait: the comment says **Change requested**, and the agent comes back within seconds. It shows you a draft first here too, and answers under your comment, not on the pull request. If the agent cannot tell whether you want a change, it asks. If the pull request is merged or closed first, your comment says so.
 
 **Do not start the comment with `/yok` here.** That starts a separate [`pr-fix`](#any-other-pull-request) run, and this run reads the comment too, so both would do the work. Yok does not check for this.
 

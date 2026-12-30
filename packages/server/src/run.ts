@@ -665,8 +665,9 @@ const relaunchRun = async (
 // Brings back a run whose agent session is gone, finished or not: the last linked session
 // continues on the model the run was on, in a tmux session under the run's old name. A finished
 // run's resumed session stays open as a chat. The doctor runs after the guards; a retry then
-// reopens a failed run's failed steps, before the launch. The caller holds the run's lock and has
-// checked who asks.
+// reopens a failed run's failed steps, before the launch. The caller holds the run's lock. A
+// person's resume or retry is checked against the run's owner first; waking a waiting run is not:
+// any signed-in person may ask it for a change (ADR 0063).
 export const relaunchFoundRun = async (
   deps: RunDeps,
   serverLog: ILogger,

@@ -391,8 +391,9 @@ export const TriggerWaitingEvent = nodeEvent(
   }),
 );
 
-// What a waiting run is woken for, one item each. The id is built from what the host shows, so the
-// same failure, comment or conflict is never sent twice, and a new push or re-run is new.
+// What a waiting run is woken for, one item each. The id is built from what the host or the run's page
+// shows, so the same failure, comment, conflict or request is never sent twice, and a new push,
+// re-run or follow-up is new.
 const pullRequestItemFields = {
   id: NonEmptyStringSchema,
   pr: z.url(),
@@ -422,6 +423,15 @@ export const PullRequestItemSchema = z.discriminatedUnion("type", [
     body: z.string(),
     path: z.string().nullable(),
     line: z.int().nullable(),
+  }),
+  // a change a person asked for on the run's page, which is on none of the pull requests
+  z.strictObject({
+    id: NonEmptyStringSchema,
+    type: z.literal("request"),
+    // the page comment's id, which the run's reply names
+    comment: NonEmptyStringSchema,
+    // where the comment is, and its thread up to the request
+    body: NonEmptyStringSchema,
   }),
 ]);
 export type PullRequestItem = z.infer<typeof PullRequestItemSchema>;
@@ -623,7 +633,16 @@ const RepoAnchorSchema = CodeLinesAnchorSchema.pick({ repo: true }).extend({
 });
 export const CommentAnchorSchema = z.union([...DraftAnchorSchema.options, RepoAnchorSchema]);
 
-export const CommentStatusSchema = z.enum(["sent", "delivered", "answered", "changed", "declined"]);
+// requested: it asks a waiting run for a change, which the run has still to answer.
+export const CommentStatusSchema = z.enum([
+  "sent",
+  "delivered",
+  "requested",
+  "answered",
+  "changed",
+  "declined",
+]);
+// what the run's own agent may give one
 export const AgentStatusSchema = CommentStatusSchema.extract(["answered", "changed", "declined"]);
 
 export const CommentFieldsSchema = z.strictObject({

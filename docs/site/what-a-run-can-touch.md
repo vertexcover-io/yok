@@ -42,7 +42,7 @@ yok adds two rules of its own, on every agent. They protect the run. They are no
 - The agent cannot write to, move or delete yok's database.
 - In a run with [questions off](./unattended-runs.md), yok refuses the agent's questions, so it cannot sit waiting for an answer nobody will give.
 
-**Comments on the pull request.** While a run waits for its merge, people who can write to the repository, and bots such as a review app, can give it work by commenting. Anyone else's own comment never wakes the run. A comment can lead to a change to that pull request's code and an answer, and nothing else. One from a person waits for your approval first, unless questions are off. A bot's needs no approval, and that includes words the bot repeats from someone else, so turn a bot off for the repository if you do not trust what it posts.
+**Comments on the pull request.** While a run waits for its merge, people who can write to the repository, and bots such as a review app, can give it work by commenting. Anyone else's own comment never wakes the run. A comment can lead to a change to that pull request's code and an answer, and nothing else. One from a person waits for your approval first, unless questions are off. A bot's needs no approval, and that includes words the bot repeats from someone else, so turn a bot off for the repository if you do not trust what it posts. A change can also be asked for on the run's page, which checks no repository access: whoever can open the page can ask, and on a [shared server](#on-a-shared-server) that is anyone who signs in.
 
 **Secrets.** The agent gets the variables in your project's `.env`, and those you set under [`env` and `envFile`](./config-file.md#environment-variables). It can read them, so use keys with the least access that works. yok takes out of an env file any variable that would change the agent's own login, such as `ANTHROPIC_…` for Claude.
 
@@ -71,7 +71,7 @@ The same program runs on one machine for a whole team, and everything above happ
 - People sign in with GitHub. You choose which GitHub organization may.
 - Runs use the server's own logins: its agent account and its git access. A run started from Slack or from the **Home** page uses the GitHub login of the person who started it.
 - Anyone who signs in can type to a running agent, and that agent can do whatever the server's user can. Let in only people you trust.
-- That includes a run you started. A teammate who types in its terminal, or asks its agent for something, makes it act with **your** GitHub login.
+- That includes a run you started. A teammate who types in its terminal, asks its agent for something, or asks for a change on its page while it waits for its merge, makes it act with **your** GitHub login.
 
 [yok for teams](./teams.md) has the reasons to run one, and [Set up a server](./shared-server.md) has the steps.
 

@@ -11,6 +11,7 @@ import type {
   Event,
   ILogger,
   IPullRequests,
+  IStorage,
   PRSnapshot,
   RunRef,
   State,
@@ -18,14 +19,17 @@ import type {
 } from "@yok/sdk";
 import {
   appendRunEvent,
+  describeThread,
   findTriggerWait,
   loadRunGitHubEnv,
+  type Comment as PageComment,
   type PullRequestItem,
   type PullRequestUpdate,
   TriggerCheckPassedEvent,
   TriggerFiredEvent,
   TriggerWaitingEvent,
 } from "@yok/sdk/internal";
+import { closedReason, declineComments } from "./chat.ts";
 import { isAgentAlive } from "./delivery.ts";
 import { type GitDeps, type RunDeps, relaunchFoundRun, withRunLock } from "./run.ts";
 
@@ -34,6 +38,10 @@ export type WatchDeps = RunDeps & GitDeps & Readonly<{ log: ILogger; now: () => 
 // When each waiting run is checked next, by run id. Kept only in memory, so a server that has just
 // started checks every waiting run at once.
 const nextChecks = new Map<string, number>();
+
+// The runs whose last check failed with a request pending: they keep to the schedule, so a GitHub
+// that is down is not asked at every tick.
+const failedWithRequest = new Set<string>();
 
 // When GitHub last said that a commenter may not write, by run id and then by pull request and
 // login: a stranger's comment stays unseen, so every check meets it again. A yes is never kept, so
@@ -49,6 +57,7 @@ const forgetRunsNotWaiting = (waiting: readonly WorkflowRun[]): void => {
   const ids = new Set(waiting.map((run) => run.id));
   for (const id of nextChecks.keys()) if (!ids.has(id)) nextChecks.delete(id);
   for (const id of refusedAt.keys()) if (!ids.has(id)) refusedAt.delete(id);
+  for (const id of failedWithRequest) if (!ids.has(id)) failedWithRequest.delete(id);
 };
 
 const summarizePullRequests = (snapshots: readonly PRSnapshot[]): PullRequestUpdate => {
@@ -60,6 +69,8 @@ const summarizePullRequests = (snapshots: readonly PRSnapshot[]): PullRequestUpd
 
 type DecisionInput = Readonly<{
   snapshots: readonly PRSnapshot[];
+  // the comments on the run's page that ask for a change and were not sent yet
+  requests: readonly PageComment[];
   // the run's log so far
   events: readonly Event[];
   settings: TriggerSettings;
@@ -102,8 +113,38 @@ const buildCommentItem = (pr: string, comment: Comment): NewItem => {
   return { item: { type: "comment", id, pr, url, author, bot, body, path, line }, at: createdAt };
 };
 
-// How often the check failed in a row, as far as the run was told. A person's comment starts the
-// count again, and comes before a failure sent beside it.
+// The request is the last thing a person wrote on the thread, so a follow-up is a new item.
+const buildRequestItem = (comment: PageComment): NewItem => {
+  const position = comment.thread.findLastIndex((entry) => entry.by === "user");
+  const id = `request ${comment.id} ${position}`;
+  const body = describeThread({ ...comment, thread: comment.thread.slice(0, position + 1) });
+  return {
+    item: { type: "request", id, comment: comment.id, body },
+    at: comment.thread[position]?.at ?? null,
+  };
+};
+
+// The changes asked for on the run's page that no update held yet. Resolving a thread withdraws its
+// request until a reply reopens it.
+const listUnsentRequests = async (
+  runId: string,
+  storage: IStorage,
+): Promise<readonly PageComment[]> => {
+  const comments = await storage.comments.list(runId);
+  const requested = comments.filter(
+    (comment) => comment.status === "requested" && comment.resolvedAt === undefined,
+  );
+  if (requested.length === 0) return [];
+  const sent = listSentIds(await storage.runs.readEvents(runId));
+  return requested.filter((comment) => !sent.has(buildRequestItem(comment).item.id));
+};
+
+const isFromPerson = (item: PullRequestItem): boolean =>
+  item.type === "request" || (item.type === "comment" && !item.bot);
+
+// How often the check failed in a row, as far as the run was told. A person's comment on the pull
+// request, or a request on the run's page, starts the count again, and comes before a failure sent
+// beside it.
 const countFailures = (events: readonly Event[], pr: string, name: string): number =>
   events.reduce((count, event) => {
     if (event.type === CHECK_PASSED) {
@@ -111,19 +152,18 @@ const countFailures = (events: readonly Event[], pr: string, name: string): numb
       return payload.pr === pr && payload.name === name ? 0 : count;
     }
     if (event.type !== FIRED) return count;
-    const items = TriggerFiredEvent.parse(event).payload.items.filter((item) => item.pr === pr);
+    const items = TriggerFiredEvent.parse(event).payload.items.filter(
+      (item) => item.type === "request" || item.pr === pr,
+    );
     const failed = items.filter((item) => item.type === "check" && item.name === name).length;
-    const commented = items.some((item) => item.type === "comment" && !item.bot);
-    return (commented ? 0 : count) + failed;
+    return (items.some(isFromPerson) ? 0 : count) + failed;
   }, 0);
 
 const BOT_ROUNDS = 3;
 
 // The fired updates with a comment by this bot since the last one with a person's comment.
 const countBotRounds = (updates: readonly PullRequestUpdate[], bot: string): number => {
-  const lastPerson = updates.findLastIndex(({ items }) =>
-    items.some((item) => item.type === "comment" && !item.bot),
-  );
+  const lastPerson = updates.findLastIndex(({ items }) => items.some(isFromPerson));
   return updates
     .slice(lastPerson + 1)
     .filter(({ items }) =>
@@ -136,10 +176,10 @@ const countBotRounds = (updates: readonly PullRequestUpdate[], bot: string): num
 const isPastBotLimit = (
   comment: Comment,
   events: readonly Event[],
-  peopleComments: readonly Comment[],
+  peopleWroteAt: readonly string[],
 ): boolean => {
   const writtenAt = Date.parse(comment.createdAt);
-  if (peopleComments.some((one) => Date.parse(one.createdAt) <= writtenAt)) return false;
+  if (peopleWroteAt.some((at) => Date.parse(at) <= writtenAt)) return false;
   const earlier = events.filter((event) => Date.parse(event.ts) <= writtenAt);
   return countBotRounds(listFiredUpdates(earlier), comment.author) >= BOT_ROUNDS;
 };
@@ -153,15 +193,18 @@ const readNews = (
   events: readonly Event[],
   // the new comments of people who may give work, on any of the run's pull requests
   peopleComments: readonly Comment[],
+  // when each new request on the run's page was written
+  requestedAt: readonly string[],
 ): News => {
   const { url: pr, head, base, baseHead } = snapshot;
+  const peopleWroteAt = [...peopleComments.map((comment) => comment.createdAt), ...requestedAt];
   const sent = listSentIds(events);
   const comments = listUnseenComments(snapshot, sent).filter((comment) =>
     comment.bot
-      ? !isPastBotLimit(comment, events, peopleComments)
+      ? !isPastBotLimit(comment, events, peopleWroteAt)
       : peopleComments.includes(comment),
   );
-  const personWrote = comments.some((comment) => !comment.bot);
+  const personWrote = requestedAt.length > 0 || comments.some((comment) => !comment.bot);
   const countSoFar = (name: string): number => (personWrote ? 0 : countFailures(events, pr, name));
 
   const checkItems = snapshot.checks
@@ -195,21 +238,36 @@ const findLastWait = (events: readonly Event[]): Event => {
   return waiting;
 };
 
+// Whether whoever wrote the item has been quiet since; what is no comment never waits for that.
+const isQuiet = (
+  { item, at }: NewItem,
+  { settings, now }: Pick<DecisionInput, "settings" | "now">,
+): boolean => {
+  if (item.type !== "comment" || at === null) return true;
+  const quietMs = item.bot ? settings.checkEveryMs : settings.waitAfterCommentMs;
+  return now - Date.parse(at) >= quietMs;
+};
+
 // Whether everything is in: every check has ended and nobody is still writing.
 const isSettled = (
   open: readonly PRSnapshot[],
   found: readonly NewItem[],
-  { settings, now }: Pick<DecisionInput, "settings" | "now">,
+  input: Pick<DecisionInput, "settings" | "now">,
 ): boolean =>
   open.every(
     ({ checks, conflicting }) =>
       conflicting !== null && checks.every((check) => check.state !== "pending"),
-  ) &&
-  found.every(({ item, at }) => {
-    if (item.type !== "comment" || at === null) return true;
-    const quietMs = item.bot ? settings.checkEveryMs : settings.waitAfterCommentMs;
-    return now - Date.parse(at) >= quietMs;
-  });
+  ) && found.every((one) => isQuiet(one, input));
+
+// What a request takes along when not everything is in. People's comments stay together: a later one
+// may take back an earlier one.
+const listReady = (
+  found: readonly NewItem[],
+  input: Pick<DecisionInput, "settings" | "now">,
+): readonly NewItem[] => {
+  const isPersonWriting = found.some((one) => isFromPerson(one.item) && !isQuiet(one, input));
+  return found.filter((one) => isQuiet(one, input) && !(isPersonWriting && isFromPerson(one.item)));
+};
 
 const MAX_ITEM_WAIT_MS = 30 * 60_000;
 
@@ -234,15 +292,16 @@ export const decideUpdate = (input: DecisionInput): Decision => {
   const peopleComments = open
     .flatMap((snapshot) => listUnseenComments(snapshot, sent))
     .filter((comment) => !comment.bot && trusted.has(comment.author));
-  const news = open.map((snapshot) => readNews(snapshot, events, peopleComments));
+  const requests = input.requests.map(buildRequestItem);
+  const requestedAt = requests.flatMap(({ at }) => (at === null ? [] : [at]));
+  const news = open.map((snapshot) => readNews(snapshot, events, peopleComments, requestedAt));
   const found = news.flatMap((one) => one.found);
   const passed = news.flatMap((one) => one.passed);
-  const wakes =
-    found.length > 0 && (isSettled(open, found, input) || hasWaitedLongEnough(found, input));
-  return {
-    update: wakes ? { ...summary, items: found.map(({ item }) => item) } : null,
-    passed,
-  };
+  const isAllIn = isSettled(open, found, input) || hasWaitedLongEnough(found, input);
+  // a request does not wait for the rest
+  const ready = isAllIn ? found : requests.length > 0 ? listReady(found, input) : [];
+  const items = [...ready, ...requests].map(({ item }) => item);
+  return { update: items.length > 0 ? { ...summary, items } : null, passed };
 };
 
 // The people who may write to the repo of every pull request they left an unseen comment on. A
@@ -297,7 +356,10 @@ const readDecision = async (
     listRunPullRequests(state).map(async (url) => unwrap(await host.watch(url))),
   );
   const trusted = await findTrustedLogins(run.id, snapshots, events, host, deps);
-  return decideUpdate({ snapshots, events, settings, trusted, now: deps.now().getTime() });
+  // Read after GitHub answered: a follow-up written meanwhile takes its thread back to the call.
+  const requests = await listUnsentRequests(run.id, deps.storage);
+  const now = deps.now().getTime();
+  return decideUpdate({ snapshots, requests, events, settings, trusted, now });
 };
 
 // A person may have resumed or stopped the run while GitHub answered.
@@ -321,6 +383,10 @@ const endWait = async (
 ): Promise<void> => {
   const ended = await withRunLock<unknown>(run.id, async () => {
     if (!(await isStillWaiting(run, nodeRunId, deps))) return { ok: true, value: null };
+    if (update.state !== "open") {
+      const left = await listUnsentRequests(run.id, deps.storage);
+      await declineComments(run, left, closedReason(update.state), deps);
+    }
     if (update.state === "closed") {
       unwrap(await storeFiredUpdate(deps.storage, run, nodeRunId, update));
       unwrap(await cancelRun(deps.storage, run));
@@ -357,6 +423,20 @@ const checkWaitingRun = async (run: WorkflowRun, deps: WatchDeps): Promise<void>
   if (update !== null) await endWait(waiting, nodeRunId, update, deps);
 };
 
+// A change asked for on the run's page does not wait for the run's next check.
+const checkIfDue = async (run: WorkflowRun, deps: WatchDeps): Promise<void> => {
+  const hasRequest = (await listUnsentRequests(run.id, deps.storage)).length > 0;
+  const isAskedFor = hasRequest && !failedWithRequest.has(run.id);
+  if (!isAskedFor && !isCheckDue(run.id, deps.now())) return;
+  try {
+    await checkWaitingRun(run, deps);
+    failedWithRequest.delete(run.id);
+  } catch (error) {
+    if (hasRequest) failedWithRequest.add(run.id);
+    throw error;
+  }
+};
+
 // The runs whose check has not ended yet, by id. A slow one is left to finish.
 const underCheck = new Set<string>();
 
@@ -365,12 +445,12 @@ const underCheck = new Set<string>();
 export const checkWaitingRuns = async (deps: WatchDeps): Promise<void> => {
   const waiting = await deps.storage.runs.listBlockedRuns("trigger");
   forgetRunsNotWaiting(waiting);
-  const due = waiting.filter((run) => isCheckDue(run.id, deps.now()) && !underCheck.has(run.id));
+  const idle = waiting.filter((run) => !underCheck.has(run.id));
   await Promise.all(
-    due.map(async (run) => {
+    idle.map(async (run) => {
       underCheck.add(run.id);
       try {
-        await checkWaitingRun(run, deps);
+        await checkIfDue(run, deps);
       } catch (error) {
         deps.log.error({ err: error, runId: run.id }, "waiting run not checked");
       } finally {

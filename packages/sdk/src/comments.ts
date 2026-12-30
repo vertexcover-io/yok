@@ -1,7 +1,6 @@
 import * as z from "zod";
 import { type JsonValue, NonEmptyStringSchema } from "./contracts.ts";
 import {
-  type AgentStatusSchema,
   type Anchor,
   CommentAnchorSchema,
   CommentDraftSchema,
@@ -47,7 +46,10 @@ export const ImportedCommentSchema = CommentSchema.omit({
 }).extend({ file: NonEmptyStringSchema });
 export type ImportedComment = z.infer<typeof ImportedCommentSchema>;
 
-export type AgentReply = Readonly<{ status: z.infer<typeof AgentStatusSchema>; text: string }>;
+export type AgentReply = Readonly<{
+  status: Exclude<Comment["status"], "sent" | "delivered">;
+  text: string;
+}>;
 
 export const isOpen = (comment: Comment): boolean =>
   comment.status === "sent" || comment.status === "delivered";
@@ -141,15 +143,22 @@ export const deliveryMessage = (comments: readonly Comment[], runName: string): 
     `Reply to each: yok orchestrate comments reply --run ${runName} --id ID --status answered|changed|declined --text -`,
   ].join("\n");
 
-// What the question agent is sent: each question with every later message on its thread, so a new
-// session still has the whole conversation. Its rules are in its system prompt.
-const threadBlock = (c: Comment): string =>
-  [firstBlock(c), ...c.thread.slice(1).map((entry) => `  ${entry.by}: ${entry.text}`)].join("\n");
-
-export const questionMessage = (comments: readonly Comment[]): string =>
+// A comment with every later message on its thread, for a reader that has not seen the conversation.
+export const describeThread = (c: Comment): string =>
   [
-    `[question] ${comments.length} question${comments.length === 1 ? "" : "s"} from the run's page; reply to each by its id:`,
-    ...[...comments].sort(byPlace).map(threadBlock),
+    firstBlock(c),
+    ...c.thread.slice(1).map((entry) => `  ${entry.by}: ${entry.text.replaceAll("\n", "\n    ")}`),
+  ].join("\n");
+
+// What the headless call is sent. Its rules are in its system prompt; the statuses it may give are
+// here too, since a chat it resumes may have begun when others were allowed.
+export const questionMessage = (
+  comments: readonly Comment[],
+  statuses: readonly AgentReply["status"][],
+): string =>
+  [
+    `[question] ${comments.length} comment${comments.length === 1 ? "" : "s"} from the run's page; reply to each by its id, with the status ${statuses.join(" or ")}:`,
+    ...[...comments].sort(byPlace).map(describeThread),
   ].join("\n");
 
 // JSON.stringify drops the optional fields a comment leaves undefined, which a payload may not hold.

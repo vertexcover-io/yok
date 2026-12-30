@@ -8,6 +8,7 @@ export {
   commentResolvedEvent,
   commentsAddedEvent,
   deliveryMessage,
+  describeThread,
   type ImportedComment,
   ImportedCommentSchema,
   isOpen,

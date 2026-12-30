@@ -78,7 +78,7 @@ A node that pauses the run, for a set time or until a **Trigger** ends the wait.
 A rule that says "when this happens, do that". A cron trigger starts a run; a pull-request trigger wakes a run that waits.
 
 **Item**:
-One new thing on a waiting run's pull request: a failed check, a conflict, or a comment. Each has an id and is sent to the run once.
+One new thing for a waiting run: a failed check, a conflict or a comment on its pull request, or a **Change request** from its page. Each has an id and is sent to the run once.
 
 **Always node**:
 A node that still starts after an earlier node in its scope failed.
@@ -263,8 +263,11 @@ A GitHub login named in `SUPER_ADMIN_LOGINS`, which may sign in to a gated serve
 ## People and feedback
 
 **Comment**:
-A note a person leaves on a run's artifact, which yok types into the agent's session.
+A note a person leaves on a run's page: on an artifact, on code or on the whole run. yok types it into the agent's session while the run goes. While the run waits on a **Trigger**, and after it ends, a separate call of the agent answers it.
 _Avoid_: Review comment (for PR review comments)
+
+**Change request**:
+A **Comment** that asks a waiting run for a change. The call that reads the comment marks it `requested`, and the server wakes the run for it at once.
 
 **Question**:
 Something the agent asks the person and waits on. The person answers in the agent's own menu or, for Claude, in the form on the run's Overview; the first answer counts.

@@ -1119,7 +1119,7 @@ import { findQuote, quoteContext } from "/assets/anchor.js";
 import { drawQuestionForm } from "/assets/question-form.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
-  countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describeHold, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
+  countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
   formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, isUndecided, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, nextPullRead, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   SAVED, STOPPABLE_STATUSES, save, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
@@ -1222,7 +1222,7 @@ function titleOf(file) {
 // A comment for the agent waits until it answers, one for the team until someone resolves it.
 function isUnsettled(c) {
   if (c.resolvedAt !== undefined || c.kind === "approve") return false;
-  return c.audience === "team" || c.status === "sent" || c.status === "delivered";
+  return c.audience === "team" || ["sent", "delivered", "requested"].includes(c.status);
 }
 
 function openMark(paths) {
@@ -2477,7 +2477,7 @@ function applyComments(body) {
   comments = body.comments;
   hasComments = true;
   delivery = body.delivery;
-  hold = describeHold(delivery, run?.blocker ?? null, agentLive);
+  hold = delivery?.kind === "waiting" ? delivery.reason : null;
   askRefusal = body.askRefusal;
   you = body.you;
   people = body.people;
@@ -2488,14 +2488,6 @@ function applyComments(body) {
   renderActivity();
   noteAnswers(isFirst);
   if (isFirst) void openAskedComment();
-}
-
-// The run or its agent changed, which can hold a question or let it go.
-function syncHold() {
-  const reason = describeHold(delivery, run?.blocker ?? null, agentLive);
-  if (reason === hold) return;
-  hold = reason;
-  renderThreads();
 }
 
 /* ---------- the agent's answers, said where the reader does not see them come ---------- */
@@ -3133,7 +3125,6 @@ function applyAgent({ state, reason }) {
   agentState = state;
   renderRunActions();
   renderNow();
-  syncHold();
 }
 
 /* ---------- resume, retry, stop and delete ---------- */
@@ -4270,7 +4261,6 @@ function applySummary(body) {
   renderOverview();
   renderRunActions();
   renderHeadline();
-  syncHold();
   if (run.pullRequests.some(({ url }) => !pullStates.has(url))) void readPullStates();
   if (steps.length > 0) renderTally();
   renderActivity();

@@ -7,7 +7,7 @@ Run `yok ls` to see its status, then:
 | `yok ls` shows | Why | Do this |
 |---|---|---|
 | `blocked` | it is waiting for something | [see what it needs](#it-is-blocked) |
-| `Waiting for merge` | its work is done, and its pull request is open | [merge it, close it, or comment on it](./life-of-a-run.md#while-it-waits-for-the-merge) |
+| `Waiting for merge` | its work is done, and its pull request is open | [merge it, close it, comment on it, or ask for a change on the run's page](./life-of-a-run.md#while-it-waits-for-the-merge) |
 | `failed` | a step failed | fix the cause, then [`yok retry`](#it-failed) |
 | `running`, but nothing happens | the agent may be asking for permission | [read its screen](#it-says-running-but-nothing-happens) |
 | `gone` | its terminal closed, after a reboot or a crash | [`yok resume`](#its-terminal-is-gone) |

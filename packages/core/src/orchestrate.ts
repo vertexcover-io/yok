@@ -962,7 +962,7 @@ const commentsCommand = () => {
     .description("Print the run's open comments (sent or delivered) as JSON")
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)
-    .option("--all", "include answered, changed and declined comments")
+    .option("--all", "include requested, answered, changed and declined comments")
     .action(async (opts) => {
       const run = await requireRun(runInputFromFlags(opts));
       if (!run.ok) return fail(run.error);

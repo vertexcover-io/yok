@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { storeFiredUpdate, summarize, unwrap } from "@yok/core";
 import {
+  type AgentResult,
   createGit,
   type Event,
   type IStorage,
@@ -14,6 +15,7 @@ import {
   type PRSnapshot,
   type Result,
   type RunRef,
+  type RunRequest,
   runDirOf,
   type WorkflowRun,
 } from "@yok/sdk";
@@ -22,6 +24,7 @@ import {
   memorySessionStore,
   memoryStorage,
   openStorage,
+  type Comment as PageComment,
   type PullRequestItem,
   type PullRequestUpdate,
 } from "@yok/sdk/internal";
@@ -35,6 +38,7 @@ import {
   fakePane,
   fakeProvider,
   fakePullRequests,
+  type HeadlessCall,
   seedRun,
   seedState,
   seedUser,
@@ -137,6 +141,10 @@ const startWorld = (storage: IStorage = memoryStorage()) => {
   // the env GitHub was asked with
   const envs: (Record<string, string> | undefined)[] = [];
   const typed: string[] = [];
+  // what the headless call gives each comment of its message
+  const page: { answer: HeadlessCall } = {
+    answer: async () => ({ ok: false, error: new Error("no headless call here") }),
+  };
   const deps = (seconds = 0): TriggerDeps => ({
     storage,
     home,
@@ -149,6 +157,7 @@ const startWorld = (storage: IStorage = memoryStorage()) => {
         live.add(terminalName);
         return { ok: true, value: { terminalName, terminal: fakePane(terminalName) } };
       }),
+      run: <T>(asked: RunRequest<T>) => page.answer(asked as RunRequest) as Promise<AgentResult<T>>,
       promptWhenReady: async (_pane, text) => {
         typed.push(text);
         return { ok: true, value: "sent" };
@@ -176,7 +185,7 @@ const startWorld = (storage: IStorage = memoryStorage()) => {
     log: noopLogger,
     now: () => new Date(START + seconds * 1000),
   });
-  return { storage, home, states, shown, access, live, launches, calls, envs, typed, deps };
+  return { storage, home, states, shown, access, live, launches, calls, envs, typed, page, deps };
 };
 type World = ReturnType<typeof startWorld>;
 
@@ -609,27 +618,6 @@ describe("a run waiting on its pull requests", () => {
     expect(world.launches).toHaveLength(1);
   });
 
-  test("SC9050: a comment left on a waiting run's page stays sent with no failed delivery, and is typed into the session the merge opens", async () => {
-    const world = startWorld();
-    const run = await waitingRun(world);
-    const page = `/runs/${run.id}/comments`;
-    const place = { run: true };
-    const comment = { place, audience: "agent", kind: "global", text: "Mention the flag" };
-
-    const posted = await request(world.deps(), "POST", page, { comments: [comment] });
-    await Bun.sleep(50);
-
-    expect(posted.status).toBe(201);
-    const shown = await (await request(world.deps(), "GET", page)).json();
-    expect(shown).toMatchObject({ comments: [{ status: "sent" }], delivery: { kind: "nothing" } });
-
-    world.states.set(PR_URL, "merged");
-    await checkWaitingRuns(world.deps());
-    for (let i = 0; i < 40 && world.typed.length === 0; i++) await Bun.sleep(25);
-    expect(world.typed).toHaveLength(1);
-    expect(world.typed[0]).toContain("Mention the flag");
-  });
-
   test("SC9051: a waiting run resumed by hand waits again when its agent runs the step again, and the next tick after a merge ends that wait", async () => {
     const world = startWorld();
     world.states.set(PR_URL, "open");
@@ -807,6 +795,228 @@ describe("a run waiting on its pull requests", () => {
   });
 });
 
+describe("what a person writes on a waiting run's page", () => {
+  const TAKEN = "The run takes this on now.";
+
+  // The headless call gives every comment of its message STATUS and TEXT.
+  const answering =
+    (status: "answered" | "requested", text: string): HeadlessCall =>
+    async ({ prompt }) => {
+      const ids = [...prompt.matchAll(/^(c\d+) · /gm)].map(([, id]) => id);
+      const answers = ids.map((id) => ({ id, status, text }));
+      return { ok: true, sessionId: "s-chat", output: JSON.stringify({ answers }) };
+    };
+
+  const listThreads = async (world: World, run: RunRef) =>
+    (await world.storage.comments.list(run.id)).map((c) => [c.status, c.thread.at(-1)?.text]);
+
+  // Waits until the call has answered every comment on the run's page.
+  const settle = async (world: World, run: RunRef) => {
+    const isOpen = (c: PageComment) => c.status === "sent" || c.status === "delivered";
+    for (let i = 0; i < 100 && (await world.storage.comments.list(run.id)).some(isOpen); i++)
+      await Bun.sleep(10);
+  };
+
+  const write = async (world: World, run: RunRef, text: string) => {
+    const comment = { place: { run: true }, audience: "agent", kind: "global", text };
+    const path = `/runs/${run.id}/comments`;
+    const posted = await request(world.deps(), "POST", path, { comments: [comment] });
+    expect(posted.status).toBe(201);
+    await settle(world, run);
+  };
+
+  const followUp = async (world: World, run: RunRef, id: string, text: string) => {
+    const path = `/runs/${run.id}/comments/${id}/reply`;
+    expect((await request(world.deps(), "POST", path, { text })).status).toBe(200);
+    await settle(world, run);
+  };
+
+  // The run's session after a round's work: it takes up the wait again and closes.
+  const waitAgain = async (world: World, run: RunRef & Readonly<{ terminal: string }>) => {
+    const work = await takeStep(world, run);
+    unwrap(await execStep(world.storage, run, work.nodeRunId));
+    const nodeRunId = await startWait(world, run);
+    world.live.delete(run.terminal);
+    return nodeRunId;
+  };
+
+  const listUpdates = async (world: World, run: RunRef) =>
+    (await firedEvents(world, run)).map(({ payload }) => payload);
+
+  const requestItem = (position: number, body: string): PullRequestItem => ({
+    type: "request",
+    id: `request c1 ${position}`,
+    comment: "c1",
+    body,
+  });
+  const openUpdate = (...items: PullRequestItem[]): PullRequestUpdate => ({
+    state: "open",
+    prs: [{ url: PR_URL, state: "open" }],
+    items,
+  });
+
+  test("a question is answered by a headless call, and the run stays waiting with no session", async () => {
+    const world = startWorld();
+    world.states.set(PR_URL, "open");
+    const run = await waitingRun(world);
+    world.page.answer = answering("answered", "It retries.");
+
+    await write(world, run, "Why a loop?");
+    await checkWaitingRuns(world.deps());
+    await checkWaitingRuns(world.deps(120));
+
+    expect(await listThreads(world, run)).toEqual([["answered", "It retries."]]);
+    expect(await waitStatus(world, run)).toEqual(WAITING);
+    expect(await firedEvents(world, run)).toEqual([]);
+    expect([world.launches, world.typed]).toEqual([[], []]);
+  });
+
+  test("a change request wakes the run at the next tick, before its next check is due, with CI running and a comment 1 minute old, and takes the failed check beside it", async () => {
+    const world = startWorld();
+    world.states.set(PR_URL, "open");
+    world.access.answer = () => ({ ok: true, value: true });
+    const run = await waitingRun(world);
+    await checkWaitingRuns(world.deps());
+    world.page.answer = answering("requested", TAKEN);
+    await write(world, run, "Rename total to sum.");
+    expect(await listThreads(world, run)).toEqual([["requested", TAKEN]]);
+    expect(await waitStatus(world, run)).toEqual(WAITING);
+    world.shown.set(PR_URL, {
+      checks: [check("test", "failed"), check("lint", "pending")],
+      comments: [comment("1", "pat", { createdAt: timeAt(-1) })],
+    });
+
+    await checkWaitingRuns(world.deps(15));
+
+    expect(await waitStatus(world, run)).toEqual(ENDED);
+    expect((await stateIn(world, run)).nodeRuns["pr-update"]?.output).toEqual(
+      openUpdate(...oneFailure(1).items, requestItem(0, "c1 · whole run\n  Rename total to sum.")),
+    );
+    expect(world.launches).toHaveLength(1);
+    // the words are in the wait's output, so the session is not told of them again
+    await Bun.sleep(50);
+    expect(world.typed).toEqual([]);
+  });
+
+  test("a server that stops between the request and the wake loses nothing: the next one's first tick wakes the run, once", async () => {
+    const dbHome = mkdtempSync(join(tmpdir(), "yok-watch-db-"));
+    const world = startWorld(openStorage(dbHome));
+    world.states.set(PR_URL, "open");
+    const run = await waitingRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
+    world.page.answer = answering("requested", TAKEN);
+    await write(world, run, "Rename total to sum.");
+    stopDeliveries();
+    await world.storage.close();
+
+    const next = startWorld(openStorage(dbHome));
+    next.states.set(PR_URL, "open");
+    startScheduler(next.deps());
+    await stopScheduler();
+
+    const sent = openUpdate(requestItem(0, "c1 · whole run\n  Rename total to sum."));
+    expect(await listUpdates(next, run)).toEqual([sent]);
+    expect(next.launches).toHaveLength(1);
+
+    await waitAgain(next, run);
+    await checkWaitingRuns(next.deps(300));
+    await checkWaitingRuns(next.deps(315));
+    expect(await listUpdates(next, run)).toEqual([sent]);
+    await next.storage.close();
+  });
+
+  test("a follow-up on the same thread is a new item that holds the whole thread", async () => {
+    const world = startWorld();
+    world.states.set(PR_URL, "open");
+    const run = await waitingRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
+    world.page.answer = answering("requested", TAKEN);
+    await write(world, run, "Rename total to sum.");
+    await checkWaitingRuns(world.deps(15));
+    const done = { status: "changed", text: "Renamed in abc1234." } as const;
+    unwrap(await world.storage.comments.reply(run.id, "c1", done));
+    await waitAgain(world, run);
+
+    await followUp(world, run, "c1", "In the docs too.");
+    await checkWaitingRuns(world.deps(30));
+
+    const first = "c1 · whole run\n  Rename total to sum.";
+    const thread = `${first}\n  agent: ${TAKEN}\n  agent: Renamed in abc1234.\n  user: In the docs too.`;
+    expect(await listUpdates(world, run)).toEqual([
+      openUpdate(requestItem(0, first)),
+      openUpdate(requestItem(3, thread)),
+    ]);
+  });
+
+  test("resolving a request's thread withdraws it, and a reply that reopens the thread asks again", async () => {
+    const world = startWorld();
+    world.states.set(PR_URL, "open");
+    const run = await waitingRun(world);
+    world.page.answer = answering("requested", TAKEN);
+    await write(world, run, "Rename total to sum.");
+    unwrap(await world.storage.comments.setResolved(run.id, "c1", true));
+
+    await checkWaitingRuns(world.deps(15));
+    expect(await firedEvents(world, run)).toEqual([]);
+
+    await followUp(world, run, "c1", "Do rename it.");
+    await checkWaitingRuns(world.deps(30));
+
+    expect((await listUpdates(world, run))[0]).toMatchObject({
+      items: [{ id: "request c1 2" }],
+    });
+  });
+
+  test("while GitHub fails, a pending request is tried at once and then only every checkEvery", async () => {
+    const world = startWorld();
+    const run = await waitingRun(world);
+    await checkWaitingRuns(world.deps());
+    world.page.answer = answering("requested", TAKEN);
+    await write(world, run, "Rename total to sum.");
+    const asked = () => world.calls.filter((call) => call === `watch ${PR_URL}`).length;
+    const before = asked();
+
+    await checkWaitingRuns(world.deps(15));
+    await checkWaitingRuns(world.deps(30));
+    await checkWaitingRuns(world.deps(120));
+    expect(asked()).toBe(before + 1);
+    await checkWaitingRuns(world.deps(135));
+    expect(asked()).toBe(before + 2);
+  });
+
+  test.each([
+    ["merged", ENDED],
+    ["closed", ["cancelled", "interrupted"]],
+  ] as const)(
+    "a request left when the pull request is %s is declined with that reason",
+    async (state, status) => {
+      const world = startWorld();
+      world.states.set(PR_URL, "open");
+      const run = await waitingRun(world);
+      world.page.answer = answering("requested", TAKEN);
+      await write(world, run, "Rename total to sum.");
+      world.states.set(PR_URL, state);
+
+      await checkWaitingRuns(world.deps(15));
+
+      const reason = `the pull request was ${state} before the run got to this request`;
+      expect(await listThreads(world, run)).toEqual([["declined", reason]]);
+      expect(await waitStatus(world, run)).toEqual(status);
+      expect(await listUpdates(world, run)).toEqual([oneUpdate(state)]);
+    },
+  );
+
+  test("a merge stored before a crash still declines the request left", async () => {
+    const world = startWorld();
+    const run = await waitingRun(world);
+    world.page.answer = answering("requested", TAKEN);
+    await write(world, run, "Rename total to sum.");
+    unwrap(await storeFiredUpdate(world.storage, run, run.nodeRunId, oneUpdate("merged")));
+
+    await checkWaitingRuns(world.deps());
+
+    expect((await listThreads(world, run))[0]?.[0]).toBe("declined");
+  });
+});
+
 // ---- what decideUpdate makes of what GitHub shows
 
 const SETTINGS = { checkEveryMs: 2 * 60_000, waitAfterCommentMs: 5 * 60_000 };
@@ -830,14 +1040,32 @@ const waitingSince = (minutes: number): Event =>
     { ...NODE, ts: timeAt(minutes) },
   );
 
+// A change asked for on the run's page MINUTES from the start, which the call passed on.
+const pageRequest = (minutes: number): PageComment => ({
+  id: "c1",
+  artifactId: null,
+  file: "",
+  audience: "agent",
+  kind: "global",
+  text: "Rename it.",
+  status: "requested",
+  createdAt: timeAt(minutes),
+  thread: [
+    { by: "user", text: "Rename it.", at: timeAt(minutes), runState: "running" },
+    { by: "agent", text: "The run takes this on now.", at: timeAt(minutes) },
+  ],
+});
+
 // Pat may write to the repo; the wait has lasted an hour unless EVENTS says otherwise.
 const decide = (
   snapshots: readonly PRSnapshot[],
   events: readonly Event[] = [waitingSince(-60)],
   minutes = 0,
+  requests: readonly PageComment[] = [],
 ) =>
   decideUpdate({
     snapshots,
+    requests,
     events,
     settings: SETTINGS,
     trusted: new Set(["pat"]),
@@ -1072,6 +1300,79 @@ describe("deciding what is new on a run's pull requests", () => {
     expect(itemsOf(snapshots, log)?.map((item) => item.id) ?? null).toEqual(
       sent === null ? null : [...sent],
     );
+  });
+
+  test.each<[string, Partial<PRSnapshot>, readonly string[]]>([
+    ["a conflict", { conflicting: true }, [`conflict ${HEAD} ${BASE_HEAD}`]],
+    [
+      "a person's comment 5 minutes old",
+      { comments: [comment("1", "pat", { createdAt: timeAt(-5) })] },
+      ["comment 1"],
+    ],
+    [
+      "a person's old comment and their one of a minute ago",
+      { comments: [comment("1", "pat"), comment("2", "pat", { createdAt: timeAt(-1) })] },
+      [],
+    ],
+    [
+      "a bot's old comment while a person still writes",
+      {
+        comments: [
+          comment("1", "review-bot", { bot: true }),
+          comment("2", "pat", { createdAt: timeAt(-1) }),
+        ],
+      },
+      ["comment 1"],
+    ],
+    ["a running check", { checks: [check("lint", "pending")] }, []],
+    [
+      "a bot's comment of a minute ago",
+      { comments: [comment("1", "review-bot", { bot: true, createdAt: timeAt(-1) })] },
+      [],
+    ],
+  ])("a page request wakes the run at once beside %s", (_name, fields, beside) => {
+    const { update } = decide([snapshot(PR_URL, fields)], undefined, 0, [pageRequest(-1)]);
+    expect(update?.items.map((item) => item.id)).toEqual([...beside, "request c1 0"]);
+  });
+
+  test("a page request starts a check's failure count again, as a person's comment does", () => {
+    const failing = (job: number) =>
+      snapshot(PR_URL, {
+        checks: [check("test", "failed", { url: `https://ci.test/test/${job}` })],
+      });
+    const twice = [1, 2].reduce<readonly Event[]>(
+      (events, job) => afterReading(events, [failing(job)]),
+      [waitingSince(-60)],
+    );
+
+    const { update } = decide([failing(3)], twice, 0, [pageRequest(-1)]);
+    expect(update?.items).toMatchObject([{ failures: 1, stuck: false }, { type: "request" }]);
+
+    const after = [...twice, event("workflow.trigger.fired", update ?? null, NODE)];
+    expect(itemsOf([failing(4)], after)).toMatchObject([{ failures: 2 }]);
+  });
+
+  test("a bot past its three rounds is heard again after a page request", () => {
+    const { log, snapshots } = readsAfter([bot1, bot1, bot1], [bot1]);
+    expect(itemsOf(snapshots, log)).toBeNull();
+    // written after the last round and before the bot's next comment
+    const { update } = decide(snapshots, log, 0, [pageRequest(-172)]);
+    expect(update?.items.map((item) => item.id)).toEqual(["comment 3", "request c1 0"]);
+  });
+
+  test("a page request the run was already sent still lets a bot past its rounds be heard", () => {
+    const { log, snapshots } = readsAfter([bot1, bot1, bot1], [bot1]);
+    // sent after the last round and before the bot's next comment
+    const sent = event(
+      "workflow.trigger.fired",
+      {
+        state: "open",
+        prs: [{ url: PR_URL, state: "open" }],
+        items: [{ type: "request", id: "request c1 0", comment: "c1", body: "Rename it." }],
+      },
+      { ...NODE, ts: timeAt(-172) },
+    );
+    expect(itemsOf(snapshots, [...log, sent])?.map((item) => item.id)).toEqual(["comment 3"]);
   });
 
   test("SC9025: a conflict is one item, and one with a new id once the base branch moves and it still conflicts", () => {

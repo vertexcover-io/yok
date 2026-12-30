@@ -125,6 +125,7 @@ export type PanelView = Readonly<{
 const YOK_STATUS: Readonly<Record<Comment["status"], string>> = {
   sent: "Sending",
   delivered: "Waiting for a reply",
+  requested: "Change requested",
   answered: "Answered",
   changed: "Changed",
   declined: "Declined",

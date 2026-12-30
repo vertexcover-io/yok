@@ -151,7 +151,7 @@ Rules for a whole run. There are two, both on by default.
 
 | Policy | When you turn it off |
 |---|---|
-| `interaction` | the agent decides for itself. Designs and plans are approved automatically. A step that truly needs a person fails the run, except in review, QA and fix steps, which may ask one question and wait. On Codex and in scheduled runs they fail too. |
+| `interaction` | the agent decides for itself; you can still ask it anything on the run's page. Designs and plans are approved automatically. A step that truly needs a person fails the run, except in review, QA and fix steps, which may ask one question and wait. On Codex and in scheduled runs they fail too. |
 | `learning` | yok suggests no learnings |
 
 ```yaml
@@ -184,7 +184,7 @@ pullRequest:
 | Key | What it sets |
 |---|---|
 | `checkEvery` | how often yok looks at the pull request. Default `2m`, at least `1m`. |
-| `waitAfterComment` | how long people must be quiet before their comments wake the run. Default `5m`, at most `30m`. A bot's comment waits for one `checkEvery` only. |
+| `waitAfterComment` | how long people must be quiet before their comments wake the run. Default `5m`, at most `30m`. A bot's comment waits for one `checkEvery` only. A change asked for on the run's page waits for neither. |
 
 Write a whole number, then `s` or `m`. A workflow's [`wait`](./workflow-file.md#wait) step can set its own, which win over these.
 

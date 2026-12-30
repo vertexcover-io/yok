@@ -35,8 +35,8 @@ import type { Vars } from "./api.ts";
 import { type ApiDeps, createApi } from "./app.ts";
 import { createYokClient } from "./client.ts";
 import {
-  deliverEndedRunQuestions,
-  ENDED_RUN_CHECK_MS,
+  deliverLeftQuestions,
+  LEFT_QUESTIONS_CHECK_MS,
   resumeDeliveries,
   stopDeliveries,
 } from "./delivery.ts";
@@ -249,11 +249,11 @@ export const startServer = async ({
   const viewerLog = log.child({ component: "viewer" });
   const deliveryDeps = { storage, providerFor, host, home, log: viewerLog };
   void resumeDeliveries(deliveryDeps);
-  const endedRunCheck = setInterval(() => {
-    deliverEndedRunQuestions(deliveryDeps).catch((error: unknown) =>
-      viewerLog.error({ err: error }, "ended runs' questions not checked"),
+  const leftQuestionsCheck = setInterval(() => {
+    deliverLeftQuestions(deliveryDeps).catch((error: unknown) =>
+      viewerLog.error({ err: error }, "left questions not checked"),
     );
-  }, ENDED_RUN_CHECK_MS);
+  }, LEFT_QUESTIONS_CHECK_MS);
   const triggersLog = log.child({ component: "triggers" });
   const stopping = new AbortController();
   const gitExec = execWithTimeout(CLONE_TIMEOUT_MS, { GIT_TERMINAL_PROMPT: "0" });
@@ -308,7 +308,7 @@ export const startServer = async ({
 
   const stop = async (): Promise<void> => {
     stopDeliveries();
-    clearInterval(endedRunCheck);
+    clearInterval(leftQuestionsCheck);
     await stopScheduler();
     await stopSessionSync();
     await closeSessionReaders();

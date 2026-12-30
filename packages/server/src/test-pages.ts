@@ -393,6 +393,14 @@ export const agentPanel = {
     await agentPanel.send().click();
     await agentPanel.card(words).waitFor();
   },
+  // Writes TEXT under the comment that holds WORDS, from its open card.
+  reply: async (words: string, text: string): Promise<void> => {
+    const card = agentPanel.card(words);
+    await card.getByRole("button", { name: "Reply", exact: true }).click();
+    await card.getByRole("textbox").fill(text);
+    await card.locator(".reply-box button").first().click();
+    await card.locator(".msg", { hasText: text }).waitFor();
+  },
   scrollTo: (top: number) =>
     page.locator("#threadsPanel").evaluate((panel, y) => panel.scrollTo(0, y), top),
   scrollTop: () => page.locator("#threadsPanel").evaluate((panel) => panel.scrollTop),

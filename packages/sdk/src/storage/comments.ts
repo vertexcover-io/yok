@@ -188,7 +188,7 @@ export const commentRepository = (db: Db): ICommentRepository => ({
       .where(
         and(
           eq(tables.comments.audience, "agent"),
-          inArray(tables.comments.status, ["sent", "delivered"]),
+          inArray(tables.comments.status, ["sent", "delivered", "requested"]),
         ),
       )
       .all()

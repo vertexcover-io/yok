@@ -27,7 +27,7 @@ export type DeliveryDeps = Readonly<{
   storage: IStorage;
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   host: ITerminalHost;
-  // the yok home the env and shim of a finished run's question call name
+  // the yok home the env and shim of a question's headless call name
   home: string;
   log: ILogger;
 }>;
@@ -48,8 +48,12 @@ export const readStateOrNull = (storage: IStorage, runId: string): Promise<State
 export const hasRunEnded = (state: State | null): boolean =>
   state !== null && !isRunLive(state.status);
 
-export const isAfterRun = async (storage: IStorage, runId: string): Promise<boolean> =>
-  hasRunEnded(await readStateOrNull(storage, runId));
+// A run that has ended, or waits on its trigger with its session closed, has no agent to type into:
+// its questions go to a headless call.
+const needsHeadlessCall = async (storage: IStorage, runId: string): Promise<boolean> => {
+  const state = await readStateOrNull(storage, runId);
+  return hasRunEnded(state) || (state !== null && findTriggerWait(state) !== undefined);
+};
 
 export const isAgentAlive = async (run: WorkflowRun, host: ITerminalHost): Promise<boolean> =>
   run.terminal !== null && (await host.find(run.terminal).isAlive());
@@ -77,19 +81,14 @@ export const deliverComments = async (
   if (run.name === null) return waiting("run has no name yet");
   const sent = (await deps.storage.comments.list(run.id)).filter(isWaitingForAgent);
   if (sent.length === 0) return { kind: "nothing" };
-  // An ended run's own agent is never typed into; its questions wait for another answerer.
-  if (await isAfterRun(deps.storage, run.id)) return { kind: "nothing" };
 
   // Not retried: yok resume schedules a delivery once the session is back, the next comment or
-  // reply on the run tries again, and once the run ends the minute check hands it on. A run waiting
-  // on a trigger has no session by design, and gets the comments when its session opens.
-  const state = await readStateOrNull(deps.storage, run.id);
+  // reply on the run tries again, and once the run ends or waits the minute check hands it on.
   if (run.terminal === null || !(await isAgentAlive(run, deps.host))) {
-    return state !== null && findTriggerWait(state) !== undefined
-      ? { kind: "nothing" }
-      : { kind: "failed", reason: "agent session is not running" };
+    return { kind: "failed", reason: "agent session is not running" };
   }
   const pane = deps.host.find(run.terminal);
+  const state = await readStateOrNull(deps.storage, run.id);
   if (state !== null && findOpenContextRun(state.nodeRuns) !== undefined) {
     return waiting("agent is clearing its context");
   }
@@ -127,8 +126,7 @@ export const lastDelivery = (runId: string): DeliveryOutcome | undefined => outc
 const attempt = async (runId: string, deps: DeliveryDeps): Promise<void> => {
   const run = await deps.storage.runs.findRun(runId);
   if (run === undefined) return;
-  // An ended run's questions are asked in a headless call, never typed into the run's own agent.
-  const outcome = (await isAfterRun(deps.storage, runId))
+  const outcome = (await needsHeadlessCall(deps.storage, runId))
     ? await deliverQuestions(run, deps)
     : await deliverComments(run, deps);
   outcomes.set(runId, outcome);
@@ -145,9 +143,8 @@ const attempt = async (runId: string, deps: DeliveryDeps): Promise<void> => {
 };
 
 // Attempts for one run queue behind each other, so a batch posted mid-delivery is not typed twice
-// and a finished run's questions are asked one call at a time: a question call lasts its whole
-// attempt. A run already waiting on a retry needs no second one. The last attempt in line clears
-// the entry.
+// and a run's questions are asked one call at a time: a question call lasts its whole attempt. A run
+// already waiting on a retry needs no second one. The last attempt in line clears the entry.
 export const scheduleDelivery = (runId: string, deps: DeliveryDeps): Promise<void> => {
   if (retries.has(runId)) return Promise.resolve();
   const next: Promise<void> = (attempts.get(runId) ?? Promise.resolve())
@@ -168,16 +165,17 @@ export const resumeDeliveries = async (deps: DeliveryDeps): Promise<void> => {
   }
 };
 
-export const ENDED_RUN_CHECK_MS = 60 * 1000;
+export const LEFT_QUESTIONS_CHECK_MS = 60 * 1000;
 
-// Checked once a minute by the server: nothing else schedules a delivery when a run ends, so a
-// question the run's agent never got or never answered, or one whose call the server stopped
-// during, would wait for the next comment. deliverQuestions picks which open ones are asked.
-export const deliverEndedRunQuestions = async (deps: DeliveryDeps): Promise<void> => {
+// Checked once a minute by the server: nothing else schedules a delivery when a run ends or starts
+// to wait, so a question the run's agent never got or never answered, or one whose call the server
+// stopped during, would wait for the next comment. deliverQuestions picks which open ones are asked,
+// and declines the requests an ended run left.
+export const deliverLeftQuestions = async (deps: DeliveryDeps): Promise<void> => {
   for (const runId of await deps.storage.comments.listRunsWithOpenAgentComments()) {
     const run = await deps.storage.runs.findRun(runId);
     if (run === undefined || run.name === null) continue;
-    if (await isAfterRun(deps.storage, runId)) void scheduleDelivery(runId, deps);
+    if (await needsHeadlessCall(deps.storage, runId)) void scheduleDelivery(runId, deps);
   }
 };
 

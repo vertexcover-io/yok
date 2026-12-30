@@ -143,7 +143,7 @@ export interface ICommentRepository {
   // marks the comments still open as typed now, and returns them; one whose thread grew since stays
   // as it was
   markDelivered(runId: string, delivered: readonly Comment[]): Promise<readonly Comment[]>;
-  // the runs holding an agent comment still sent or delivered
+  // the runs holding an agent comment still sent, delivered or requested
   listRunsWithOpenAgentComments(): Promise<readonly string[]>;
   // Only for `yok import-files`: keeps the old comment ids, skipping one already stored; each goes
   // on its file's newest artifacts row, made when there is none.

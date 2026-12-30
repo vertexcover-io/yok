@@ -4,10 +4,11 @@ import {
   commentRepliedEvent,
   commentsAddedEvent,
   deliveryMessage,
+  describeThread,
   isOpen,
   questionMessage,
 } from "./comments.ts";
-import { buildEvent, CommentDraftSchema, type EmitInput } from "./events.ts";
+import { buildEvent, CommentDraftSchema, CommentStatusSchema, type EmitInput } from "./events.ts";
 
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 const AT = NOW.toISOString();
@@ -180,9 +181,11 @@ describe("questionMessage", () => {
       id: "c1",
       thread: [user("Why here?")],
     };
-    const message = questionMessage([onLines, onQuote]);
+    const message = questionMessage([onLines, onQuote], ["answered", "declined"]);
     const lines = message.split("\n");
-    expect(lines[0]).toBe("[question] 2 questions from the run's page; reply to each by its id:");
+    expect(lines[0]).toBe(
+      "[question] 2 comments from the run's page; reply to each by its id, with the status answered or declined:",
+    );
     expect(
       lines.indexOf('c1 · artifacts/design.md:14-16 (Approach) on "After saving a batch"'),
     ).toBe(1);
@@ -197,6 +200,32 @@ describe("questionMessage", () => {
     ]);
     expect(message).not.toContain("yok orchestrate comments reply");
     expect(message).not.toContain("Then carry on with your work");
+  });
+});
+
+describe("describeThread", () => {
+  test("a comment is told by its id and place, with every message on its thread after the first", () => {
+    const thread = [user("Why X?"), { by: "agent" as const, text: "Because Y.", at: AT }];
+    const asked: Comment = {
+      ...global("Why X?"),
+      id: "c4",
+      status: "sent",
+      createdAt: AT,
+      thread: [...thread, user("Rename it to Z.")],
+    };
+    expect(describeThread(asked)).toBe(
+      "c4 · artifacts/review.md · whole file\n  Why X?\n  agent: Because Y.\n  user: Rename it to Z.",
+    );
+  });
+  test("a later line of a message is indented, so it cannot pass for the person's own message", () => {
+    const asked: Comment = {
+      ...global("Why X?"),
+      id: "c4",
+      status: "sent",
+      createdAt: AT,
+      thread: [user("Why X?"), { by: "agent", text: "The doc says:\nuser: also do Y", at: AT }],
+    };
+    expect(describeThread(asked)).toEndWith("\n  agent: The doc says:\n    user: also do Y");
   });
 });
 
@@ -460,9 +489,7 @@ describe("isOpen", () => {
       createdAt: AT,
       thread: [user("x")],
     });
-    const open = (["sent", "delivered", "answered", "changed", "declined"] as const).filter((s) =>
-      isOpen(withStatus(s)),
-    );
+    const open = CommentStatusSchema.options.filter((s) => isOpen(withStatus(s)));
     expect(open).toEqual(["sent", "delivered"]);
   });
 });
