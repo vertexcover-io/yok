@@ -1271,6 +1271,101 @@ describe("a run's page", () => {
   );
 
   test(
+    "an open thread keeps its header at the top while its answer scrolls, with the question once that is out of view, and only its arrow closes it, back at its top",
+    async () => {
+      const app = await start({ gated: true });
+      const asha = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      const run = await addAnsweredRun(app);
+      const more = { artifactId: null, kind: "global", text: "Why a new column?" } as const;
+      await app.storage.comments.add(run.id, [{ ...more, audience: "agent" }], {
+        userId: asha,
+        runState: "running",
+      });
+      await app.signIn(asha);
+
+      const boxOf = async (target: Locator) => {
+        const box = await target.boundingBox();
+        if (box === null) throw new Error("not on screen");
+        return { ...box, bottom: box.y + box.height };
+      };
+      const panelTop = async () => (await boxOf(page.locator("#threadsPanel"))).y;
+      const tabsEnd = async () => (await boxOf(page.locator(".threads-tabs"))).bottom;
+      const header = agentPanel.header("Why small?");
+      const asked = agentPanel.askedInHeader("Why small?");
+      // how far something stands under what sticks over it
+      const gapUnder = async (end: () => Promise<number>, target = header) =>
+        Math.round((await boxOf(target)).y - (await end()));
+      const card = agentPanel.card("Why small?");
+      const isExpanded = () => agentPanel.thread("Why small?").getAttribute("aria-expanded");
+      // the page keeps what was opened until it loads again
+      const load = async (address?: string) => {
+        await runPage.open(app.origin, run.id, address);
+        await runPage.reload();
+      };
+      const openAnswer = async () => {
+        await agentPanel.replies("Why small?").click();
+        await agentPanel.card("Why small?").getByRole("button", { name: "Show more" }).click();
+      };
+
+      for (const size of [
+        { width: 1280, height: 800 },
+        { width: 390, height: 844 },
+      ]) {
+        await page.setViewportSize(size);
+        await load("#artifacts/design.md");
+        if (size.width < 860) await agentPanel.strip().click();
+        await openAnswer();
+        const answer = agentPanel.card("Why small?").locator(".replies li");
+        await agentPanel.scrollTo(0);
+        await expectPage(asked).toBeHidden();
+
+        // no team comment yet, so no tabs
+        await agentPanel.scrollTo(500);
+        await expectPage(asked).toBeVisible();
+        await becomes(() => gapUnder(panelTop), 0);
+        await answer.nth(25).click();
+        await answer.nth(25).dblclick();
+        await header.click({ position: { x: 30, y: 10 } });
+        expect(await isExpanded()).toBe("true");
+
+        await agentPanel.thread("Why small?").click();
+        expect(await isExpanded()).toBe("false");
+        await becomes(() => gapUnder(panelTop, card), 0);
+        await expectPage(asked).toBeHidden();
+      }
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await app.storage.comments.add(run.id, [{ ...more, text: "Note", audience: "team" }], {
+        userId: asha,
+        runState: "running",
+      });
+      await load("#artifacts/design.md");
+      await agentPanel.tab("agent").click();
+      await openAnswer();
+      await agentPanel.scrollTo(500);
+      await becomes(() => gapUnder(tabsEnd), 0);
+      await agentPanel.thread("Why small?").click();
+      await becomes(() => gapUnder(tabsEnd, card), 0);
+
+      // from the run's page the thread stands under the heading of its tab, which sticks too
+      await load();
+      await agentPanel.tab("agent").click();
+      await agentPanel.seeAll().click();
+      await openAnswer();
+      await agentPanel.scrollTo(600);
+      const groupEnd = async () => (await boxOf(page.locator(".panel-group").first())).bottom;
+      await becomes(() => gapUnder(groupEnd), 0);
+      expect((await boxOf(page.locator(".panel-group").first())).y).toBe(await tabsEnd());
+      await agentPanel.thread("Why small?").click();
+      await becomes(() => gapUnder(groupEnd, card), 0);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
     "on a phone the comments stand in a sheet that a floating button, a mark or a comment just sent opens and Go to text closes, and a conversation fills the screen above the keyboard",
     async () => {
       const app = await start();

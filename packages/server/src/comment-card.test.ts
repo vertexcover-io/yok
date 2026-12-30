@@ -498,15 +498,16 @@ describe("a card drawn in a browser", () => {
     );
   const cardOn = (page: Page, id: string) => {
     const card = page.locator(`.card[data-cid="${id}"]`);
-    const line = card.locator(".fold-line");
+    const arrow = card.locator(".card-fold");
     return {
       card,
-      line,
+      line: card.locator(".fold-line"),
+      arrow,
       replies: card.locator(".replies .msg:not(.awaited)"),
       buttons: card.locator(".card-foot button"),
       reply: card.getByRole("button", { name: "Reply", exact: true }),
       box: card.getByRole("textbox"),
-      isOpen: async () => (await line.getAttribute("aria-expanded")) === "true",
+      isOpen: async () => (await arrow.getAttribute("aria-expanded")) === "true",
     };
   };
   const onPage = async (run: (page: Page) => Promise<void>, posts: string[] = []) => {
@@ -525,11 +526,11 @@ describe("a card drawn in a browser", () => {
     ["agent", agentThread("t", 4), "4", "Agent"],
     ["team", githubThread("t"), "1", "sam"],
   ] as const)(
-    "on the %s tab a thread shows its first message and how many replies it has, and its line opens and closes it by mouse and by keyboard",
+    "on the %s tab a thread shows its first message and how many replies it has, its line opens it and goes, and its arrow opens and closes it by mouse and by keyboard",
     (tab, thread, count, last) =>
       onPage(async (page) => {
         await drawPanel(page, { [tab]: [thread] }, tab);
-        const { card, line, replies, buttons, isOpen } = cardOn(page, "t");
+        const { card, line, arrow, replies, buttons, isOpen } = cardOn(page, "t");
         await expectPage(card.locator(".msg")).toHaveCount(1);
         await becomes(async () => [await isOpen(), await buttons.count()], [false, 0]);
         await expectPage(line).toContainText(count);
@@ -538,57 +539,38 @@ describe("a card drawn in a browser", () => {
         await line.click();
         await becomes(async () => [await isOpen(), await replies.count()], [true, Number(count)]);
         await expectPage(buttons).not.toHaveCount(0);
-        await expectPage(line.locator(".who")).toHaveCount(0);
-        await line.click();
+        await expectPage(line).toBeHidden();
+        await arrow.click();
         await becomes(async () => [await isOpen(), await replies.count()], [false, 0]);
+        await expectPage(line).toBeVisible();
 
+        // the line goes as it opens the thread, so the keyboard moves on to the arrow
         await line.focus();
         await page.keyboard.press("Enter");
+        await expectPage(arrow).toBeFocused();
         expect(await isOpen()).toBe(true);
         await page.keyboard.press("Space");
         expect(await isOpen()).toBe(false);
+        await page.keyboard.press("Enter");
+        expect(await isOpen()).toBe(true);
       }),
   );
 
-  test("a press on a thread's first line or its words opens and closes it, and a press on a link, a control or selected words does not", () =>
+  test("a press on a thread's header, its words, its answer or the space around them neither opens nor closes it, nor goes to its place", () =>
     onPage(async (page) => {
-      const linked = {
-        ...agentThread("t", 1),
-        messages: agentThread("t", 1).messages.map((m) => ({
-          ...m,
-          html: '<p>Some words <a href="https://example.com/">a link</a></p>',
-        })),
+      await drawPanel(page, { agent: [agentThread("t", 2)] }, "agent");
+      const { card, arrow, isOpen } = cardOn(page, "t");
+      const pressAll = async (selectors: readonly string[]): Promise<void> => {
+        for (const selector of selectors) await card.locator(selector).first().click();
+        await card.dispatchEvent("click");
       };
-      await page.route("https://example.com/**", (route) => route.abort());
-      await drawPanel(page, { agent: [linked] }, "agent");
-      const { card, line, reply, box, isOpen } = cardOn(page, "t");
-      await card.locator(".card-head").click();
-      expect(await isOpen()).toBe(true);
-      await card
-        .locator(".md")
-        .first()
-        .click({ position: { x: 5, y: 5 } });
+      const outside = [".card-names", ".byline", ".md"];
+      await pressAll(outside);
       expect(await isOpen()).toBe(false);
-
-      await card.locator("a").first().click();
-      expect(await isOpen()).toBe(false);
-      await card
-        .locator(".md p")
-        .first()
-        .dblclick({ position: { x: 10, y: 5 } });
-      const before = await isOpen();
-      await becomes(() => page.evaluate(() => getSelection()?.toString().trim() !== ""), true);
-      await card.locator(".md p").first().dispatchEvent("click");
-      expect(await isOpen()).toBe(before);
-      // the line is a button of its own, whatever is selected
-      await line.press("Enter");
-      expect(await isOpen()).toBe(!before);
-      await page.evaluate(() => getSelection()?.removeAllRanges());
-
-      if (!(await isOpen())) await card.locator(".card-head").click();
-      await reply.click();
-      await box.click();
+      await arrow.click();
+      await pressAll([...outside, ".replies", ".replies .md", ".replies .byline"]);
       expect(await isOpen()).toBe(true);
+      expect(await page.title()).toBe("");
     }));
 
   test("a waiting thread is open and stays open once its answer comes, also while the other tab was on screen", () =>
@@ -604,6 +586,7 @@ describe("a card drawn in a browser", () => {
       await becomes(async () => [await second.isOpen(), await second.replies.count()], [true, 2]);
       // nothing of it can fold yet, so this press must not hide the answer
       await first.card.locator(".card-head").click();
+      await expectPage(first.arrow).toHaveCount(0);
 
       const unseen = agentThread("unseen", 0, { status: "sent" });
       await drawPanel(page, { agent: [waiting, more, unseen] }, "team");
@@ -627,9 +610,9 @@ describe("a card drawn in a browser", () => {
   test("a thread a person closed while it waited stays closed when the answer comes, and opens for the next wait", () =>
     onPage(async (page) => {
       const waiting = agentThread("t", 1, { status: "sent" });
-      const { line, isOpen } = cardOn(page, "t");
+      const { arrow, isOpen } = cardOn(page, "t");
       await drawPanel(page, { agent: [waiting] }, "agent");
-      await line.click();
+      await arrow.click();
       await drawPanel(page, { agent: [waiting] }, "agent");
       expect(await isOpen()).toBe(false);
       await drawPanel(page, { agent: [agentThread("t", 2)] }, "agent");
@@ -640,7 +623,7 @@ describe("a card drawn in a browser", () => {
 
   test("a redraw keeps an open thread, the typed words and the keyboard's place, and typed words hold the thread open", () =>
     onPage(async (page) => {
-      const { card, line, reply, box, isOpen } = cardOn(page, "t");
+      const { card, line, arrow, reply, box, isOpen } = cardOn(page, "t");
       const redraw = (replies: number) =>
         drawPanel(page, { agent: [agentThread("t", replies), agentThread("other", 1)] }, "agent");
       const holdsFocus = (selector: string) =>
@@ -649,10 +632,10 @@ describe("a card drawn in a browser", () => {
       await line.focus();
       await page.keyboard.press("Enter");
       await redraw(2);
-      expect([await isOpen(), await holdsFocus(".fold-line")]).toEqual([true, true]);
+      expect([await isOpen(), await holdsFocus(".card-fold")]).toEqual([true, true]);
       expect(await cardOn(page, "other").isOpen()).toBe(false);
 
-      await page.keyboard.press("Tab");
+      await reply.focus();
       await redraw(3);
       expect(await reply.evaluate((node) => node === document.activeElement)).toBe(true);
       await page.keyboard.press("Enter");
@@ -665,17 +648,17 @@ describe("a card drawn in a browser", () => {
       await page.keyboard.type(" typed");
       await expectPage(box).toHaveValue("half typed");
 
-      await line.click();
+      await arrow.click();
       await becomes(async () => [await isOpen(), await box.inputValue()], [true, "half typed"]);
     }));
 
   test("closing a thread puts its empty reply box away", () =>
     onPage(async (page) => {
-      const { line, reply, box, isOpen } = cardOn(page, "t");
+      const { line, arrow, reply, box, isOpen } = cardOn(page, "t");
       await drawPanel(page, { agent: [agentThread("t", 1)] }, "agent");
       await line.click();
       await reply.click();
-      await line.click();
+      await arrow.click();
       await becomes(async () => [await isOpen(), await box.count()], [false, 0]);
       await line.click();
       await becomes(async () => [await isOpen(), await box.count()], [true, 0]);
@@ -708,8 +691,9 @@ describe("a card drawn in a browser", () => {
       await drawPanel(page, { agent: threads }, "agent");
       expect(await cardOn(page, "t").isOpen()).toBe(true);
       for (const id of ["bare", "done"]) {
-        const { card, line, buttons } = cardOn(page, id);
+        const { card, line, arrow, buttons } = cardOn(page, id);
         await becomes(async () => [await line.count(), await card.locator(".msg").count()], [0, 1]);
+        await expectPage(arrow).toHaveCount(0);
         await expectPage(buttons).not.toHaveCount(0);
         await card.locator(".card-head").click();
       }

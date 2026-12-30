@@ -331,8 +331,13 @@ export const agentPanel = {
   askPlace: () => page.locator("#askPlace"),
   askQuote: () => page.locator("#askQuote"),
   askOfWhole: () => page.locator("#askDrop"),
-  // the line that opens and closes a comment's replies
-  thread: (words: string) => agentPanel.card(words).locator(".fold-line"),
+  // the arrow that opens and closes a comment's replies
+  thread: (words: string) => agentPanel.card(words).locator(".card-fold"),
+  // the line of a closed one that says how many it has, and opens it
+  replies: (words: string) => agentPanel.card(words).locator(".fold-line"),
+  header: (words: string) => agentPanel.card(words).locator(".card-head"),
+  // the question, which the header of an open one shows once it has scrolled away
+  askedInHeader: (words: string) => agentPanel.card(words).locator(".card-asked"),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
   // how long a question has waited, on its card
   waited: (words: string) => agentPanel.card(words).getByRole("timer"),
