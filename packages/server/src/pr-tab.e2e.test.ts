@@ -759,6 +759,25 @@ describe("PR tab in a browser", () => {
     await shows("IC_2", "team", "One more thing.");
   }, 60000);
 
+  test("a reader who goes to another tab while GitHub is read for a comment's address stays there, and hears nothing of it", async () => {
+    const held = Promise.withResolvers<PRDiscussion>();
+    discussionOf = () => held.promise;
+    discussionReads = 0;
+    try {
+      await load("IC_1");
+      await waitFor(() => discussionReads > 0);
+      await page.locator("#tabActivity").click();
+      discussion = { threads: [], comments: [prComment("IC_1", "Nice work.", 80)], reviews: [] };
+      held.resolve(discussion);
+      await becomes(teamCount, "1");
+      await expectPage(page.locator("#activityPane")).toBeVisible();
+      await expectPage(page.locator(".notice")).toHaveCount(0);
+      await expectPage(page).toHaveURL(`${origin}/runs/asked#activity`);
+    } finally {
+      discussionOf = readDiscussion;
+    }
+  }, 30000);
+
   test("the address of a comment in the run's second repository opens that repository on its line", async () => {
     const onBeta = prThread({
       id: "PRRT_BETA",
