@@ -1501,6 +1501,22 @@ describe("a run's page", () => {
       await agentPanel.card("And why now?").scrollIntoViewIfNeeded();
       await notices.isGone("And why now?");
 
+      // scrolled until no more of an open thread shows than its header, which covers what lands there
+      const long = await ask("And at length?", true);
+      await agentPanel.card("And at length?").waitFor();
+      await answer(long, LONG_ANSWER);
+      await agentPanel.card("Reason 60 to start small").waitFor();
+      await agentPanel.card("Why small?").evaluate((card) => {
+        const [panel, head] = [card.closest("#threadsPanel"), card.querySelector(".card-head")];
+        if (!panel || !head) throw new Error("the thread is not in the panel");
+        const end = panel.getBoundingClientRect().top + head.getBoundingClientRect().height;
+        panel.scrollTop += card.getBoundingClientRect().bottom - end;
+      });
+      await answer(onFile, "Under the header.");
+      await notices.link("Why small?").click();
+      await notices.isGone("Why small?");
+      await agentPanel.isInView("Under the header.");
+
       // a hidden browser tab shows it to nobody
       const setTab = (state: "hidden" | "visible") =>
         page.evaluate((now) => {
