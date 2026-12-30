@@ -1730,6 +1730,19 @@ describe("orchestrate pr", () => {
     expect(JSON.parse(ran.stdout)).toEqual({ url: "https://github.com/o/r/pull/7#issuecomment-1" });
     expect(readFileSync(posted, "utf8")).toBe(`[yok]: ${text}`);
 
+    const both = [
+      "pr",
+      "comment",
+      "7",
+      "--body",
+      "x",
+      "--answer",
+      "IC_1",
+      "--reply-to",
+      "https://x",
+    ];
+    expect(orchestrate(repo, tempDir(), both, env).code).toBe(1);
+
     const emptyPosted = join(tempDir(), "posted.md");
     const empty = ["pr", "comment", "7", "--body", "-"];
     const refused = orchestrate(repo, tempDir(), empty, ghCommenting(emptyPosted), "");

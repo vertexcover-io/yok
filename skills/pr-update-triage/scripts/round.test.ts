@@ -26,8 +26,8 @@ const output = {
   conflicts: [{ repo: "r", base: "main" }],
   fixes: [fix],
   answers: [
-    { itemId: "check 2", pr: PR, replyTo: null, text: "`CI / lint` fails on main too." },
-    { itemId: "check 3", pr: PR, replyTo: null, text: null },
+    { itemId: "check 2", pr: PR, text: "`CI / lint` fails on main too." },
+    { itemId: "check 3", pr: PR, text: null },
   ],
 };
 

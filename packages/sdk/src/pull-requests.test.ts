@@ -14,6 +14,7 @@ import * as sdkInternal from "@yok/sdk/internal";
 import type { Exec } from "./check.ts";
 import { execWithTimeout } from "./process.ts";
 import {
+  answerComment,
   bitbucketAccount,
   callBitbucket,
   checkoutPullRequest,
@@ -22,6 +23,7 @@ import {
   openGitHost,
   openGitHostForUrl,
   type PRCheck,
+  type PRDiscussion,
   type PullRequest,
   parseBitbucketRemote,
   pullRequestConflicts,
@@ -2178,5 +2180,86 @@ describe("which config picks the host", () => {
     if (!viewed.ok) throw new Error(viewed.error);
     expect(viewed.value).toMatchObject({ repo: "other/app", state: "open", branch: "feat" });
     expect(sent[0]).toBe(`${other}/pullrequests/5`);
+  });
+});
+
+describe("answerComment", () => {
+  const said = (id: string, body: string) => ({
+    id,
+    author: "sam",
+    trusted: true,
+    byYok: false,
+    body,
+    url: `https://github.com/o/r/pull/7#${id}`,
+    createdAt: "2026-12-30T10:00:00Z",
+  });
+  const { url: _, ...review } = said("PRR_1", "\n@pat rename total to sum\neverywhere");
+  const discussion: PRDiscussion = {
+    threads: [
+      {
+        id: "PRRT_1",
+        path: "a.ts",
+        line: 1,
+        startLine: null,
+        originalLine: 1,
+        side: "new",
+        onFile: false,
+        originalCommit: "a".repeat(40),
+        diffHunk: "",
+        outdated: false,
+        resolved: false,
+        comments: [said("discussion_r1", "add a check"), said("discussion_r2", "and a test")],
+      },
+    ],
+    comments: [said("IC_1", "why a map?")],
+    reviews: [{ ...review, state: "COMMENTED" }],
+  };
+  // A host with that discussion, and what it is asked to post.
+  const listen = async (commentId: string) => {
+    const opened = await openGitHost(makeRepo(""), {
+      exec: async () => ({ code: 1, stdout: "", stderr: "no gh here" }),
+    });
+    if (!opened.ok) throw new Error(opened.error);
+    const posted: (readonly [string, string | undefined])[] = [];
+    const host: IPullRequests = {
+      ...opened.value,
+      discussion: async () => ({ ok: true, value: discussion }),
+      comment: async (_pr, body, replyTo) => {
+        posted.push([body, replyTo]);
+        return { ok: true, value: "https://github.com/o/r/pull/7#new" };
+      },
+    };
+    return { result: await answerComment(host, "7", commentId, "Done."), posted };
+  };
+
+  test.each<[string, string, string, string | undefined]>([
+    [
+      "a later comment of a review thread is answered in that thread",
+      "discussion_r2",
+      "Done.",
+      "https://github.com/o/r/pull/7#discussion_r1",
+    ],
+    [
+      "a conversation comment gets a new comment that quotes it",
+      "IC_1",
+      "\n\n> why a map?\n\nDone.",
+      undefined,
+    ],
+    [
+      "a review's summary gets one that quotes its first line and tags nobody",
+      "PRR_1",
+      "\n\n> pat rename total to sum\n\nDone.",
+      undefined,
+    ],
+  ])("%s", async (_name, commentId, body, replyTo) => {
+    const { result, posted } = await listen(commentId);
+    expect(result).toEqual({ ok: true, value: "https://github.com/o/r/pull/7#new" });
+    expect(posted).toEqual([[body, replyTo]]);
+  });
+
+  test("an id the pull request does not have is an error that names it, and posts nothing", async () => {
+    const { result, posted } = await listen("IC_9");
+    expect(result).toEqual({ ok: false, error: "pull request 7 has no comment IC_9" });
+    expect(posted).toEqual([]);
   });
 });

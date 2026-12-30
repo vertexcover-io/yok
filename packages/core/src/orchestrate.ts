@@ -6,6 +6,7 @@ import {
   type AgentType,
   AgentTypeSchema,
   type ArtifactRef,
+  answerComment,
   checkoutPullRequest,
   createGit,
   diffPullRequest,
@@ -1171,11 +1172,17 @@ const prCommand = () => {
     .argument("<pr>", PR_HELP)
     .requiredOption("--body <text>", "the comment; - reads stdin")
     .option("--reply-to <url>", "a review-thread comment's link: the reply goes inside that thread")
+    .option("--answer <id>", "the id of the comment or review it answers; yok finds the place")
     .action(async (number, opts) => {
+      if (opts.answer !== undefined && opts.replyTo !== undefined) {
+        return fail("pr comment takes --answer or --reply-to, not both");
+      }
       const body = await readValue(opts.body);
       if (body.trim() === "") return fail("pr comment needs a non-empty --body");
       await withHost(async (host) => {
-        const posted = await host.comment(number, body, opts.replyTo);
+        const posted = await (opts.answer === undefined
+          ? host.comment(number, body, opts.replyTo)
+          : answerComment(host, number, opts.answer, body));
         return posted.ok ? { ok: true, value: { url: posted.value } } : posted;
       });
     });

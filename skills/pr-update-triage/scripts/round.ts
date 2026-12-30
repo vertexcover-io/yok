@@ -17,8 +17,6 @@ export const PrUpdateTriageOutputSchema = z.strictObject({
     z.strictObject({
       itemId: NonEmptyStringSchema,
       pr: z.url(),
-      // the comment to answer in its thread, or null for the round's summary
-      replyTo: z.url().nullable(),
       // the words to post, or null for what the fix step did with that item
       text: z.string().nullable(),
     }),

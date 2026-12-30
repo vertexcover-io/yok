@@ -133,6 +133,18 @@ describe("toFacts", () => {
     expect(result.reviews.map((item) => item.body)).toEqual(["Looks close, see threads"]);
   });
 
+  test("a review's summary, a comment and a thread's comment each come with the id an answer names", () => {
+    const result = facts({
+      threads: [thread("a.ts", [note("rename x")])],
+      comments: [note("why a map?")],
+      reviews: [review("rename total")],
+    });
+
+    expect(result.reviews[0]?.id).toBe("PRR_1");
+    expect(result.comments[0]?.id).toBe(note("").id);
+    expect(result.threads[0]?.comments[0]?.id).toBe(note("").id);
+  });
+
   test("SC52: a thread counts once a writer is in it; other people's threads, comments and reviews go to fromOthers", () => {
     const result = facts({
       threads: [
@@ -331,9 +343,9 @@ describe("PrTriageOutputSchema", () => {
   });
 
   test.each([
-    ["without a link, as before", true, {}],
-    ["with its comment's link", true, { url: "https://github.com/o/r/pull/42#discussion_r1" }],
-    ["with a url that is no link", false, { url: "comment 1" }],
+    ["with nobody's comment behind it", true, {}],
+    ["with its comment's id", true, { commentId: "PRR_1" }],
+    ["with an empty id", false, { commentId: "" }],
   ])("SC9029: a work list whose item comes %s is accepted: %p", (_name, accepted, item) => {
     expect(PrTriageOutputSchema.safeParse(triaged(item)).success).toBe(accepted);
   });

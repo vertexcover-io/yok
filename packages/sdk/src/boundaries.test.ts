@@ -143,6 +143,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "WorkspaceRepositoryRemovedEvent",
   "WorkspaceSchema",
   "YOK_PREFIX",
+  "answerComment",
   "answers",
   "bitbucketAccount",
   "bitbucketStatusError",

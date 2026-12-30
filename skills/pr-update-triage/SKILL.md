@@ -126,10 +126,10 @@ does not do that here.
    all. List the checks with `askUser` last: `fix` works its list in order, so everything else is
    done before it asks.
 8. **Write the answers.** Each has `itemId`, `pr` and:
-   - for a check step 5 leaves with an answer, `replyTo` null and `text`: the check's name and why
+   - for a check step 5 leaves with an answer, `text`: the check's name and why
      it is left, in one or two sentences. A check with `askUser` also gets one, with `text` null,
      so the reply says what came of it;
-   - for a comment, `replyTo` its `url` and `text`: the exact words to post, in a few plain
+   - for a comment, `text`: the exact words to post, in a few plain
      sentences, or null when the answer is what the fix step did.
 
    Name people by login without `@`.

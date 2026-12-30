@@ -1563,6 +1563,31 @@ export const pullRequestConflicts = (
     return (await exitCodeOf(exec, cwd, "git", args, [0, 1])) === 1;
   });
 
+// A blank line first, so the quote does not run on from YOK_PREFIX. No @, so it tags nobody.
+const quoteFirstLine = (body: string): string => {
+  const line = body.split("\n").find((text) => text.trim() !== "") ?? "";
+  return `\n\n> ${line.trim().replaceAll("@", "")}\n\n`;
+};
+
+// Answers a comment or a review where it was made: in its thread, or, having none, in a new comment
+// that quotes it. The thread is named by its first comment, the only one GitHub takes replies to.
+export const answerComment = (
+  host: IPullRequests,
+  pr: string,
+  commentId: string,
+  body: string,
+): Promise<Result<string>> =>
+  attempt(async () => {
+    const { threads, comments, reviews } = unwrap(await host.discussion(pr));
+    const thread = threads.find((one) => one.comments.some(({ id }) => id === commentId));
+    if (thread !== undefined) {
+      return unwrap(await host.comment(pr, body, thread.comments[0]?.url));
+    }
+    const asked = [...comments, ...reviews].find(({ id }) => id === commentId);
+    if (asked === undefined) throw new Error(`pull request ${pr} has no comment ${commentId}`);
+    return unwrap(await host.comment(pr, `${quoteFirstLine(asked.body)}${body}`));
+  });
+
 // Switches cwd to the pull request's branch, tracking origin's, as gh pr checkout did.
 export const checkoutPullRequest = (
   host: IPullRequests,

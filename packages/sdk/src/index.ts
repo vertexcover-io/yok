@@ -269,6 +269,7 @@ export {
   stopRunningOnSignal,
 } from "./process.ts";
 export {
+  answerComment,
   type BitbucketRepo,
   bitbucketAccount,
   bitbucketStatusError,
