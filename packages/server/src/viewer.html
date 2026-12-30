@@ -741,12 +741,32 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
 .add { color: var(--ok); }
 .rem { color: var(--del); }
 .pr-body { min-width: 0; max-height: var(--pane-h); overflow: auto; }
-.pr-layout.no-files, .pr-pane[data-tab="description"] .pr-layout { grid-template-columns: minmax(0, 1fr); }
-.pr-layout.no-files :is(.pr-files, .pr-grip), .pr-pane[data-tab="description"] :is(.pr-code-only, .pr-files, .pr-grip, .pr-diffs), .pr-pane[data-tab="code"] .pr-desc-pane { display: none; }
+.pr-layout.no-files, .pr-pane:not([data-tab="code"]) .pr-layout { grid-template-columns: minmax(0, 1fr); }
+.pr-layout.no-files :is(.pr-files, .pr-grip), .pr-pane:not([data-tab="code"]) :is(.pr-code-only, .pr-files, .pr-grip, .pr-diffs), .pr-pane:not([data-tab="description"]) .pr-desc-pane, .pr-pane:not([data-tab="commits"]) .pr-commits { display: none; }
+/* commits that undo each other leave no change to show */
+.pr-diffs:empty::before { content: "No changes"; color: var(--muted); }
 .pr-desc-pane { max-width: 740px; }
 .pr-desc-pane > .button { margin: 14px 0; }
 .pr-about { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
 .doc.pr-desc-body { padding: 0; }
+/* the branch's commits: the page draws them again itself where the reader is, so the browser does not also move them */
+.pr-commits { overflow-anchor: none; }
+.uncommitted { margin: 0 0 14px; padding: 10px 16px; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 2px; background: var(--panel); }
+.commits-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 14px; color: var(--muted); }
+.table .commits-head + .commit { border-top: 0; }
+.commit { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 11px 16px; }
+.commit.can-open { cursor: pointer; }
+.commit.can-open:hover { background: var(--panel); }
+.commit :is(.commit-arrow, .commit-title) { align-self: baseline; }
+.commit-title { grid-area: 1 / 2; padding: 0; border: 0; background: none; color: var(--fg); font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.commit-arrow { grid-area: 1 / 1; color: var(--faint); font-size: 12px; }
+.commit-by { grid-area: 2 / 2; font-size: 14px; color: var(--muted); }
+.commit-id { grid-area: 1 / 3 / 3; display: flex; align-items: center; gap: 4px; margin-left: 8px; }
+.commit-id code { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+/* over its button, where the pager does not cover it */
+.commit [data-tip]::after { top: auto; bottom: calc(100% + 6px); }
+.commit-message { grid-area: 3 / 2 / 4 / 4; margin: 8px 0 2px; padding-left: 12px; border-left: 2px solid var(--line); font-size: 15px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; cursor: auto; }
+.commit-message .link { display: table; margin-top: 8px; }
 .pr-detail > .empty { border: 1px solid var(--line); border-radius: 2px; }
 @container work (max-width: 660px) {
   .pr-layout { grid-template-columns: minmax(0, 1fr); }
@@ -811,6 +831,12 @@ button.folder:hover { color: var(--fg); }
   .whole-foot { padding: 12px 18px 14px; }
   .doc-head { position: static; }
   .files, .doc-pane, .sessions-pane, .ses-rail, .pr-files, .pr-body { max-height: none; }
+  /* a box that could scroll would keep the header and the pager to itself */
+  .pr-pane[data-tab="commits"] .pr-body { overflow: visible; }
+  /* the bar is a few pixels less than --bar-h: no row shows between the two */
+  .commits-head { top: var(--bar-h); box-shadow: 0 -4px var(--bg); }
+  /* clear of the Comments button, which floats over the page's right corner */
+  .pr-commits .pager { flex-wrap: wrap; justify-content: flex-start; gap: 6px 12px; padding-right: 150px; }
   .terminal-pane { height: max(420px, calc(100vh - 230px)); }
 }
 @keyframes sheet-in { from { transform: translateY(60px); opacity: 0; } }
@@ -829,6 +855,7 @@ button.folder:hover { color: var(--fg); }
   .ses-calls :is(td.ses-sum, td.ses-because) { grid-column: 1 / -1; order: 1; width: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .pr-split .button { min-height: 44px; }
   .pr-split .pr-merge-arrow { width: 44px; }
+  .pr-commits .pager span { flex: 1 0 100%; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
 }
 /* With room for it the page stands still: one line for the run, its tabs, and boxes that scroll alone. */

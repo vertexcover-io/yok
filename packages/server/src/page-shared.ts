@@ -50,6 +50,10 @@ export const fetchWhenUp = async (path: string, waitMs = 1000): Promise<Response
 export const checkSignedIn = (): Promise<unknown> =>
   fetchSignedIn("/api/me").catch(() => undefined);
 
+// What the Code tab shows of a repository. Only a pull request has a description.
+export type CodePart = "description" | "code" | "commits";
+const PART_WORDS: Readonly<Record<string, CodePart>> = { files: "code", commits: "commits" };
+
 // Where a reader stands on a run's page, which its address names so that a reload, a shared link and
 // Back all open the same place. `log` is a session's id, with a subagent's id after a slash.
 export type RunPlace = Readonly<
@@ -58,7 +62,7 @@ export type RunPlace = Readonly<
   | { view: "terminal" }
   | { view: "artifacts"; file: string | null; section: string }
   | { view: "sessions"; log: string | null }
-  | { view: "pr"; repo: string | null; tab: "description" | "code"; path: string | null }
+  | { view: "pr"; repo: string | null; tab: CodePart; path: string | null }
   // a comment, wherever it is; once it is open the address names that place
   | { view: "comment"; id: string }
 >;
@@ -92,11 +96,11 @@ export const parseRunAddress = (hash: string): RunPlace => {
     return id === null ? { view: "overview" } : { view: "comment", id };
   }
   if (word === "code") {
-    const [repo = "", files, ...file] = rest;
+    const [repo = "", part = "", ...file] = rest;
     return {
       view: "pr",
       repo: repo === "" ? null : decodePart(repo),
-      tab: files === "files" ? "code" : "description",
+      tab: PART_WORDS[part] ?? "description",
       path: decodePath(file),
     };
   }
@@ -114,8 +118,10 @@ export const formatRunAddress = (place: RunPlace): string => {
   }
   if (place.view === "pr") {
     if (place.repo === null) return "#code";
-    const files = place.path === null ? "/files" : `/files/${encodePath(place.path)}`;
-    return `#code/${encodeURIComponent(place.repo)}${place.tab === "code" ? files : ""}`;
+    const repo = `#code/${encodeURIComponent(place.repo)}`;
+    if (place.tab === "description") return repo;
+    if (place.tab === "commits") return `${repo}/commits`;
+    return place.path === null ? `${repo}/files` : `${repo}/files/${encodePath(place.path)}`;
   }
   if (place.file === null) return "#artifacts";
   const section = place.section === "" ? "" : `#${encodeURIComponent(place.section)}`;
@@ -954,6 +960,49 @@ export const formatAgo = (ms: number): string => {
   const [word, size] = unit;
   const count = Math.floor(minutes / size);
   return `${count} ${word}${count === 1 ? "" : "s"} ago`;
+};
+
+const ROWS_A_PAGE = 20;
+// Which of TOTAL rows page ASKED shows. A page past the end, after rows went away, is the last one.
+export const cutPage = (
+  total: number,
+  asked: number,
+): Readonly<{ page: number; last: number; start: number; end: number; words: string }> => {
+  const last = Math.max(1, Math.ceil(total / ROWS_A_PAGE));
+  const page = Math.min(asked, last);
+  const start = (page - 1) * ROWS_A_PAGE;
+  const end = Math.min(start + ROWS_A_PAGE, total);
+  return { page, last, start, end, words: `${start + 1} to ${end} of ${total}` };
+};
+
+// The line under a list cut into pages: which of its rows show, and the buttons to the page before
+// and the one after. TURN gets how many pages to go.
+export const createPager = (label: string, turn: (by: -1 | 1) => void): HTMLElement => {
+  const createButton = (name: string, by: -1 | 1): HTMLButtonElement => {
+    const button = document.createElement("button");
+    Object.assign(button, { type: "button", className: "button", id: name.toLowerCase() });
+    button.textContent = name;
+    button.dataset.key = name;
+    button.addEventListener("click", () => turn(by));
+    return button;
+  };
+  const range = Object.assign(document.createElement("span"), { id: "range" });
+  const pager = document.createElement("nav");
+  Object.assign(pager, { id: "pager", className: "pager", hidden: true });
+  pager.setAttribute("aria-label", label);
+  pager.append(range, createButton("Previous", -1), createButton("Next", 1));
+  return pager;
+};
+
+export const updatePager = (
+  pager: HTMLElement,
+  { page, last, words }: ReturnType<typeof cutPage>,
+): void => {
+  const [range, previous, next] = pager.children;
+  pager.hidden = last === 1;
+  if (range !== undefined) range.textContent = words;
+  previous?.toggleAttribute("disabled", page === 1);
+  next?.toggleAttribute("disabled", page === last);
 };
 
 type SteppedRun = Pick<RunSummary, "status" | "blocker" | "steps" | "current">;

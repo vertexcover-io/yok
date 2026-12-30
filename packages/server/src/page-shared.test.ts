@@ -6,6 +6,7 @@ import {
   buildFileTree,
   classifyRun,
   countDone,
+  cutPage,
   describeActivity,
   describeChecks,
   describeCron,
@@ -719,6 +720,18 @@ test("runs sort by start or by duration either way, a going run by its time so f
   expect(ids("duration", true)).toEqual(["short", "short-older", "going", "long", "unknown"]);
 });
 
+test.each([
+  [143, 1, { page: 1, last: 8, start: 0, end: 20, words: "1 to 20 of 143" }],
+  [143, 8, { page: 8, last: 8, start: 140, end: 143, words: "141 to 143 of 143" }],
+  // rows went away since the page was picked
+  [40, 3, { page: 2, last: 2, start: 20, end: 40, words: "21 to 40 of 40" }],
+])(
+  "a list of %i rows asked for page %i shows its rows, and the last page when there is no such one",
+  (total, asked, shown) => {
+    expect(cutPage(total, asked)).toEqual(shown);
+  },
+);
+
 describe("a run page's address", () => {
   const PLACES: readonly (readonly [string, RunPlace])[] = [
     ["", { view: "overview" }],
@@ -740,6 +753,7 @@ describe("a run page's address", () => {
       "#code/checkout-api/files/src/a%20b.ts",
       { view: "pr", repo: "checkout-api", tab: "code", path: "src/a b.ts" },
     ],
+    ["#code/o%2Fapi/commits", { view: "pr", repo: "o/api", tab: "commits", path: null }],
     ["#comments/c12", { view: "comment", id: "c12" }],
   ];
 

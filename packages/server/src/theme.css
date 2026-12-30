@@ -366,6 +366,19 @@ h2 {
   border-color: var(--accent-edge);
   background: var(--accent-fill);
 }
+/* the line under a list cut into pages, in view while the rows scroll */
+.pager {
+  position: sticky;
+  bottom: var(--menu-h);
+  z-index: 1;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+  background: var(--bg);
+  color: var(--muted);
+}
 /* an icon's name, at once on hover and on keyboard focus */
 [data-tip] {
   position: relative;

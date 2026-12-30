@@ -34,7 +34,7 @@ import {
   pullRequestRoutes,
   type ThreadsBody,
 } from "./pull-request-routes.ts";
-import { parseNumstat } from "./pull-request-rows.ts";
+import { type Commit, parseCommits, parseNumstat } from "./pull-request-rows.ts";
 
 const tempDir = (prefix: string): string =>
   realpathSync(mkdtempSync(join(tmpdir(), `yok-${prefix}-`)));
@@ -135,6 +135,7 @@ type Shown = Readonly<{
   head: string;
   patch: string;
   files: readonly { path: string; oldPath: string | null; additions: number; deletions: number }[];
+  commits: readonly Commit[];
   checkout: boolean;
 }>;
 
@@ -196,6 +197,55 @@ describe("parseNumstat", () => {
     ],
   ])("SC9101: %s", (_label, output, expected) => {
     expect(parseNumstat(output)).toEqual(expected);
+  });
+});
+
+describe("parseCommits", () => {
+  const SHA = "a".repeat(40);
+  const AT = "2026-12-28T19:52:00+05:30";
+  const logged = (title: string, message: string) =>
+    [SHA, "Asha Rao", AT, title, message, ""].join("\0");
+
+  test("two logged commits read in the log's order, each with its whole id, author, time, title and the rest of its message", () => {
+    const output = `${logged("Cache it", "It was slow.\n\n- one\n- two\n")}${logged("Add a table", "")}`;
+    const about = { sha: SHA, author: "Asha Rao", at: AT };
+    expect(parseCommits(output)).toEqual([
+      { ...about, title: "Cache it", message: "It was slow.\n\n- one\n- two" },
+      { ...about, title: "Add a table", message: "" },
+    ]);
+    expect(parseCommits("")).toEqual([]);
+  });
+
+  test.each([
+    [
+      "nothing but trailers",
+      "Co-Authored-By: Claude <c@x.io>\nClaude-Session: https://x.io/1\n",
+      "",
+    ],
+    ["words over trailers", "Why.\n\nSigned-off-by: Asha <a@x.io>\n", "Why."],
+    ["trailers in another case", "Why.\n\nCo-authored-by: Bo <b@x.io>\n", "Why."],
+    [
+      "trailers around one that stays",
+      "Co-Authored-By: C <c@x.io>\nRefs: #12\nClaude-Session: s\n",
+      "Refs: #12",
+    ],
+    [
+      "trailers between two paragraphs, as a squash leaves them",
+      "One.\n\nCo-Authored-By: C <c@x.io>\n\nTwo.\n",
+      "One.\n\nTwo.",
+    ],
+    [
+      "a trailer folded over three lines, then an indented line of the message",
+      "Co-Authored-By: C\n <c@x.io>\n\t(pair)\n\nRun:\n  bun test\n",
+      "Run:\n  bun test",
+    ],
+    [
+      "the key inside a sentence",
+      "Drop the Signed-off-by: line.\n",
+      "Drop the Signed-off-by: line.",
+    ],
+  ])("a message of %s keeps its own words alone", (_label, message, kept) => {
+    expect(parseCommits(logged("Title", message))[0]?.message).toBe(kept);
   });
 });
 
@@ -329,6 +379,9 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
 
     const first = await show();
     expect(first.checkout).toBe(true);
+    expect(first.commits).toMatchObject([
+      { sha: origin.featSha, author: "t", title: "feat", message: "" },
+    ]);
     expect(first.head).toBe(origin.featSha);
     expect(first.mergeBase).toBe(origin.mainSha);
     expect(first.patch).toContain("+export const line20 = 2000;");
@@ -470,6 +523,7 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(gone.checkout).toBe(false);
     expect(gone.patch).toBe("");
     expect(gone.files).toEqual([]);
+    expect(gone.commits).toEqual([]);
     expect(gone.descriptionHtml).toMatch(/<h1[^>]*>Plan<\/h1>/);
     expect(gone.mergeBase).toBe(origin.mainSha);
   });
