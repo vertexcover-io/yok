@@ -2,7 +2,8 @@ name: Docs
 
 # Builds docs/site with VitePress, which fails on a dead link. A pull request only checks that. A
 # stable release builds its own docs here and publishes them itself, in release.yml. A manual run
-# publishes the branch a person names, for a fix that cannot wait for a release.
+# publishes the branch it is run on, for a fix that cannot wait for a release: everything in that
+# branch's docs goes live. The github-pages environment takes a deploy from a branch, not from a tag.
 on:
   pull_request:
     paths:
@@ -11,14 +12,7 @@ on:
       - .github/workflows/docs.yml
       - package.json
       - bun.lock
-  # The branch is an input because the github-pages environment takes a deploy only from a run on main.
   workflow_dispatch:
-    inputs:
-      branch:
-        description: "Branch to publish. Leave the choice above on main. Everything in this branch's docs goes live"
-        type: string
-        required: true
-        default: main
   workflow_call:
     inputs:
       ref:
@@ -37,7 +31,7 @@ jobs:
       # The whole history, since each page shows the date of its last commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.branch || inputs.ref }}
+          ref: ${{ inputs.ref }}
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
@@ -49,10 +43,11 @@ jobs:
         with:
           path: docs/.vitepress/dist
 
-  # Only a manual run names a branch; a release publishes in its own docs-publish job.
+  # A release, which passes its tag, publishes in its own docs-publish job. Its run counts as a
+  # workflow_dispatch here too, so the event alone does not tell the two apart.
   deploy:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.branch != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.ref == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

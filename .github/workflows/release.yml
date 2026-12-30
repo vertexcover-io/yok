@@ -221,10 +221,10 @@ jobs:
           esac
 
   # Beside npm. Pages must be set to deploy from GitHub Actions, and its github-pages environment
-  # takes a deploy from main only, so a release started by pushing a tag leaves the site as it is.
+  # takes a deploy from a branch only, so a release started by pushing a tag leaves the site as it is.
   docs-publish:
     needs: [release, docs-build]
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.docs-build.result == 'success' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.docs-build.result == 'success' && github.ref_type == 'branch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
