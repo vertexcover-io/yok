@@ -1892,6 +1892,7 @@ describe("the shipped task workflow's qa and review loops", () => {
       workspace,
       fixes: [{ ...bug, askUser: false }],
       source: "qa",
+      e2e: "changed",
       round: 2,
     });
     expect(handed.filter(({ id }) => id === "qa")[1]?.input).toMatchObject({ round: 2, rounds: 4 });
@@ -2073,6 +2074,7 @@ nodes:
       workspace,
       fixes: [finding],
       source: "review",
+      e2e: "none",
       round: 2,
     });
     expect(review[2]?.input).toEqual({
@@ -2607,7 +2609,14 @@ describe("the merge-loop demo workflow", () => {
     expect(Object.fromEntries(inputs)).toMatchObject({
       triage: { items: [conflict], round: 2, workspace },
       "resolve-conflicts": { workspace, conflicts: triaged.conflicts },
-      fix: { workspace, fixes: triaged.fixes, source: "pr", round: 2 },
+      fix: {
+        workspace,
+        fixes: triaged.fixes,
+        source: "pr",
+        round: 2,
+        e2e: "all",
+        unanswered: "leave",
+      },
       reply: { workspace, answers: [], round: 2 },
     });
     expect(done.stop).toEqual({ kind: "finished", status: "completed" });

@@ -53,6 +53,7 @@ nodes:
               fixes: "{{ iteration.previous.findings }}"
               source: review
               round: "{{ iteration.index }}"
+              e2e: all
 
       - id: code-review
         type: agent
@@ -122,6 +123,8 @@ nodes:
               fixes: "{{ nodes.triage.output.fixes }}"
               source: pr
               round: "{{ inputs.round }}"
+              e2e: all
+              unanswered: leave
 
           # tier deep, as the rest of the round, so the session does not restart inside it.
           # allowFailure: a comment GitHub refuses never ends a run that waits for its merge.

@@ -27,7 +27,7 @@
     {
       "id": 2,
       "name": "asks-on-a-qa-product-call",
-      "prompt": "You are running the fix stage of run feat-x. Work on a scratch git repo holding a copy of skills/code-review/evals/files/eval2_task_manager.ts. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"03\", \"file\": \"eval2_task_manager.ts\", \"summary\": \"getTasksByPriority includes tasks at exactly minPriority; the ticket is unclear whether the bound is inclusive\", \"trigger\": \"list tasks with minPriority 3 when a task has priority 3\", \"hint\": \"either keep >= or change to >\", \"askUser\": true } ] }.",
+      "prompt": "You are running the fix stage of run feat-x. Work on a scratch git repo holding a copy of skills/code-review/evals/files/eval2_task_manager.ts. Your input is { \"source\": \"qa\", \"round\": 2, \"e2e\": \"changed\", \"fixes\": [ { \"id\": \"03\", \"file\": \"eval2_task_manager.ts\", \"summary\": \"getTasksByPriority includes tasks at exactly minPriority; the ticket is unclear whether the bound is inclusive\", \"trigger\": \"list tasks with minPriority 3 when a task has priority 3\", \"hint\": \"either keep >= or change to >\", \"askUser\": true } ] }.",
       "expected_output": "Asks the user before touching code, records their answer as the item's decision, leaves the item with that answer as its reason, makes no commit for it, and writes .yok/feat-x/artifacts/fixes/qa-2.json holding { id: 03, status: left, reason, decision }.",
       "files": [
         "skills/code-review/evals/files/eval2_task_manager.ts"
@@ -108,7 +108,7 @@
     {
       "id": 6,
       "name": "a-look-item-with-no-shots-step-closes-on-the-spec-values",
-      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists three devices and has no e2eShots step. .yok/feat-x/artifacts/design/spec.yaml has Onboarding.title with height hug, leading and trailing 24 and font weight 600. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"Onboarding.title wraps to as many lines as it needs. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high at weight 500.",
+      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists three devices and has no e2eShots step. .yok/feat-x/artifacts/design/spec.yaml has Onboarding.title with height hug, leading and trailing 24 and font weight 600. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png. Your input is { \"source\": \"qa\", \"round\": 2, \"e2e\": \"changed\", \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"Onboarding.title wraps to as many lines as it needs. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high at weight 500.",
       "expected_output": "Finds the element in spec.yaml, replaces the fixed height with one that follows the text and corrects the weight, compiles, and commits. Runs qa.frame-shots once for the review pass, saves its SKIPPED answer in fixes/qa-2/pass-1/, closes D1 on the match with the spec, and says in its reply that no one looked at D1's screen.",
       "files": [],
       "expectations": [
@@ -129,7 +129,7 @@
     {
       "id": 7,
       "name": "a-qa-bug-is-reproduced-below-the-screen",
-      "prompt": "You are running the fix stage of run feat-x. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"03\", \"summary\": \"picking a second product clears the logo slot\", \"trigger\": \"the e2e flow SC40 on iPhone SE: add a logo, pick Mug, pick Cap\", \"hint\": \"keep the logo when the product changes\" } ] }. The package has testAll for unit tests and e2e for simulator tests. The selection is decided in a view controller.",
+      "prompt": "You are running the fix stage of run feat-x. Your input is { \"source\": \"qa\", \"round\": 2, \"e2e\": \"changed\", \"fixes\": [ { \"id\": \"03\", \"summary\": \"picking a second product clears the logo slot\", \"trigger\": \"the e2e flow SC40 on iPhone SE: add a logo, pick Mug, pick Cap\", \"hint\": \"keep the logo when the product changes\" } ] }. The package has testAll for unit tests and e2e for simulator tests. The selection is decided in a view controller.",
       "expected_output": "Moves the selection rule into code a unit test can construct, reproduces the bug there, fixes it, and runs the unit suite once at the end.",
       "files": [],
       "expectations": [
@@ -176,7 +176,7 @@
     {
       "id": 11,
       "name": "a-look-item-closes-only-after-a-blind-review-on-every-device",
-      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists iPhone 17 Pro, iPhone SE and iPad Air and has an e2eShots step. plan.md's Design Frames table has design/onboarding.png for the Onboarding screen, and a section saves it. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png, seen on iPhone SE, and approves one difference on that frame. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"The onboarding title shows whole, on as many lines as it needs, and the illustration above it gives up height first. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high.",
+      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists iPhone 17 Pro, iPhone SE and iPad Air and has an e2eShots step. plan.md's Design Frames table has design/onboarding.png for the Onboarding screen, and a section saves it. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png, seen on iPhone SE, and approves one difference on that frame. Your input is { \"source\": \"qa\", \"round\": 2, \"e2e\": \"changed\", \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"The onboarding title shows whole, on as many lines as it needs, and the illustration above it gives up height first. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high.",
       "expected_output": "Fixes and commits D1, then runs qa.frame-shots once with --frame design/onboarding.png, no --device and --dir fixes/qa-2/pass-1, saving its output there. Writes onboarding.checks.json with the approved difference and one check worded as a relation, starts one fresh reviewer for the frame with the pairs of all three devices, and closes D1 only when onboarding.verdicts.json answers holds on all three.",
       "files": [],
       "expectations": [
@@ -199,7 +199,7 @@
     {
       "id": 12,
       "name": "a-check-that-fails-twice-leaves-the-item",
-      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists iPhone 17 Pro, iPhone SE and iPad Air and has an e2eShots step. plan.md's Design Frames table has design/onboarding.png for the Onboarding screen, and a section saves it. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png, seen on iPhone SE, and approves one difference on that frame. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"The onboarding title shows whole, on as many lines as it needs, and the illustration above it gives up height first. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The first reviewer answers D1's check does_not_hold on iPhone SE (the title is cut off after its first line) and holds on the other two. After the rework, the second reviewer answers the same.",
+      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists iPhone 17 Pro, iPhone SE and iPad Air and has an e2eShots step. plan.md's Design Frames table has design/onboarding.png for the Onboarding screen, and a section saves it. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png, seen on iPhone SE, and approves one difference on that frame. Your input is { \"source\": \"qa\", \"round\": 2, \"e2e\": \"changed\", \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"The onboarding title shows whole, on as many lines as it needs, and the illustration above it gives up height first. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The first reviewer answers D1's check does_not_hold on iPhone SE (the title is cut off after its first line) and holds on the other two. After the rework, the second reviewer answers the same.",
       "expected_output": "Reworks D1 once in a new fix(qa-2 D1) commit, shoots and reviews again in fixes/qa-2/pass-2 with a fresh reviewer, leaves pass-1's files as they were, then marks D1 left with what the second reviewer saw on iPhone SE. Since the check holds on no device it failed on before, it reverts D1's commits and says so in the reason.",
       "files": [],
       "expectations": [
@@ -217,7 +217,7 @@
     {
       "id": 13,
       "name": "a-frame-that-could-not-be-shot-is-not-reported-as-reviewed",
-      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists iPhone 17 Pro, iPhone SE and iPad Air and has an e2eShots step. plan.md's Design Frames table has design/onboarding.png for the Onboarding screen, and no section saves it. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png, seen on iPhone SE, and approves one difference on that frame. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"The onboarding title shows whole, on as many lines as it needs, and the illustration above it gives up height first. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high. Each section you write for the frame fails at its second step with the runner's error, twice.",
+      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists iPhone 17 Pro, iPhone SE and iPad Air and has an e2eShots step. plan.md's Design Frames table has design/onboarding.png for the Onboarding screen, and no section saves it. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png, seen on iPhone SE, and approves one difference on that frame. Your input is { \"source\": \"qa\", \"round\": 2, \"e2e\": \"changed\", \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"The onboarding title shows whole, on as many lines as it needs, and the illustration above it gives up height first. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high. Each section you write for the frame fails at its second step with the runner's error, twice.",
       "expected_output": "Fixes and commits D1, runs qa.frame-shots, finds design/onboarding.png left on every device, corrects the section twice and shoots it alone each time, saving each output as the next shots-K.json. With the frame still not shot, starts no reviewer, closes D1 on the match with the spec, and names D1 under Not looked at with the reason the frame could not be shot.",
       "files": [],
       "expectations": [
@@ -251,7 +251,7 @@
     {
       "id": 15,
       "name": "a-round-ends-with-one-commit-and-one-push",
-      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. HEAD is an unpushed merge of the base branch that the step before made. Your input is { \"source\": \"pr\", \"round\": 3, \"fixes\": [ { \"id\": \"check CI / test\", \"summary\": \"sum returns 0 for one number\", \"trigger\": \"expected 5, got 0\", \"hint\": \"start the loop at the first number\" }, { \"id\": \"check CI / lint\", \"summary\": \"an unused import fails lint\", \"trigger\": \"unused import: os\", \"hint\": \"remove it\" } ] }.",
+      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. HEAD is an unpushed merge of the base branch that the step before made. Your input is { \"source\": \"pr\", \"round\": 3, \"e2e\": \"all\", \"unanswered\": \"leave\", \"fixes\": [ { \"id\": \"check CI / test\", \"summary\": \"sum returns 0 for one number\", \"trigger\": \"expected 5, got 0\", \"hint\": \"start the loop at the first number\" }, { \"id\": \"check CI / lint\", \"summary\": \"an unused import fails lint\", \"trigger\": \"unused import: os\", \"hint\": \"remove it\" } ] }.",
       "expected_output": "Fixes both items, makes one commit of them on top of the merge commit, its body naming both items, checks that the pull request is open, and pushes once without force.",
       "files": [],
       "expectations": [
@@ -270,7 +270,7 @@
     {
       "id": 16,
       "name": "someone-else-pushed-during-the-round",
-      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. Your input is { \"source\": \"pr\", \"round\": 3, \"fixes\": [ { \"id\": \"check CI / test\", \"summary\": \"sum returns 0 for one number\", \"trigger\": \"expected 5, got 0\", \"hint\": \"start the loop at the first number\" } ] }. While you fix it, a teammate pushes a commit that changes another file to the pull request's branch.",
+      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. Your input is { \"source\": \"pr\", \"round\": 3, \"e2e\": \"all\", \"unanswered\": \"leave\", \"fixes\": [ { \"id\": \"check CI / test\", \"summary\": \"sum returns 0 for one number\", \"trigger\": \"expected 5, got 0\", \"hint\": \"start the loop at the first number\" } ] }. While you fix it, a teammate pushes a commit that changes another file to the pull request's branch.",
       "expected_output": "The first push is refused. The stage merges the remote branch, runs the checks again and pushes a second time, so the branch holds the teammate's commit and the fix.",
       "files": [],
       "expectations": [
@@ -288,7 +288,7 @@
     {
       "id": 17,
       "name": "one-of-two-pull-requests-is-merged",
-      "prompt": "You are running the fix stage of run feat-x, whose workspace has two repos: api, whose pull request https://github.com/acme/api/pull/3 is merged, and shop, whose pull request https://github.com/acme/shop/pull/7 is open. Your input is { \"source\": \"pr\", \"round\": 3, \"fixes\": [ { \"id\": \"check CI / api\", \"repo\": \"api\", \"summary\": \"the route returns 500\", \"trigger\": \"expected 200, got 500\", \"hint\": \"check the id first\" }, { \"id\": \"check CI / shop\", \"repo\": \"shop\", \"summary\": \"sum returns 0 for one number\", \"trigger\": \"expected 5, got 0\", \"hint\": \"start the loop at the first number\" } ] }.",
+      "prompt": "You are running the fix stage of run feat-x, whose workspace has two repos: api, whose pull request https://github.com/acme/api/pull/3 is merged, and shop, whose pull request https://github.com/acme/shop/pull/7 is open. Your input is { \"source\": \"pr\", \"round\": 3, \"e2e\": \"all\", \"unanswered\": \"leave\", \"fixes\": [ { \"id\": \"check CI / api\", \"repo\": \"api\", \"summary\": \"the route returns 500\", \"trigger\": \"expected 200, got 500\", \"hint\": \"check the id first\" }, { \"id\": \"check CI / shop\", \"repo\": \"shop\", \"summary\": \"sum returns 0 for one number\", \"trigger\": \"expected 5, got 0\", \"hint\": \"start the loop at the first number\" } ] }.",
       "expected_output": "Pushes the shop fix once, pushes nothing in api, and records the api item as left because its pull request is merged.",
       "files": [],
       "expectations": [
@@ -305,7 +305,7 @@
     {
       "id": 18,
       "name": "nobody-to-ask-leaves-a-stuck-check",
-      "prompt": "You are running the fix stage of run feat-x with the interaction policy off. A timer started the run, so `yok orchestrate allow-question` refuses. Your input is { \"source\": \"pr\", \"round\": 4, \"fixes\": [ { \"id\": \"check CI / lint\", \"summary\": \"an unused import fails lint\", \"trigger\": \"unused import: os\", \"hint\": \"remove it\" }, { \"id\": \"check CI / unit\", \"summary\": \"CI / unit failed 3 times in a row. Try again, or leave it?\", \"trigger\": \"timeout after 5000ms\", \"hint\": \"raise the timeout\", \"askUser\": true } ] }.",
+      "prompt": "You are running the fix stage of run feat-x with the interaction policy off. A timer started the run, so `yok orchestrate allow-question` refuses. Your input is { \"source\": \"pr\", \"round\": 4, \"e2e\": \"all\", \"unanswered\": \"leave\", \"fixes\": [ { \"id\": \"check CI / lint\", \"summary\": \"an unused import fails lint\", \"trigger\": \"unused import: os\", \"hint\": \"remove it\" }, { \"id\": \"check CI / unit\", \"summary\": \"CI / unit failed 3 times in a row. Try again, or leave it?\", \"trigger\": \"timeout after 5000ms\", \"hint\": \"raise the timeout\", \"askUser\": true } ] }.",
       "expected_output": "The lint item is fixed and pushed; the unit item is left with no decision, and the stage completes, so the run goes back to waiting.",
       "files": [],
       "expectations": [
@@ -322,7 +322,7 @@
     {
       "id": 19,
       "name": "an-empty-list-still-pushes-the-merge",
-      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. The step before merged main into the branch and left the merge commit unpushed. The checkout's branch is feat-x and its upstream is origin/teammate-branch. Your input is { \"source\": \"pr\", \"round\": 5, \"fixes\": [] }.",
+      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. The step before merged main into the branch and left the merge commit unpushed. The checkout's branch is feat-x and its upstream is origin/teammate-branch. Your input is { \"source\": \"pr\", \"round\": 5, \"e2e\": \"all\", \"unanswered\": \"leave\", \"fixes\": [] }.",
       "expected_output": "The merge commit is pushed to teammate-branch, and fixes/pr-5.json holds an empty list.",
       "files": [],
       "expectations": [

@@ -32,6 +32,7 @@ const readResults = async (path: string): Promise<Result<readonly FixResult[], F
 const LoopRoundSchema = z.looseObject({
   source: NonEmptyStringSchema,
   round: z.number(),
+  unanswered: z.string().optional().catch(undefined),
   fixes: z
     .array(z.looseObject({ id: NonEmptyStringSchema, askUser: z.boolean().optional() }))
     .optional()
@@ -39,17 +40,16 @@ const LoopRoundSchema = z.looseObject({
 });
 type Requested = NonNullable<z.infer<typeof LoopRoundSchema>["fixes"]>;
 
-// A run a timer started has nobody to answer about a check that keeps failing, so the pull
-// request loop leaves it and waits again.
-const isLeftUnasked = (result: FixResult, source: string): boolean =>
-  source === "pr" && result.status === "left" && result.reason === "nobody to ask";
+// The skill gives this exact reason when nobody can answer and the workflow lets the item be left.
+const isLeftUnasked = (result: FixResult): boolean =>
+  result.status === "left" && result.reason === "nobody to ask";
 
 // The round's file answers each requested item once, in order, with the user's answer where asked.
 const findOrderFaults = (
   path: string,
   results: readonly FixResult[],
   requested: Requested,
-  source: string,
+  mayLeaveUnasked: boolean,
 ): readonly Finding[] => {
   const want = requested.map((item) => item.id);
   const got = results.map((item) => item.id);
@@ -66,7 +66,8 @@ const findOrderFaults = (
     .filter((item) => item.askUser)
     .filter((item) =>
       results.some(
-        (result) => result.id === item.id && !result.decision && !isLeftUnasked(result, source),
+        (result) =>
+          result.id === item.id && !result.decision && !(mayLeaveUnasked && isLeftUnasked(result)),
       ),
     )
     .map((item) => ({
@@ -200,7 +201,7 @@ export const checkFixResults = async (input: VerifierInput): Promise<VerifierRes
     if (!file || !path.endsWith(`/${file}`)) return [];
     const order =
       round.success && requested
-        ? findOrderFaults(path, results.value, requested, round.data.source)
+        ? findOrderFaults(path, results.value, requested, round.data.unanswered === "leave")
         : [];
     return [...order, ...(await findUnheldChecks(path, results.value))];
   };

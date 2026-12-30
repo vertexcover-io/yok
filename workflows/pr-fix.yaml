@@ -105,6 +105,7 @@ nodes:
               fixes: "{{ iteration.previous.findings }}"
               source: review
               round: "{{ iteration.index }}"
+              e2e: none
 
       - id: code-review
         type: agent
@@ -138,6 +139,7 @@ nodes:
           fixes: "{{ iteration.previous.bugs }}"
           source: qa
           round: "{{ iteration.index }}"
+          e2e: changed
 
       - id: qa
         type: agent

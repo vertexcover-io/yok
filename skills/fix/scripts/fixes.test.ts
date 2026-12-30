@@ -20,12 +20,17 @@ const resultIn = (name: string, items: readonly object[]) =>
   check([fixResult("review-2", fileHolding(name, JSON.stringify(items)))]);
 
 // Round 2's fix node handed `fixes`, with its result file at the path done resolves.
-const roundResult = (fixes: JsonValue[], items: readonly object[], source = "review") => {
+const roundResult = (
+  fixes: JsonValue[],
+  items: readonly object[],
+  source = "review",
+  more: Readonly<Record<string, string>> = {},
+) => {
   const fixesDir = join(dir, "artifacts", "fixes");
   mkdirSync(fixesDir, { recursive: true });
   const path = join(fixesDir, `${source}-2.json`);
   writeFileSync(path, JSON.stringify(items));
-  return check([fixResult(`${source}-2`, path)], { fixes, source, round: 2 });
+  return check([fixResult(`${source}-2`, path)], { fixes, source, round: 2, ...more });
 };
 
 const fixResult = (name: string, path: string): ArtifactRef => ({ type: "fix-result", name, path });
@@ -161,15 +166,21 @@ describe("checkFixResults", () => {
   test.each([
     ["with nothing to fix and [] as its file", [], []],
     ["whose stuck check is left with nobody to ask", [stuck], [leftAs("nobody to ask")]],
-  ])("SC9032: a pull request round %s passes", async (_name, fixes, items) => {
-    expect(await roundResult(fixes, items, "pr")).toEqual({ pass: true, findings: [] });
-  });
+  ])(
+    "SC9032: a round that may leave a question unanswered, %s, passes whatever its source",
+    async (_name, fixes, items) => {
+      for (const source of ["pr", "nightly"]) {
+        const result = await roundResult(fixes, items, source, { unanswered: "leave" });
+        expect(result).toEqual({ pass: true, findings: [] });
+      }
+    },
+  );
 
   test.each([
-    ["left for another reason in a pull request round", leftAs("nobody answered"), "pr"],
-    ["left with nobody to ask in a review round", leftAs("nobody to ask"), "review"],
-  ])("SC9032: an item to ask about, %s, still needs a decision", async (_name, item, source) => {
-    const result = await roundResult([stuck], [item], source);
+    ["left for another reason", leftAs("nobody answered"), { unanswered: "leave" }],
+    ["left with nobody to ask where the workflow does not allow it", leftAs("nobody to ask"), {}],
+  ])("SC9032: an item to ask about, %s, still needs a decision", async (_name, item, more) => {
+    const result = await roundResult([stuck], [item], "pr", more);
     expect(result.findings.map((finding) => finding.message)).toEqual([
       "check CI / test has askUser: ask the user and record the answer as its decision",
     ]);
