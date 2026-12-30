@@ -1,19 +1,22 @@
 name: Docs
 
-# Builds docs/site with VitePress. A pull request only builds, which also fails on a dead link; a
-# push to main publishes to GitHub Pages. Pages must be set to deploy from GitHub Actions.
+# Builds docs/site with VitePress. A pull request only builds, which also fails on a dead link. A
+# stable release publishes its own docs to GitHub Pages, so the site describes the yok people
+# install: release.yml starts this on main, the one branch the github-pages environment lets
+# publish, with the release's tag as ref. Pages must be set to deploy from GitHub Actions.
 on:
-  push:
-    branches: [main]
-    paths: &paths
+  pull_request:
+    paths:
       - docs/site/**
       - docs/.vitepress/**
       - .github/workflows/docs.yml
       - package.json
       - bun.lock
-  pull_request:
-    paths: *paths
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "What to publish: a release's tag, or main for docs of unreleased work too"
+        required: true
 
 permissions:
   contents: read
@@ -26,6 +29,7 @@ jobs:
       # The whole history, since each page shows the date of its last commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
