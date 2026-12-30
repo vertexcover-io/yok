@@ -43,6 +43,7 @@ yok run task --prompt "https://linear.app/acme/issue/ENG-123"
 | `--no-attach` | starts it without taking over your terminal |
 | `--input KEY=VALUE` | sets another input the workflow takes |
 | `--interaction false` | [nobody will be there to answer](./unattended-runs.md) |
+| `--question-timeout 30` | [a question should not wait longer than 30 minutes](./unattended-runs.md#don-t-let-a-question-hold-up-the-night) |
 
 ## Other ways to start one
 

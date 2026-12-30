@@ -4006,7 +4006,7 @@ const hasForm = () => run.answering === "open" || run.answering === "sent";
 
 function renderForm() {
   const { since, details } = run.blocker ?? {};
-  const asked = hasForm() ? { ...details, runId, since, isSent: run.answering === "sent" } : null;
+  const asked = hasForm() ? { ...details, runId, since, autoReplyAt: run.autoReplyAt, isSent: run.answering === "sent" } : null;
   drawQuestionForm($("#askPart"), asked, { say, openTerminal: () => step(() => openTerminal()) });
 }
 

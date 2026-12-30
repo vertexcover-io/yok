@@ -181,7 +181,7 @@ _Avoid_: Reducer, subscriber
 A run's status while it waits on the person; its **Blockers** say why. A blocked run is still live: `next` and the Stop hook treat it like a running one.
 
 **Blocker**:
-One reason a run's status is `blocked`: the agent is waiting on the person for a question, a usage limit, an API error, a stuck turn or an agent error, or a step waits for the person to approve a file. A run holds a list of them (`blockers`), one per reason and one approval per waiting step, and is blocked while the list is non-empty; the newest is the one the dashboard and statusline show. One clears when its cause clears (the answer, the limit resuming), when the main agent makes its next Bash call or file edit (`agent.resumed`), or when the workflow ends. An approval clears only when the file is approved (the viewer's Approve button, or `yok orchestrate approve` after the person types approve) or its step ends; the agent's work on the person's comments, and any other blocker coming and going, leaves it in the list.
+One reason a run's status is `blocked`: the agent is waiting on the person for a question, a usage limit, an API error, a stuck turn or an agent error, or a step waits for the person to approve a file. A run holds a list of them (`blockers`), one per reason, with one approval per waiting step and one question per question call, and is blocked while the list is non-empty; the newest is the one the dashboard and statusline show. One clears when its cause clears (the answer, the limit resuming), when the main agent makes its next Bash call or file edit, or asks something else after the person dismissed a question (`agent.resumed`), or when the workflow ends. An approval clears only when the file is approved (the viewer's Approve button, or `yok orchestrate approve` after the person types approve) or its step ends; the agent's work on the person's comments, and any other blocker coming and going, leaves it in the list.
 
 **Custom state**:
 Values a subscriber or skill keeps in a run's state between calls, under its own key.
@@ -261,7 +261,7 @@ A note a person leaves on a run's artifact, which yok types into the agent's ses
 _Avoid_: Review comment (for PR review comments)
 
 **Question**:
-Something the agent asks the person and waits on. The person answers in the agent's own menu or, for Claude, in the form on the run's Overview; the first answer counts.
+Something the agent asks the person and waits on. The person answers in the agent's own menu or, for Claude, in the form on the run's Overview; the first answer counts. With the `questionTimeout` policy set, yok replies itself when nobody answers in time, and that reply is marked as automatic.
 
 **Notifier**:
 The built-in subscriber that posts a run's progress to a chat thread.

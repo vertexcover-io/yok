@@ -16,8 +16,26 @@ Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#s
 
 | Where it stops | What you see | What to do |
 |---|---|---|
-| review, QA or fix, except on Codex or a [schedule](./schedules.md) | `blocked`, with its question | answer it on the run's page, in **Overview** or in the **Terminal** tab |
+| review, QA or fix, except on Codex or a [schedule](./schedules.md) | `blocked`, with its question | answer it on the run's page, in **Overview** or in the **Terminal** tab, or [set a time limit](#don-t-let-a-question-hold-up-the-night) |
 | any other step | `failed`, with the questions listed | settle them, then `yok retry RUN_NAME --answered` |
+
+## Don't let a question hold up the night
+
+A question waits until somebody answers it. To let the run go on without you, give questions a time limit in minutes:
+
+```sh
+yok run task --interaction false --question-timeout 30 --prompt "…"
+```
+
+When nobody has answered after 30 minutes, yok tells the agent so. The agent takes the option it recommended if that is safe and can be undone, and the safest option if not. It writes down what it assumed. This is never permission for anything, such as a force push.
+
+- **You can still answer first,** in the terminal or on the run's page. The question says when yok will reply. After that, **Activity** and Slack say "Auto-answered after 30 min".
+- **It works with questions on or off.** With `--interaction false`, it covers the one question a review, QA or fix step may ask.
+- **Designs and plans still wait for your approval,** unless you turn questions off.
+- **It works with Claude only.** Codex and Pi keep waiting. So do Claude's own permission prompts.
+- **If your computer sleeps past the limit,** the reply goes out when it wakes.
+
+The limit can be up to 1440 minutes, a day. The default, 0, waits for ever.
 
 ## Make it go well
 
@@ -26,13 +44,14 @@ Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#s
 - Turn on [notifications](./team-chat.md), so you hear when it stops.
 - Keep Claude in [auto mode](./coding-agents.md#permissions), or it may stop to ask permission.
 
-## Turn questions off for good
+## Set it for good
 
-`--interaction false` covers one run. For every run, put it in the config. For one workflow, put the same lines in the workflow file:
+A flag covers one run. For every run, put it in the config. For one workflow, put the same lines in the workflow file:
 
 ```yaml
 policies:
   interaction: false
+  questionTimeout: 30
 ```
 
-This is a *policy*: a rule for a whole run. [All policies, and which one wins](./config-file.md#policies).
+These are *policies*: rules for a whole run. [All policies, and which one wins](./config-file.md#policies).

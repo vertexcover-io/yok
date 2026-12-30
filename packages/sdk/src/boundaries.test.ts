@@ -164,6 +164,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "findTranscript",
   "humanMessages",
   "indexedFrames",
+  "isAutoReply",
   "isBuiltTo",
   "isNormalizedRelativePath",
   "isNotBuilt",
@@ -227,6 +228,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "toRepoId",
   "unknownPackage",
   "warn",
+  "wasAutoAnswered",
   "withLock",
   "yokHome",
 ];

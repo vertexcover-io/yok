@@ -576,7 +576,7 @@ describe("a question in a run", () => {
         ? {}
         : {
             policies: {
-              values: { interaction, learning: true },
+              values: { interaction, learning: true, questionTimeout: 0 },
               sources: { interaction: "cli" as const },
             },
           };
@@ -826,6 +826,23 @@ describe("a question in a run", () => {
         },
       ]);
     });
+  });
+
+  test("a second question from Codex, which has no hook that waits on the first, replaces it", async () => {
+    const codex = { agent: "codex" as const };
+    const { cwd, run, deps } = await runWithOpen({ design }, undefined, undefined, codex);
+    const askAs = (toolUseId: string) =>
+      runPreToolUse(
+        use(cwd, ask, { ...codex, toolName: "request_user_input", toolUseId }),
+        questionNotice,
+        deps,
+      );
+    await askAs("call-1");
+    await askAs("call-2");
+
+    expect((await readState(run, deps.storage))?.blockers).toMatchObject([
+      { reason: "question", details: { toolUseId: "call-2" } },
+    ]);
   });
 
   test("SC521 (regression): with no saved policies, or from a session no run knows, questionGuard allows and records nothing, and questionNotice still records the question", async () => {

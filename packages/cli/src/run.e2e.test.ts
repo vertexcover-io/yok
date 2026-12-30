@@ -489,8 +489,8 @@ describe("yok run", () => {
       expect(run.code).toBe(0);
       const runId = run.stdout.trim().split("\n")[0] ?? "";
       expect((await savedRun(home, runId))?.policies).toEqual({
-        values: { interaction: false, learning: true },
-        sources: { interaction: source, learning: "default" },
+        values: { interaction: false, learning: true, questionTimeout: 0 },
+        sources: { interaction: source, learning: "default", questionTimeout: "default" },
       });
 
       stopServer(repo, env);

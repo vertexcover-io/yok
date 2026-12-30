@@ -1410,7 +1410,7 @@ describe("the shipped task workflow", () => {
     });
     const publish = plan.nodes.find((node) => node.id === "publish");
     expect(publish).toMatchObject({ type: "group", nodes: [{ id: "commit" }, { id: "pr" }] });
-    expect(publish?.when).toBeUndefined();
+    expect(publish).not.toHaveProperty("when");
   });
 
   test("checks bun, and the browser and video tools its qa stage requires, and no ticket key", async () => {

@@ -1538,7 +1538,7 @@ describe("a run's page", () => {
         live: true,
         run: {
           policies: {
-            values: { interaction: false, learning: true },
+            values: { interaction: false, learning: true, questionTimeout: 0 },
             sources: { interaction: "cli" },
           },
         },
@@ -4247,12 +4247,13 @@ describe("a run's page", () => {
     await expectPage(control).toBeFocused();
   };
 
-  const addAskingRun = async (app: TestApp): Promise<WorkflowRun> => {
+  const addAskingRun = async (app: TestApp, state: Partial<State> = {}): Promise<WorkflowRun> => {
     const run = await addTestRun(app, {
       name: "comment-links",
       project: "shop",
       cwd: await addTestProject(app, "shop"),
       live: true,
+      state,
     });
     await emitOn(app, run, "workflow.node.started", { nodeType: "agent" }, "implement");
     return run;
@@ -4369,6 +4370,40 @@ describe("a run's page", () => {
       );
       await answerQuestion(app, run, { toolUseId: "t2", answers: shipped });
       await expectPage(runPage.justAnswered()).toHaveText(["Yes"]);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a question nobody answers says when yok will reply, then the activity says it was auto-answered and Overview says no person answered",
+    async () => {
+      const app = await start();
+      const run = await addAskingRun(app, {
+        policies: {
+          values: { interaction: true, learning: true, questionTimeout: 1 },
+          sources: {},
+        },
+      });
+      const questions = [{ question: "Ship it?", options: ["Yes", "No"] }];
+      await askQuestion(app, run, { toolUseId: "t1", questions });
+      await runPage.open(app.origin, run.id);
+      await expectPage(questionForm.waited()).toHaveText(
+        /^Waiting under 1 min · yok replies at (\w{3} )?\d\d:\d\d if nobody answers$/,
+      );
+
+      await emitOn(app, run, "agent.question.answered", {
+        agent: "claude",
+        sessionId: `s-${run.name}`,
+        toolUseId: "t1",
+        answers: [{ question: "Ship it?", answer: "No one answered in 1 minutes." }],
+        autoAfterMinutes: 1,
+      });
+      await expectPage(questionForm.self()).toBeHidden();
+      await expectPage(runPage.justAnswered()).toHaveCount(0);
+      await runPage.openTab("Activity");
+      await expectPage(runPage.activityStep("implement")).toContainText(
+        "Auto-answered after 1 min",
+      );
     },
     JOURNEY_MS,
   );

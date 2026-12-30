@@ -1,7 +1,7 @@
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { DoctorReportSchema, type notifierHooks } from "@yok/core";
 import { type ILogger, POLICY_NAMES, type Result } from "@yok/sdk";
-import { parsePolicyFlags, type UserEntry } from "@yok/sdk/internal";
+import { parsePolicyFlags, policyFlag, type UserEntry } from "@yok/sdk/internal";
 import * as z from "zod";
 import { apiErrorText, type YokClient } from "./client.ts";
 import { checkGitHubConnected, sessionSecret, signValue } from "./identity.ts";
@@ -125,7 +125,7 @@ const runOwner = async (thread: ChatThread, deps: DispatchDeps): Promise<Owner> 
   return { user: linked[0], note: await checkGitHubConnected(deps, linked) };
 };
 
-// Flags as yok run takes them: the prompt in --prompt, inputs and policies as --NAME VALUE.
+// Flags as yok run takes them: the prompt in --prompt, inputs in --input, each policy in its own.
 // Nobody sits at the run's terminal, so interaction is off whatever the flag says.
 const startRun = async (args: Args, thread: ChatThread, deps: DispatchDeps, say: Say) => {
   const [workflow, ...extra] = args.positionals;
@@ -140,7 +140,9 @@ const startRun = async (args: Args, thread: ChatThread, deps: DispatchDeps, say:
   if (prompt === undefined) throw needsUsage('--prompt "TEXT" is required');
   const inputs = runInputs(stringsFlag(args, "input"));
   // Each flag's text, not a boolean: parsePolicyFlags reads it as YAML.
-  const policies = parsePolicyFlags(args.values);
+  const policies = parsePolicyFlags(
+    Object.fromEntries(POLICY_NAMES.map((name) => [name, args.values[policyFlag(name)]])),
+  );
   if (!policies.ok) throw needsUsage(policies.error);
   const name = stringFlag(args, "name");
   const config = stringFlag(args, "config");
@@ -409,7 +411,9 @@ const COMMANDS: readonly ChatCommand[] = [
       name: { type: "string" },
       config: { type: "string" },
       input: { type: "string", multiple: true },
-      ...Object.fromEntries(POLICY_NAMES.map((name) => [name, { type: "string" } as const])),
+      ...Object.fromEntries(
+        POLICY_NAMES.map((name) => [policyFlag(name), { type: "string" } as const]),
+      ),
     },
     run: startRun,
   },

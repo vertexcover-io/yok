@@ -962,7 +962,7 @@ describe("posting to GitHub", () => {
     const cwd = tempDir("run");
     const folder = tempDir("app");
     const policies = {
-      values: { interaction: options.interaction ?? true, learning: true },
+      values: { interaction: options.interaction ?? true, learning: true, questionTimeout: 0 },
       sources: { interaction: "cli" },
     } as const;
     await seedPullRequestRun(

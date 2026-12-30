@@ -13,15 +13,17 @@ import {
   NOTIFIER_SUBSCRIBER,
   type NodeRun,
   type Notifier,
+  QuestionAnsweredEvent,
   QuestionAskedEvent,
   type Result,
+  readPolicies,
   type State,
   SUBSCRIBER_TIMEOUT_S,
   type Subscriber,
   type SubscriberInput,
   WorkflowBlockedEvent,
 } from "@yok/sdk";
-import { processEnv, readViewerOrigin } from "@yok/sdk/internal";
+import { processEnv, readQuestionDeadline, readViewerOrigin } from "@yok/sdk/internal";
 import * as z from "zod";
 import { realPathsInArtifacts } from "./workflow/done.ts";
 
@@ -173,11 +175,36 @@ const describeSubscriberFailure = (event: Event): Notice | undefined => {
 const formatQuestion = (question: AskedQuestion): string =>
   [`*${question.question}*`, ...question.options.map((option) => `• ${option}`)].join("\n");
 
+// An ISO 8601 UTC time's characters 11-16 are its HH:MM.
+const formatUtcClock = (at: string): string => `${at.slice(11, 16)} UTC`;
+
+// Only Claude has the hook that hands over yok's own reply.
+const describeAutoReply = (event: Event, agent: string | undefined, state: State): string => {
+  const policies = readPolicies(state.policies);
+  const deadline = agent === "claude" ? readQuestionDeadline(policies, event.ts) : null;
+  if (deadline === null) return "";
+  const at = formatUtcClock(deadline.toISOString());
+  return ` If nobody does, yok replies in ${policies.questionTimeout} min, at ${at}.`;
+};
+
 const describeQuestion = (event: Event, state: State): Notice => {
-  const questions = parsePayload(event, QuestionAskedEvent.shape.payload)?.questions ?? [];
+  const asked = parsePayload(event, QuestionAskedEvent.shape.payload);
+  const questions = asked?.questions ?? [];
   return makeNotice(`❓ Waiting for you${atOpenNode(state)}`, {
     mention: true,
-    body: [...questions.map(formatQuestion), "_Answer in the session._"].join("\n\n"),
+    body: [
+      ...questions.map(formatQuestion),
+      `_Answer in the session.${describeAutoReply(event, asked?.agent, state)}_`,
+    ].join("\n\n"),
+  });
+};
+
+// A person who answered needs no message about it.
+const describeAutoAnswer = (event: Event, state: State): Notice | undefined => {
+  const answered = parsePayload(event, QuestionAnsweredEvent.shape.payload);
+  if (answered?.autoAfterMinutes === undefined) return undefined;
+  return makeNotice(`Auto-answered after ${answered.autoAfterMinutes} min${atOpenNode(state)}`, {
+    body: answered.answers.map(({ question }) => `• ${question}`).join("\n"),
   });
 };
 
@@ -255,6 +282,7 @@ const NOTICE_BY_EVENT: Readonly<Record<string, BuildNotice>> = {
   "workflow.node.started": describeNodeStart,
   "workflow.node.completed": describeNodeEnd,
   "agent.question.asked": describeQuestion,
+  "agent.question.answered": describeAutoAnswer,
   "artifact.approval.requested": describeApproval,
   "workflow.completed": describeCompleted,
   "workflow.failed": describeFailed,
@@ -278,10 +306,9 @@ const NOTICE_BY_EVENT: Readonly<Record<string, BuildNotice>> = {
       body: [...firstLine(stop?.message), "Fix the cause, then resume the session."].join("\n"),
     });
   },
-  // resumeAt is ISO 8601 UTC, so characters 11-16 are its HH:MM.
   "agent.limit.waiting": (event, state) => {
     const resumeAt = parsePayload(event, LimitWaitingEvent.shape.payload)?.resumeAt;
-    const when = resumeAt === undefined ? "" : ` · resumes at ${resumeAt.slice(11, 16)} UTC`;
+    const when = resumeAt === undefined ? "" : ` · resumes at ${formatUtcClock(resumeAt)}`;
     return makeNotice(`⏸ Rate limit${atOpenNode(state)}${when}`, {
       mention: true,
       body: "The run goes on by itself. Nothing to do.",

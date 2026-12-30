@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, matchesGlob, resolve } from "node:path";
 import {
   type AgentType,
+  type Blocker,
   type Event,
   type HookDeps,
   type PreToolUseHandler,
@@ -14,7 +15,7 @@ import {
   type ToolVerdict,
   yokHome,
 } from "@yok/sdk";
-import { findRunningLeaf } from "@yok/sdk/internal";
+import { findRunningLeaf, isStillRunning } from "@yok/sdk/internal";
 import * as z from "zod";
 import BASH_ANTIPATTERNS from "../../vendor/bash-antipatterns.sh" with { type: "text" };
 import { orchestrateLine } from "../runs.ts";
@@ -176,15 +177,51 @@ export const isQuestionAllowed = (
   return leaf?.run.nodeType === "agent" && leaf.run.nodeRunId === state.questionAllowed.nodeRunId;
 };
 
-// Records the questions an agent puts to the person, so the notifier can post them.
+// Whether the person dismissed this question, which the agent never reports. Claude kills the hook
+// that waits on it, and one with no hook yet was asked in the same message as the next. Another
+// agent has no such hook, so its newest question is the one that counts.
+const isDismissed = (
+  { details }: Extract<Blocker, { reason: "question" }>,
+  agent: AgentType,
+): boolean => {
+  if (details.submitted !== undefined) return false;
+  const { waiting } = details;
+  if (waiting === undefined) return agent !== "claude";
+  return !isStillRunning(waiting.pid, Date.parse(waiting.since));
+};
+
+const listDismissedCalls = (state: State, agent: AgentType): readonly (string | undefined)[] =>
+  state.blockers.flatMap((b) =>
+    b.reason === "question" && isDismissed(b, agent) ? [b.details.toolUseId] : [],
+  );
+
+// Records the questions an agent puts to the person, so the notifier can post them. A dismissed one
+// from before is over, or it would come back once this one is answered; one still waiting stays open.
 export const questionNotice: PreToolUseHandler = {
   name: "question-notice",
-  run: async ({ agent, sessionId, toolUseId, call, subagent }, deps) => {
+  run: async ({ agent, sessionId, toolName, toolUseId, call, subagent }, deps) => {
     // a question whose input could not be read has nothing to post
     if (call.kind !== "question" || call.questions.length === 0) return ALLOW;
     // question-guard refuses it, so it is never asked and must not mark the run as waiting
     const found = await findSessionState({ agent, sessionId }, deps);
     if (found !== undefined && !isQuestionAllowed(found.state, { agent, subagent })) return ALLOW;
+    if (found !== undefined) {
+      for (const dismissed of listDismissedCalls(found.state, agent)) {
+        const resumed = {
+          agent,
+          sessionId,
+          reason: "question",
+          tool: toolName,
+          ...(dismissed === undefined ? {} : { toolUseId: dismissed }),
+        };
+        await recordRunEvent(
+          found.run,
+          { type: "agent.resumed", payload: resumed },
+          deps,
+          (latest) => latest !== null && listDismissedCalls(latest, agent).includes(dismissed),
+        );
+      }
+    }
     const payload = {
       agent,
       sessionId,
