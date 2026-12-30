@@ -11,6 +11,7 @@ Standalone, invoke it with `/yok:implement` in Claude Code or `$yok:implement` i
 ## What it does
 
 - Picks the assignment, first match wins: the run's `plan.md`, else the input's `task`, else the user's request.
+- With neither a plan nor a `design.md`, first corrects the list of design frames, so qa compares the build only with images of screens to build.
 - Reads the project's `orchestrate.config.yaml` or `.json` for each package's test, typecheck and lint commands, and the run's baseline to tell old failures from regressions. Loads `code-quality` and `tdd`.
 - Builds the phases one at a time in the order of the plan's dependency graph. With `mode: subagent`, each phase gets its own sub-agent in the same worktree; with `mode: inline`, the stage builds them itself.
 - Each phase: one test per scenario at the level the plan assigns, then the test files it added or changed, typecheck and lint. A phase never runs the whole suite.

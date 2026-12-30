@@ -51,6 +51,10 @@ The first that applies is the assignment:
    task is one phase.
 3. Otherwise the user's request, or the plan or phase file they name.
 
+**Clean up the design frames when no stage has.** With neither a plan nor a `design.md`, and with a
+`.yok/RUN/artifacts/design/INDEX.md`, run `yok orchestrate skill ref design.clean-frames` and follow
+it before you build. qa compares the built screens with every frame that file still lists.
+
 A list of things to fix is the `fix` skill's job, not this one's.
 
 ## 2. Load the working instructions
