@@ -726,7 +726,7 @@ describe("PR tab in a browser", () => {
     await write("PRRT_OLD");
     await shows("PRRT_OLD", "team", "Gone since.");
     await write("PRRT_DONE");
-    await shows("PRRT_DONE", "team", "Settled remark.");
+    await shows("PRRT_DONE", "team", "Agreed.");
     await write("PRR_1");
     await shows("PRR_1", "team", "Please split this.");
     await load("IC_1");
@@ -1916,14 +1916,14 @@ describe("posting on the PR tab in a browser", () => {
 
     await card.locator(".card-foot button", { hasText: "Resolve" }).click();
     await openResolved();
-    await card.locator(".card-foot button", { hasText: "Unresolve" }).waitFor();
+    await expectPage(card.locator(".status")).toHaveText("Resolved");
     expect(lastMutation()?.id).toBe("PRRT_1");
     expect(lastMutation()?.query).toContain("resolveReviewThread");
     expect(lastMutation()?.query).not.toContain("unresolveReviewThread");
     await expectPage(card.locator(".md p")).toHaveText(["Why?"]);
-    await expectPage(card.locator(".replies")).toHaveCount(0);
+    await openThread(card);
+    await expectPage(card.locator(".md p")).toHaveText(["Why?", "Because"]);
     await expectPage(card.locator(".reply-box")).toHaveCount(0);
-    await expectPage(card.locator(".status")).toHaveText("Resolved");
 
     await card.locator(".card-foot button", { hasText: "Unresolve" }).click();
     await card.locator(".reply-box").waitFor();

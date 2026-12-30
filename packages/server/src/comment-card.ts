@@ -155,7 +155,6 @@ const replying = new Set<string>();
 // Words typed or a post under way keep a thread open, or a redraw would take them away.
 const hasUnsent = (id: string): boolean =>
   (typed.get(id) ?? "") !== "" || posting.has(id) || sendErrors.has(id);
-const isOpen = (id: string): boolean => opened.has(id) || hasUnsent(id);
 
 // The threads seen waiting for the agent. A wait opens its thread once, when it begins, so the answer
 // never comes hidden and a person can still close it.
@@ -878,6 +877,7 @@ const drawResolve = (
       button.focus();
       return;
     }
+    if (!thread.resolved) opened.delete(thread.id);
     await actions.changed(thread);
     if (button.isConnected) markBusy(button, null);
     // a button shut for its post has lost the keyboard
@@ -1127,15 +1127,14 @@ const bringTopBack = (card: HTMLElement): void => {
   if (above > 0) panel.scrollTop -= above;
 };
 
-// A thread with replies is closed to its first message until it is opened. A resolved one has its
-// first message alone.
+// A thread with replies is closed to its first message until it is opened. A resolved one takes no reply.
 export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement => {
   const { id } = thread;
-  const [first, ...others] = thread.messages;
-  const replies = thread.resolved ? [] : others;
+  const [first, ...replies] = thread.messages;
   const awaited = thread.resolved ? null : (thread.awaited ?? null);
   const reply = thread.resolved ? null : thread.reply;
   const canFold = replies.length > 0;
+  const holdsWords = (): boolean => reply !== null && hasUnsent(id);
   const words = first === undefined ? [] : drawWords(messageKey(id, 0), first);
   const parts = listHeadParts(thread);
   // the header of a card with nothing to fold is a button that goes to its place
@@ -1178,7 +1177,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
       ...replies.map((m, at) => drawReply(m, drawWords(messageKey(id, at + 1), m))),
       ...(awaited === null ? [] : [drawAwaited(awaited)]),
     ];
-    const hasBox = reply !== null && (replying.has(id) || hasUnsent(id));
+    const hasBox = reply !== null && (replying.has(id) || holdsWords());
     return [
       ...(messages.length === 0 ? [] : [el("div", "replies", ...messages)]),
       ...(hasBox ? [drawReplyBox(thread, reply, actions)] : []),
@@ -1186,7 +1185,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     ];
   };
   const showRest = (): void => {
-    const open = !canFold || isOpen(id);
+    const open = !canFold || opened.has(id) || holdsWords();
     arrow.setAttribute("aria-expanded", String(open));
     if (open) line.remove();
     else rest.before(line);
@@ -1203,10 +1202,10 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
   };
   arrow.onclick = () => {
     replying.delete(id);
-    if (hasUnsent(id)) return;
+    if (holdsWords()) return;
     if (!opened.delete(id)) opened.add(id);
     showRest();
-    if (!isOpen(id)) bringTopBack(card);
+    if (!opened.has(id)) bringTopBack(card);
   };
   if (!canFold) {
     card.addEventListener("click", ({ target }) => {
@@ -1221,7 +1220,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
   card.addEventListener(SYNC, showRest);
   showRest();
   card.classList.toggle("resolved", thread.resolved);
-  card.classList.toggle("has-replies", others.length > 0);
+  card.classList.toggle("has-replies", canFold);
   card.dataset.cid = id;
   return card;
 };

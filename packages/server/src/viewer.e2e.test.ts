@@ -796,9 +796,9 @@ describe("viewer in a browser", () => {
     expect(await looks()).toEqual(folded);
 
     await page.click("#threadsPanel [data-fold=Resolved] summary");
+    await card("c2").locator(".fold-line").click();
     await card("c2").getByRole("button", { name: "Unresolve" }).click();
     await until(`${panelCard("c2")}?.classList.contains('resolved') === false`);
-    await card("c2").locator(".fold-line").click();
     expect(await looks()).toEqual({ messages: 2, opacity: "1", status: [], highlight: false });
   }, 30000);
 

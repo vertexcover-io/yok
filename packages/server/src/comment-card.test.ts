@@ -385,12 +385,14 @@ describe("a card drawn in a browser", () => {
     ]);
     expect([open.resolved, open.resolveUrl]).toEqual([false, "/runs/RUN/comments/c2/resolve"]);
     expect(await drawOnPage(resolved)).toEqual({
-      atRest: ["Unresolve"],
+      atRest: [],
       messages: 1,
       replyBox: false,
       status: "Resolved · Answered",
-      buttons: ["Unresolve"],
+      buttons: [],
     });
+    const bare = { ...resolved, messages: resolved.messages.slice(0, 1) };
+    expect((await drawOnPage(bare)).atRest).toEqual(["Unresolve"]);
     const drawn = await drawOnPage(open);
     expect([drawn.atRest, drawn.buttons]).toEqual([["Reply", "Resolve"], ["Resolve"]]);
   });
@@ -732,20 +734,38 @@ describe("a card drawn in a browser", () => {
 
   test("a comment reached by its mark opens, and a press on a card with nothing to fold goes to its place", () =>
     onPage(async (page) => {
-      const resolved = agentThread("done", 2, { resolvedAt: hoursBefore(0.5) });
-      const threads = [agentThread("t", 1), agentThread("bare", 0), resolved];
+      const threads = [agentThread("t", 1), agentThread("bare", 0)];
       await openCard(page, "t");
       await drawPanel(page, { agent: threads }, "agent");
       expect(await cardOn(page, "t").isOpen()).toBe(true);
-      for (const id of ["bare", "done"]) {
-        const { card, line, arrow, buttons } = cardOn(page, id);
-        await becomes(async () => [await line.count(), await card.locator(".msg").count()], [0, 1]);
-        await expectPage(arrow).toHaveCount(0);
-        await expectPage(buttons).not.toHaveCount(0);
-        await card.locator(".card-head").click();
-      }
+      const { card, line, arrow, buttons } = cardOn(page, "bare");
+      await becomes(async () => [await line.count(), await card.locator(".msg").count()], [0, 1]);
+      await expectPage(arrow).toHaveCount(0);
+      await expectPage(buttons).not.toHaveCount(0);
+      await card.locator(".card-head").click();
       await cardOn(page, "t").card.locator(".card-head").click();
-      expect(await page.title()).toBe("[bare][done]");
+      expect(await page.title()).toBe("[bare]");
+    }));
+
+  test("a resolved thread is closed until its line opens it, with every reply and no way to write one, and Resolve closes an open thread, which words not sent then hold open no more", () =>
+    onPage(async (page) => {
+      const { line, arrow, reply, box, replies, buttons, isOpen } = cardOn(page, "t");
+      await drawPanel(page, { agent: [agentThread("t", 2)] }, "agent");
+      await line.click();
+      await reply.click();
+      await box.fill("Not sent");
+      await buttons.filter({ hasText: "Resolve" }).click();
+      await expectPage(buttons.filter({ hasText: "Resolving…" })).toHaveCount(0);
+      const resolved = agentThread("t", 2, { resolvedAt: hoursBefore(0.5) });
+      await drawPanel(page, { agent: [resolved] }, "agent");
+      expect(await isOpen()).toBe(false);
+
+      await line.click();
+      await expectPage(replies).toHaveCount(2);
+      await expectPage(buttons).toHaveText(["Unresolve"]);
+      await expectPage(box).toHaveCount(0);
+      await arrow.click();
+      expect(await isOpen()).toBe(false);
     }));
 
   test("a GitHub thread and a resolved one open large with every reply, share the words typed on the card, and close once the comment is gone", () =>

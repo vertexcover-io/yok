@@ -1572,7 +1572,7 @@ describe("a run's page", () => {
 
       await runPage.open(app.origin, "r-saved-cards", "#activity");
       await page.evaluate((id) => location.assign(`#comments/${id}`), settled);
-      await agentPanel.isInView("Settled long ago");
+      await agentPanel.isInView("Done.");
       await runPage.back();
       await standsAt("Activity");
 
