@@ -20,7 +20,7 @@ The run's page says what it waits for:
 
 | It says | Do this |
 |---|---|
-| a question | answer it in the **Terminal** tab, or with `yok attach RUN_NAME` |
+| a question | answer it on the run's page, in **Overview**. If there is no form there, answer in the **Terminal** tab, or with `yok attach RUN_NAME` |
 | a usage limit | nothing; [yok carries on](./life-of-a-run.md#when-claude-hits-a-limit-or-an-error) when it resets |
 | an API error | nothing at first; yok tries again by itself |
 | it stopped making progress | attach, read the screen, and tell the agent what to do |

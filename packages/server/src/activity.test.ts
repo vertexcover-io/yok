@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Event, JsonValue } from "@yok/sdk";
-import { type ActivityItem, listActivity } from "./activity.ts";
+import { type ActivityItem, listActivity, listJustAnswered } from "./activity.ts";
 
 type Payload = Readonly<Record<string, JsonValue>>;
 type Written = Readonly<{ type: string; payload: Payload; nodeId?: string; at?: string }>;
@@ -535,6 +535,45 @@ describe("lines", () => {
         event("constructor", {}),
       ),
     ).toEqual([]);
+  });
+});
+
+describe("what was just answered", () => {
+  const answers = [{ question: "Ship it?", answer: "Yes" }];
+  const ASKED = event("agent.question.asked", {
+    ...agent,
+    toolUseId: "t1",
+    questions: [{ question: "Ship it?", options: ["Yes", "No"] }],
+  });
+  const ANSWERED = event("agent.question.answered", { ...agent, toolUseId: "t1", answers });
+  const failed = { attempts: 1, error: { kind: "exit", message: "no" } };
+  const newer = { ...agent, toolUseId: "t2", questions: [{ question: "Now?", options: ["Yes"] }] };
+
+  test.each([
+    ["an answer last shows", [ASKED, ANSWERED], answers],
+    [
+      "an answer shows after the step tells its progress",
+      [ASKED, ANSWERED, node("progressed", "implement", { text: "Halfway" })],
+      answers,
+    ],
+    [
+      "an answer goes once a step completes",
+      [ASKED, ANSWERED, completed("implement"), started("qa")],
+      [],
+    ],
+    [
+      "an answer goes once a step fails",
+      [ASKED, ANSWERED, node("failed", "implement", failed)],
+      [],
+    ],
+    [
+      "an answer goes once the agent asks again",
+      [ASKED, ANSWERED, event("agent.question.asked", newer)],
+      [],
+    ],
+    ["an open question has no answer", [ASKED], []],
+  ])("SC14: %s", (_label, after, shown) => {
+    expect(listJustAnswered(log(RUN, started("implement"), ...after))).toEqual(shown);
   });
 });
 

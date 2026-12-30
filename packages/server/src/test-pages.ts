@@ -236,6 +236,8 @@ export const runPage = {
   toLatest: () => page.getByRole("button", { name: "Jump to latest" }),
   // what the run needs, with the button that goes there
   now: () => page.locator("#nowBox"),
+  // what was just answered, on the Overview
+  justAnswered: () => page.locator("#answeredRows .answered-row > :last-child"),
   // the Overview's box on the step at hand, its line on how the agent moves, and the step before it
   atWork: () => page.locator("#atNow"),
   active: () => page.locator("#atNow .active"),
@@ -305,6 +307,23 @@ export const runPage = {
       OPEN_MS,
     ),
   sessionReads: (words: string) => page.locator("#sesPanel", { hasText: words }).waitFor(),
+};
+
+// The form on a run's Overview that answers the agent's question. What it reads and picks is of the
+// question that is open.
+export const questionForm = {
+  self: () => page.locator("#askPart form"),
+  tabs: () => questionForm.self().getByRole("tab"),
+  tab: (name: string) => questionForm.self().getByRole("tab", { name }),
+  choice: (label: string) =>
+    page
+      .locator("#askPart fieldset:not([hidden]) .ask-option", { hasText: label })
+      .locator("input"),
+  picked: () => questionForm.self().locator("input:checked"),
+  ownWords: () => page.locator("#askPart fieldset:not([hidden]) textarea"),
+  // goes to the next open question, and sends once there is none
+  main: () => questionForm.self().locator("button[type=submit]"),
+  waited: () => questionForm.self().locator(".ask-waited"),
 };
 
 // The Sessions tab: each session's log, and its subagents' logs.

@@ -1,9 +1,17 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type DoctorRow, summarize } from "@yok/core";
-import type { IAgentProvider, IPullRequests, IStorage, State, WorkflowRun } from "@yok/sdk";
+import type {
+  IAgentProvider,
+  IPullRequests,
+  IStorage,
+  JsonValue,
+  State,
+  WorkflowRun,
+} from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger, runDirOf } from "@yok/sdk";
 import {
+  appendRunEvent,
   type ISessionStore,
   memorySessionStore,
   memoryStorage,
@@ -205,6 +213,58 @@ export const addTestRun = async (
   await seedRun(app.storage, stored, { ...seedState(runDir, {}), ...named, ...state }, handed);
   if (live && stored.terminal !== null) app.alive.add(stored.terminal);
   return stored;
+};
+
+export const emitOn = async (
+  app: TestApp,
+  { id, cwd, name }: Pick<WorkflowRun, "id" | "cwd" | "name">,
+  type: string,
+  payload: Record<string, JsonValue>,
+  nodeId?: string,
+): Promise<void> => {
+  const node = nodeId === undefined ? {} : { nodeId, nodeRunId: `n-${nodeId}` };
+  const event = { type, source: "test", payload, ...node };
+  const added = await appendRunEvent(app.storage, { id, cwd, name: name ?? "" }, event);
+  if (!added.ok) throw new Error(added.error);
+};
+
+// What the hooks of the run's agent store as it asks QUESTIONS: the question, then the hook that waits
+// beside the agent's menu. HOOK is that hook's process, this one unless the test ends it.
+export const askQuestion = async (
+  app: TestApp,
+  run: WorkflowRun,
+  {
+    toolUseId,
+    questions,
+    hook = process.pid,
+  }: Readonly<{
+    toolUseId: string;
+    questions: JsonValue;
+    hook?: number;
+  }>,
+): Promise<void> => {
+  const call = { agent: "claude", sessionId: `s-${run.name}`, toolUseId };
+  await emitOn(app, run, "agent.question.asked", { ...call, questions });
+  await emitOn(app, run, "agent.question.waiting", { ...call, pid: hook });
+};
+
+// The agent has ANSWERS: from its own menu, or, with USER_ID, from what that person sent on the page.
+export const answerQuestion = async (
+  app: TestApp,
+  run: WorkflowRun,
+  {
+    toolUseId,
+    answers,
+    userId,
+  }: Readonly<{
+    toolUseId: string;
+    answers: JsonValue;
+    userId?: string;
+  }>,
+): Promise<void> => {
+  const call = { agent: "claude", sessionId: `s-${run.name}`, toolUseId };
+  const by = userId === undefined ? {} : { userId };
+  await emitOn(app, run, "agent.question.answered", { ...call, answers, ...by });
 };
 
 const minutesAgo = (minutes: number, now: number): string =>

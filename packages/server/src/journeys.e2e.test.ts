@@ -21,10 +21,21 @@ import {
   addTestProject,
   addTestRun,
   addTestSession,
+  answerQuestion,
+  askQuestion,
+  emitOn,
   startTestApp,
   type TestApp,
 } from "./test-app.ts";
-import { becomes, DESIGN, expectPage, openBrowser, page, waitFor } from "./test-browser.ts";
+import {
+  becomes,
+  DESIGN,
+  expectPage,
+  openBrowser,
+  openPhone,
+  page,
+  waitFor,
+} from "./test-browser.ts";
 import {
   agentPanel,
   automationsPage,
@@ -33,6 +44,7 @@ import {
   filePage,
   homePage,
   notices,
+  questionForm,
   runPage,
   runsPage,
   sessionsTab,
@@ -53,6 +65,21 @@ const start = async (given: Parameters<typeof startTestApp>[0] = {}): Promise<Te
 afterEach(async () => {
   stopDeliveries();
   for (const app of apps.splice(0)) await app.stop();
+});
+
+// Stands in for the hook that waits beside the agent's menu, until the test ends it.
+const hooks: Bun.Subprocess[] = [];
+const startHook = (): Bun.Subprocess => {
+  const hook = Bun.spawn(["sleep", "600"]);
+  hooks.push(hook);
+  return hook;
+};
+const endHook = async (hook: Bun.Subprocess): Promise<void> => {
+  hook.kill();
+  await hook.exited;
+};
+afterEach(async () => {
+  for (const hook of hooks.splice(0)) await endHook(hook);
 });
 
 const blockedOn = (blocker: Blocker): Partial<State> => ({
@@ -2142,19 +2169,6 @@ describe("a run's page", () => {
     JOURNEY_MS,
   );
 
-  const emitOn = async (
-    app: TestApp,
-    { id, cwd, name }: Pick<WorkflowRun, "id" | "cwd" | "name">,
-    type: string,
-    payload: Record<string, JsonValue>,
-    nodeId?: string,
-  ) => {
-    const node = nodeId === undefined ? {} : { nodeId, nodeRunId: `n-${nodeId}` };
-    const event = { type, source: "test", payload, ...node };
-    const added = await appendRunEvent(app.storage, { id, cwd, name: name ?? "" }, event);
-    if (!added.ok) throw new Error(added.error);
-  };
-
   test(
     "a finished step is closed to its summary, line by line, and opens to its log, whose file opens",
     async () => {
@@ -3656,5 +3670,200 @@ describe("a run's page", () => {
       await comesTo(runPage.windowTop, at);
     },
     2 * JOURNEY_MS,
+  );
+
+  const readSubmitted = async (app: TestApp, run: WorkflowRun): Promise<readonly JsonValue[]> =>
+    (await app.storage.runs.readEvents(run.id))
+      .filter(({ type }) => type === "agent.question.submitted")
+      .map(({ payload }) => payload);
+
+  // Presses Tab until CONTROL has the focus.
+  const tabTo = async (control: Locator): Promise<void> => {
+    for (let presses = 0; presses < 80; presses++) {
+      if (await control.evaluate((node) => node === document.activeElement)) return;
+      await page.keyboard.press("Tab");
+    }
+    await expectPage(control).toBeFocused();
+  };
+
+  const addAskingRun = async (app: TestApp): Promise<WorkflowRun> => {
+    const run = await addTestRun(app, {
+      name: "comment-links",
+      project: "shop",
+      cwd: await addTestProject(app, "shop"),
+      live: true,
+    });
+    await emitOn(app, run, "workflow.node.started", { nodeType: "agent" }, "implement");
+    return run;
+  };
+
+  test(
+    "SC15: from Home a person answers three questions with the keyboard, changes one after the page redraws and another tab was open, sends them once, and on a phone answers the next by touch",
+    async () => {
+      const app = await start();
+      const run = await addAskingRun(app);
+      const [reload, kinds, icon] = ["What does a reload do?", "Which kinds?", "Where does it go?"];
+      await askQuestion(app, run, {
+        toolUseId: "t1",
+        questions: [
+          { question: reload, header: "Reload", options: ["Open it again", "Open the tab only"] },
+          {
+            question: kinds,
+            header: "Kinds",
+            options: ["Yok comments", "Review threads", "Whole pull request"],
+            multiSelect: true,
+          },
+          { question: icon, options: ["Before the arrow", "In a menu"] },
+        ],
+      });
+      await page.clock.install();
+      await homePage.open(app.origin);
+      await expectPage(homePage.waiting("comment-links").locator("a.button")).toHaveText("Answer");
+      await homePage.openWaiting("comment-links");
+
+      await expectPage(questionForm.tabs()).toHaveCount(3);
+      await expectPage(questionForm.tab("Question 3")).toBeVisible();
+      await tabTo(questionForm.choice("Open it again"));
+      await page.keyboard.press("ArrowDown");
+      await expectPage(questionForm.choice("Open the tab only")).toBeChecked();
+      await tabTo(questionForm.main());
+      await page.keyboard.press("Enter");
+      await expectPage(questionForm.choice("Yok comments")).toBeFocused();
+      await page.keyboard.press("Space");
+      await tabTo(questionForm.choice("Whole pull request"));
+      await page.keyboard.press("Space");
+      await tabTo(questionForm.main());
+      await page.keyboard.press("Enter");
+      await expectPage(questionForm.choice("Before the arrow")).toBeFocused();
+      await page.keyboard.press("ArrowUp");
+      await expectPage(questionForm.ownWords()).toBeFocused();
+      await page.keyboard.type("Beside the");
+
+      const waited = (await questionForm.waited().textContent()) ?? "";
+      await page.clock.fastForward("01:00");
+      await expectPage(questionForm.waited()).not.toHaveText(waited);
+      const [workspaceDir, startSha] = [join(run.cwd, "links"), "a".repeat(40)];
+      const repository = { name: "shop", worktreeDir: workspaceDir, checkoutDir: run.cwd };
+      await emitOn(app, run, "workspace.created", {
+        layout: "mono",
+        branch: "links",
+        workspaceDir,
+        repositories: { shop: { ...repository, baseBranch: "main", startSha } },
+      });
+      await expectPage(runPage.fact("Branch")).toContainText("links");
+      await page.keyboard.type(" title");
+      await questionForm.tab("Reload").click();
+      await expectPage(questionForm.choice("Open the tab only")).toBeChecked();
+      await questionForm.choice("Open it again").check();
+
+      await runPage.openTab("Activity");
+      await expectPage(runPage.now()).toContainText(reload);
+      await runPage.needs().click();
+      await expectPage(questionForm.choice("Open it again")).toBeFocused();
+      await expectPage(questionForm.choice("Open it again")).toBeChecked();
+      await expectPage(runPage.now()).toBeHidden();
+      expect(await readSubmitted(app, run)).toEqual([]);
+
+      await questionForm.main().click();
+      const answers = [
+        { question: reload, answer: "Open it again" },
+        { question: kinds, answer: "Yok comments, Whole pull request" },
+        { question: icon, answer: "Beside the title" },
+      ];
+      await becomes(() => readSubmitted(app, run), [{ toolUseId: "t1", answers }]);
+      await answerQuestion(app, run, { toolUseId: "t1", answers });
+      await expectPage(questionForm.self()).toHaveCount(0);
+      await expectPage(runPage.justAnswered()).toHaveText(answers.map(({ answer }) => answer));
+      await expectPage(runPage.justAnswered().first()).toBeVisible();
+
+      const ship = "Ship it today?";
+      const questions = [{ question: ship, options: ["Yes", "No"] }];
+      await askQuestion(app, run, { toolUseId: "t2", questions });
+      await openPhone();
+      await runPage.open(app.origin, run.id);
+      await expectPage(questionForm.self()).toBeVisible();
+      await expectPage(questionForm.tabs()).toHaveCount(0);
+      await questionForm.choice("Yes").tap();
+      await questionForm.main().tap();
+      const shipped = [{ question: ship, answer: "Yes" }];
+      await becomes(
+        async () => (await readSubmitted(app, run)).slice(1),
+        [{ toolUseId: "t2", answers: shipped }],
+      );
+      await answerQuestion(app, run, { toolUseId: "t2", answers: shipped });
+      await expectPage(runPage.justAnswered()).toHaveText(["Yes"]);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "SC16: the form goes when the terminal answers, a late press is told why it does not count and the next question starts with no picks, and a hook that dies leaves the terminal, also when it had an answer in hand",
+    async () => {
+      const app = await start({ gated: true });
+      const asha = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      const maya = await seedUser(app.storage, { name: "Maya", github: { id: 2, login: "maya" } });
+      const run = await addAskingRun(app);
+      const tables = [{ question: "One table or two?", options: ["One", "Two"] }];
+      const keep = [{ question: "Keep the old route?", options: ["Keep it", "Drop it"] }];
+      await app.signIn(asha);
+
+      await askQuestion(app, run, { toolUseId: "t1", questions: [...tables, ...keep] });
+      await runPage.open(app.origin, run.id);
+      await questionForm.choice("Two").check();
+      const inTerminal = [
+        { question: "One table or two?", answer: "One" },
+        { question: "Keep the old route?", answer: "Drop it" },
+      ];
+      await answerQuestion(app, run, { toolUseId: "t1", answers: inTerminal });
+      await expectPage(questionForm.self()).toHaveCount(0);
+      await expectPage(runPage.justAnswered()).toHaveText(["One", "Drop it"]);
+
+      await askQuestion(app, run, { toolUseId: "t2", questions: tables });
+      await expectPage(questionForm.self()).toBeVisible();
+      await expectPage(questionForm.picked()).toHaveCount(0);
+      const mayas = [{ question: "One table or two?", answer: "Two" }];
+      const sentByMaya = { toolUseId: "t2", answers: mayas, userId: maya };
+      // Maya's answer reaches the server while this person's is on its way
+      await page.route("**/questions/t2/answers", async (route) => {
+        await emitOn(app, run, "agent.question.submitted", sentByMaya);
+        await route.continue();
+      });
+      await questionForm.choice("One").check();
+      await questionForm.main().click();
+      await notices.notice("already answered").waitFor();
+      expect(await readSubmitted(app, run)).toEqual([sentByMaya]);
+      await answerQuestion(app, run, sentByMaya);
+      await expectPage(runPage.justAnswered()).toHaveText(["Two"]);
+      await runPage.openTab("Activity");
+      await expectPage(runPage.activityStep("implement")).toContainText("Maya answered");
+
+      const first = startHook();
+      await askQuestion(app, run, { toolUseId: "t3", questions: keep, hook: first.pid });
+      await expectPage(runPage.needs()).toHaveText("Answer");
+      await runPage.needs().click();
+      await expectPage(questionForm.self()).toBeVisible();
+      await expectPage(questionForm.picked()).toHaveCount(0);
+      expect(await readSubmitted(app, run)).toHaveLength(1);
+      await endHook(first);
+      await expectPage(questionForm.self()).toHaveCount(0);
+      await runPage.now().getByRole("button", { name: "Answer in terminal" }).waitFor();
+      const kept = [{ question: "Keep the old route?", answer: "Keep it" }];
+      await answerQuestion(app, run, { toolUseId: "t3", answers: kept });
+      await expectPage(runPage.justAnswered()).toHaveText(["Keep it"]);
+
+      const second = startHook();
+      await askQuestion(app, run, { toolUseId: "t4", questions: tables, hook: second.pid });
+      await questionForm.choice("One").check();
+      await questionForm.main().click();
+      await becomes(async () => (await readSubmitted(app, run)).length, 2);
+      await endHook(second);
+      await expectPage(runPage.now()).toContainText("The answer did not reach the agent");
+      await expectPage(questionForm.self()).toHaveCount(0);
+      await runPage.now().getByRole("button", { name: "Answer in terminal" }).waitFor();
+    },
+    JOURNEY_MS,
   );
 });

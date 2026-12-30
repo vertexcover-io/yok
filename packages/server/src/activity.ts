@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { Event } from "@yok/sdk";
+import type { AnsweredQuestion, Event } from "@yok/sdk";
 import { EVENT_SCHEMAS, nodePath } from "@yok/sdk/internal";
 import * as z from "zod";
 import { PR_NUMBER, skipReason } from "./overview.ts";
@@ -140,6 +140,23 @@ const findQuestion = ({ raw, events }: Around, toolUseId: string | undefined) =>
     return read("agent.question.asked", e)?.payload.toolUseId === toolUseId;
   });
   return asked === undefined ? undefined : { at: asked.ts, ...read("agent.question.asked", asked) };
+};
+
+const ENDS_JUST_ANSWERED: ReadonlySet<string> = new Set([
+  "agent.question.asked",
+  "workflow.node.completed",
+  "workflow.node.failed",
+  "workflow.node.cancelled",
+  "workflow.node.interrupted",
+]);
+
+// What a person last answered, until a step ends or the agent asks again.
+export const listJustAnswered = (events: readonly Event[]): readonly AnsweredQuestion[] => {
+  const at = events.findLastIndex(({ type }) => type === "agent.question.answered");
+  const answered = events[at];
+  if (answered === undefined) return [];
+  if (events.slice(at + 1).some(({ type }) => ENDS_JUST_ANSWERED.has(type))) return [];
+  return read("agent.question.answered", answered)?.payload.answers ?? [];
 };
 
 const findLimitEnd = ({ raw, events }: Around): string | null =>
@@ -694,3 +711,9 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
   flush();
   return items.map(closeItem);
 };
+
+// The user ids of the people its lines tell of.
+export const listActors = (items: readonly ActivityItem[]): readonly string[] =>
+  items
+    .flatMap((item) => (item.kind === "run" ? [item.line] : item.lines))
+    .flatMap(({ by }) => (by === null || by.userId === null ? [] : [by.userId]));

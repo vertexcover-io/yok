@@ -47,6 +47,9 @@ html { scroll-padding-top: var(--bar-h); }
 .now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .now-box small { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
 .now-box .options { margin: 4px 0 0; padding-left: 22px; color: var(--muted); font-size: 16px; }
+/* the question alone on one line: the Overview holds the form that answers it */
+.now-box.brief #nowText { flex: 1 1 0; min-width: 0; }
+.now-box .one-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the form that answers the agent's question */
 .ask-form { padding: 16px 20px; border: 1px solid var(--line); border-left: 3px solid var(--accent-fill); border-radius: 2px; background: var(--panel); }
 .ask-form .tabs { margin: -8px 0 16px; }
@@ -65,6 +68,8 @@ html { scroll-padding-top: var(--bar-h); }
 .ask-option textarea { grid-column: 2; margin: 8px 0 2px; padding: 8px 11px; }
 .ask-end { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 18px; }
 .ask-waited { margin-left: auto; font-size: 14px; color: var(--muted); }
+.answered-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 24px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.answered-row > :last-child { color: var(--muted); white-space: pre-wrap; }
 /* when it started, how long it took, and each pull request with where it stands */
 .run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
 .run-line .k, .mini .k { color: var(--muted); }
@@ -996,6 +1001,10 @@ button.folder:hover { color: var(--fg); }
 
       <section class="overview-pane" id="overviewPane" aria-label="Overview">
         <div id="askPart" hidden></div>
+        <section id="answeredPart" hidden>
+          <h2>Just answered</h2>
+          <div id="answeredRows"></div>
+        </section>
         <section id="atPart" hidden>
           <h2 id="atTitle">Now</h2>
           <div class="at-box" id="atBox"><div class="at-now" id="atNow"></div><div class="at-last" id="atLast"></div></div>
@@ -3985,6 +3994,11 @@ function renderForm() {
   drawQuestionForm($("#askPart"), asked, { say, openTerminal: () => step(() => openTerminal()) });
 }
 
+function openForm() {
+  showView("overview");
+  $("#askPart fieldset:not([hidden]) input")?.focus();
+}
+
 // What a waiting run needs, on every tab, with the way there; the Overview shows a form instead for
 // a question that can be answered on it.
 function renderNow() {
@@ -3993,10 +4007,16 @@ function renderNow() {
   renderForm();
   const isNeed = classifyRun(run) === "needs" && blocker !== null && !(hasForm() && viewName() === "overview");
   $("#nowBox").hidden = !isNeed;
+  $("#nowBox").classList.toggle("brief", hasForm());
   const isApproval = isNeed && blocker.reason === "approval";
   $("#nowBtn").hidden = !(isApproval || (isNeed && agentLive));
   if (!isNeed) return;
-  const error = readBlockerError(blocker);
+  if (hasForm()) {
+    replaceIfChanged($("#nowText"), [el("p", "one-line", describeBlocker(blocker))]);
+    $("#nowBtn").textContent = "Answer";
+    return;
+  }
+  const error = run.answering === "lost" ? "The answer did not reach the agent" : readBlockerError(blocker);
   const { questions = [] } = blocker.details;
   const options = el("ol", "options");
   options.append(...(questions[0]?.options ?? []).map((option) => el("li", "", option)));
@@ -4012,6 +4032,7 @@ function renderNow() {
 
 $("#nowBtn").addEventListener("click", () => {
   const { reason, details } = run?.blocker ?? {};
+  if (hasForm()) return step(openForm);
   step(() => (reason === "approval" ? openArtifact(details.file) : openTerminal()));
 });
 
@@ -4146,6 +4167,11 @@ $("#repoRows").addEventListener("click", (event) => {
     await prModule?.showCodePlace({ repo, tab: "code", path: null }, { toFile: false, isCurrent: () => turn === turns });
   });
 });
+
+function applyAnswered({ answers }) {
+  $("#answeredPart").hidden = answers.length === 0;
+  replaceIfChanged($("#answeredRows"), answers.map(({ question, answer }) => box("answered-row", el("span", "", question), el("span", "", answer))));
+}
 
 function renderOverview() {
   if (run === null) return;
@@ -5346,6 +5372,7 @@ function connect() {
     void prModule?.checkPullRequests();
   });
   source.addEventListener("activity", (e) => applyActivity(JSON.parse(e.data)));
+  source.addEventListener("answered", (e) => applyAnswered(JSON.parse(e.data)));
   source.addEventListener("changes", (e) => {
     applyChanges(JSON.parse(e.data));
     void findCode();

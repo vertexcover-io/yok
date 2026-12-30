@@ -1112,6 +1112,49 @@ describe("run stream", () => {
     }
   }, 20000);
 
+  test("while the page is open, a teammate who never commented answers and another merges: the stream sends the answers and both names, and the comments reply has the names too", async () => {
+    const { storage, cwd, get, handOver } = await setup(
+      undefined,
+      true,
+      "r-named",
+      undefined,
+      SHORT_POLL_MS,
+    );
+    await handOver();
+    const ann = await seedUser(storage, { name: "Ann", github: { id: 1, login: "ann" } });
+    const bo = await seedUser(storage, { name: "Bo", github: { id: 2, login: "bo" } });
+    const record = async (type: string, payload: EmitInput["payload"]) => {
+      const run = { id: "r-named", cwd, name: "demo" };
+      const stored = await appendRunEvent(storage, run, { type, source: "test", payload });
+      if (!stored.ok) throw new Error(stored.error);
+    };
+    const sse = sseReader(await get("/runs/r-named/stream"));
+    try {
+      const first = await sse.waitFor((e) => e.event === "comments");
+      expect(first.data).toMatchObject({ people: {} });
+
+      const answers = [{ question: "Ship it?", answer: "Yes" }];
+      const session = { agent: "claude", sessionId: "s1", toolUseId: "tu1" };
+      await record("agent.question.answered", { ...session, answers, userId: ann });
+      await record("forge.pull-request.merge-accepted", {
+        repo: "app",
+        url: "https://github.com/shop/app/pull/1",
+        method: "squash",
+        head: "a".repeat(40),
+        userId: bo,
+      });
+
+      await sse.waitFor((e) => e.event === "answered" && Bun.deepEquals(e.data, { answers }));
+      const people = { [ann]: "Ann", [bo]: "Bo" };
+      const named = (e: SseEvent) =>
+        Bun.deepEquals((e.data as { people?: unknown }).people, people);
+      await sse.waitFor((e) => e.event === "comments" && named(e));
+      expect(await (await get("/runs/r-named/comments")).json()).toMatchObject({ people });
+    } finally {
+      await sse.close();
+    }
+  });
+
   test("SC9703: every thread entry is served with its markdown rendered, a person's raw HTML as text, and the stream renders each once per change", async () => {
     const { app, storage, get } = await setup(undefined, true, "r-named", undefined, SHORT_POLL_MS);
     await storage.comments.add(
