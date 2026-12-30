@@ -71,7 +71,7 @@ Below that are its tabs:
 
 ### Answer the agent's question
 
-When Claude asks something, **Overview** shows a form with every question and its choices. Pick one, or press **Something else** and write your own answer. Nothing is sent until you press **Send answer**. The question stays open in the terminal too, and the first answer counts, wherever it was given.
+When Claude asks something, **Overview** shows a form with every question and its choices. Pick one, or several where the question takes them, or press **Something else** and write your own answer. Several questions stand in tabs: **Next question** goes to the next one without an answer, and you can go back and change any of them. Nothing is sent until you press **Send answer**, or **Send answers** for several. The question stays open in the terminal too, and the first answer counts, wherever it was given. **Just answered** then shows what the agent was told, until the step ends or it asks again.
 
 The form shows only while Claude waits for an answer from the page. Codex and Pi do not, and neither does Claude once a question has been open for a week: answer those in the **Terminal** tab.
 
