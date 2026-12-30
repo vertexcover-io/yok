@@ -1329,6 +1329,7 @@ describe("a run's page", () => {
         // no team comment yet, so no tabs
         await agentPanel.scrollTo(500);
         await expectPage(asked).toBeVisible();
+        await expectPage(asked).toHaveText("Why small?");
         expect(await answerTop()).toBe(before);
         await becomes(() => gapUnder(panelTop), 0);
         await answer.nth(25).click();
