@@ -147,13 +147,13 @@ bun run docs:dev      # live preview at http://localhost:5173
 bun run docs:build    # what CI runs; it fails on a dead link
 ```
 
-To add a page, put a Markdown file in `docs/site/` and list it under `sidebar` in `docs/.vitepress/config.ts`. A push to `main` publishes the site through [docs.yml](./.github/workflows/docs.yml). The look is in `docs/.vitepress/theme/style.css`.
+To add a page, put a Markdown file in `docs/site/` and list it under `sidebar` in `docs/.vitepress/config.ts`. Write the docs in the pull request that makes the change, whose checks build them. They go live with the next stable release, so the site describes the yok people can install. For a fix that cannot wait, run Docs by hand from Actions and pick the branch to publish: everything in that branch's docs goes live, so pick one made from the last release's tag when `main` documents unreleased work. Merge the fix to `main` too, or the next release undoes it. The look is in `docs/.vitepress/theme/style.css`.
 
 ## Releases
 
 Releases are cut from `main`. In GitHub, go to Actions, pick Release, and run the workflow. Choose the bump: `patch`, `minor`, `major`, or `none` to count up the current release candidate. Tick pre-release for an `-rc.N` version.
 
-The workflow bumps every manifest and pins both marketplaces to the new tag. It builds the four binaries, checks the Linux one on a machine without bun, publishes the GitHub release and the npm packages made from the same binaries, and test-installs yok on Linux and macOS.
+The workflow bumps every manifest and pins both marketplaces to the new tag. It builds the four binaries, checks the Linux one on a machine without bun, publishes the GitHub release and the npm packages made from the same binaries, and test-installs yok on Linux and macOS. A stable release also builds the docs beside the binaries and publishes them beside the npm packages; a release candidate leaves the site as it is.
 
 You can also cut one locally and push it:
 

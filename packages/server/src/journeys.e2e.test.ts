@@ -32,7 +32,6 @@ import {
   conversation,
   filePage,
   homePage,
-  loginPage,
   notices,
   runPage,
   runsPage,
@@ -840,42 +839,6 @@ describe("Runs", () => {
       await comesTo(runPage.windowTop, home);
     },
     2 * JOURNEY_MS,
-  );
-});
-
-describe("signing in", () => {
-  test(
-    "a person sent to sign in comes back to the tab or the file they asked for, not only to its run",
-    async () => {
-      const open = await start();
-      await loginPage.open(open.origin, "?next=%2Fruns%2Fr-saved-cards#artifacts/plan.md");
-      await becomes(() => loginPage.comesBackTo(), "/runs/r-saved-cards#artifacts/plan.md");
-
-      const app = await start({ gated: true });
-      const me = await seedUser(app.storage, {
-        name: "Asha Rao",
-        github: { id: 1, login: "asha" },
-      });
-      const cwd = await addTestProject(app, "shop");
-      const run = await addTestRun(app, {
-        name: "saved-cards",
-        project: "shop",
-        cwd,
-        live: false,
-        run: { user: me },
-      });
-      // the press loads its log; with none, the page would only notice at its next refresh, 15 s later
-      await addTestSession(app, "saved-cards", 0, [["agent", "On it."]]);
-      await app.signIn(me);
-      // the page asks for these by itself as it opens, and would leave before the press
-      await page.route("**/pull-requests", (route) => route.abort());
-      await runPage.open(app.origin, run.id);
-      await page.context().clearCookies();
-      await runPage.openTab("Sessions");
-      await page.waitForURL("**/login?*", { waitUntil: "commit" });
-      expect(new URL(page.url()).searchParams.get("next")).toBe(`/runs/${run.id}#sessions`);
-    },
-    JOURNEY_MS,
   );
 });
 

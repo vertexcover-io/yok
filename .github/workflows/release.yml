@@ -104,6 +104,20 @@ jobs:
             packages/cli/dist/yok-*
             packages/cli/dist/checksums.txt
 
+  # Beside the binaries. An rc leaves the site on the last stable release, so it builds none.
+  docs-build:
+    needs: [test, cut]
+    if: ${{ !cancelled() && (needs.test.result == 'success' || inputs.skip_tests) && needs.cut.result != 'failure' && !contains(needs.cut.outputs.tag || github.ref_name, '-') }}
+    # GitHub refuses the whole release unless this allows what docs.yml's deploy job asks for, though
+    # that job is skipped here.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/docs.yml
+    with:
+      ref: ${{ needs.cut.outputs.tag || github.ref_name }}
+
   # No setup-bun here on purpose: anything that still needs bun on disk fails.
   binary-e2e:
     needs: [cut, build]
@@ -205,6 +219,26 @@ jobs:
             *-*) test "$pre" = true ;;
             *) test "$pre" = false && test "$(gh release view --json tagName --jq .tagName)" = "$TAG" ;;
           esac
+
+  # Beside npm. Pages must be set to deploy from GitHub Actions, and its github-pages environment
+  # takes a deploy from a branch only, so a release started by pushing a tag leaves the site as it is.
+  docs-publish:
+    needs: [release, docs-build]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.docs-build.result == 'success' && github.ref_type == 'branch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   # Trusted publishing (id-token) means no NPM_TOKEN secret. Each package's trusted publisher on
   # npmjs.com must name this repo and release.yml. Platform packages go first, so the launcher
