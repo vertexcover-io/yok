@@ -125,10 +125,16 @@ const nodeRun = (artifacts: readonly string[], nodes?: Record<string, unknown>) 
   ...(nodes === undefined ? {} : { nodes }),
 });
 
-const BUNDLES = ["anchor.js", "comment-card.js", "highlight-worker.js", "pr-page.js"];
+const BUNDLES = [
+  "anchor.js",
+  "comment-card.js",
+  "highlight-worker.js",
+  "pr-page.js",
+  "question-form.js",
+];
 
 describe("the run page's bundles", () => {
-  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, highlight-worker.js and pr-page.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
+  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, highlight-worker.js, pr-page.js and question-form.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     const out = tempDir("bundle");
     const built = spawnSync("bun", ["scripts/build-bundles.ts", out], {
@@ -875,6 +881,145 @@ describe("comment routes", () => {
     const people = { u1: "Ann", u2: "Bo" };
     expect(await named(u1)).toEqual({ you: "u1", people });
     expect(await named(undefined)).toEqual({ you: null, people });
+  });
+});
+
+describe("answering a question on Overview: the route", () => {
+  const questions = [
+    { question: "Which database?", options: ["Postgres", "SQLite"] },
+    { question: "Anything else?", options: ["No"] },
+  ];
+  const ANSWERS = ["SQLite", "Keep the old route"];
+  const session = { agent: "claude", sessionId: "s1" };
+
+  // A run that waits on call tu1, with a hook of this pid waiting beside it.
+  const waitingRun = async ({
+    pid = process.pid,
+    interaction = true,
+  }: Readonly<{ pid?: number; interaction?: boolean }> = {}) => {
+    const { app, storage, runDir, cwd } = await setup();
+    const policies = { values: { interaction, learning: true }, sources: {} };
+    await putState(storage, "r-named", { ...seedState(runDir, {}), policies });
+    const record = async (type: string, payload: EmitInput["payload"]) => {
+      const run = { id: "r-named", cwd, name: "demo" };
+      const stored = await appendRunEvent(storage, run, { type, source: "test", payload });
+      if (!stored.ok) throw new Error(stored.error);
+    };
+    const ask = async (toolUseId: string) => {
+      await record("agent.question.asked", { ...session, toolUseId, questions });
+      await record("agent.question.waiting", { ...session, toolUseId, pid });
+    };
+    if (!interaction) {
+      await record("orchestrate.question.allowed", { nodeRunId: "n1", reason: "askUser: 03" });
+    }
+    await ask("tu1");
+    const send = async (answers: readonly string[], userId?: string) => {
+      const caller: Caller | undefined =
+        userId === undefined
+          ? undefined
+          : { userId, via: "cookie", user: { name: "Ann", email: "", accounts: {} } };
+      const res = await new Hono<{ Variables: Vars }>()
+        .use(async (c, next) => {
+          c.set("caller", caller);
+          await next();
+        })
+        .route("/", app)
+        .request("/runs/r-named/questions/tu1/answers", {
+          method: "POST",
+          headers: { host: "localhost:4000", "content-type": "application/json" },
+          body: JSON.stringify({ answers }),
+        });
+      return { status: res.status, text: await res.text() };
+    };
+    const submitted = async () =>
+      (await storage.runs.readEvents("r-named"))
+        .filter((event) => event.type === "agent.question.submitted")
+        .map((event) => event.payload);
+    const blockers = async () => (await storage.runs.readState("r-named"))?.blockers ?? [];
+    return { record, ask, send, submitted, blockers };
+  };
+
+  const endedPid = async (): Promise<number> => {
+    const ended = Bun.spawn(["true"]);
+    await ended.exited;
+    return ended.pid;
+  };
+  const stored = (by: object) => ({
+    toolUseId: "tu1",
+    answers: [
+      { question: "Which database?", answer: "SQLite" },
+      { question: "Anything else?", answer: "Keep the old route" },
+    ],
+    ...by,
+  });
+
+  test.each([
+    ["a signed-in person's answers", true, "u1", { userId: "u1" }],
+    ["answers on a server with no sign-in", true, undefined, {}],
+    ["answers to a question opened on a run with questions off", false, "u1", { userId: "u1" }],
+  ])(
+    "SC13: %s are taken and stored beside their questions",
+    async (_label, interaction, userId, by) => {
+      const run = await waitingRun({ interaction });
+
+      expect((await run.send(ANSWERS, userId)).status).toBe(201);
+
+      expect(await run.submitted()).toEqual([stored(by)]);
+    },
+  );
+
+  test.each([
+    ["too few answers", ["SQLite"]],
+    ["a blank answer", ["SQLite", "  "]],
+  ])("SC13: a reply with %s gets 400, and nothing is stored", async (_label, answers) => {
+    const run = await waitingRun();
+
+    expect((await run.send(answers)).status).toBe(400);
+
+    expect(await run.submitted()).toEqual([]);
+  });
+
+  test("SC13: an answer to a closed call is refused with a sentence, and the newer question stays unanswered", async () => {
+    const run = await waitingRun();
+    const answers = [{ question: "Which database?", answer: "Postgres" }];
+    await run.record("agent.question.answered", { ...session, toolUseId: "tu1", answers });
+    await run.ask("tu2");
+    const before = await run.blockers();
+
+    const late = await run.send(ANSWERS);
+
+    expect(late).toEqual({ status: 409, text: expect.stringMatching(/\.$/) });
+    expect(await run.submitted()).toEqual([]);
+    expect(await run.blockers()).toEqual(before);
+    expect(before).toMatchObject([{ reason: "question", details: { toolUseId: "tu2" } }]);
+  });
+
+  test("SC13: an answer whose hook died is refused with a sentence, and nothing is stored", async () => {
+    const run = await waitingRun({ pid: await endedPid() });
+
+    expect(await run.send(ANSWERS)).toEqual({ status: 409, text: expect.stringMatching(/\.$/) });
+
+    expect(await run.submitted()).toEqual([]);
+  });
+
+  test("SC13: a second answer is refused with a sentence, and the first stays the only one", async () => {
+    const run = await waitingRun();
+    expect((await run.send(ANSWERS, "u1")).status).toBe(201);
+
+    const second = await run.send(["Postgres", "No"], "u2");
+
+    expect(second).toEqual({ status: 409, text: expect.stringMatching(/\.$/) });
+    expect(await run.submitted()).toEqual([stored({ userId: "u1" })]);
+  });
+
+  test("SC13: of two people who answer at once, one gets 201, the other 409, and one answer is stored", async () => {
+    const run = await waitingRun();
+
+    const replies = await Promise.all([run.send(ANSWERS, "u1"), run.send(ANSWERS, "u2")]);
+
+    expect(replies.map((reply) => reply.status).toSorted()).toEqual([201, 409]);
+    const winner = replies[0]?.status === 201 ? "u1" : "u2";
+    expect(await run.submitted()).toEqual([stored({ userId: winner })]);
   });
 });
 

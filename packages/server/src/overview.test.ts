@@ -14,7 +14,14 @@ import type {
 } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import { builtInHandlers, memoryStorage } from "@yok/sdk/internal";
-import { foldRounds, listSteps, ownerMatches, readRunFiles, summarizeRun } from "./overview.ts";
+import {
+  foldRounds,
+  listSteps,
+  ownerMatches,
+  readAnswering,
+  readRunFiles,
+  summarizeRun,
+} from "./overview.ts";
 import { describeSteps, stepCells } from "./page-shared.ts";
 
 const runRecord = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
@@ -345,6 +352,61 @@ const repoWithPr = (url: string): State["workspace"] => ({
 const pullRequest = (url: string, name = "acme") => ({ type: "pull-request", name, url });
 
 const triageOutput = (url: string) => ({ task: "fix it", pr: { repo: "o/r", number: 6, url } });
+
+describe("readAnswering", () => {
+  const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
+  const readEndedPid = async (): Promise<number> => {
+    const ended = Bun.spawn(["true"]);
+    await ended.exited;
+    return ended.pid;
+  };
+  const question = (
+    details: Omit<Extract<Blocker, { reason: "question" }>["details"], "questions">,
+  ): Blocker => ({
+    reason: "question",
+    since: ago(60_000),
+    details: { questions: [{ question: "Ship it?", options: ["Yes"] }], ...details },
+  });
+  const sent = (at: string) => ({ answers: [{ question: "Ship it?", answer: "Yes" }], at });
+
+  test("SC6: a question takes an answer while its hook lives, and an answer the hook died with is lost after 5 seconds", async () => {
+    const alive = { pid: process.pid, since: ago(30_000) };
+    const dead = { pid: await readEndedPid(), since: ago(30_000) };
+    const stuck: Blocker = { reason: "stuck", since: ago(0), details: { message: null } };
+
+    expect({
+      "no hook ever waited": readAnswering(question({ toolUseId: "tu1" })),
+      "hook alive": readAnswering(question({ waiting: alive })),
+      "hook dead": readAnswering(question({ waiting: dead })),
+      "sent, hook alive": readAnswering(question({ waiting: alive, submitted: sent(ago(10_000)) })),
+      "sent 1 s ago, hook dead": readAnswering(
+        question({ waiting: dead, submitted: sent(ago(1000)) }),
+      ),
+      "sent 10 s ago, hook dead": readAnswering(
+        question({ waiting: dead, submitted: sent(ago(10_000)) }),
+      ),
+      "a stuck blocker": readAnswering(stuck),
+      "no blocker": readAnswering(null),
+    }).toEqual({
+      "no hook ever waited": null,
+      "hook alive": "open",
+      "hook dead": null,
+      "sent, hook alive": "sent",
+      "sent 1 s ago, hook dead": "sent",
+      "sent 10 s ago, hook dead": "lost",
+      "a stuck blocker": null,
+      "no blocker": null,
+    });
+  });
+
+  test("SC6: a blocked run's summary says that its question takes an answer", () => {
+    const blocker = question({ waiting: { pid: process.pid, since: ago(1000) } });
+    const state = stateOf({ status: "blocked", blockers: [blocker] });
+    const files = { state, workflow: null, hasRunDir: true };
+    expect(summarizeRun(runRecord(), files, true, {}).answering).toBe("open");
+    expect(summarizeRun(runRecord(), files, false, {}).answering).toBeNull();
+  });
+});
 
 describe("summarizeRun PR link", () => {
   test.each([

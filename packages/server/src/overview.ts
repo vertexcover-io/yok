@@ -18,6 +18,7 @@ import {
   findNodeRuns,
   findRunningLeaf,
   isRunLive,
+  isStillRunning,
   listArtifactsNewestFirst,
   NodeIteratedEvent,
   NodeStartedEvent,
@@ -67,6 +68,8 @@ export type RunSummary = Readonly<{
   tier: string | null;
   model: string | null;
   blocker: Blocker | null;
+  // where an answer to its question stands on this page; null when only the terminal takes one
+  answering: "open" | "sent" | "lost" | null;
   startedAt: string;
   completedAt: string | null;
   // the address of the first of pullRequests
@@ -290,6 +293,19 @@ const listWorktrees = ({ workspace }: State, cwd: string): readonly RunWorktree[
       shownPath: shortenHome(path),
     }));
 
+// The agent confirms an answer in well under a second; past this it never got it.
+const CONFIRM_MS = 5000;
+
+// open: a hook waits for an answer. sent: somebody answered, and the agent is being told. lost: the
+// hook died before the agent had it.
+export const readAnswering = (blocker: Blocker | null): RunSummary["answering"] => {
+  if (blocker?.reason !== "question" || blocker.details.waiting === undefined) return null;
+  const { waiting, submitted } = blocker.details;
+  const isWaiting = isStillRunning(waiting.pid, Date.parse(waiting.since));
+  if (submitted === undefined) return isWaiting ? "open" : null;
+  return isWaiting || Date.now() - Date.parse(submitted.at) < CONFIRM_MS ? "sent" : "lost";
+};
+
 // agentAlive is null when tmux was not asked, as for a run that is no longer live.
 export const summarizeRun = (
   run: WorkflowRun,
@@ -316,6 +332,7 @@ export const summarizeRun = (
     tier: null,
     model: null,
     blocker: null,
+    answering: null,
     startedAt: run.createdAt,
     completedAt: null,
     pr: asked[0]?.url ?? null,
@@ -337,6 +354,7 @@ export const summarizeRun = (
   ).length;
   const leaf = findRunningLeaf(state.nodeRuns);
   const status = isRunLive(state.status) && agentAlive === false ? "gone" : state.status;
+  const blocker = status === "blocked" ? (state.blockers.at(-1) ?? null) : null;
   const stopped =
     state.status === "failed" || state.status === "cancelled"
       ? findStoppedLeaf(state.nodeRuns, files.workflow)
@@ -353,7 +371,8 @@ export const summarizeRun = (
     agent: leaf?.run.agentState?.agent ?? null,
     tier: leaf?.run.agentState?.tier ?? null,
     model: leaf?.run.agentState?.model ?? null,
-    blocker: status === "blocked" ? (state.blockers.at(-1) ?? null) : null,
+    blocker,
+    answering: readAnswering(blocker),
     startedAt: state.startedAt,
     completedAt: state.completedAt,
     pr: pullRequests[0]?.url ?? null,

@@ -47,6 +47,24 @@ html { scroll-padding-top: var(--bar-h); }
 .now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .now-box small { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
 .now-box .options { margin: 4px 0 0; padding-left: 22px; color: var(--muted); font-size: 16px; }
+/* the form that answers the agent's question */
+.ask-form { padding: 16px 20px; border: 1px solid var(--line); border-left: 3px solid var(--accent-fill); border-radius: 2px; background: var(--panel); }
+.ask-form .tabs { margin: -8px 0 16px; }
+.ask-form .tab[aria-selected="true"] { border-bottom-color: var(--fg); color: var(--fg); font-weight: 500; }
+.ask-done { display: inline-flex; color: var(--ok); }
+.ask-done[hidden] { display: none; }
+.ask-form fieldset { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ask-form fieldset[hidden] { display: none; }
+.ask-form legend { margin-bottom: 12px; padding: 0; font-size: 17px; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ask-option { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 11px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 2px; cursor: pointer; overflow-wrap: anywhere; }
+.ask-option:hover { border-color: var(--border); }
+.ask-option:has(input:checked) { border-color: var(--fg); }
+.ask-option input { width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(--fg); }
+.ask-label { font-weight: 500; }
+.ask-option small { grid-column: 2; font-size: 14px; color: var(--muted); }
+.ask-option textarea { grid-column: 2; margin: 8px 0 2px; padding: 8px 11px; }
+.ask-end { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 18px; }
+.ask-waited { margin-left: auto; font-size: 14px; color: var(--muted); }
 /* when it started, how long it took, and each pull request with where it stands */
 .run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
 .run-line .k, .mini .k { color: var(--muted); }
@@ -977,6 +995,7 @@ button.folder:hover { color: var(--fg); }
       </div>
 
       <section class="overview-pane" id="overviewPane" aria-label="Overview">
+        <div id="askPart" hidden></div>
         <section id="atPart" hidden>
           <h2 id="atTitle">Now</h2>
           <div class="at-box" id="atBox"><div class="at-now" id="atNow"></div><div class="at-last" id="atLast"></div></div>
@@ -1086,6 +1105,7 @@ button.folder:hover { color: var(--fg); }
 
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
+import { drawQuestionForm } from "/assets/question-form.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
   countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
@@ -3528,6 +3548,8 @@ function showView(name) {
   $("#terminalPane").hidden = name !== "terminal";
   $("#sessionsPane").hidden = name !== "sessions";
   $("#prPane").hidden = name !== "pr";
+  renderNow();
+  renderMini();
   if (name === "artifacts") void drawMermaid($("#docHost"));
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
@@ -3955,11 +3977,21 @@ setInterval(() => {
   renderNow();
 }, 15000);
 
-// What a waiting run needs, on every tab, with the way there.
+const hasForm = () => run.answering === "open" || run.answering === "sent";
+
+function renderForm() {
+  const { since, details } = run.blocker ?? {};
+  const asked = hasForm() ? { ...details, runId, since, isSent: run.answering === "sent" } : null;
+  drawQuestionForm($("#askPart"), asked, { say, openTerminal: () => step(() => openTerminal()) });
+}
+
+// What a waiting run needs, on every tab, with the way there; the Overview shows a form instead for
+// a question that can be answered on it.
 function renderNow() {
   if (run === null) return;
   const { blocker } = run;
-  const isNeed = classifyRun(run) === "needs" && blocker !== null;
+  renderForm();
+  const isNeed = classifyRun(run) === "needs" && blocker !== null && !(hasForm() && viewName() === "overview");
   $("#nowBox").hidden = !isNeed;
   const isApproval = isNeed && blocker.reason === "approval";
   $("#nowBtn").hidden = !(isApproval || (isNeed && agentLive));
@@ -3968,7 +4000,7 @@ function renderNow() {
   const { questions = [] } = blocker.details;
   const options = el("ol", "options");
   options.append(...(questions[0]?.options ?? []).map((option) => el("li", "", option)));
-  const more = questions.length > 1 ? ` · and ${plural(questions.length - 1, "more question")}` : "";
+  const more = questions.length > 1 ? `, and ${plural(questions.length - 1, "more question")}` : "";
   replaceIfChanged($("#nowText"), [
     el("p", "", describeBlocker(blocker)),
     ...(options.childElementCount === 0 ? [] : [options]),

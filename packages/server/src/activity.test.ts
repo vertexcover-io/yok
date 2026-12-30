@@ -297,6 +297,15 @@ describe("lines", () => {
     expect(step?.told).toMatchObject({ questions: 1, waitedMs: 60_000 });
   });
 
+  test.each([
+    ["sent by u1 on the page names u1", { userId: "u1" }, { userId: "u1" }],
+    ["given in the terminal names nobody", {}, null],
+  ])("SC8: an answer %s", (_label, sentBy, by) => {
+    const answers = [{ question: "Ship it?", answer: "Yes" }];
+    const [answered] = during(event("agent.question.answered", { ...agent, answers, ...sentBy }));
+    expect(answered).toMatchObject({ icon: "person", by, details: [{ label: null, text: "Yes" }] });
+  });
+
   test("the same thing over and over is one line with a count, and something between starts the count again", () => {
     const waiting = event("hooks.stop.called", {
       ...agent,

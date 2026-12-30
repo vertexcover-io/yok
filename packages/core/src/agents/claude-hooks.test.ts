@@ -9,6 +9,8 @@ import {
   type PostToolUseInput,
   type PreToolUseHandler,
   runDirOf,
+  type SavedPolicies,
+  type State,
   type StopFailureInput,
   type StopHandler,
   type StopInput,
@@ -17,10 +19,17 @@ import {
 } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { memoryStorage } from "@yok/sdk/internal";
+import { answerWait } from "../hooks/permission-request.ts";
 import { answerNotice } from "../hooks/post-tool-use.ts";
-import { preToolUseHandlers, questionNotice, recordGuard } from "../hooks/pre-tool-use.ts";
+import {
+  preToolUseHandlers,
+  questionNotice,
+  recordGuard,
+  recordResumed,
+} from "../hooks/pre-tool-use.ts";
 import { continueWorkflow, stopHandlers } from "../hooks/stop.ts";
 import { recordAgentError } from "../hooks/stop-failure.ts";
+import { waitFor } from "../test-orchestrate.ts";
 import { claudeAdapter, claudeSettings, readClaudeTranscript } from "./claude-hooks.ts";
 // Hand-written, not captured from a live session: whether Claude fills tool_input.answers or
 // tool_response.answers is still unproven.
@@ -164,10 +173,10 @@ describe("claudeAdapter.stop background_tasks", () => {
 describe("claudeSettings", () => {
   test("SC8, SC13, SC18, SC303 — the status line and every hook run the orchestrate argv with each argument quoted", () => {
     const argv = "'/usr/bin/bun' '/opt/it'\\''s here/orchestrate.ts'";
-    const entry = (event: string, handler: string) => ({
+    const entry = (event: string, handler: string, timeout = 30) => ({
       type: "command",
       command: `${argv} 'hook' '${event}' '--agent' 'claude' '--handler' '${handler}'`,
-      timeout: 30,
+      timeout,
     });
 
     expect(claudeSettings(["/usr/bin/bun", "/opt/it's here/orchestrate.ts"])).toEqual({
@@ -195,6 +204,12 @@ describe("claudeSettings", () => {
         ],
         PostToolUse: [
           { matcher: "AskUserQuestion", hooks: [entry("post-tool-use", "answer-notice")] },
+        ],
+        PermissionRequest: [
+          {
+            matcher: "AskUserQuestion",
+            hooks: [entry("permission-request", "answer-wait", 604_800)],
+          },
         ],
       },
     });
@@ -273,7 +288,12 @@ describe("claudeAdapter.preToolUse", () => {
       {
         kind: "question",
         questions: [
-          { question: "Ship it?", header: "Release", options: ["Yes", "No"] },
+          {
+            question: "Ship it?",
+            header: "Release",
+            options: ["Yes", "No"],
+            descriptions: ["Open the PR", "Keep working"],
+          },
           { question: "Anything else?", options: ["No"] },
         ],
       },
@@ -304,6 +324,56 @@ describe("claudeAdapter.preToolUse", () => {
       ]);
     },
   );
+});
+
+describe("answering a question on Overview: what Claude asks", () => {
+  test.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    [
+      "descriptions on every option and multiSelect true keeps both",
+      {
+        options: [
+          { label: "Postgres", description: "One server" },
+          { label: "SQLite", description: "One file" },
+        ],
+        multiSelect: true,
+      },
+      {
+        options: ["Postgres", "SQLite"],
+        descriptions: ["One server", "One file"],
+        multiSelect: true,
+      },
+    ],
+    [
+      "one option described has an empty text for the other",
+      { options: [{ label: "Postgres" }, { label: "SQLite", description: "One file" }] },
+      { options: ["Postgres", "SQLite"], descriptions: ["", "One file"] },
+    ],
+    [
+      "no descriptions and multiSelect false has neither field",
+      { options: [{ label: "Postgres" }, { label: "SQLite" }], multiSelect: false },
+      { options: ["Postgres", "SQLite"] },
+    ],
+  ])("SC5: a question with %s", async (_label, given, kept) => {
+    const seen: ToolUse[] = [];
+    const spy: PreToolUseHandler = {
+      name: "spy",
+      run: async (use) => {
+        seen.push(use);
+        return { kind: "allow" };
+      },
+    };
+    const input = line({
+      session_id: "s1",
+      tool_name: "AskUserQuestion",
+      tool_input: { questions: [{ question: "Which database?", ...given }] },
+      tool_use_id: "toolu_1",
+      cwd: "/repo",
+    });
+    await claudePreToolUse?.(input, { storage: NO_RUNS, log: noopLogger }, spy);
+    expect(seen.map((use): unknown => use.call)).toEqual([
+      { kind: "question", questions: [{ question: "Which database?", ...kept }] },
+    ]);
+  });
 });
 
 describe("claudeAdapter.postToolUse", () => {
@@ -513,8 +583,9 @@ describe("claudeSettings handlers", () => {
   });
 });
 
-// A run r-1 named feat-x in a temp repo, owned by Claude session s-1.
-const linkedRun = async () => {
+// A run r-1 named feat-x in a temp repo, owned by Claude session s-1; with the state given, as init
+// stores it.
+const linkedRun = async (stateIn?: (runDir: string) => State) => {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "claude-hooks-repo-")));
   const storage = memoryStorage();
   await storage.projects.add("repo", {
@@ -529,7 +600,7 @@ const linkedRun = async () => {
     workflowPath: join(cwd, "workflow.yaml"),
     inputs: {},
     sessions: [{ agent: "claude", sessionId: "s-1" }],
-    name: "feat-x",
+    name: stateIn === undefined ? "feat-x" : null,
     terminal: null,
     config: null,
     tiers: null,
@@ -537,8 +608,12 @@ const linkedRun = async () => {
   });
   const runDir = runDirOf(cwd, "feat-x");
   await mkdir(runDir, { recursive: true });
+  if (stateIn !== undefined) {
+    const named = await storage.runs.initRun("r-1", "feat-x", stateIn(runDir));
+    if (!named.ok) throw new Error(named.error);
+  }
   const deps = { storage, log: noopLogger };
-  return { deps, events: () => storage.runs.readEvents("r-1") };
+  return { cwd, deps, events: () => storage.runs.readEvents("r-1") };
 };
 
 describe("Claude's question hooks in a run", () => {
@@ -602,6 +677,197 @@ describe("Claude's question hooks in a run", () => {
     expect(await claudeAdapter.postToolUse?.(answerCall("s-9"), deps, answerNotice)).toBe("");
 
     expect(await events()).toEqual([]);
+  });
+});
+
+const RUNNING: Omit<State, "runDir"> = {
+  schemaVersion: 1,
+  lastEventSeq: 0,
+  runId: "r-1",
+  runName: "feat-x",
+  version: "2.0.0",
+  workflow: { name: "feature", path: "workflow.yaml" },
+  input: {},
+  scope: null,
+  startedAt: "2026-10-02T10:00:00Z",
+  completedAt: null,
+  status: "running",
+  blockers: [],
+  workspace: {
+    type: "mono",
+    path: "/repo",
+    repositories: {
+      repo: { path: "/repo", git: { branch: "b", baseBranch: "main", startSha: "a" } },
+    },
+  },
+  nodeRuns: {},
+  activeSessions: [],
+  tiers: null,
+  eventHandlers: {},
+  subscribers: {},
+};
+
+describe("answering a question on Overview: the waiting hook", () => {
+  const toolInput = {
+    questions: [
+      {
+        question: "Which databases?",
+        header: "Database",
+        options: [
+          { label: "Postgres", description: "One server" },
+          { label: "SQLite", description: "One file" },
+        ],
+        multiSelect: true,
+      },
+    ],
+    metadata: { source: "plan" },
+  };
+  const call = (event: string, extra: Record<string, unknown> = {}) =>
+    line({
+      session_id: "s-1",
+      hook_event_name: event,
+      tool_name: "AskUserQuestion",
+      tool_input: toolInput,
+      cwd: "/repo",
+      ...extra,
+    });
+
+  // A run at work that Claude session s-1 has a question for, as Claude's hooks leave it.
+  const askedRun = async (policies?: SavedPolicies) => {
+    const { cwd, deps, events } = await linkedRun((runDir) => ({
+      ...RUNNING,
+      runDir,
+      ...(policies === undefined ? {} : { policies }),
+    }));
+    const { storage } = deps;
+    await claudeAdapter.preToolUse?.(
+      call("PreToolUse", { tool_use_id: "toolu_1" }),
+      deps,
+      questionNotice,
+    );
+    const eventsOf = async (type: string) =>
+      (await events()).filter((event) => event.type === type).map((event) => event.payload);
+    return {
+      wait: (extra: Record<string, unknown> = {}) =>
+        claudeAdapter.permissionRequest?.(call("PermissionRequest", extra), deps, answerWait),
+      submit: async (answer: string) => {
+        const answers = [{ question: "Which databases?", answer }];
+        const stored = await sdkInternal.appendRunEvent(
+          storage,
+          { id: "r-1", cwd, name: "feat-x" },
+          {
+            type: "agent.question.submitted",
+            source: "viewer",
+            payload: { toolUseId: "toolu_1", answers, userId: "u1" },
+          },
+        );
+        if (!stored.ok) throw new Error(stored.error);
+      },
+      answerInClaude: (answer: string) =>
+        claudeAdapter.postToolUse?.(
+          call("PostToolUse", {
+            tool_use_id: "toolu_1",
+            tool_response: { ...toolInput, answers: { "Which databases?": answer } },
+          }),
+          deps,
+          answerNotice,
+        ),
+      runBash: () =>
+        claudeAdapter.preToolUse?.(
+          call("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } }),
+          deps,
+          recordResumed,
+        ),
+      waits: () => eventsOf("agent.question.waiting"),
+      answered: () => eventsOf("agent.question.answered"),
+    };
+  };
+  type AskedRun = Awaited<ReturnType<typeof askedRun>>;
+
+  const untilWaiting = (run: AskedRun) => waitFor(async () => (await run.waits()).length > 0);
+
+  test.each([
+    ["one label", "Postgres"],
+    ["several labels", "Postgres, SQLite"],
+    ["own words", "Whatever the API already uses"],
+  ])(
+    "SC9: %s sent while the hook waits is handed to Claude with its whole input, after one waiting event",
+    async (_label, answer) => {
+      const run = await askedRun();
+      const reply = run.wait();
+      await untilWaiting(run);
+      await run.submit(answer);
+
+      expect(JSON.parse((await reply) ?? "")).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PermissionRequest",
+          decision: {
+            behavior: "allow",
+            updatedInput: { ...toolInput, answers: { "Which databases?": answer } },
+          },
+        },
+      });
+      expect(await run.waits()).toEqual([
+        { agent: "claude", sessionId: "s-1", toolUseId: "toolu_1", pid: process.pid },
+      ]);
+    },
+  );
+
+  test.each<[string, (run: AskedRun) => Promise<string> | undefined]>([
+    ["is answered in Claude's menu", (run) => run.answerInClaude("SQLite")],
+    ["is left behind by the main agent's Bash call", (run) => run.runBash()],
+  ])(
+    "SC10: the hook ends with no output within 2 seconds once its question %s",
+    async (_label, close) => {
+      const run = await askedRun();
+      const reply = run.wait();
+      await untilWaiting(run);
+      await close(run);
+
+      expect(await Promise.race([reply, Bun.sleep(2000).then(() => "still waiting")])).toBe("");
+    },
+  );
+
+  const interactionOff: SavedPolicies = {
+    values: { interaction: false, learning: true },
+    sources: { interaction: "cli" },
+  };
+  const otherQuestions = { tool_input: { questions: [{ question: "Ship it?", options: [] }] } };
+  test.each<[string, SavedPolicies | undefined, string | undefined, Record<string, unknown>]>([
+    ["a session no run owns", undefined, undefined, { session_id: "s-9" }],
+    ["a question refused with questions off", interactionOff, undefined, {}],
+    ["a question that already has a submitted answer", undefined, "SQLite", {}],
+    ["other questions than the run waits on", undefined, undefined, otherQuestions],
+  ])(
+    "SC10: for %s the hook ends at once with no output and records no wait",
+    async (_label, policies, sent, extra) => {
+      const run = await askedRun(policies);
+      if (sent !== undefined) await run.submit(sent);
+
+      const ended = Promise.race([run.wait(extra), Bun.sleep(2000).then(() => "still waiting")]);
+
+      expect(await ended).toBe("");
+      expect(await run.waits()).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["Claude took u1's answer, so it names u1", "Postgres", { userId: "u1" }],
+    ["Claude's menu gave another answer, so it names nobody", "SQLite", {}],
+  ])("SC12: one answer is recorded: %s", async (_label, taken, by) => {
+    const run = await askedRun();
+    await run.submit("Postgres");
+    await run.answerInClaude(taken);
+
+    expect(await run.answered()).toEqual([
+      {
+        agent: "claude",
+        sessionId: "s-1",
+        toolUseId: "toolu_1",
+        answers: [{ question: "Which databases?", answer: taken }],
+        ...by,
+      },
+    ]);
   });
 });
 

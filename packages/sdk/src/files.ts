@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -60,6 +61,11 @@ export const isProcessAlive = (pid: number): boolean => {
     return isErrorCode(error, "EPERM");
   }
 };
+
+// Whether the process that had this pid at SINCE (in ms) still runs: a reboot after it can have
+// handed the pid to another process.
+export const isStillRunning = (pid: number, since: number): boolean =>
+  since >= Date.now() - uptime() * 1000 && isProcessAlive(pid);
 
 const isLockHeldError = (error: unknown): boolean =>
   ["EEXIST", "ENOTEMPTY", "ENOTDIR"].some((code) => isErrorCode(error, code));

@@ -337,8 +337,10 @@ const WRITERS: Writers = {
     const asked = findQuestion(around, payload.toolUseId);
     const titleOf = (question: string): string | null =>
       asked?.payload?.questions.find((q) => q.question === question)?.header ?? null;
+    const { userId } = payload;
     return {
-      line: say(around, "person", "Answered", {
+      line: say(around, "person", userId === undefined ? "Answered" : "answered", {
+        by: userId === undefined ? null : { userId },
         tookMs: asked === undefined ? null : msBetween(asked.at, around.raw.ts),
         details: payload.answers.map(({ question, answer }) => ({
           label: titleOf(question),
