@@ -102,7 +102,7 @@ The node's mode decides who builds each phase:
   phase still gets its sub-agent, and so does a task with no plan. No intermediate sub-agent
   sits between you and the phase sub-agents. Each phase sub-agent works in the same worktree.
   Give it: the paths to its phase file and `plan.md`, or with no plan the `task` text and the
-  path to `design.md` when it exists; the worktree, the commands, and these parts of this skill:
+  paths to `design.md` and the `design/` folder when they exist; the worktree, the commands, and these parts of this skill:
   section 2, "For each phase" and section 5; the last phase also gets "The e2e flows". It returns
   `COMPLETED` or `BLOCKED` and its commit SHA. You brief it, collect its result and write the report.
 - `mode: inline`, or run standalone: build every phase here, inline.
@@ -115,6 +115,10 @@ would run a command named in backticks. If it fails, go on to the next phase.
 
 For each phase:
 
+- **With no plan, the task is the phase's one step.** Read every file `task` names. Where a line
+  below, or in "The e2e flows" and section 4, takes something from a step or from plan.md, take the
+  behaviour from `task` and `design.md`, the frames from the rows of `design/INDEX.md`, the rules
+  from `design/spec.md` and the elements from `design/spec.yaml`, each when the run has it.
 - **Read the design first.** When a step names a frame or a `Spec: design/spec.md` part, open
   both before the step's first test and build to them; qa checks the running screen.
 - **Build to the values in `.yok/RUN/artifacts/design/spec.yaml`** when the run has it. For each element id
