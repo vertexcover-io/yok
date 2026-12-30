@@ -108,6 +108,12 @@ jobs:
   docs-build:
     needs: [test, cut]
     if: ${{ !cancelled() && (needs.test.result == 'success' || inputs.skip_tests) && needs.cut.result != 'failure' && !contains(needs.cut.outputs.tag || github.ref_name, '-') }}
+    # GitHub refuses the whole release unless this allows what docs.yml's deploy job asks for, though
+    # that job is skipped here.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     uses: ./.github/workflows/docs.yml
     with:
       ref: ${{ needs.cut.outputs.tag || github.ref_name }}

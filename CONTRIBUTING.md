@@ -147,7 +147,7 @@ bun run docs:dev      # live preview at http://localhost:5173
 bun run docs:build    # what CI runs; it fails on a dead link
 ```
 
-To add a page, put a Markdown file in `docs/site/` and list it under `sidebar` in `docs/.vitepress/config.ts`. Write the docs in the pull request that makes the change, whose checks build them. They go live with the next stable release, so the site describes the yok people can install. The look is in `docs/.vitepress/theme/style.css`.
+To add a page, put a Markdown file in `docs/site/` and list it under `sidebar` in `docs/.vitepress/config.ts`. Write the docs in the pull request that makes the change, whose checks build them. They go live with the next stable release, so the site describes the yok people can install. For a fix that cannot wait, run Docs by hand from Actions, on `main`, and name the branch to publish: everything in that branch's docs goes live, so name one made from the last release's tag when `main` documents unreleased work. Merge the fix to `main` too, or the next release undoes it. The look is in `docs/.vitepress/theme/style.css`.
 
 ## Releases
 

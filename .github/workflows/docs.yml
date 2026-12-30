@@ -1,7 +1,8 @@
 name: Docs
 
 # Builds docs/site with VitePress, which fails on a dead link. A pull request only checks that. A
-# stable release builds its own docs here and publishes them itself, in release.yml.
+# stable release builds its own docs here and publishes them itself, in release.yml. A manual run
+# publishes the branch a person names, for a fix that cannot wait for a release.
 on:
   pull_request:
     paths:
@@ -10,6 +11,14 @@ on:
       - .github/workflows/docs.yml
       - package.json
       - bun.lock
+  # The branch is an input because the github-pages environment takes a deploy only from a run on main.
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to publish. Leave the choice above on main. Everything in this branch's docs goes live"
+        type: string
+        required: true
+        default: main
   workflow_call:
     inputs:
       ref:
@@ -28,7 +37,7 @@ jobs:
       # The whole history, since each page shows the date of its last commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.branch || inputs.ref }}
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
@@ -39,3 +48,22 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           path: docs/.vitepress/dist
+
+  # Only a manual run names a branch; a release publishes in its own docs-publish job.
+  deploy:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.branch != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
