@@ -18,6 +18,7 @@ import {
 } from "@yok/sdk";
 import * as z from "zod";
 import { pairPictures } from "./design-pair.ts";
+import { isSamePicture } from "./same-picture.ts";
 
 const SHOTS_STEP = "e2eShots";
 const BUILD_STEP = "e2eBuild";
@@ -26,6 +27,8 @@ const LOG_TAIL_LINES = 15;
 const DESIGN_CHECK = join("artifacts", "verification", "design");
 // The flows write the device's width in points here: a screenshot's pixels alone do not say its scale.
 const WIDTH_FILE = "width.txt";
+// A long flow that runs beside the sections writes this, so a project whose flows still sit out is seen.
+const FLOWS_FILE = "flows.txt";
 
 type Command = Readonly<{ command: string; cwd: string; timeoutSeconds: number }>;
 type Flows = Command & Readonly<{ build: Command | null; devices: readonly string[] }>;
@@ -42,6 +45,11 @@ export type FrameShots =
       left: readonly Left[];
       // the devices on which a test failed: a test failure, to be read in its log
       failed: readonly Failed[];
+      // the frames of one screen that show one picture, in the design and as built on every device:
+      // a reviewer looks at the first of each group, and its answer stands for the others
+      same: readonly (readonly string[])[];
+      // with the flows asked for, the devices on which they ran beside the sections
+      flowsRan?: readonly string[];
     }>;
 
 export type ShotsOptions = Readonly<{
@@ -57,6 +65,8 @@ export type ShotsOptions = Readonly<{
   frames?: readonly string[];
   // the devices to run on, or every device the entry lists without it
   devices?: readonly string[];
+  // run the long flows in the same test run as the sections
+  withFlows?: boolean;
 }>;
 
 export type FlowsRun =
@@ -117,6 +127,9 @@ const runCommand = async (
 
 type DeviceRun = Readonly<{ device: string; folder: string; problem: string | null }>;
 
+// The frames to shoot, none for the whole suite, and whether the flows run beside their sections.
+type Wanted = Readonly<{ frames?: readonly string[]; withFlows?: boolean }>;
+
 // Runs the e2e command once on one device, into a folder emptied first so an old shot is never this
 // run's. With frames it is told which are wanted, so a test that shoots none of them skips itself;
 // without them it is the whole suite, and nothing is shot.
@@ -124,7 +137,7 @@ const runFlows = async (
   flows: Flows,
   device: string,
   out: string,
-  frames: readonly string[] | undefined,
+  { frames, withFlows }: Wanted,
 ): Promise<DeviceRun> => {
   const folder = join(out, toFolderName(device));
   await rm(folder, { recursive: true, force: true });
@@ -134,6 +147,7 @@ const runFlows = async (
     ...(frames === undefined
       ? {}
       : { YOK_SHOTS_OUT: folder, YOK_SHOTS_FRAMES: frames.map(fileName).join(",") }),
+    ...(withFlows ? { YOK_SHOTS_FLOWS: "1" } : {}),
   };
   const problem = await runCommand(flows, device, join(folder, "flows.log"), env);
   return { device, folder, problem: problem === null ? null : `the e2e tests ${problem}` };
@@ -144,12 +158,12 @@ const runFlows = async (
 const runDevices = async (
   flows: Flows,
   out: string,
-  frames: readonly string[] | undefined,
+  wanted: Wanted,
 ): Promise<readonly DeviceRun[]> => {
   const { build, devices } = flows;
   if (build === null) {
     const runs: DeviceRun[] = [];
-    for (const device of devices) runs.push(await runFlows(flows, device, out, frames));
+    for (const device of devices) runs.push(await runFlows(flows, device, out, wanted));
     return runs;
   }
   await rm(out, { recursive: true, force: true });
@@ -163,7 +177,7 @@ const runDevices = async (
       problem: `the ${BUILD_STEP} command ${problem}`,
     }));
   }
-  return Promise.all(devices.map((device) => runFlows(flows, device, out, frames)));
+  return Promise.all(devices.map((device) => runFlows(flows, device, out, wanted)));
 };
 
 // `since` is the last round whose design check was written when the shot was taken, and `before`
@@ -249,6 +263,50 @@ const pairShot = async (
 const failuresOf = (runs: readonly DeviceRun[]): readonly Failed[] =>
   runs.flatMap(({ device, problem }) => (problem === null ? [] : [{ device, why: problem }]));
 
+// The screen a row draws: its Screen cell up to the first comma, as planning heads its decisions.
+const screenOf = ({ screen }: PlanFrameRow): string => (screen.split(",")[0] ?? "").trim();
+
+// Groups the frames that show one picture. Both sides must agree: the design, and the build on every
+// device of the run. A frame missing on a device joins no group, and neither does one of another
+// screen, since a reviewer is told what was decided for the screen it looks at.
+const findSameFrames = async (
+  rows: readonly PlanFrameRow[],
+  runs: readonly DeviceRun[],
+  shots: readonly Shot[],
+  runDir: string,
+): Promise<readonly (readonly string[])[]> => {
+  const isWhole = ({ frame }: PlanFrameRow): boolean =>
+    runs.every(({ device }) =>
+      shots.some((shot) => shot.frame === frame && shot.device === device),
+    );
+  const isSame = async (a: PlanFrameRow, b: PlanFrameRow): Promise<boolean> => {
+    if (screenOf(a) !== screenOf(b) || a.width !== b.width) return false;
+    const pictures = [
+      [join(runDir, "artifacts", a.frame), join(runDir, "artifacts", b.frame)] as const,
+      ...runs.map(({ folder }) => {
+        const shotOf = ({ frame }: PlanFrameRow): string => join(folder, `${fileName(frame)}.png`);
+        return [shotOf(a), shotOf(b)] as const;
+      }),
+    ];
+    for (const [one, other] of pictures) if (!(await isSamePicture(one, other))) return false;
+    return true;
+  };
+  const groups: PlanFrameRow[][] = [];
+  for (const row of rows.filter(isWhole)) {
+    let home: PlanFrameRow[] | undefined;
+    for (const group of groups) {
+      const [first] = group;
+      if (first !== undefined && (await isSame(first, row))) {
+        home = group;
+        break;
+      }
+    }
+    if (home === undefined) groups.push([row]);
+    else home.push(row);
+  }
+  return groups.filter(({ length }) => length > 1).map((group) => group.map(({ frame }) => frame));
+};
+
 export const shootFrames = async (options: ShotsOptions): Promise<FrameShots> => {
   const flows = findFlows(options);
   if (flows === null) {
@@ -262,7 +320,8 @@ export const shootFrames = async (options: ShotsOptions): Promise<FrameShots> =>
   if (rows.length === 0) return { status: "SKIPPED", reason: "the plan builds no such frame" };
   const out = join(options.runDir, "artifacts", "frame-shots", options.name);
   const frames = rows.map(({ frame }) => frame);
-  const runs = await runDevices(flows, out, frames);
+  const { withFlows = false } = options;
+  const runs = await runDevices(flows, out, { frames, withFlows });
   const round = await lastRound(options.outDir);
   const shared = Map.groupBy(frames, fileName);
   // One frame at a time on each device, the devices at once: a pair is several ffmpeg runs.
@@ -272,11 +331,20 @@ export const shootFrames = async (options: ShotsOptions): Promise<FrameShots> =>
     return results;
   });
   const results = (await Promise.all(perDevice)).flat();
+  const shots = results.filter((result): result is Shot => "capture" in result);
   return {
     status: "SHOT",
-    shots: results.filter((result): result is Shot => "capture" in result),
+    shots,
     left: results.filter((result): result is Left => "why" in result),
     failed: failuresOf(runs),
+    same: await findSameFrames(rows, runs, shots, options.runDir),
+    ...(withFlows
+      ? {
+          flowsRan: runs
+            .filter(({ folder }) => existsSync(join(folder, FLOWS_FILE)))
+            .map(({ device }) => device),
+        }
+      : {}),
   };
 };
 
@@ -286,19 +354,22 @@ export const runFlowsEverywhere = async (options: ShotsOptions): Promise<FlowsRu
     return { status: "SKIPPED", reason: `the environment has no ${SHOTS_STEP} command` };
   }
   const out = join(options.runDir, "artifacts", "frame-shots", options.name);
-  const runs = await runDevices(flows, out, undefined);
+  const runs = await runDevices(flows, out, {});
   return { status: "RAN", devices: flows.devices, failed: failuresOf(runs) };
 };
 
 const USAGE = `usage: frame-shots.ts --name NAME [--environment NAME] [--frame design/FILE]... [--device NAME]...
-                      [--dir DIR] [--flows] [--run NAME | --run-id ID]
+                      [--dir DIR] [--with-flows | --flows] [--run NAME | --run-id ID]
 
 Runs the tests that shoot the plan's design frames and puts each screenshot beside its frame. The
 environment's ${SHOTS_STEP} command runs the e2e tests on {DEVICE}, after ${BUILD_STEP} when it has one.
 $YOK_SHOTS_FRAMES lists the frames wanted, so a test that shoots none of them skips itself; one that
 does saves $YOK_SHOTS_OUT/FRAME.png, and the device's width in points in $YOK_SHOTS_OUT/${WIDTH_FILE}.
 --frame shoots only the frames named, and --device runs on only the devices named.
-Prints the shots, the frames no test saved, and each device where a test failed.
+Prints the shots, the frames no test saved, each device where a test failed, and in same the frames
+of one screen that show one picture, in the design and as built on every device.
+With --with-flows the long flows run in the same test run: $YOK_SHOTS_FLOWS is set, each flow writes
+$YOK_SHOTS_OUT/${FLOWS_FILE}, and flowsRan lists the devices they ran on.
 With --flows it runs the whole e2e suite on every device instead, shoots nothing, and prints the
 devices where a test failed.
 `;
@@ -318,12 +389,13 @@ export const main = async (argv: readonly string[]): Promise<void> => {
       frame: { type: "string", multiple: true },
       device: { type: "string", multiple: true },
       flows: { type: "boolean", default: false },
+      "with-flows": { type: "boolean", default: false },
       dir: { type: "string" },
       run: { type: "string" },
       "run-id": { type: "string" },
     },
   }).values;
-  if (!flags.name) return fail(USAGE);
+  if (!flags.name || (flags.flows && flags["with-flows"])) return fail(USAGE);
   const run = await requireRun({ name: flags.run, id: flags["run-id"], cwd: process.cwd() });
   if (!run.ok) return fail(run.error);
   const config = await loadRunConfig(run.value);
@@ -338,6 +410,7 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     runDir,
     name: flags.name,
     outDir: flags.dir ? resolve(flags.dir) : join(runDir, DESIGN_CHECK),
+    withFlows: flags["with-flows"],
     ...(flags.frame === undefined ? {} : { frames: flags.frame }),
     ...(flags.device === undefined ? {} : { devices: flags.device }),
   };

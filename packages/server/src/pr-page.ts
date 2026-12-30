@@ -58,6 +58,7 @@ import {
   createThreadsView,
   findThreadId,
   goToMark,
+  joinThreads,
   leaveThreads,
   loadThreads,
   pickForAgent,
@@ -76,8 +77,8 @@ import type { RepoChanges } from "./worktree-changes.ts";
 
 // viewer.html hands the tab the run's comments, why its agent takes none, and the agent panel.
 export {
+  joinThreads,
   linkPanel,
-  loadThreads,
   setAgentRefusal,
   showAgentComments,
 } from "./pr-threads.ts";
@@ -1876,6 +1877,16 @@ const listPullRequests = (runId: string): ReturnType<typeof readPullRequests> =>
   readPullRequests(runId).catch(() => ({ error: "the yok server did not answer" }));
 
 let listed: Listed = { entries: [], isGitHub: true };
+
+// Reads the comments of each of the run's pull requests; answers why the pull requests themselves
+// could not be read, or null.
+export const loadEveryThread = async (runId: string): Promise<string | null> => {
+  const found = await listPullRequests(runId);
+  if ("error" in found) return found.error;
+  const isLatest = mounted === null;
+  await Promise.all(found.entries.map(({ repo }) => joinThreads(runId, repo, { isLatest })));
+  return null;
+};
 
 const readOtherCards = (runId: string, known: ReadonlySet<string>): void => {
   for (const card of cards) {

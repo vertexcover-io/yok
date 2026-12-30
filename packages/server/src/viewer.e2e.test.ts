@@ -570,7 +570,7 @@ describe("viewer in a browser", () => {
 
   const card = (cid: string) => page.locator(`#threadsPanel .card[data-cid="${cid}"]`);
   const isOpen = async (cid: string) =>
-    (await card(cid).locator(".fold-line").getAttribute("aria-expanded")) === "true";
+    (await card(cid).locator(".card-fold").getAttribute("aria-expanded")) === "true";
   const pressReply = (cid: string) =>
     card(cid).getByRole("button", { name: "Reply", exact: true }).click();
   const countOn = (tab: string) => page.locator(`#threadsPanel [data-tab=${tab}] .count`);
@@ -657,7 +657,7 @@ describe("viewer in a browser", () => {
 
     // O25: a press on what a comment is on brings the words on screen, and a press on a mark opens its thread
     await page.click("#threadsPanel [data-tab=agent]");
-    await card("c1").locator(".fold-line").click();
+    await card("c1").locator(".card-fold").click();
     expect(await isOpen("c1")).toBe(false);
     await page.click("#threadsPanel [data-tab=team]");
     const pane = page.locator("#docPane");
@@ -785,7 +785,7 @@ describe("viewer in a browser", () => {
     });
     const folded = { messages: 1, opacity: "0.6", status: ["Resolved"], highlight: true };
 
-    await card("c2").locator(".card-head").click();
+    await card("c2").locator(".card-fold").click();
     await card("c2").getByRole("button", { name: "Resolve" }).click();
     await until(`${panelCard("c2")}?.classList.contains('resolved')`);
     expect(await looks()).toEqual(folded);
@@ -796,9 +796,9 @@ describe("viewer in a browser", () => {
     expect(await looks()).toEqual(folded);
 
     await page.click("#threadsPanel [data-fold=Resolved] summary");
+    await card("c2").locator(".fold-line").click();
     await card("c2").getByRole("button", { name: "Unresolve" }).click();
     await until(`${panelCard("c2")}?.classList.contains('resolved') === false`);
-    await card("c2").locator(".fold-line").click();
     expect(await looks()).toEqual({ messages: 2, opacity: "1", status: [], highlight: false });
   }, 30000);
 

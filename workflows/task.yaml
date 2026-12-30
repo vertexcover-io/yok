@@ -199,3 +199,15 @@ nodes:
     always: true
     allowFailure: true
     input: {}
+
+  # What QA could not settle goes to a person once. It is last, so the pull request and the audit do
+  # not wait for the answer; the run stays open until it comes. Only a round with an open item starts it.
+  - id: learn-after-qa
+    type: agent
+    stage: learn
+    mode: subagent
+    allowFailure: true
+    when: "{{ (nodes.qa-loop.output.needsRule.0.id ?? '') != '' }}"
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      needsRule: "{{ nodes.qa-loop.output.needsRule ?? null }}"

@@ -1590,6 +1590,116 @@ describe("a run's page", () => {
   );
 
   test(
+    "an open thread keeps its header at the top while its answer scrolls, with the question once that is out of view, and only its arrow closes it, back at its top",
+    async () => {
+      const app = await start({ gated: true });
+      const asha = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      const run = await addAnsweredRun(app);
+      const more = { artifactId: null, kind: "global", text: "Why a new column?" } as const;
+      await app.storage.comments.add(run.id, [{ ...more, audience: "agent" }], {
+        userId: asha,
+        runState: "running",
+      });
+      await app.signIn(asha);
+
+      const boxOf = async (target: Locator) => {
+        const box = await target.boundingBox();
+        if (box === null) throw new Error("not on screen");
+        return { ...box, bottom: box.y + box.height };
+      };
+      const panelTop = async () => (await boxOf(page.locator("#threadsPanel"))).y;
+      const tabsEnd = async () => (await boxOf(page.locator(".threads-tabs"))).bottom;
+      const header = agentPanel.header("Why small?");
+      const asked = agentPanel.askedInHeader("Why small?");
+      // how far something stands under what sticks over it
+      const gapUnder = async (end: () => Promise<number>, target = header) =>
+        Math.round((await boxOf(target)).y - (await end()));
+      const card = agentPanel.card("Why small?");
+      const isExpanded = () => agentPanel.thread("Why small?").getAttribute("aria-expanded");
+      // the page keeps what was opened until it loads again
+      const load = async (address?: string) => {
+        await runPage.open(app.origin, run.id, address);
+        await runPage.reload();
+      };
+      const openAnswer = async () => {
+        await agentPanel.replies("Why small?").click();
+        await agentPanel.card("Why small?").getByRole("button", { name: "Show more" }).click();
+      };
+
+      for (const size of [
+        { width: 1280, height: 800 },
+        { width: 390, height: 844 },
+      ]) {
+        await page.setViewportSize(size);
+        await load("#artifacts/design.md");
+        if (size.width < 860) await agentPanel.strip().click();
+        await openAnswer();
+        const answer = agentPanel.card("Why small?").locator(".replies li");
+        // where the answer stands in the panel's whole length
+        const answerTop = async () =>
+          Math.round((await boxOf(answer.first())).y + (await agentPanel.scrollTop()));
+        await agentPanel.scrollTo(0);
+        await expectPage(asked).toBeHidden();
+        const before = await answerTop();
+
+        // no team comment yet, so no tabs
+        await agentPanel.scrollTo(500);
+        await expectPage(asked).toBeVisible();
+        await expectPage(asked).toHaveText("Why small?");
+        expect(await answerTop()).toBe(before);
+        await becomes(() => gapUnder(panelTop), 0);
+        await answer.nth(25).click();
+        await answer.nth(25).dblclick();
+        await header.click({ position: { x: 30, y: 10 } });
+        expect(await isExpanded()).toBe("true");
+
+        await agentPanel.thread("Why small?").click();
+        expect(await isExpanded()).toBe("false");
+        await becomes(() => gapUnder(panelTop, card), 0);
+        await expectPage(asked).toBeHidden();
+      }
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await app.storage.comments.add(run.id, [{ ...more, text: "Note", audience: "team" }], {
+        userId: asha,
+        runState: "running",
+      });
+      await load("#artifacts/design.md");
+      await agentPanel.tab("agent").click();
+      await openAnswer();
+      await agentPanel.scrollTo(500);
+      await becomes(() => gapUnder(tabsEnd), 0);
+
+      // a comment from someone else draws the panel anew
+      await expectPage(asked).toBeVisible();
+      await app.storage.comments.add(run.id, [{ ...more, text: "Another", audience: "team" }], {
+        userId: asha,
+        runState: "running",
+      });
+      await expectPage(agentPanel.tab("team")).toContainText("2");
+      await expectPage(asked).toBeVisible();
+      await agentPanel.thread("Why small?").click();
+      await becomes(() => gapUnder(tabsEnd, card), 0);
+
+      // from the run's page the thread stands under the heading of its tab, which sticks too
+      await load();
+      await agentPanel.tab("agent").click();
+      await agentPanel.seeAll().click();
+      await openAnswer();
+      await agentPanel.scrollTo(600);
+      const groupEnd = async () => (await boxOf(page.locator(".panel-group").first())).bottom;
+      await becomes(() => gapUnder(groupEnd), 0);
+      expect((await boxOf(page.locator(".panel-group").first())).y).toBe(await tabsEnd());
+      await agentPanel.thread("Why small?").click();
+      await becomes(() => gapUnder(groupEnd, card), 0);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
     "on a phone the comments stand in a sheet that a floating button, a mark or a comment just sent opens and Go to text closes, and a conversation fills the screen above the keyboard",
     async () => {
       const app = await start();
@@ -1720,6 +1830,21 @@ describe("a run's page", () => {
       await agentPanel.card("And why now?").scrollIntoViewIfNeeded();
       await notices.isGone("And why now?");
 
+      // scrolled until no more of an open thread shows than its header, which covers what lands there
+      const long = await ask("And at length?", true);
+      await agentPanel.card("And at length?").waitFor();
+      await answer(long, LONG_ANSWER);
+      await agentPanel.card("Reason 60 to start small").waitFor();
+      await agentPanel.card("Why small?").evaluate((card) => {
+        const [panel, head] = [card.closest("#threadsPanel"), card.querySelector(".card-head")];
+        if (!panel || !head) throw new Error("the thread is not in the panel");
+        const end = panel.getBoundingClientRect().top + head.getBoundingClientRect().height;
+        panel.scrollTop += card.getBoundingClientRect().bottom - end;
+      });
+      await answer(onFile, "Under the header.");
+      await notices.link("Why small?").click();
+      await notices.isGone("Why small?");
+
       // a hidden browser tab shows it to nobody
       const setTab = (state: "hidden" | "visible") =>
         page.evaluate((now) => {
@@ -1754,6 +1879,8 @@ describe("a run's page", () => {
       const { run, ask, answer } = await addAskedRun(app);
       const onFile = await ask("Why small?", true);
       await answer(onFile, "It is cheaper.");
+      const onRun = await ask("How long will it take?");
+      await answer(onRun, "An hour.");
       const settled = await ask("Settled long ago", true);
       await answer(settled, "Done.");
       await app.storage.comments.setResolved(run.id, settled, true);
@@ -1761,16 +1888,45 @@ describe("a run's page", () => {
       await runPage.open(app.origin, run.id, `#comments/${onFile}`);
       await standsAt("Artifacts design.md");
       await agentPanel.isInView("It is cheaper.");
-      await waitForAsync(async () => runPage.address() === "#artifacts/design.md");
+
+      // the address stays the comment's until the reader goes to another place
+      await runPage.reload();
+      await standsAt("Artifacts design.md");
+      await agentPanel.isInView("It is cheaper.");
+      await runPage.openTab("Activity");
+      await waitForAsync(async () => runPage.address() === "#activity");
+      await runPage.back();
+      await standsAt("Artifacts design.md");
+      await agentPanel.isInView("It is cheaper.");
+      await waitForAsync(async () => runPage.address() === `#comments/${onFile}`);
+
+      // the link its card copies is that address in full
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await agentPanel.copyLink("Why small?").click();
+      await notices.notice("Link copied").waitFor();
+      const link = `${app.origin}/runs/${run.id}#comments/${onFile}`;
+      await becomes(() => page.evaluate(() => navigator.clipboard.readText()), link);
+      await expectPage(agentPanel.copyLink("Why small?")).toHaveClass(/done/);
+      await expectPage(agentPanel.thread("Why small?")).toHaveAttribute("aria-expanded", "true");
+
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));
+      });
+      await page.evaluate((id) => location.assign(`#comments/${id}`), onRun);
+      await standsAt("Overview");
+      await agentPanel.isInView("An hour.");
+      await agentPanel.copyLink("How long").click();
+      await notices.notice("Could not copy").waitFor();
+      await expectPage(agentPanel.copyLink("How long")).not.toHaveClass(/done/);
 
       await runPage.open(app.origin, "r-saved-cards", "#activity");
       await page.evaluate((id) => location.assign(`#comments/${id}`), settled);
-      await agentPanel.isInView("Settled long ago");
+      await agentPanel.isInView("Done.");
       await runPage.back();
       await standsAt("Activity");
 
       await page.evaluate(() => location.assign("#comments/c999"));
-      await notices.all().waitFor();
+      await notices.notice("not on this run").waitFor();
       await standsAt("Overview");
       await waitForAsync(async () => runPage.address() === "");
 

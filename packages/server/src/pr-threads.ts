@@ -75,7 +75,8 @@ const EMPTY: ThreadsBody = { url: "", threads: [], comments: [], reviews: [] };
 type HostRead = Readonly<{ runId: string; body: ThreadsBody; error: string | null }>;
 // What GitHub last said of each repository's pull request.
 let hostReads: ReadonlyMap<string, HostRead> = new Map();
-const newestRead = new Map<string, number>();
+// The read under way for each repository, the one started last where two overlap.
+const newestRead = new Map<string, Promise<void>>();
 const readBody = (repo: string): ThreadsBody => hostReads.get(repo)?.body ?? EMPTY;
 
 // The run's comments come from viewer.html's live stream and the refusal from the page, not from
@@ -407,33 +408,41 @@ export const leaveThreads = (): void => {
   shownView = null;
 };
 
-const readThreads = async (
+const readThreads = (
   runId: string,
   repo: string,
   isLatest: boolean,
 ): Promise<ThreadsBody | string> => {
   const url = `${pullRequestPath(runId, repo)}/threads${isLatest ? "?latest" : ""}`;
-  const res = await fetchSignedIn(url).catch(() => null);
-  if (res === null) return "the yok server did not answer";
-  return res.ok ? ((await res.json()) as ThreadsBody) : res.text();
+  return fetchSignedIn(url)
+    .then(async (res) => (res.ok ? ((await res.json()) as ThreadsBody) : await res.text()))
+    .catch(() => "the yok server did not answer");
 };
 
-// Reads as the run's page opens, on tab open, on Refresh and after a post; never on a timer. Of two
-// reads that overlap, the one started last is kept. isLatest: the server looks for a newer head too,
+// Reads as the run's page opens, on tab open, on Refresh, after a post and for an address that names a
+// comment not read yet; never on a timer. Of two reads that overlap, the one started last is kept, and
+// both end once it shows. isLatest: the server looks for a newer head too,
 // for a page that has not drawn the pull request, which brings one itself.
-export const loadThreads = async (
+export const loadThreads = (
   runId: string,
   repo: string,
   { isLatest = false }: Readonly<{ isLatest?: boolean }> = {},
 ): Promise<void> => {
-  const turn = (newestRead.get(repo) ?? 0) + 1;
-  newestRead.set(repo, turn);
-  const read = await readThreads(runId, repo, isLatest);
-  if (newestRead.get(repo) !== turn) return;
-  const [body, error] = typeof read === "string" ? [EMPTY, read] : [read, null];
-  hostReads = new Map([...hostReads, [repo, { runId, body, error }]]);
-  drawThreads();
+  const load: Promise<void> = readThreads(runId, repo, isLatest).then((read) => {
+    const newest = newestRead.get(repo);
+    if (newest !== load) return newest;
+    newestRead.delete(repo);
+    const [body, error] = typeof read === "string" ? [EMPTY, read] : [read, null];
+    hostReads = new Map([...hostReads, [repo, { runId, body, error }]]);
+    drawThreads();
+  });
+  newestRead.set(repo, load);
+  return load;
 };
+
+// As the page opens, both the panel and an address that names a comment want the comments.
+export const joinThreads = (...args: Parameters<typeof loadThreads>): Promise<void> =>
+  newestRead.get(args[1]) ?? loadThreads(...args);
 
 export const showAgentComments = (
   body: Readonly<{

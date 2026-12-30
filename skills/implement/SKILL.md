@@ -25,6 +25,9 @@ references:
   working-instructions:
     path: references/working-instructions.md
     description: The commands, baseline and push rule the implement and fix stages share.
+  layout-check:
+    path: references/layout-check.md
+    description: How a built or changed screen's layout is checked from its code - the project's layout guide where AGENTS.md names one, otherwise the cases and questions written here - and which parts stay as the app has them.
 ---
 
 # Implement
@@ -105,6 +108,17 @@ For each phase:
   .yok/RUN/artifacts/design --part NAME` prints each value on each device. A value that differs between
   devices is scaled: write the project's scaling expression, never one device's number. Where a value
   cannot hold, keep the attachment and record why under `## Guesses`.
+- **Build each id on a step's Screen decisions line to its row** in plan.md's `## Screen Decisions`.
+- **Follow the frame only for what the step builds or changes.** A part the plan reuses stays exactly as the app
+  has it, where the frame draws it differently too: a region on the screen's `Reused:` line, a component the
+  step's UI mapping marks reused, and a shared component whose `## Design Clashes` entry calls `existing`. Change
+  such a part only as far as the step's diff says.
+- **Check each screen's layout before the phase is committed.** Run `yok orchestrate skill ref
+  implement.layout-check` and follow it for every screen the phase built or changed: the project's layout guide
+  where `AGENTS.md` names one, the reference's own check where it names none. Write in `implementation.md` which
+  of the two ran.
+- **Keep what matches matching.** When a step changes one of two things the frame draws alike, such as two texts
+  of one size or a row as tall as its card, give the other the same change.
 - **Take each icon as plan.md's `## Icon Reuse` table calls it.**
 - **Build one behavior at a time** with `tdd`, at each scenario's assigned level.
 - **Count a scenario done** only when a test at its assigned level is green. Moving it to a

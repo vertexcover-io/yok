@@ -21,6 +21,7 @@ governs where things go and what they are called. It never governs how much a st
 | **Title**: the action and its file | always | `1. **Change \`src/x.ts:31-40\`**` |
 | **Summary**: what the step makes true and why | always | two or three sentences under the title, as **The summary** below says |
 | **Design**: the frame this step builds, and where its spec rules are | the step builds the screen, component or interaction a frame draws | two list items, as **Designs** below shows |
+| **Screen decisions**: the rows of plan.md's `## Screen Decisions` this step builds | the step builds or changes a screen that has an entry there | one list item after the Design line, as **Designs** below shows |
 | **UI mapping**: the component behind each element of the frame | the step has a Design part | a table right after the list items, as **Designs** below shows |
 | **Diff**: the change | the step changes code, whether or not it has a Design part or a Spec line | a line naming the file and range, then a ```` ```diff ```` block |
 | **Pattern**: existing code to imitate | the step copies a shape from elsewhere rather than changing that code | a fenced block, with the reason it is shown on the line above |
@@ -31,7 +32,8 @@ governs where things go and what they are called. It never governs how much a st
 nothing; a padded part states "considered, nothing found".
 
 **Some parts are owed.** A step that changes code carries its Diff. A step that builds what a
-frame in `design/INDEX.md` draws carries its Design part and its UI mapping.
+frame in `design/INDEX.md` draws carries its Design part and its UI mapping, and its Screen
+decisions line when the screen has a `## Screen Decisions` entry.
 
 A step can also say something that is none of these. An environment warning, or a note on how
 to see the change, is plain prose.
@@ -101,16 +103,21 @@ and the behaviour the user sees. A step that only imports, mounts or calls that 
 it in its summary and leaves the frame to the step that built it. The plan page shows each frame
 under the step that carries it, beside the code that draws it.
 
-**Two list items name the frame and the spec**, each on its own line:
+**List items name the frame, the screen's decisions and the spec**, each on its own line:
 
 ```markdown
    - **Design:** build to design/FILE at WIDTHpx
+   - **Screen decisions:** S1 · S2 · S4
    - **Spec:** design/spec.md — PART · PART
 ```
 
-The Design line names the frame and the width `design/INDEX.md` gives it. The Spec line names
-every part of `design/spec.md` the surface must keep, in the spec's own words, on that one line.
-The rule text stays in spec.md: implement and qa read those parts there and check them.
+The Design line names the frame and the width `design/INDEX.md` gives it. The Screen decisions
+line names the id of every row of the screen's `## Screen Decisions` entry that this step's diff
+builds: the region that absorbs height, how a picture is fitted, what the keyboard moves, and
+the side that won where frames differ. The answers stay in plan.md, and the diff builds them.
+The Spec line names every part of `design/spec.md` the surface must keep, in the spec's own
+words, on that one line. The rule text stays in spec.md: implement and qa read those parts there
+and check them.
 
 **The UI mapping follows the list items**, as a table with these columns:
 

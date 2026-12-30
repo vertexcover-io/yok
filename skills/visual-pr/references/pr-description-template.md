@@ -22,7 +22,8 @@ one sentence naming the verdict and what it means: PASS, QA verified every requi
 drove; PARTIAL, QA could not verify some requirements and nothing failed; FAIL, QA found bugs
 the fix rounds did not close. On PARTIAL, follow it with one bullet per `gaps[]` entry,
 `- REQ: MECHANISM`, where REQ is the entry's `req` and MECHANISM says in plain words what kept
-it from being tested. Name the proof report by its local path, `.yok/RUN/artifacts/` followed
+it from being tested. When `qa` holds `needsRule` items, a PASS reads "passed with N open questions", and on any
+verdict each item is one bullet, `- Open question, SCREEN: QUESTION`. Name the proof report by its local path, `.yok/RUN/artifacts/` followed
 by `report` with any leading `artifacts/` dropped. When `report` is null, leave the path out.
 
 ```markdown

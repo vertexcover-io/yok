@@ -109,6 +109,10 @@ describe("PR tab in a browser", () => {
   let threadsOrigin: ReturnType<typeof alphaOrigin> | null = null;
   let discussion: PRDiscussion = { threads: [], comments: [], reviews: [] };
   let discussionReads = 0;
+  // why GitHub gives no comments, or null
+  let discussionError: string | null = null;
+  const readDiscussion = async (_pr: string): Promise<PRDiscussion> => discussion;
+  let discussionOf = readDiscussion;
   let storage: IStorage;
   let postComment = async (_pr: string, _body: string): Promise<Result<PRComment>> => ({
     ok: false,
@@ -279,10 +283,13 @@ describe("PR tab in a browser", () => {
       gitHost: async () => ({
         ok: true,
         value: {
-          ...fakePullRequests(prs, "github", () => {
+          ...fakePullRequests(prs),
+          discussion: async (pr) => {
             discussionReads += 1;
-            return discussion;
-          }),
+            return discussionError === null
+              ? { ok: true, value: await discussionOf(pr) }
+              : { ok: false, error: discussionError };
+          },
           post: (pr, body) => postComment(pr, body),
         },
       }),
@@ -672,6 +679,142 @@ describe("PR tab in a browser", () => {
     await expectPage(page.locator("#threadsPanel details[data-fold=Outdated]")).toHaveCount(0);
   }, 30000);
 
+  // the link of a comment, opened as in a new browser tab
+  const load = async (id: string, run = "asked") => {
+    await page.goto("about:blank");
+    await page.goto(`${origin}/runs/${run}#comments/${id}`);
+  };
+  // the mark under a comment's line, ringed
+  const mark = (id: string) =>
+    page.locator(`.diffbox .code-mark[data-cid="${id}"]`).and(page.locator(".focus"));
+  const shows = async (id: string, side: "agent" | "team", words: string) => {
+    const card = page.locator(`#threadsPanel .card[data-cid="${id}"]`);
+    await expectPage(card.getByText(words)).toBeInViewport();
+    await expectPage(card).toHaveClass(/focus/);
+    await expectPage(page.locator(`#threadsPanel [data-tab=${side}]`)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expectPage(page.locator("#prPane")).toBeVisible();
+  };
+
+  test("a comment's address opens its line with its thread open beside it, for a question on code and for a GitHub thread, a review and a comment on the whole pull request, and one that is nowhere says so once GitHub was read", async () => {
+    discussion = {
+      threads: [
+        prThread({ id: "PRRT_LINE", startLine: null }),
+        prThread({
+          id: "PRRT_OLD",
+          originalCommit: H0,
+          outdated: true,
+          comments: [prComment("41", "Old remark.", 300), prComment("42", "Gone since.", 200)],
+        }),
+        prThread({
+          id: "PRRT_DONE",
+          resolved: true,
+          comments: [prComment("51", "Settled remark.", 300), prComment("52", "Agreed.", 200)],
+        }),
+      ],
+      comments: [prComment("IC_1", "Nice work.", 80)],
+      reviews: [{ ...prComment("PRR_1", "Please split this.", 100), state: "CHANGES_REQUESTED" }],
+    };
+    const write = (id: string) => page.evaluate((to) => location.assign(`#comments/${to}`), id);
+
+    await load("c1");
+    await expectPage(mark("c1")).toBeInViewport();
+    await shows("c1", "agent", "Bold");
+
+    await load("PRRT_LINE");
+    await expectPage(mark("PRRT_LINE")).toBeInViewport();
+    await shows("PRRT_LINE", "team", "It is the new limit.");
+
+    await write("c1");
+    await expectPage(mark("c1")).toBeInViewport();
+    await shows("c1", "agent", "Bold");
+    await write("PRRT_LINE");
+    await expectPage(mark("PRRT_LINE")).toBeInViewport();
+    await shows("PRRT_LINE", "team", "It is the new limit.");
+
+    // these have no line to go to
+    await write("PRRT_OLD");
+    await shows("PRRT_OLD", "team", "Gone since.");
+    await write("PRRT_DONE");
+    await shows("PRRT_DONE", "team", "Agreed.");
+    await write("PRR_1");
+    await shows("PRR_1", "team", "Please split this.");
+    await load("IC_1");
+    await shows("IC_1", "team", "Nice work.");
+
+    // one made since the page read GitHub
+    discussion = { ...discussion, comments: [prComment("IC_2", "One more thing.", 1)] };
+    await write("IC_2");
+    await shows("IC_2", "team", "One more thing.");
+
+    const notice = page.locator(".notice");
+    await write("PRRT_NONE");
+    await expectPage(notice).toContainText("not on this run");
+    await expectPage(page.locator("#overviewPane")).toBeVisible();
+    await expectPage(page).toHaveURL(`${origin}/runs/asked`);
+    discussionError = "GitHub is resting";
+    try {
+      await load("IC_2");
+      await expectPage(notice).toContainText("GitHub is resting");
+    } finally {
+      discussionError = null;
+    }
+    await page.route("**/pull-requests", (route) =>
+      route.fulfill({ status: 500, body: "the list is out of reach" }),
+    );
+    await load("IC_2");
+    await expectPage(notice).toContainText("the list is out of reach");
+    await page.unroute("**/pull-requests");
+    // the address still names it, so a reload finds it
+    await page.reload();
+    await shows("IC_2", "team", "One more thing.");
+  }, 60000);
+
+  test("a reader who goes to another tab while GitHub is read for a comment's address stays there, and hears nothing of it", async () => {
+    const held = Promise.withResolvers<PRDiscussion>();
+    discussionOf = () => held.promise;
+    discussionReads = 0;
+    try {
+      await load("IC_1");
+      await waitFor(() => discussionReads > 0);
+      await page.locator("#tabActivity").click();
+      discussion = { threads: [], comments: [prComment("IC_1", "Nice work.", 80)], reviews: [] };
+      held.resolve(discussion);
+      await becomes(teamCount, "1");
+      // the panel and the address share one read
+      expect(discussionReads).toBe(1);
+      await expectPage(page.locator("#activityPane")).toBeVisible();
+      await expectPage(page.locator(".notice")).toHaveCount(0);
+      await expectPage(page).toHaveURL(`${origin}/runs/asked#activity`);
+    } finally {
+      discussionOf = readDiscussion;
+    }
+  }, 30000);
+
+  test("the address of a comment in the run's second repository opens that repository on its line", async () => {
+    const onBeta = prThread({
+      id: "PRRT_BETA",
+      path: "web/page.css",
+      line: 1,
+      startLine: null,
+      originalLine: 1,
+      comments: [prComment("61", "Why red?", 90), prComment("62", "It stands out.", 30)],
+    });
+    discussion = { threads: [], comments: [], reviews: [] };
+    discussionOf = async (pr) =>
+      pr === BETA_URL ? { ...discussion, threads: [onBeta] } : discussion;
+    try {
+      await load("PRRT_BETA", "two");
+      await expectPage(mark("PRRT_BETA")).toBeInViewport();
+      await shows("PRRT_BETA", "team", "It stands out.");
+      await becomes(shownRepo, "beta");
+    } finally {
+      discussionOf = readDiscussion;
+    }
+  }, 30000);
+
   test("SC9705: a GitHub thread and an agent question each leave a mark under their line and no card, their cards stand on the panel's Team and Agent sides, and Go to line rings the mark", async () => {
     discussion = {
       threads: [
@@ -822,7 +965,7 @@ describe("PR tab in a browser", () => {
 
     await markIn("annotation-additions-20").waitFor();
     await openTeam();
-    const range = teamCard("src/a.ts:18-20").filter({ has: page.locator(".fold-line") });
+    const range = teamCard("src/a.ts:18-20").filter({ has: page.locator(".card-fold") });
     await openThread(range);
     await expectPage(range.locator(".card-place")).toHaveText("src/a.ts:18-20");
     await expectPage(range.locator(".who")).toHaveText(["sam", "sam"]);
@@ -1834,14 +1977,14 @@ describe("posting on the PR tab in a browser", () => {
 
     await card.locator(".card-foot button", { hasText: "Resolve" }).click();
     await openResolved();
-    await card.locator(".card-foot button", { hasText: "Unresolve" }).waitFor();
+    await expectPage(card.locator(".status")).toHaveText("Resolved");
     expect(lastMutation()?.id).toBe("PRRT_1");
     expect(lastMutation()?.query).toContain("resolveReviewThread");
     expect(lastMutation()?.query).not.toContain("unresolveReviewThread");
     await expectPage(card.locator(".md p")).toHaveText(["Why?"]);
-    await expectPage(card.locator(".replies")).toHaveCount(0);
+    await openThread(card);
+    await expectPage(card.locator(".md p")).toHaveText(["Why?", "Because"]);
     await expectPage(card.locator(".reply-box")).toHaveCount(0);
-    await expectPage(card.locator(".status")).toHaveText("Resolved");
 
     await card.locator(".card-foot button", { hasText: "Unresolve" }).click();
     await card.locator(".reply-box").waitFor();
