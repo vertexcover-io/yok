@@ -182,6 +182,39 @@ describe("shootFrames", () => {
     expect(left[0]?.why).toContain("width.txt");
   });
 
+  test("frames of one screen with one picture, in the design and on every device, are one group", async () => {
+    const { run } = setup();
+    expect((await run()).same).toEqual([["design/empty.png", "design/filled.png"]]);
+  });
+
+  test("a frame drawn differently, built differently on one device or of another screen joins no group", async () => {
+    const drawn = setup();
+    picture(join(drawn.runDir, "artifacts", "design", "filled.png"), "blue");
+    expect((await drawn.run()).same).toEqual([]);
+
+    const built = setup({
+      e2eShots: `${FLOWS}; [ "{DEVICE}" = Small ] || cp other.png "$YOK_SHOTS_OUT/filled.png"`,
+    });
+    picture(join(built.workspace, "other.png"), "blue");
+    expect((await built.run()).same).toEqual([]);
+
+    const apart = setup();
+    const plan = join(apart.runDir, "artifacts", "plan.md");
+    const text = readFileSync(plan, "utf8");
+    writeFileSync(plan, text.replace("| Choose | design/filled", "| Home, open | design/filled"));
+    expect((await apart.run()).same).toEqual([]);
+  });
+
+  test("the flows run beside the sections when asked for, and a device where they sat out is missing", async () => {
+    const { run } = setup({
+      e2eShots: `${FLOWS}; [ "{DEVICE}" = Small ] && [ -n "$YOK_SHOTS_FLOWS" ] && echo ran > "$YOK_SHOTS_OUT/flows.txt"; true`,
+    });
+    const together = await run({ withFlows: true });
+    expect(together.flowsRan).toEqual(["Small"]);
+    expect(names(together.shots)).toHaveLength(4);
+    expect((await run({ name: "qa-2" })).flowsRan).toBeUndefined();
+  });
+
   test("skips when the environment has no e2eShots command", async () => {
     const { options } = setup({});
     expect(await shootFrames(options)).toMatchObject({ status: "SKIPPED" });

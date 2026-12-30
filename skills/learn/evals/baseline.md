@@ -126,3 +126,5 @@ own) and passed on the second.
 - A real `yok run`: the stage starting after the plan is approved, a comment sent from the viewer
   through the server, and the run moving on to implement after the stage's `done`.
 - Codex sessions, whose transcripts the candidates script does not read.
+- The pass with QA's items (`needsRule`): `evals.json` holds its evals, and none has been run. The
+  sim has no scenario for it.

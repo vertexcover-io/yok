@@ -24,7 +24,7 @@ import {
 } from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
 import { agentAdapters } from "../agents/index.ts";
-import { finishStep, initializeRun, interruptOpenSteps, nextStep } from "../runs.ts";
+import { checkStep, finishStep, initializeRun, interruptOpenSteps, nextStep } from "../runs.ts";
 import { VerifierSchema } from "../stage.ts";
 import { compileWorkflow } from "./compile.ts";
 import {
@@ -571,5 +571,72 @@ describe("finishStep", () => {
     });
     const failed = (await eventsOf(run)).filter((event) => event.type === "workflow.node.failed");
     expect(failed.map((event) => event.nodeRunId)).toEqual([again]);
+  });
+});
+
+describe("checkStep", () => {
+  const check = (run: StoredRun, nodeRunId: string, output: string) =>
+    checkStep(run.storage, run, nodeRunId, { output, summary: "Did the work." }, []);
+
+  test("names the schema's and every verifier's faults in one reply", async () => {
+    const verifiers = `[${fnVerifier("lint", "fail")}, ${fnVerifier("boom", "throws")}]`;
+    const run = await startedRun(CHECKED, checked(verifiers));
+
+    const report = await check(run, await nextNodeRunId(run), "[]");
+
+    expect(report).toMatchObject({
+      ok: true,
+      value: {
+        ok: false,
+        issues: [
+          { kind: "output-schema" },
+          { kind: "verifier", verifier: "lint" },
+          { kind: "verifier-error", verifier: "boom" },
+        ],
+      },
+    });
+  });
+
+  test("runs no verifier on an output that is not JSON", async () => {
+    const run = await startedRun(CHECKED, checked(`[${fnVerifier("lint", "fail")}]`));
+
+    const report = await check(run, await nextNodeRunId(run), "{");
+
+    expect(report).toMatchObject({
+      ok: true,
+      value: {
+        ok: false,
+        issues: [{ kind: "output-schema", message: "output is not valid JSON" }],
+      },
+    });
+  });
+
+  test("never counts as a try and leaves the node open for done", async () => {
+    const run = await startedRun(CHECKED, checked(`[${fnVerifier("lint", "fail")}]`));
+    const nodeRunId = await nextNodeRunId(run);
+    for (const _ of [1, 2, 3, 4]) await check(run, nodeRunId, '{"ok":true}');
+
+    const done = await finish(run, nodeRunId);
+
+    expect(done).toMatchObject({ ok: false, error: { kind: "validation", retryable: true } });
+  });
+
+  test("reports ok for an output done would take", async () => {
+    const run = await startedRun(CHECKED, checked(`[${fnVerifier("ok", "pass")}]`));
+    const nodeRunId = await nextNodeRunId(run);
+
+    expect(await check(run, nodeRunId, '{"ok":true}')).toEqual({
+      ok: true,
+      value: { ok: true, issues: [] },
+    });
+    expect(await finish(run, nodeRunId)).toMatchObject({ ok: true });
+  });
+
+  test("refuses a node that is not running", async () => {
+    const run = await startedRun(CHECKED, checked(`[${fnVerifier("ok", "pass")}]`));
+    const nodeRunId = await nextNodeRunId(run);
+    await finish(run, nodeRunId);
+
+    expect(await check(run, nodeRunId, '{"ok":true}')).toMatchObject({ ok: false });
   });
 });

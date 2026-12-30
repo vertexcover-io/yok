@@ -10,6 +10,9 @@ import {
   planFrameTable,
   readDesignFrames,
   readPlanText,
+  readPolicies,
+  readState,
+  resolveRun,
   type VerifierInput,
   type VerifierResult,
 } from "@yok/sdk";
@@ -394,5 +397,230 @@ export const checkIconCoverage = async (input: VerifierInput): Promise<VerifierR
     ),
     ...(table === undefined ? [] : iconRowProblems(table)),
   ];
+  return messages.length === 0 ? { pass: true, findings: [] } : failing(plan.path, messages);
+};
+
+const planFile = (input: VerifierInput): FileArtifact | undefined =>
+  input.artifacts.find(
+    (artifact): artifact is FileArtifact => artifact.type === "plan" && "path" in artifact,
+  );
+
+// The text under one "## HEADING" of plan.md, up to the next section; undefined when it has none.
+const planSection = (plan: string, heading: string): string | undefined =>
+  plan.split(new RegExp(`^## ${heading}[ \\t]*$`, "m"))[1]?.split(/^## /m)[0];
+
+// What the two checks below read of the run: its checkouts, and whether a person answers in it.
+// Outside a run the checkout is CWD, and the policy is unknown, so nothing is judged by it.
+type RunFacts = Readonly<{ checkouts: readonly string[]; interaction: boolean | undefined }>;
+
+const readRunFacts = async (run: string, cwd: string): Promise<RunFacts> => {
+  const ref = await resolveRun({ root: cwd, name: run });
+  const state = ref.ok ? await readState(ref.value) : null;
+  if (state === null) return { checkouts: [cwd], interaction: undefined };
+  return {
+    checkouts: Object.values(state.workspace.repositories).map(({ path }) => path),
+    interaction: readPolicies(state.policies).interaction,
+  };
+};
+
+type DecisionRow = Readonly<{ id: string; question: string; answer: string; source: string }>;
+type ScreenEntry = Readonly<{
+  screen: string;
+  hasRegions: boolean;
+  hasReused: boolean;
+  rows: readonly DecisionRow[];
+}>;
+
+// Each "### SCREEN" entry of the "## Screen Decisions" section, with the rows of its table.
+const screenEntries = (section: string): readonly ScreenEntry[] =>
+  section
+    .split(/^### /m)
+    .slice(1)
+    .map((entry) => {
+      const table = markdownTables(entry)[0];
+      const cell = (row: readonly string[], name: string): string =>
+        (row[table?.header.indexOf(name) ?? -1] ?? "").trim();
+      return {
+        screen: (entry.split("\n")[0] ?? "").replaceAll("`", "").trim(),
+        hasRegions: /^Regions:[ \t]*\S/m.test(entry),
+        hasReused: /^Reused:[ \t]*\S/m.test(entry),
+        rows: (table?.rows ?? []).map((row) => ({
+          id: cell(row, "ID"),
+          question: cell(row, "Question"),
+          answer: cell(row, "Answer"),
+          source: cell(row, "Source"),
+        })),
+      };
+    });
+
+// The screen each built row of "## Design Frames" draws: its Screen cell up to the first comma, so
+// the states and sheets of one screen share its name.
+const builtScreens = (plan: string): readonly Readonly<{ frame: string; screen: string }>[] =>
+  (planFrameTable(plan)?.rows ?? [])
+    .filter(({ built, screen }) => built && screen !== "")
+    .map(({ frame, screen }) => ({ frame, screen: (screen.split(",")[0] ?? "").trim() }));
+
+// What a Source cell gets wrong: an assumption made where a person answers, or none of the five
+// forms.
+const sourceFaults = (
+  label: string,
+  source: string,
+  interaction: boolean | undefined,
+): string[] => {
+  if (/^assumed:\s*\S/.test(source)) {
+    return interaction === true
+      ? [
+          `${label}'s Source is assumed, but this run's interaction policy is on: ask the user in the question round, then write "user, DATE"`,
+        ]
+      : [];
+  }
+  return /^(user,\s*\d{4}-\d{2}-\d{2}$|(frame|guide|app)\s+\S)/.test(source)
+    ? []
+    : [
+        `${label}'s Source is "${source}": it is "guide PATH", "app FILE:LINE", "frame PATH", "user, DATE" or "assumed: REASON"`,
+      ];
+};
+
+const QUESTION_OPENINGS = ["absorbs height", "picture:", "keyboard up", "frames differ:"] as const;
+// The two questions every screen answers.
+const OWED_QUESTIONS = ["absorbs height", "keyboard up"] as const;
+
+const decisionRowFaults = (
+  screen: string,
+  { id, question, answer, source }: DecisionRow,
+  interaction: boolean | undefined,
+): string[] => {
+  const label = id === "" ? `a row of "${screen}"` : id;
+  const cells = [
+    ["ID", id],
+    ["Question", question],
+    ["Answer", answer],
+    ["Source", source],
+  ] as const;
+  return [
+    ...(id === "" || /^S\d+$/.test(id)
+      ? []
+      : [`"${id}" in "${screen}" is not an id: write S and a number`]),
+    ...cells
+      .filter(([, text]) => text === "")
+      .map(
+        ([column]) =>
+          `${label} has an empty ${column} cell: no cell is empty, and a question that does not apply is answered "n/a: REASON"`,
+      ),
+    ...(question === "" || QUESTION_OPENINGS.some((opening) => question.startsWith(opening))
+      ? []
+      : [
+          `${label}'s Question is "${question}": it opens with absorbs height, picture: NAME, keyboard up or frames differ: WHAT`,
+        ]),
+    ...(source === "" ? [] : sourceFaults(label, source, interaction)),
+    ...(question.startsWith("frames differ:") && !/^(user,|assumed:|$)/.test(source)
+      ? [
+          `${label} is settled by "${source}", but a person decides which side of a disagreement wins: ask in the question round, then write "user, DATE"`,
+        ]
+      : []),
+  ];
+};
+
+// The planning stage's verifier: plan.md's "## Screen Decisions" has an entry for every screen a
+// built frame draws; every entry names its regions and answers what absorbs height and what the
+// keyboard does, and which of its regions the task reuses; no cell is empty and no id repeats; and
+// nothing is assumed in a run where a person answers. A plan with no built frame owes no entry.
+export const checkScreenDecisions = async (
+  input: VerifierInput,
+  context: Readonly<{ cwd: string }>,
+): Promise<VerifierResult> => {
+  const plan = planFile(input);
+  if (plan === undefined) return { pass: true, findings: [] };
+  const planText = await readFile(plan.path, "utf8").catch(() => "");
+  const entries = screenEntries(planSection(planText, "Screen Decisions") ?? "");
+  const { interaction } = await readRunFacts(input.run, context.cwd);
+  const built = builtScreens(planText);
+  const ids = entries.flatMap(({ rows }) => rows.map(({ id }) => id)).filter((id) => id !== "");
+  const messages = [
+    ...built
+      .filter(
+        ({ screen }, index) =>
+          !entries.some((entry) => entry.screen === screen) &&
+          built.findIndex((other) => other.screen === screen) === index,
+      )
+      .map(
+        ({ frame, screen }) =>
+          `${frame} is a built frame of "${screen}", but ## Screen Decisions has no "### ${screen}" entry: head an entry with the screen's name, its Screen cell in ## Design Frames up to the first comma`,
+      ),
+    ...entries.flatMap(({ screen, hasRegions, hasReused, rows }) => [
+      ...(hasRegions
+        ? []
+        : [`"${screen}" has no "Regions:" line: name each part of the screen once, top to bottom`]),
+      ...(hasReused
+        ? []
+        : [
+            `"${screen}" has no "Reused:" line: name the regions the task leaves as the app has them, or write "Reused: none"`,
+          ]),
+      ...OWED_QUESTIONS.filter(
+        (opening) => !rows.some(({ question }) => question.startsWith(opening)),
+      ).map((opening) => `"${screen}" has no "${opening}" row`),
+      ...rows.flatMap((row) => decisionRowFaults(screen, row, interaction)),
+    ]),
+    ...repeated(ids).map((id) => `${id} is the id of more than one Screen Decisions row`),
+  ];
+  return messages.length === 0 ? { pass: true, findings: [] } : failing(plan.path, messages);
+};
+
+const ACCESS_KINDS = new Set(["account", "key", "device"]);
+
+// The planning stage's verifier: plan.md's "## QA Access" lists each account, key and device with
+// how it was tried and how that ended, or says none is needed and why. In a run where a person
+// answers, a row that fails is named by an answer under "## Decisions".
+export const checkQaAccess = async (
+  input: VerifierInput,
+  context: Readonly<{ cwd: string }>,
+): Promise<VerifierResult> => {
+  const plan = planFile(input);
+  if (plan === undefined) return { pass: true, findings: [] };
+  const planText = await readFile(plan.path, "utf8").catch(() => "");
+  const section = planSection(planText, "QA Access");
+  if (section === undefined) {
+    return failing(plan.path, [
+      'plan.md needs a "## QA Access" section: one row per account, key and device the scenarios need, or "None needed: REASON"',
+    ]);
+  }
+  const rows = markdownTables(section).flatMap((table) =>
+    table.rows.map((row) => (name: string) => (row[table.header.indexOf(name)] ?? "").trim()),
+  );
+  const isNoneNeeded = /^None needed:[ \t]*\S/m.test(section);
+  if (isNoneNeeded && rows.length > 0) {
+    return failing(plan.path, [
+      '## QA Access says "None needed" beside a table: keep the rows, or the line when there is no row',
+    ]);
+  }
+  if (isNoneNeeded) return { pass: true, findings: [] };
+  if (rows.length === 0) {
+    return failing(plan.path, ['## QA Access holds no row and no "None needed: REASON" line']);
+  }
+  const { interaction } = await readRunFacts(input.run, context.cwd);
+  const decisions = (planSection(planText, "Decisions") ?? "").toLowerCase();
+  const messages = rows.flatMap((cell) => {
+    const name = cell("Name");
+    if (name === "") return ["a QA Access row has no Name"];
+    const kind = cell("Kind");
+    const result = cell("Result");
+    const fails = /^fails:\s*\S/.test(result);
+    return [
+      ...(ACCESS_KINDS.has(kind)
+        ? []
+        : [`${name}'s Kind is "${kind}": it is account, key or device`]),
+      ...(cell("Tried") === ""
+        ? [`${name} has nothing in Tried: use it, then say how and when`]
+        : []),
+      ...(result === "works" || fails
+        ? []
+        : [`${name}'s Result is "${result}": it is works or "fails: ERROR"`]),
+      ...(fails && interaction === true && !decisions.includes(name.toLowerCase())
+        ? [
+            `${name} fails, and no answer of the user's settles it: ask in the question round, then record the answer under ## Decisions, naming "${name}"`,
+          ]
+        : []),
+    ];
+  });
   return messages.length === 0 ? { pass: true, findings: [] } : failing(plan.path, messages);
 };

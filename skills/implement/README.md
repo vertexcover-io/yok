@@ -16,6 +16,7 @@ Standalone, invoke it with `/yok:implement` in Claude Code or `$yok:implement` i
 - Each phase: one test per scenario at the level the plan assigns, then the test files it added or changed, typecheck and lint. A phase never runs the whole suite.
 - After the last phase: every unit and integration test, typecheck and lint, then the e2e flows, once. Failures get one round of fixes, worked as a batch while rerunning only the failed tests, then one more full run. A failure after that is reported as blocked, not fixed again.
 - Builds each screen to the values in the run's `design/spec.yaml` when it has one.
+- Follows the design only for the parts of a screen the plan builds or changes, and leaves the parts it reuses as the app has them. Before each phase is committed, checks every built or changed screen's layout from its code: with the layout guide the project's `AGENTS.md` names, or, where it names none, with the cases in `references/layout-check.md` (the smallest and largest device, the longest text, every state).
 - Works with unit and integration tests, which start no simulator. The last phase writes the e2e flows from page objects, and the stage runs them once, on one device, when everything is built.
 - Reports each finished phase with `yok orchestrate progress`, so a person following the run sees how far it is.
 - Commits each completed phase with the plan's `## Commit` message. Never pushes.
@@ -30,4 +31,5 @@ Produces the `implementation` artifact, `.yok/RUN_NAME/artifacts/implementation.
 ## Files
 
 - `SKILL.md`: the stage contract and the full workflow.
+- `references/layout-check.md`: how a built or changed screen's layout is checked from its code, shared with the fix stage and code-review.
 - `evals/evals.json`: an eval suite.

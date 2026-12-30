@@ -87,7 +87,9 @@ unless `YOK_SHOTS_OUT` is set. When it is, it waits until the screen is still, t
 `$YOK_SHOTS_OUT/NAME.png`, and the screen's width in points to `$YOK_SHOTS_OUT/width.txt`. NAME is the design
 frame's file name without its extension. Call it in a section, where it stands in the state a frame draws: the
 same thing selected, typed or open. `YOK_SHOTS_FRAMES` lists the frames wanted, comma separated: a test that
-saves none of them skips itself, and a long flow, which saves none, always does.
+saves none of them skips itself, and a long flow, which saves none, does too, unless `YOK_SHOTS_FLOWS` is set. Then qa
+wants the flows in the same run: each runs, and first writes any text to `$YOK_SHOTS_OUT/flows.txt`, which tells qa they
+did. Keep both rules in one helper every flow calls.
 
 The config's environment names the commands that use it, in place of `{DEVICE}` the device's name:
 

@@ -1,6 +1,6 @@
 ---
 name: learn
-description: "Turns corrections the user made into short learnings in docs/learnings/, after the user agrees how each should read, and records every proposal. Runs as the pipeline's learn stage right after planning, and whenever the user runs /yok:learn (with or without the rule) in a yok run or says \"add a learning\" or \"remember that…\". Reads what the user said since the last learn pass. Not for one-off steering about one task, PR review comments, or architecture decisions (that is adr)."
+description: "Turns corrections the user made, and the questions QA could not settle, into short learnings in docs/learnings/, after the user agrees how each should read, and records every proposal. Runs as the pipeline's learn stage right after planning and again after QA and the pull request, and whenever the user runs /yok:learn (with or without the rule) in a yok run or says \"add a learning\" or \"remember that…\". Reads what the user said since the last learn pass. Not for one-off steering about one task, PR review comments, or architecture decisions (that is adr)."
 summary: |-
   Name each learning that was written, or say that nothing was, and why.
   For example:
@@ -15,6 +15,11 @@ references:
   learning-format:
     path: references/learning-format.md
     description: The learning file and index line format.
+  qa-items:
+    path: references/qa-items.md
+    description: >-
+      The steps for QA's open items: what to ask, where each answer goes, how its event is
+      logged, and the commit once a pull request is open. Read only when `needsRule` holds items.
   candidates:
     path: scripts/candidates.ts
     description: Prints what the user said since the last learn pass, with the agent's reply before each message.
@@ -34,6 +39,12 @@ learning session yok offers when the agent pushes once the run's PR is created. 
 the user invoked it unprompted (`/yok:learn`, or they asked for a learning). Text the user gave with `/yok:learn` is the rule
 they want; with none, look at everything since the last pass.
 
+## Input
+
+| Field | Meaning |
+|---|---|
+| `needsRule` | QA's open items from its last output: differences that no screen decision and no frame settles. Only the learn stage that runs after the QA loop and the pull request gets it. Missing or empty means no items. |
+
 **Only in a yok run.** Learn reads the run's log to know which sessions to look at and where the
 last pass stopped. When `$YOK_RUN_ID` is not set, say in one line that learn works only in a yok
 run, and stop.
@@ -45,6 +56,10 @@ usual.
 **Running the scripts.** Run a script with `yok orchestrate skill run learn.NAME ARGS` and read a
 reference with `yok orchestrate skill ref learn.NAME`. Always run them from the project's folder:
 the event goes in the repo you run from.
+
+**With items in `needsRule`,** read the `qa-items` reference before step 1 and do its steps for
+the items beside the steps below, which handle the corrections. With no items, this file is the
+whole pass.
 
 ## 1. Find candidates
 
@@ -74,7 +89,8 @@ Keep a candidate only if all three hold:
   Flaky infrastructure, typos and one-off environment problems fail this.
 - **It is concrete.** It states what to do. "Be careful with X" is not a learning.
 
-Zero candidates is a normal result. Say so in one line, log nothing, and go to step 9.
+Zero candidates is a normal result: say so in one line and log nothing. With no items from QA
+either, go to step 9.
 
 ## 2. Already known?
 
@@ -167,8 +183,8 @@ The learning says only what the user agreed to; add no rules of your own. The bo
 rule, but never adds a case, exception or fallback ("leave a TODO in the meantime") the picked text
 doesn't have. If you think one is needed, show the user the full new text before writing it: it is
 saved only if they agree, and logged as `edited` with that text. Never add it and tell them after.
-The learning goes in with the user's current changes, so it gets reviewed in their PR; don't commit
-it separately.
+Leave the files uncommitted: they go in with the user's current changes and get reviewed in their
+PR. Only a pass with items commits what it wrote, as `qa-items` says.
 
 ## 7. Log every outcome
 
@@ -187,8 +203,9 @@ SESSION_ID is the session the `candidates` list showed the correction under. Whe
 (the user stated the rule, or the agent's transcripts can't be read), leave SESSION_ID out: the
 script uses the run's current session.
 
-Every event has `trigger` (`manual`/`auto`), `whyTriggered` (one sentence: what in the session
-made this a candidate), and the two ends of the exchange it came from, each a few words copied
+Every event has `trigger` (`manual`/`auto`) and `whyTriggered` (one sentence: what in the session
+made this a candidate). An item from QA came from no exchange, and `qa-items` says what its event
+carries. Every other event has the two ends of the exchange it came from, each a few words copied
 character for character from one message (not from tool output, not a paraphrase):
 - `evidenceTo`: from the user's correction, the first time they made it. When the user stated the
   rule with `/yok:learn <rule>` and nothing was corrected, it is from that message.
@@ -235,5 +252,5 @@ when there were no candidates:
 yok orchestrate emit learning.reviewed --source learn --payload '{}'
 ```
 
-As the pipeline's learn stage, finish with the reply's `done` command and the step 8 lines as the
+As the pipeline's learn stage, finish with the reply's `done` command and the step 8 report as the
 output.
