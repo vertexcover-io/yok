@@ -1033,8 +1033,8 @@ import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
   countDone, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
-  STOPPABLE_STATUSES, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
+  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  SAVED, STOPPABLE_STATUSES, save, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
@@ -1670,7 +1670,6 @@ for (const scroller of [$("#docPane"), window]) {
   }, { passive: true });
 }
 
-const FILES_KEY = "yok-viewer:files";
 function showFiles(isShown) {
   $("#artifactsPane").classList.toggle("files-hidden", !isShown);
   $("#filesBtn").setAttribute("aria-expanded", String(isShown));
@@ -1679,10 +1678,10 @@ function showFiles(isShown) {
 }
 $("#filesBtn").addEventListener("click", () => {
   const isShown = $("#artifactsPane").classList.contains("files-hidden");
-  localStorage.setItem(FILES_KEY, isShown ? "shown" : "hidden");
+  save(SAVED.files, isShown ? "shown" : "hidden");
   showFiles(isShown);
 });
-showFiles(localStorage.getItem(FILES_KEY) !== "hidden");
+showFiles(readSaved(SAVED.files) !== "hidden");
 
 const docRoot = () => {
   const article = $("#docRoot");
@@ -4324,14 +4323,9 @@ function applySessions(body) {
     }));
   };
 
-  const TOOLS_KEY = "yok-viewer:session-tools";
   // Off until the person turns it on: what was said reads as one conversation.
   function readShowTools() {
-    try {
-      return localStorage.getItem(TOOLS_KEY) === "shown";
-    } catch {
-      return false;
-    }
+    return readSaved(SAVED.sessionTools) === "shown";
   }
 
   let logs = [];
@@ -4452,9 +4446,7 @@ function applySessions(body) {
     if ($("#sesToolsT")) $("#sesToolsT").onchange = (e) => {
       state.showTools = e.target.checked;
       state.start = null;
-      try {
-        localStorage.setItem(TOOLS_KEY, state.showTools ? "shown" : "hidden");
-      } catch {}
+      save(SAVED.sessionTools, state.showTools ? "shown" : "hidden");
       renderPanel();
     };
     if ($("#sesClips")) $("#sesClips").onclick = () => {
@@ -5060,7 +5052,6 @@ $("#reattachBtn").addEventListener("click", () => attach());
 
 /* ---------- the comments panel: open or closed, what came meanwhile, and its width ---------- */
 
-const PANEL_KEY = "yok-viewer:panel";
 const isPhone = () => matchMedia("(max-width: 860px)").matches;
 const isSheetOpen = () => $(".app").classList.contains("has-sheet");
 const isPanelOpen = () => (isPhone() ? isSheetOpen() : !$(".app").classList.contains("no-panel"));
@@ -5091,9 +5082,7 @@ function pressPanel(isShown) {
   showPanel(isShown);
   $(isShown ? "#panelClose" : "#panelOpen").focus({ preventScroll: true });
   if (isPhone()) return;
-  try {
-    localStorage.setItem(PANEL_KEY, isShown ? "shown" : "hidden");
-  } catch {}
+  save(SAVED.panel, isShown ? "shown" : "hidden");
 }
 $("#panelOpen").addEventListener("click", () => pressPanel(true));
 $("#panelClose").addEventListener("click", () => pressPanel(false));
@@ -5140,12 +5129,9 @@ function renderNews() {
   if ($("#panelNews").textContent !== said) $("#panelNews").textContent = said;
 }
 
-try {
-  $(".app").classList.toggle("no-panel", localStorage.getItem(PANEL_KEY) === "hidden");
-} catch {}
+$(".app").classList.toggle("no-panel", readSaved(SAVED.panel) === "hidden");
 
 {
-  const WIDTH_KEY = "yok-viewer:comments-width";
   const grip = $("#threadsGrip");
   const app = $(".app");
   // null puts back the layout's own share
@@ -5153,17 +5139,10 @@ try {
     if (px === null) app.style.removeProperty("--threads-w");
     else app.style.setProperty("--threads-w", `${px}px`);
   };
-  const writeWidth = (px) => {
-    try {
-      if (px === null) localStorage.removeItem(WIDTH_KEY);
-      else localStorage.setItem(WIDTH_KEY, String(px));
-    } catch {}
-  };
-  try {
-    const saved = Number(localStorage.getItem(WIDTH_KEY));
-    // the grid caps it by the room there is, so a window widened later gets the saved width back
-    if (saved > 0) applyWidth(Math.max(saved, 280));
-  } catch {}
+  const writeWidth = (px) => save(SAVED.commentsWidth, px === null ? null : String(px));
+  const saved = Number(readSaved(SAVED.commentsWidth));
+  // the grid caps it by the room there is, so a window widened later gets the saved width back
+  if (saved > 0) applyWidth(Math.max(saved, 280));
 
   grip.addEventListener("pointerdown", (e) => {
     grip.setPointerCapture(e.pointerId);

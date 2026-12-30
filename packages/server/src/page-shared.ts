@@ -1271,6 +1271,39 @@ export const notify = (notice: Notice): void => {
   if (duration !== "until-handled") removeLater(drawn, duration);
 };
 
+// What the pages remember in this browser. Each choice has a key of its own, so two tabs do not
+// write over each other's and one bad value spoils one choice.
+export const SAVED = {
+  start: "yok:start",
+  project: "yok:project",
+  person: "yok:person",
+  files: "yok-viewer:files",
+  sessionTools: "yok-viewer:session-tools",
+  panel: "yok-viewer:panel",
+  commentsWidth: "yok-viewer:comments-width",
+  diffStyle: "yok-viewer:diff-style",
+  filesWidth: "yok-viewer:files-width",
+  prTab: "yok-viewer:pr-tab",
+  mergeMethod: "yok-viewer:merge-method",
+} as const;
+type SavedKey = (typeof SAVED)[keyof typeof SAVED] | `yok-viewer:pull-request:${string}`;
+
+// A browser can block storage, and then nothing is saved.
+export const readSaved = (key: SavedKey): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+export const save = (key: SavedKey, value: string | null): void => {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {}
+};
+
 // Fills a Project menu and keeps the choice in the page's address, so it survives a reload and can
 // be shared. onChange also gets the first choice; an empty string is every project, which a name
 // that is not a project counts as.
