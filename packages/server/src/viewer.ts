@@ -25,7 +25,7 @@ import type {
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
+import { emitRunEvent, NonEmptyStringSchema, runDirOf } from "@yok/sdk";
 import {
   appendRunEventIf,
   type Comment,
@@ -493,17 +493,11 @@ const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   return c.json(entry);
 };
 
-const INTERACTION_OFF =
-  "this run takes no agent comments while it is going: its interaction policy is off";
-
 // Why an agent comment is refused now, or null; a team comment reaches no agent and is never
-// refused. While the run goes it waits on the interaction policy; after the run, on whether its
-// questions can be asked. The run row keeps the policies the run launched with, so a missing or
-// unreadable state cannot open an unattended run; the state covers runs saved before policies.
-const findAskRefusal = (page: ReadyRun, state: State | null): string | null => {
-  if (hasRunEnded(state)) return findAfterRunRefusal(page.run);
-  return readPolicies(page.run.policies ?? state?.policies).interaction ? null : INTERACTION_OFF;
-};
+// refused. A run that has not ended takes every one, whatever its interaction policy says: that
+// only stops the agent from asking.
+const findAskRefusal = (page: ReadyRun, state: State | null): string | null =>
+  hasRunEnded(state) ? findAfterRunRefusal(page.run) : null;
 
 const ALREADY_ANSWERED = "This question was already answered.";
 

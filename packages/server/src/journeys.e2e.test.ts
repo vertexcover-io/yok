@@ -1352,7 +1352,7 @@ describe("a run's page", () => {
   );
 
   test(
-    "SC23: the agent panel keeps its words and place on every tab, answers during and after the run, and says why it is off",
+    "SC23: the agent panel keeps its words and place on every tab, answers during and after the run, and takes questions on a run that asks none",
     async () => {
       const app = await start();
       const cwd = await addTestProject(app, "shop");
@@ -1438,10 +1438,9 @@ describe("a run's page", () => {
       await runPage.open(app.origin, "r-nightly");
       // this run has no session whose cost is known
       await runPage.fact("Cost").filter({ hasText: "Not available" }).waitFor();
-      await agentPanel.note().filter({ hasText: "interaction policy is off" }).waitFor();
-      await expectPage(agentPanel.box()).toBeDisabled();
-      await expectPage(agentPanel.send()).toBeDisabled();
       await expectPage(runPage.fact("Asks questions")).toHaveText("No");
+      await expectPage(agentPanel.note()).toHaveText("");
+      await agentPanel.ask("Is it nearly done?");
     },
     JOURNEY_MS,
   );

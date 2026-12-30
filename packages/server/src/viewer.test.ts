@@ -722,40 +722,6 @@ describe("comment routes", () => {
     expect((await approve("artifacts/design.md")).status).toBe(201);
   });
 
-  test("SC317 (SC530): a comment on design.md in a run whose interaction policy is off is refused with 409, and nothing is stored or logged", async () => {
-    const { post, runDir, storage } = await setup();
-    put(runDir, "artifacts/design.md", "# d");
-    const state: State = {
-      ...seedState(runDir, {}),
-      policies: { values: { interaction: false, learning: true }, sources: { interaction: "cli" } },
-    };
-    await putState(storage, "r-named", state);
-
-    const refused = await post("/runs/r-named/comments", { comments: [draft] });
-
-    expect(refused.status).toBe(409);
-    expect(await refused.text()).toContain("interaction");
-    expect(await statusesOf(storage)).toEqual([]);
-    expect(await storage.runs.readEvents("r-named")).toEqual([]);
-  });
-
-  const offPolicies = {
-    values: { interaction: false, learning: true },
-    sources: { interaction: "cli" },
-  } as const;
-
-  test("SC317 (SC530): a run saved with interaction off refuses comments though it has no state", async () => {
-    const { post, storage, cwd } = await setup();
-    await seedRun(storage, { ...runRecord("r-off", cwd, "off"), policies: offPolicies });
-    const runDir = join(cwd, ".yok", "off");
-    put(runDir, "artifacts/design.md", "# d");
-
-    const refused = await post("/runs/r-off/comments", { comments: [draft] });
-
-    expect(refused.status).toBe(409);
-    expect(await statusesOf(storage, "r-off")).toEqual([]);
-  });
-
   const seedWaitingDesign = async () => {
     const ctx = await setup();
     put(ctx.runDir, "artifacts/design.md", "# d");
@@ -2124,8 +2090,6 @@ describe("summary on the run stream", () => {
 describe("agent and team comments", () => {
   const PR_URL = "https://github.com/o/r/pull/7";
   const COMMIT = "a".repeat(40);
-  const AGENT_OFF =
-    "this run takes no agent comments while it is going: its interaction policy is off";
   const code = {
     repo: "app",
     path: "src/a.ts",
@@ -2281,51 +2245,44 @@ describe("agent and team comments", () => {
     expect([body.comments.length, body.askRefusal]).toEqual([1, null]);
   });
 
-  test.each([
-    ["a: a going run with interaction off", { interaction: false, status: "running" }, AGENT_OFF],
-  ] as const)(
-    "SC9604 %s refuses a whole-run question with the reason the comments body carries, storing and logging nothing",
-    async (label, run, reason) => {
-      const id = `r-9604-${label[0]}`;
-      const seeded = await seedPrRun(id, id, run);
-
-      const res = await seeded.post(`/runs/${id}/comments`, { comments: [wholeRun] });
-
-      expect([res.status, await res.text()]).toEqual([409, reason]);
-      expect(await seeded.storage.comments.list(id)).toEqual([]);
-      expect(await commentEvents(seeded.storage, id)).toEqual([]);
-      expect(await askRefusalOf(seeded.get, id)).toBe(reason);
-    },
-  );
-
-  test("SC9408: on a going run with interaction off, agent comments and replies are refused, and team comments and replies are taken", async () => {
-    const { post, storage, calls } = await seedPrRun("r-off", "off", {
+  test("SC9408: a going run with interaction off takes a question, a comment and a reply for its agent, which are typed into it, and says nothing is refused", async () => {
+    const { post, get, storage, calls } = await seedPrRun("r-off", "off", {
       interaction: false,
       status: "running",
     });
-    await seedComment(storage, "r-off", "team", "team thread");
     await seedComment(storage, "r-off", "agent", "agent thread");
     const comments = (body: unknown) => post("/runs/r-off/comments", { comments: [body] });
 
-    const refused = [
-      await comments({ ...draft, place: { artifact: "artifacts/design.md" } }),
-      await comments(question),
-      await comments({ place: { run: true }, audience: "agent", kind: "global", text: "How?" }),
-      await post("/runs/r-off/comments/c2/reply", { text: "and?" }),
+    const taken = [
+      await comments(wholeRun),
+      await comments(draft),
+      await post("/runs/r-off/comments/c1/reply", { text: "and this?" }),
     ];
-    expect(refused.map((r) => r.status)).toEqual([409, 409, 409, 409]);
-    expect(await Promise.all(refused.map((r) => r.text()))).toEqual(Array(4).fill(AGENT_OFF));
-    expect(await statusesOf(storage, "r-off")).toEqual(["sent", "sent"]);
-    expect((await storage.comments.list("r-off"))[1]?.thread).toHaveLength(1);
-    expect(await commentEvents(storage, "r-off")).toEqual([]);
 
-    const team = await comments(teamNote);
-    expect(team.status).toBe(201);
-    const [added] = await commentEvents(storage, "r-off");
-    expect(added?.payload).toEqual({
+    expect(taken.map((r) => r.status)).toEqual([201, 201, 200]);
+    expect(await askRefusalOf(get, "r-off")).toBeNull();
+    await until(async () =>
+      (await statusesOf(storage, "r-off")).every((status) => status === "delivered"),
+    );
+    const typed = calls.filter((call) => call.startsWith("text:")).join("\n");
+    for (const words of [wholeRun.text, draft.text, "and this?"]) expect(typed).toContain(words);
+  });
+
+  test("a team comment and its reply on a going run with interaction off are stored for people and never typed", async () => {
+    const { post, storage, calls } = await seedPrRun("r-off-team", "off-team", {
+      interaction: false,
+      status: "running",
+    });
+
+    const added = await post("/runs/r-off-team/comments", { comments: [teamNote] });
+    const replied = await post("/runs/r-off-team/comments/c1/reply", { text: "agreed" });
+
+    expect([added.status, replied.status]).toEqual([201, 200]);
+    const [logged] = await commentEvents(storage, "r-off-team");
+    expect(logged?.payload).toEqual({
       comments: [
         {
-          id: "c3",
+          id: "c1",
           kind: "global",
           text: "Looks right",
           platform: "yok",
@@ -2334,13 +2291,10 @@ describe("agent and team comments", () => {
         },
       ],
     });
-    expect((await storage.comments.list("r-off"))[2]?.audience).toBe("team");
-
-    const reply = await post("/runs/r-off/comments/c1/reply", { text: "agreed" });
-    expect(reply.status).toBe(200);
-    expect((await storage.comments.list("r-off"))[0]?.thread.map((t) => t.text)).toEqual([
-      "team thread",
-      "agreed",
+    const [stored] = await storage.comments.list("r-off-team");
+    expect([stored?.audience, stored?.thread.map((t) => t.text)]).toEqual([
+      "team",
+      ["Looks right", "agreed"],
     ]);
     await Bun.sleep(200);
     expect(calls).toEqual([]);

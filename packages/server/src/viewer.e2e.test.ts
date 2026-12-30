@@ -969,35 +969,27 @@ describe("viewer in a browser", () => {
     );
   }, 60000);
 
-  const UNATTENDED = {
-    values: { interaction: false, learning: true },
-    sources: { interaction: "cli" as const },
-  };
-  test.each([
-    [
-      "a: a going run with interaction off",
-      "this run takes no agent comments while it is going: its interaction policy is off",
-    ],
-  ])(
-    "SC9607 %s: the ask box is off and gives the reason, and a whole-run reply box is off too",
-    async (_label, reason) => {
-      await storeRun(storage, { ...run, policies: UNATTENDED });
-      await storage.comments.add(
-        "r1",
-        [{ artifactId: null, audience: "agent", kind: "global", text: "Asked before" }],
-        { runState: "running" },
-      );
-      await page.goto(url);
-      await until(`!!${wholeRunCard("Asked before")}`);
-      await expectPage(page.locator("#askText")).toBeDisabled();
-      await expectPage(page.locator("#askSend")).toBeDisabled();
-      await expectPage(page.locator("#askNote")).toHaveText(reason);
-      const asked = page.locator("#threadsPanel .card", { hasText: "Asked before" });
-      await asked.getByRole("button", { name: "Reply", exact: true }).click();
-      await expectPage(asked.getByRole("textbox")).toBeDisabled();
-    },
-    30000,
-  );
+  test("SC9607: a going run with interaction off takes a question in the ask box and a reply to an earlier one", async () => {
+    const policies = {
+      values: { interaction: false, learning: true },
+      sources: { interaction: "cli" as const },
+    };
+    await storeRun(storage, { ...run, policies });
+    await storage.comments.add(
+      "r1",
+      [{ artifactId: null, audience: "agent", kind: "global", text: "Asked before" }],
+      { runState: "running" },
+    );
+    await page.goto(url);
+    await until(`!!${wholeRunCard("Asked before")}`);
+    await expectPage(page.locator("#askNote")).toHaveText("");
+    await page.fill("#askText", "And unattended?");
+    await page.keyboard.press("Control+Enter");
+    await until(`!!${wholeRunCard("And unattended?")}`);
+    const asked = page.locator("#threadsPanel .card", { hasText: "Asked before" });
+    await asked.getByRole("button", { name: "Reply", exact: true }).click();
+    await expectPage(asked.getByRole("textbox")).toBeEnabled();
+  }, 30000);
 
   // Hovers what is at the locator, moves to the + as a hand does, and presses it.
   const pressPlus = async (at: Locator): Promise<void> => {
@@ -1540,7 +1532,7 @@ describe("viewer in a browser", () => {
     }
   }, 30000);
 
-  test("SC531: an unattended going run's page still takes team comments on selected words", async () => {
+  test("SC531: an unattended going run's page takes comments for its agent and for the team on selected words", async () => {
     const policies = {
       values: { interaction: false, learning: true },
       sources: { interaction: "cli" as const },
@@ -1549,14 +1541,13 @@ describe("viewer in a browser", () => {
     try {
       await page.goto(`${url}#artifacts/design.md`);
       await until("!!document.querySelector('#docRoot')");
-      await until("document.querySelector('#askText').disabled");
       await selectText(false, "Start small");
       await until(barShown);
       await page.click("#selbar button[data-kind=comment]");
       const option = (name: string) =>
         page.locator("#composerAudience").getByRole("radio", { name });
-      await expectPage(option("Agent")).toBeDisabled();
-      await expectPage(option("Team")).toBeChecked();
+      await expectPage(option("Agent")).toBeChecked();
+      await expectPage(option("Team")).toBeEnabled();
     } finally {
       await storeRun(storage, run);
     }

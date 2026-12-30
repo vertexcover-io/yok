@@ -3,10 +3,11 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IStorage, PRComment, PRDiscussion, PullRequest, Result, WorkflowRun } from "@yok/sdk";
 import { execWithTimeout, noopLogger } from "@yok/sdk";
-import { memorySessionStore, memoryStorage, openStorage } from "@yok/sdk/internal";
+import { appendRunEvent, memorySessionStore, memoryStorage, openStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import type { Locator } from "playwright";
 import type { Vars } from "./api.ts";
+import { FOLDER_GONE } from "./chat.ts";
 import { stopDeliveries } from "./delivery.ts";
 import {
   alphaOrigin,
@@ -246,17 +247,13 @@ describe("PR tab in a browser", () => {
       status: "answered",
       text: "**Bold** and `code`\n- one\n- two",
     });
-    // a going run with interaction off and a whole-run question asked before it was turned off
+    // a going run with a whole-run question on it
     await seedPullRequestRun(
       storage,
       {
         ...pullRequestRun("whole"),
         sessions: [{ agent: "claude", sessionId: "s1" }],
         terminal: "s1",
-        policies: {
-          values: { interaction: false, learning: true },
-          sources: { interaction: "cli" },
-        },
       },
       repos,
       [
@@ -645,7 +642,6 @@ describe("PR tab in a browser", () => {
     await openTab("whole");
     await page.locator(".diffbox").first().waitFor();
 
-    await expectPage(page.locator("#askText")).toBeDisabled();
     await page.locator('.pr-tab[data-tab="description"]').click();
     await page.locator("#prCommentBtn").click();
     await expectPage(page.locator("#composerTitle")).toHaveText("Comment on #9 · beta");
@@ -1723,7 +1719,7 @@ describe("posting on the PR tab in a browser", () => {
     };
     await seedPullRequestRun(storage, posting, { alpha: alpha.clone }, [["alpha", PR_URL]]);
     await seedLiveRun("asking", alpha.clone);
-    // quiet's interaction policy is off
+    // quiet's agent asks nothing: its interaction policy is off
     const quietDir = join(cwd, ".yok", "quiet", "artifacts");
     mkdirSync(quietDir, { recursive: true });
     writeFileSync(join(quietDir, "design.md"), DESIGN);
@@ -1744,6 +1740,14 @@ describe("posting on the PR tab in a browser", () => {
       [{ artifactId: designRow, audience: "agent", kind: "global", text: "Why so short?" }],
       { runState: "running" },
     );
+    // gone has ended, and has no folder
+    const gone = { id: "gone", cwd, name: "gone" };
+    await seedPullRequestRun(storage, { ...posting, ...LIVE, ...gone }, { alpha: alpha.clone }, [
+      ["alpha", PR_URL],
+    ]);
+    const completed = { type: "workflow.completed", source: "test", payload: {} };
+    const ended = await appendRunEvent(storage, gone, completed);
+    if (!ended.ok) throw new Error(ended.error);
     const { host, calls } = fakeHost(EMPTY_BOX);
     typed = calls;
     const deps: PullRequestDeps = {
@@ -2052,9 +2056,6 @@ describe("posting on the PR tab in a browser", () => {
     await expectPage(card.locator(".reply-box .send-error")).toHaveText("");
   }, 30000);
 
-  const AGENT_OFF =
-    "this run takes no agent comments while it is going: its interaction policy is off";
-
   test("SC9706 (SC9416): a person asks the run's agent about picked lines, reads its formatted answer in the panel, and a follow-up from the card is stored and answered without a reload or a post to GitHub", async () => {
     seedGitHub();
     await openTab("asking");
@@ -2131,7 +2132,7 @@ describe("posting on the PR tab in a browser", () => {
     expect(posts().filter((call) => /\/(comments|replies)$/.test(call.args[1] ?? ""))).toEqual([]);
   }, 60000);
 
-  test("a person asks the agent about a review comment's line from its card, which posts nothing to GitHub, and on an unattended run that button is off with the reason", async () => {
+  test("a person asks the agent about a review comment's line from its card, which posts nothing to GitHub, and on an ended run whose folder is gone that button is off with the reason", async () => {
     const thread = { id: "PRRT_1", path: "src/a.ts", line: 18, databaseId: 55, body: "Why?" };
     seedGitHub([thread]);
     await seedLiveRun("thread-ask", alpha.clone);
@@ -2153,12 +2154,12 @@ describe("posting on the PR tab in a browser", () => {
     await expectPage(box).toBeEnabled();
     expect(posts().filter((call) => /\/(comments|replies)$/.test(call.args[1] ?? ""))).toEqual([]);
 
-    await openTab("quiet");
+    await openTab("gone");
     await openTeam();
     await pressReply(card);
     const ways = card.locator(".reply-box");
     await expectPage(ways.locator("button", { hasText: "Ask agent" })).toBeDisabled();
-    await expectPage(ways.locator(".hint")).toHaveText(AGENT_OFF);
+    await expectPage(ways.locator(".hint")).toHaveText(FOLDER_GONE);
     await expectPage(ways.locator("button", { hasText: "Comment on GitHub" })).toBeEnabled();
   }, 60000);
 
@@ -2215,38 +2216,45 @@ describe("posting on the PR tab in a browser", () => {
     await listed.locator(".replies", { hasText: "A limit." }).waitFor();
   }, 60000);
 
-  test("SC9417: on an unattended going run, asking and commenting to the agent are off with the reason, the composer opens on Team with its Agent option struck out, and team and GitHub comments work", async () => {
+  test("on an ended run whose folder is gone, the composer opens on Team with its Agent option struck out and the reason", async () => {
     seedGitHub();
-    await openTab("quiet");
-    await lineNumber(20).waitFor();
-    await dragLines(18, 20);
+    await openTab("gone");
+    await page.locator('.pr-tab[data-tab="description"]').click();
+    await page.locator("#prCommentBtn").click();
     const option = (name: string) => page.locator("#composerAudience").getByRole("radio", { name });
     await expectPage(option("Agent")).toBeDisabled();
     await expectPage(option("Team")).toBeChecked();
-    await page.keyboard.press("Escape");
-
-    // the same page with another hash stays on the PR view, so the Artifacts tab is pressed
-    await page.goto(`${origin}/runs/quiet#artifacts/design.md`);
-    await page.locator("#tabArtifacts").click();
-    await until("!!document.querySelector('#docRoot')");
-    await selectText(false, "Start small");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
-    await expectPage(option("Agent")).toBeDisabled();
     const struck = page.locator("#composerAudience label", { hasText: "Agent" });
-    await expectPage(struck).toHaveAttribute("title", AGENT_OFF);
+    await expectPage(struck).toHaveAttribute("title", FOLDER_GONE);
     expect(
       await struck.locator("span").evaluate((el) => getComputedStyle(el).textDecorationLine),
     ).toBe("line-through");
-    await expectPage(option("Team")).toBeChecked();
-    const why = page.locator("#composerAgentOff");
-    await expectPage(why).toBeVisible();
     await becomes(
-      async () => (await why.textContent())?.trim(),
-      "The agent isn't taking comments: its interaction policy is off",
+      async () => (await page.locator("#composerAgentOff").textContent())?.trim(),
+      "The agent isn't taking comments: this run's folder is gone",
     );
-    await expectPage(page.locator("#sendNowBtn")).toHaveText("Post for team ⌘↵");
+  }, 60000);
 
+  test("SC9417: on a going run with interaction off, the composer takes a comment for the agent, a team comment stands on the Team side, and an agent comment takes a reply", async () => {
+    seedGitHub();
+    await page.goto(`${origin}/runs/quiet#artifacts/design.md`);
+    await until("!!document.querySelector('#docRoot')");
+    await selectText(false, "one file per run");
+    await until(barShown);
+    await page.click("#selbar button[data-kind=comment]");
+    await expectPage(page.locator("#composerAgentOff")).toHaveCount(0);
+    const toAgent = page.locator("#composerAudience").getByRole("radio", { name: "Agent" });
+    await expectPage(toAgent).toBeChecked();
+    await page.fill("#composerText", "Smaller still?");
+    await page.keyboard.press("Control+Enter");
+    await page.locator("#threadsPanel .card.agent", { hasText: "Smaller still?" }).waitFor();
+    await waitFor(() => typed.some((call) => call.includes("Smaller still?")));
+
+    await selectText(false, "Start small");
+    await until(barShown);
+    await page.click("#selbar button[data-kind=comment]");
+    await toTeam();
+    await expectPage(page.locator("#sendNowBtn")).toHaveText("Post for team ⌘↵");
     await page.fill("#composerText", "Looks right");
     await page.keyboard.press("Control+Enter");
     await until(
@@ -2263,7 +2271,7 @@ describe("posting on the PR tab in a browser", () => {
     const agentCard = page.locator("#threadsPanel .card", { hasText: "Why so short?" });
     if ((await agentCard.locator(".fold-line").count()) > 0) await openThread(agentCard);
     await pressReply(agentCard);
-    await expectPage(agentCard.locator(".reply-box input")).toBeDisabled();
+    await expectPage(agentCard.getByRole("textbox")).toBeEnabled();
   }, 60000);
 
   test("SC9: a teammate's words show their login and the viewer's show You; the ask box sends once while a send is out, and keeps its words after a failed one", async () => {
