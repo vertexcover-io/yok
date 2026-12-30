@@ -111,6 +111,8 @@ describe("PR tab in a browser", () => {
   let discussionReads = 0;
   // why GitHub gives no comments, or null
   let discussionError: string | null = null;
+  const readDiscussion = async (_pr: string): Promise<PRDiscussion> => discussion;
+  let discussionOf = readDiscussion;
   let storage: IStorage;
   let postComment = async (_pr: string, _body: string): Promise<Result<PRComment>> => ({
     ok: false,
@@ -282,10 +284,10 @@ describe("PR tab in a browser", () => {
         ok: true,
         value: {
           ...fakePullRequests(prs),
-          discussion: async () => {
+          discussion: async (pr) => {
             discussionReads += 1;
             return discussionError === null
-              ? { ok: true, value: discussion }
+              ? { ok: true, value: await discussionOf(pr) }
               : { ok: false, error: discussionError };
           },
           post: (pr, body) => postComment(pr, body),
@@ -670,6 +672,25 @@ describe("PR tab in a browser", () => {
     await expectPage(page.locator("#threadsPanel details[data-fold=Outdated]")).toHaveCount(0);
   }, 30000);
 
+  // the link of a comment, opened as in a new browser tab
+  const load = async (id: string, run = "asked") => {
+    await page.goto("about:blank");
+    await page.goto(`${origin}/runs/${run}#comments/${id}`);
+  };
+  // the mark under a comment's line, ringed
+  const mark = (id: string) =>
+    page.locator(`.diffbox .code-mark[data-cid="${id}"]`).and(page.locator(".focus"));
+  const shows = async (id: string, side: "agent" | "team", words: string) => {
+    const card = page.locator(`#threadsPanel .card[data-cid="${id}"]`);
+    await expectPage(card.getByText(words)).toBeInViewport();
+    await expectPage(card).toHaveClass(/focus/);
+    await expectPage(page.locator(`#threadsPanel [data-tab=${side}]`)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expectPage(page.locator("#prPane")).toBeVisible();
+  };
+
   test("a comment's address opens its line with its thread open beside it, for a question on code and for a GitHub thread, a review and a comment on the whole pull request, and one that is nowhere says so once GitHub was read", async () => {
     discussion = {
       threads: [
@@ -689,23 +710,7 @@ describe("PR tab in a browser", () => {
       comments: [prComment("IC_1", "Nice work.", 80)],
       reviews: [{ ...prComment("PRR_1", "Please split this.", 100), state: "CHANGES_REQUESTED" }],
     };
-    const cardOf = (id: string) => page.locator(`#threadsPanel .card[data-cid="${id}"]`);
-    const shows = async (id: string, side: "agent" | "team", words: string) => {
-      await expectPage(cardOf(id).getByText(words)).toBeInViewport();
-      await expectPage(cardOf(id)).toHaveClass(/focus/);
-      await expectPage(page.locator(`#threadsPanel [data-tab=${side}]`)).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
-      await expectPage(page.locator("#prPane")).toBeVisible();
-    };
-    const load = async (id: string) => {
-      await page.goto("about:blank");
-      await page.goto(`${origin}/runs/asked#comments/${id}`);
-    };
     const write = (id: string) => page.evaluate((to) => location.assign(`#comments/${to}`), id);
-    const mark = (id: string) =>
-      page.locator(`.diffbox .code-mark[data-cid="${id}"]`).and(page.locator(".focus"));
 
     await load("c1");
     await expectPage(mark("c1")).toBeInViewport();
@@ -753,6 +758,28 @@ describe("PR tab in a browser", () => {
     await page.reload();
     await shows("IC_2", "team", "One more thing.");
   }, 60000);
+
+  test("the address of a comment in the run's second repository opens that repository on its line", async () => {
+    const onBeta = prThread({
+      id: "PRRT_BETA",
+      path: "web/page.css",
+      line: 1,
+      startLine: null,
+      originalLine: 1,
+      comments: [prComment("61", "Why red?", 90), prComment("62", "It stands out.", 30)],
+    });
+    discussion = { threads: [], comments: [], reviews: [] };
+    discussionOf = async (pr) =>
+      pr === BETA_URL ? { ...discussion, threads: [onBeta] } : discussion;
+    try {
+      await load("PRRT_BETA", "two");
+      await expectPage(mark("PRRT_BETA")).toBeInViewport();
+      await shows("PRRT_BETA", "team", "It stands out.");
+      await becomes(shownRepo, "beta");
+    } finally {
+      discussionOf = readDiscussion;
+    }
+  }, 30000);
 
   test("SC9705: a GitHub thread and an agent question each leave a mark under their line and no card, their cards stand on the panel's Team and Agent sides, and Go to line rings the mark", async () => {
     discussion = {
