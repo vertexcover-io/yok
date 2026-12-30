@@ -37,7 +37,7 @@
        bugs[]      {severity,origin,reachedBy,scenario,title,body}
        gaps[]      {scenario,req,mechanism,attempted,wouldClose}
        design      the design check, design-check.json as the triage runner wrote it:
-                   {round, fidelity, frames[], bugs[], polish[], approved[], dropped[], needsRule[]}
+                   {round, fidelity, frames[], bugs[], differs[], approved[], dropped[], needsRule[]}
                    frames[]: {frame, device, screen, status, build, pair, review, carried, bugs[]}
                      or {frame, device, screen, status: "not reached", tried, stopped}
                      one entry per frame per device
@@ -50,12 +50,12 @@
                      hint: the relation to fix, holding on every device, never a point value
                      devices: {seenOn[], mustHoldOn[]}: where the defect shows, and every device checked
                      covers[]: {frame, device, differences[]}: the review's difference ids it answers for
-                   polish[]: {screen, items[]}: drifts seen only when told where to look, once per
-                     screen, never a bug
+                   differs[]: {screen, items[]}: what differs from the design with nothing broken, once
+                     per screen, never a bug and never fixed unless the user asks
                    approved[]: {text, approvedBy, covers[]}: what somebody decided, once per decision
                    dropped[]: {id, summary, reason, covers[]}: a bug that was withdrawn, and why; not a bug
-                   needsRule[]: {id, screen, region, question, saw, checked[], covers[]}: a difference no rule,
-                     decision or frame settles, for a person to answer; not a bug, and no change to the verdict
+                   needsRule[]: {id, screen, region, question, saw, checked[], covers[]}: a difference no
+                     decision and no frame settles, for a person to answer; not a bug, and no change to the verdict
 
      SCENARIO
        n           stable two-digit number
@@ -441,10 +441,10 @@
         "devices": { "seenOn": ["<the device's name>"], "mustHoldOn": ["<every device the walk checked>"] }
       }
     ],
-    "polish": [
+    "differs": [
       {
         "screen": "<the screen>",
-        "items": ["<a small drift, in one plain sentence>"]
+        "items": ["<what differs from the design, in one plain sentence>"]
       }
     ],
     "approved": [
@@ -728,7 +728,7 @@ a { color: var(--accent); }
   background: var(--accent); color: #fff; border-radius: 3px; padding: 2px 6px;
 }
 
-/* design check — one block per screen: each frame's pair, then its polish */
+/* design check — one block per screen: each frame's pair, then what differs from the design */
 .dsg { margin-bottom: 20px; }
 .dsg__h { font-size: 14px; font-weight: 650; margin: 0 0 8px; }
 .dsg__pair { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); max-width: 900px; }
@@ -1787,7 +1787,7 @@ code {
 
   /* Design check — D.design, the design check as the triage runner wrote it. One
      block per screen: each frame on each device as its pair (the design beside the
-     build) with its status, then the screen's polish, which is listed and never a bug. */
+     build) with its status, then what differs from the design there, which is listed and never a bug. */
   function drawDesign() {
     pane.textContent = '';
     const frames = DESIGN.frames;
@@ -1795,23 +1795,30 @@ code {
     const unreached = new Set(frames.filter(f => f.status === 'not reached').map(f => f.frame)).size;
     const head = el('div', 'head');
     head.appendChild(el('h2', 'head__t', L.design));
+    const listed = (DESIGN.differs || []).reduce((n, d) => n + (d.items || []).length, 0);
     head.appendChild(el('span', 'head__v v--' + (failed ? 'fail' : unreached ? 'hold' : 'pass'),
       failed ? failed + ' frame' + (failed === 1 ? '' : 's') + ' with a bug'
-        : unreached ? unreached + ' not reached' : 'Every frame matches'));
+        : unreached ? unreached + ' not reached'
+        : listed ? 'No bug, ' + listed + ' difference' + (listed === 1 ? '' : 's') + ' listed'
+        : 'Every frame matches'));
     pane.appendChild(head);
     const sec = el('div', 'sec');
     sec.appendChild(el('p', 'dsg__ref', 'Each frame is shown beside the screen as built on each device, at one scale.'
       + (DESIGN.fidelity ? ' Fidelity: ' + DESIGN.fidelity + '.' : '')
-      + ' A frame fails only on a bug; polish is listed and is never a bug.'));
+      + ' A frame fails only on a bug. What differs from the design with nothing broken is listed under'
+      + ' its screen and was not fixed: say which of those to fix.'));
     [...new Set(frames.map(f => f.screen))].forEach(screen => {
       const box = el('div', 'dsg');
       box.appendChild(el('h3', 'dsg__h', screen));
+      const differs = (DESIGN.differs || []).find(p => p.screen === screen);
+      const differing = differs && (differs.items || []).length;
       const grid = el('div', 'dsg__pair');
       frames.filter(f => f.screen === screen).forEach(f => {
         const bugs = frameBugs(f);
         const tone = f.status === 'not reached' ? 'hold' : bugs.length ? 'fail' : 'pass';
         const cap = tone === 'hold' ? 'Not reached: ' + (f.stopped || f.tried || '')
           : tone === 'fail' ? 'Bug ' + bugs.join(', ')
+          : differing ? 'No bug'
           : f.carried ? 'Matches, unchanged since the last round' : 'Matches';
         const src = f.pair || '../' + f.frame;
         const name = String(f.frame).split('/').pop() + (f.device ? ' · ' + f.device : '');
@@ -1821,12 +1828,12 @@ code {
         grid.appendChild(t);
       });
       box.appendChild(grid);
-      const polish = (DESIGN.polish || []).find(p => p.screen === screen);
-      if (polish && (polish.items || []).length) {
+      if (differing) {
         const fold = el('details', 'dsg__diff');
-        fold.appendChild(el('summary', null, 'Polish (' + polish.items.length + ')'));
+        fold.open = true;
+        fold.appendChild(el('summary', null, 'Differs from the design, not fixed (' + differs.items.length + ')'));
         const ul = el('ul');
-        polish.items.forEach(item => ul.appendChild(el('li', null, item)));
+        differs.items.forEach(item => ul.appendChild(el('li', null, item)));
         fold.appendChild(ul);
         box.appendChild(fold);
       }

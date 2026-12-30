@@ -637,23 +637,14 @@ describe("checkIconCoverage", () => {
 
 type Project = Readonly<{ root: string; planPath: string }>;
 
-// A checkout holding docs/design-rules.md when given, and the artifacts/ of its run feat-x with
-// plan.md. With `interaction` given, the run is stored in the yok home with that policy, as init
+// A checkout with the artifacts/ of its run feat-x and its plan.md. With `interaction` given, the run is stored in the yok home with that policy, as init
 // leaves it; without it, no such run exists.
-const projectWith = async (files: {
-  plan: string;
-  rules?: string;
-  interaction?: boolean;
-}): Promise<Project> => {
+const projectWith = async (files: { plan: string; interaction?: boolean }): Promise<Project> => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plan-")));
   const runDir = join(root, ".yok", "feat-x");
   const planPath = join(runDir, "artifacts", "plan.md");
   mkdirSync(join(runDir, "artifacts"), { recursive: true });
   writeFileSync(planPath, files.plan);
-  if (files.rules !== undefined) {
-    mkdirSync(join(root, "docs"));
-    writeFileSync(join(root, "docs", "design-rules.md"), files.rules);
-  }
   if (files.interaction === undefined) return { root, planPath };
   writeFileSync(join(runDir, "workflow.yaml"), "name: task\nnodes: []\n");
   const id = `r-${randomUUID().slice(0, 8)}`;
@@ -702,14 +693,6 @@ const planInput = (planPath: string) => ({
   nodeInput: null,
 });
 
-const RULES = `# Design rules
-
-### R1: A picture of unknown shape is shown whole
-Never cropped. The space around it takes the container's colour.
-
-### R4: The list gives way when height runs out
-`;
-
 const BUILT_FRAMES = `## Design Frames
 
 Fidelity: exact
@@ -725,11 +708,12 @@ const HOME_DECISIONS = `## Screen Decisions
 
 ### Home
 Regions: header, feed, tab bar
+Reused: tab bar
 
 | ID | Question | Answer | Source |
 |---|---|---|---|
-| S1 | absorbs height | the feed | R4 |
-| S2 | picture: avatar | whole, never cropped | R1 |
+| S1 | absorbs height | the feed | guide docs/layout.md |
+| S2 | picture: avatar | whole, never cropped | app Views/Avatar.swift:12 |
 | S3 | keyboard up | n/a: the screen has no text input | frame design/a.png |
 | S4 | frames differ: signed in and empty place the header differently | signed in wins | user, 2026-12-28 |
 
@@ -743,10 +727,10 @@ describe("checkScreenDecisions", () => {
     return result.findings.map((finding) => finding.message);
   };
 
-  test("an entry for the screen of every built frame, with both rows on it and rule ids the project has, passes", async () => {
+  test("an entry for the screen of every built frame, with both rows, its reused regions and a known source on every row, passes", async () => {
     const plan = `# Plan\n\n${HOME_DECISIONS}${BUILT_FRAMES}`;
 
-    expect(await decisionMessages({ plan, rules: RULES })).toEqual([]);
+    expect(await decisionMessages({ plan })).toEqual([]);
   });
 
   test("a plan with no built frame owes no Screen Decisions", async () => {
@@ -759,10 +743,10 @@ describe("checkScreenDecisions", () => {
   test("a screen with a built frame and no entry fails once, naming the screen and its first frame", async () => {
     const plan = `${HOME_DECISIONS.replace("### Home", "### Settings")}${BUILT_FRAMES}`;
 
-    expect(await decisionMessages({ plan, rules: RULES })).toEqual([
+    expect(await decisionMessages({ plan })).toEqual([
       'design/a.png is a built frame of "Home", but ## Screen Decisions has no "### Home" entry: head an entry with the screen\'s name, its Screen cell in ## Design Frames up to the first comma',
     ]);
-    expect(await decisionMessages({ plan: BUILT_FRAMES, rules: RULES })).toHaveLength(1);
+    expect(await decisionMessages({ plan: BUILT_FRAMES })).toHaveLength(1);
   });
 
   test("every fault of the section is named in one pass", async () => {
@@ -774,23 +758,25 @@ describe("checkScreenDecisions", () => {
 |---|---|---|---|
 | S1 | absorbs height | | R9 |
 | S1 | picture: avatar | whole | design.md |
-| 3 | scrolls | yes | R1 |
+| 3 | scrolls | yes | frame design/a.png |
 
 ### Settings
 Regions: header, list
+Reused: none
 
 | ID | Question | Answer | Source |
 |---|---|---|---|
-| S5 | keyboard up | the list scrolls under it | R4 |
+| S5 | keyboard up | the list scrolls under it | frame design/a.png |
 
 ${BUILT_FRAMES}`;
 
-    expect(await decisionMessages({ plan, rules: RULES })).toEqual([
+    expect(await decisionMessages({ plan })).toEqual([
       '"Home" has no "Regions:" line: name each part of the screen once, top to bottom',
+      '"Home" has no "Reused:" line: name the regions the task leaves as the app has them, or write "Reused: none"',
       '"Home" has no "keyboard up" row',
       'S1 has an empty Answer cell: no cell is empty, and a question that does not apply is answered "n/a: REASON"',
-      "S1 cites R9, which docs/design-rules.md does not have",
-      'S1\'s Source is "design.md": it is a rule\'s id, "user, DATE", "frame PATH" or "assumed: REASON"',
+      'S1\'s Source is "R9": it is "guide PATH", "app FILE:LINE", "frame PATH", "user, DATE" or "assumed: REASON"',
+      'S1\'s Source is "design.md": it is "guide PATH", "app FILE:LINE", "frame PATH", "user, DATE" or "assumed: REASON"',
       '"3" in "Home" is not an id: write S and a number',
       '3\'s Question is "scrolls": it opens with absorbs height, picture: NAME, keyboard up or frames differ: WHAT',
       '"Settings" has no "absorbs height" row',
@@ -798,23 +784,14 @@ ${BUILT_FRAMES}`;
     ]);
   });
 
-  test("a rule id fails when the checkout has no docs/design-rules.md", async () => {
-    const plan = `${HOME_DECISIONS}${BUILT_FRAMES}`;
-
-    expect(await decisionMessages({ plan })).toEqual([
-      "S1 cites R4, which docs/design-rules.md does not have",
-      "S2 cites R1, which docs/design-rules.md does not have",
-    ]);
-  });
-
   test("an assumed source fails in a run with interaction on, passes with it off, and is not judged outside a run", async () => {
     const plan = `${HOME_DECISIONS.replace("user, 2026-12-28", "assumed: the newer frame")}${BUILT_FRAMES}`;
 
-    expect(await decisionMessages({ plan, rules: RULES, interaction: true })).toEqual([
+    expect(await decisionMessages({ plan, interaction: true })).toEqual([
       "S4's Source is assumed, but this run's interaction policy is on: ask the user in the question round, then write \"user, DATE\"",
     ]);
-    expect(await decisionMessages({ plan, rules: RULES, interaction: false })).toEqual([]);
-    expect(await decisionMessages({ plan, rules: RULES })).toEqual([]);
+    expect(await decisionMessages({ plan, interaction: false })).toEqual([]);
+    expect(await decisionMessages({ plan })).toEqual([]);
   });
 });
 

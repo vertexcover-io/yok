@@ -48,10 +48,10 @@ references:
     description: How the plan decides reuse, extend or new for each screen, and the Screen Reuse section that shows each choice beside its frame.
   design-clashes:
     path: references/design-clashes.md
-    description: How the plan finds where a frame differs from an existing shared component or style, and the Design Clashes section that shows each beside the component, defaulting to the frame.
+    description: How the plan finds where a frame differs from an existing shared component or style, and the Design Clashes section that shows each beside the component, defaulting to the app's own.
   decisions-and-access:
     path: references/decisions-and-access.md
-    description: How the plan settles how each screen behaves and what qa can reach before approval - the project's design rules, the Screen Decisions and QA Access sections, the frames that differ, and how each account, key and device is tried.
+    description: How the plan settles how each screen behaves and what qa can reach before approval - what settles a screen (the project's layout guide where it has one, the app, the frames), the Screen Decisions section with each screen's reused regions, the QA Access section, the frames that differ, and how each account, key and device is tried.
   icon-reuse:
     path: references/icon-reuse.md
     description: The brief of the background Sonnet agent that compares each exported icon with the app's image sets and writes icon-reuse.md, and how the plan uses that document.
@@ -148,17 +148,18 @@ people.
    question round: the user judges it on the plan page.
 7. **List the design clashes.** Where the sweep maps a frame's element to an existing shared
    component or style that draws it differently, follow the `design-clashes` reference: write
-   the `## Design Clashes` section, each entry defaulting to the frame. Never ask about one in a
-   question round.
-8. **Read the design rules.** When the task has frames, read `docs/design-rules.md` in the
-   checkout, as the `decisions-and-access` reference says. Each of its four questions that no
-   rule answers is an open item.
+   the `## Design Clashes` section, each entry defaulting to the app's component as it is. Never
+   ask about one in a question round.
+8. **Read the project's layout guide.** When the task has frames and the project's `AGENTS.md`
+   names a layout guide, read it whole, as the `decisions-and-access` reference says. A project
+   that names none is planned without one: write none and ask for none.
 9. **Fill the Screen Decisions.** Write the `## Screen Decisions` entry of every screen a frame
-   draws and the task builds or changes, as that reference says: its regions named once, and
-   each row answered from a rule or from the frames. A row neither settles is an open item.
-10. **Test the rules against the frames.** Hold every frame of a screen against the rules and
-    against the screen's other frames, and add a `frames differ` row for each disagreement. Each
-    is an open item: a person decides it.
+   draws and the task builds or changes, as that reference says: its regions named once, the
+   ones the task reuses on its `Reused:` line, and each row answered from the layout guide, the
+   app or the frames. A row none of them settles is an open item.
+10. **Test the frames against each other.** Hold every frame of a screen against the screen's
+    other frames and the layout guide, for the regions the task builds or changes, and add a
+    `frames differ` row for each disagreement. Each is an open item: a person decides it.
 
 When the design's front matter says `route: atomic`, the plan is one phase with one step. Skip
 step 2's cut, derive its scenarios, and write it.
@@ -167,8 +168,8 @@ step 2's cut, derive its scenarios, and write it.
 code it lands in, for every element a frame shows, the component that draws it or that none
 exists, each cited with `file:line`, every screen the task builds or changes has a
 `## Screen Reuse` entry, every clash the sweep found has a `## Design Clashes` entry, every screen
-a frame draws has a `## Screen Decisions` entry with a row for each disagreement among its frames
-and the rules, and the icon agent is running or done.
+a frame draws has a `## Screen Decisions` entry with its `Reused:` line and a row for each
+disagreement among its frames, and the icon agent is running or done.
 
 ## Step 2 — Cut the phases
 
@@ -274,15 +275,14 @@ the answer you recommend first.
 
 | Open item | The question shows | The answer is written |
 |---|---|---|
-| a question `docs/design-rules.md` leaves unanswered | what the app's screens and the frames do today | as a rule in `docs/design-rules.md`, with its pointer in `AGENTS.md`; the rows it settles cite its id |
-| a `## Screen Decisions` row no rule or frame settles | what the frames show | in the row, with the source `user, DATE` |
+| a `## Screen Decisions` row the layout guide, the app and the frames leave open | what the frames show | in the row, with the source `user, DATE` |
 | a `frames differ` row | what each side draws | in the row, with the source `user, DATE` |
 | a `## QA Access` row that fails | the error and the scenarios that need it | as a new trial, when the user repaired or supplied it; otherwise in `## Decisions`, naming the row |
 | an `ask:` outcome | what the plan does today | in `## Decisions`; the outcome gets its home, or is dropped when the answer removes it |
 | a gap in the design that is a new component, library, contract or stored data, or hard to undo | the options | in `## Decisions` |
 | code that disproves the design | the evidence, with its `file:line` | in `## Decisions`, and in that line of `design.md`, within its caps, so it stays true |
 
-The `decisions-and-access` reference says how the first four are written.
+The `decisions-and-access` reference says how the first three are written.
 
 **Leave to the plan page what the reviewer judges there.** A screen's reuse choice, a design
 clash and an icon's call are never asked in a round.
@@ -293,9 +293,8 @@ changes. From here the answer is settled, and nothing in it is asked again in th
 **With the run's `interaction` policy off, there is no round.** No one will answer, so settle
 each open item yourself:
 
-- **A design-rules question, a screen decision row and a `frames differ` row** take the answer
-  you recommend. Each row it settles gets the source `assumed: REASON`, and
-  `docs/design-rules.md` stays as it is.
+- **A screen decision row and a `frames differ` row** take the answer
+  you recommend. Each row it settles gets the source `assumed: REASON`.
 - **A `## QA Access` row that fails** keeps `fails: ERROR`, an `## Assumptions` line names the
   scenarios qa cannot verify, and the plan goes on. It is a blocker only when no scenario could
   be verified without it.
@@ -371,7 +370,7 @@ In the reply:
    existing screen it names. Then the `## Design Clashes` and `## Icon Reuse` count lines.
 4. How many `## Screen Decisions` rows the plan holds and how many of them the user decided, then
    every `## QA Access` row that fails, one line each.
-5. Every entry in `## Decisions`, rule added to `docs/design-rules.md`, ADR written, deferred item
+5. Every entry in `## Decisions`, ADR written, deferred item
    and repo added to the workspace, one line each.
 6. The paths to `plan.html`, `plan.md` and each phase file as `file://` links.
 

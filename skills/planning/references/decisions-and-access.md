@@ -8,56 +8,25 @@ account, key and device qa needs, and settles each one while the user is still a
 
 ## Contents
 
-- [The design rules](#the-design-rules)
+- [What settles a screen](#what-settles-a-screen)
 - [Screen Decisions](#screen-decisions)
 - [Frames that differ](#frames-that-differ)
 - [QA Access](#qa-access)
 
-## The design rules
+## What settles a screen
 
-`docs/design-rules.md`, in the checkout the plan's code is read in, holds the rules that hold for
-every screen of the project.
+**A task reuses the app as it is and follows its frames only for what it builds or changes.** So a
+question about how a screen behaves is answered from the first of these that settles it:
 
-```markdown
-# Design rules
+1. **The project's layout guide**, where its `AGENTS.md` names one: the one file that says how the
+   project's screens are laid out. Read it whole before the first entry. A project with none is
+   not missing anything: never write one and never ask for one.
+2. **The app**, for a screen the plan reuses or extends: what the existing screen does today, read
+   from its code.
+3. **The frames**, where every frame of the screen agrees.
 
-### R1: A picture of unknown shape is shown whole
-Never cropped. The space around it takes the container's colour.
-```
-
-| Part | Rule |
-|---|---|
-| heading | one `###` per rule: `R`, a number, a colon, the rule in one line |
-| id | never reused: a new rule takes the highest number in the file plus one |
-| body | any value the rule needs. A rule about one screen goes in that screen's `## Screen Decisions` entry |
-
-**Find the rule that answers each of the file's four questions:**
-
-1. What gives way when height runs out.
-2. How a picture of unknown shape is shown.
-3. What happens at sizes the frame was not drawn for.
-4. What the screen does with the keyboard up.
-
-**A question no rule answers is an open item** for the question round; with no file, all four
-are. Recommend an answer for each: what the app's existing screens already do, cited with
-`file:line`, and where they settle nothing, what the task's frames show. Name with each option the frames it goes against, so one
-answer settles both the rule and those frames. A question a rule
-answers is never asked.
-
-**Write each answer of the user's as a rule**, once the round is answered. Add it to the file in
-the format above, creating the file with its `# Design rules` heading when the project has none.
-Then hold the frames of every screen against the rules as they now stand, as *Frames that differ* says: an answer other than
-the one you recommended can rule out what a frame draws. Give each such row the user's answer as its source, since
-the question named the frames each option goes against. Then make sure `AGENTS.md` at the checkout's root holds one line pointing to the file and naming
-the stages that read it, creating `AGENTS.md` with that line when the project has none:
-
-```markdown
-- Design rules that hold for every screen: docs/design-rules.md. Read by the planning, implement, fix and qa stages.
-```
-
-Leave both files in the checkout's working tree, as the `adr` skill leaves its ADRs: the run's
-commit carries them, so no later run asks the same question. In a workspace of several repos,
-they go in the repo that holds the app's screens. Only an answer a person gave becomes a rule.
+Nothing else is a standing rule. An answer the user gives settles this plan's row, and the learn
+stage decides whether it is kept for later runs.
 
 ## Screen Decisions
 
@@ -70,11 +39,12 @@ they go in the repo that holds the app's screens. Only an answer a person gave b
 
 ### Offer
 Regions: close button, title, plan list, continue button
+Reused: close button
 
 | ID | Question | Answer | Source |
 |---|---|---|---|
-| S1 | absorbs height | the plan list | R2 |
-| S2 | picture: plan badge | whole, never cropped | R1 |
+| S1 | absorbs height | the plan list | guide docs/layout.md |
+| S2 | picture: plan badge | whole, never cropped | app Views/PlanBadge.swift:21 |
 | S3 | keyboard up | n/a: the screen has no text input | frame design/screens/012.png |
 | S4 | frames differ: Offer, yearly plan and Offer, purchase sheet place the title differently | Offer, yearly plan wins | user, 2026-12-28 |
 ````
@@ -85,12 +55,21 @@ Regions: close button, title, plan list, continue button
 |---|---|
 | heading | the screen's name. Every `## Design Frames` row that draws the screen opens its `Screen` cell with this name: the name alone, or the name, a comma and the state |
 | `Regions:` | each part of the screen once, top to bottom, as the frame draws it. Every row, step and later stage calls a part by this name |
+| `Reused:` | the regions of `Regions:` the task leaves exactly as the app has them today, by those names, or `none`. Every other region is one the task builds or changes |
 | `ID` | `S` and a number, unique in the plan, counting on from one entry to the next |
 | `Question` | opens with `absorbs height`, `picture: NAME`, `keyboard up` or `frames differ: WHAT` |
 | `Answer` | what the screen does, in the names `Regions:` gives. A question that does not apply is answered `n/a: REASON` |
-| `Source` | what settled the answer: a rule's id, `frame PATH`, `user, DATE` with the date as `YYYY-MM-DD`, or `assumed: REASON` |
+| `Source` | what settled the answer: `guide PATH` for the project's layout guide, `app FILE:LINE` for what the existing screen does, `frame PATH`, `user, DATE` with the date as `YYYY-MM-DD`, or `assumed: REASON` |
 
 Every cell is filled.
+
+**`Reused:` is what later stages go by.** The coder leaves a reused region as it is, where the frame
+draws it differently too; qa files no bug for how it looks; the fixer does not restyle it. Take it
+from the screen's `## Screen Reuse` entry: on a screen the plan reuses or extends, every region the
+entry's adjustments do not add, move or re-label is reused; on a new screen, a region drawn
+wholly by a shared component whose `## Design Clashes` call is `existing`, such as the app's
+navigation bar, is reused, and the rest is built. A region the task puts new content in is not
+reused.
 
 ### The rows
 
@@ -103,10 +82,12 @@ Every cell is filled.
 
 **Answer each row but `frames differ`, which a person decides, from the first source that settles it:**
 
-1. **A rule.** Apply it to this screen in the answer, and cite its id.
-2. **The frames, where every frame of the screen agrees.** Cite the frame that shows it,
+1. **The project's layout guide.** Apply it to this screen in the answer, and cite it, `guide PATH`.
+2. **The app, on a screen the plan reuses or extends.** What the existing screen does, cited
+   `app FILE:LINE`.
+3. **The frames, where every frame of the screen agrees.** Cite the frame that shows it,
    `frame PATH`.
-3. **Neither.** It is an open item for the question round, with the answer you recommend and
+4. **None of them.** It is an open item for the question round, with the answer you recommend and
    what the frames show. The user's answer gives it the source `user, DATE`.
 
 The `Layout` cells of the screen's `## Design Frames` rows name the same region as its
@@ -116,19 +97,21 @@ The `Layout` cells of the screen's `## Design Frames` rows name the same region 
 
 `done` matches each entry to the built rows of `## Design Frames` by the text of their `Screen`
 cell up to the first comma. It names, in one pass: a screen with a built frame and no entry, an
-entry with no `Regions:` line, no `absorbs height` row or no `keyboard up` row, an empty cell, a
-repeated id, a `Question` or `Source` outside the forms above, a rule id `docs/design-rules.md`
-does not have, a `frames differ` row that neither the user nor an assumption settles, and an `assumed` source in a run whose
+entry with no `Regions:` line, no `Reused:` line, no `absorbs height` row or no `keyboard up` row, an empty cell, a
+repeated id, a `Question` or `Source` outside the forms above, a `frames differ` row that neither the user nor an assumption settles, and an `assumed` source in a run whose
 `interaction` policy is on.
 
 ## Frames that differ
 
-**Hold every frame of a screen against the rules and against the screen's other frames**, one
-region of `Regions:` at a time: where it sits, its size, its order among the others, and what it
-shows. Each of these is a disagreement:
+**Hold every frame of a screen against the screen's other frames and, where the project has one,
+its layout guide**, one region of `Regions:` the task builds or changes at a time: where it sits,
+its size, its order among the others, and what it shows. Each of these is a disagreement:
 
 - two frames draw the same region differently, and the state each frame draws does not explain it;
-- a frame draws what a rule rules out.
+- a frame draws what the layout guide rules out.
+
+A reused region is left out: where a frame draws it differently from the app, the app holds, and
+nobody is asked.
 
 A difference the state explains, such as an open sheet, a selected item or an error on show, is
 the design. So is one that only the frame's width explains.
@@ -137,8 +120,8 @@ the design. So is one that only the frame's width explains.
 names, the region, and how they differ, so a person who has not opened the frames can decide.
 
 **A person decides each one.** It is an open item for the question round, shown with what each
-side draws and the side you recommend: the rule over a frame, and between two frames the one that
-agrees with the rules and with the screen's other frames. The answer names the side that wins.
+side draws and the side you recommend: the layout guide over a frame, and between two frames the one that
+agrees with the guide and with the screen's other frames. The answer names the side that wins.
 The steps build that side.
 
 ## QA Access

@@ -317,9 +317,9 @@ the order it runs them, the checks from their `Expected`, and each `result` from
 
 **The design check is the report's own page, from the top-level `design` block**, and it is `design-check.json`
 as the triage runner wrote it (`visual-verification.md`, *The triage runner*), copied whole: `round`, `fidelity`,
-`frames[]`, `bugs[]`, `polish[]`, `approved[]`, `dropped[]` and `needsRule[]`, with one `frames[]` entry per frame per device.
+`frames[]`, `bugs[]`, `differs[]`, `approved[]`, `dropped[]` and `needsRule[]`, with one `frames[]` entry per frame per device.
 The page shows one block per screen: each frame beside the screen as built on each device, at one scale,
-labelled by its device and marked by its status, then the screen's polish, folded. Under the screens it lists
+labelled by its device and marked by its status, then what differs from the design on that screen with nothing broken, open: none of it was fixed, and the user says which of it to fix. Under the screens it lists
 the differences somebody approved and the bugs that were dropped, each with its reason, folded. A frame's
 `frame` is the plan's `design/` path, which the page shows from `../`; its `build` and `pair` are report-relative, under the device's folder, and
 its `review` is the frame's one review, `design/FRAME.review.json`, shared by every device's entry. No scenario
@@ -328,7 +328,7 @@ carries a design check of its own: a screen no frame draws is read by the questi
 the screen, in the shape *Given, steps and checks* gives.
 
 **A frame passes on a review, never on a look.** A frame with no entry on a device the check covers, a reviewed
-frame whose review is not beside the report, leaves out the device or shows another state on it, a defect whose id
+frame whose review is not beside the report, leaves out the device or shows another state on it, a `fix` difference whose id
 no bug, no approval, no dropped bug and no open question covers on a device it shows on, or a frame not reached without the step
 tried and what stopped it: the `design-coverage` verifier rejects the round, on every verdict, naming every such
 fault in one pass.
@@ -531,7 +531,7 @@ the report names into the report itself, screens as smaller copies while the fil
   `skipped` with its reason, and every failed transition is a `fail` check citing its contact sheet.
 - `design` is `design-check.json` copied whole: every frame the plan builds has its entry on every device,
   reviewed with its pair and review beside the report or not reached with the step tried and what stopped it; every design bug
-  is in `bugs[]` and in the stage's output; polish is listed once per screen and nowhere else; and every
+  is in `bugs[]` and in the stage's output; what differs is listed once per screen in `differs` and nowhere else; and every
   spec rule a step cites, and every screen no frame draws, is covered by a check of the step that showed it.
 - Every scenario that drove a page or a request carries its `url` as *The report format* shapes it.
 - Every `url` shows `<redacted>` for the value of an auth or identity parameter, and a path reached through a

@@ -43,8 +43,8 @@ stage's `done` fails.
 | the `## Design Frames` table's `Screen`, `File`, `Width` and `Route` columns | qa, `done` | exact text |
 | the `## Design Frames` table's `Layout` column | implement, code-review | exact text |
 | the `## Screen Reuse` heading | code-review | exact text |
-| the `## Design Clashes` heading and each entry's *(user)* tag | qa | exact text |
-| the `## Screen Decisions` heading, each entry's `Regions:` line, and its table's `ID`, `Question`, `Answer` and `Source` columns | implement, fix, qa, `done` | exact text, with the ids and the forms of `Question` and `Source` that `decisions-and-access.md` gives |
+| the `## Design Clashes` heading and each entry's call | implement, fix, qa | exact text |
+| the `## Screen Decisions` heading, each entry's `Regions:` and `Reused:` lines, and its table's `ID`, `Question`, `Answer` and `Source` columns | implement, fix, qa, `done` | exact text, with the ids and the forms of `Question` and `Source` that `decisions-and-access.md` gives |
 | the `## QA Access` heading, its table's `Name`, `Kind`, `Tried` and `Result` columns, and its `None needed:` line | qa, `done` | exact text; `Kind` is `account`, `key` or `device`, and `Result` is `works` or `fails: ERROR` |
 | the `## Icon Reuse` heading, and its table's `Icon`, `Call`, `Image set` and `How` columns | `done` | exact text; the first word of `Icon` is the icon's file name, of `Call` one of `reuse`, `reuse-with-change` or `new`, and of `Image set` the picked image set's name |
 | the ids of `design/spec.yaml` in the UI mappings' `Element` cells | `done`, implement, code-review | written as `spec elements` prints them, such as `Choose.header.title` |
@@ -92,8 +92,8 @@ looks up.
 | `## Approach` | always — what gets built, where it sits in the code, and which existing code it reuses, in a few sentences |
 | `## Diagrams and data changes` | the work has a flow, a structure or a state change worth drawing, or it changes stored data — mermaid diagrams, then each table, column, index and migration it adds or changes |
 | `## Screen Reuse` | the task builds or changes a screen — one entry per screen: reuse, extend or new, the frame beside a screenshot of the existing screen, and the adjustments, in the shape `screen-reuse.md` gives |
-| `## Design Clashes` | a frame draws something an existing shared component or style draws differently — one entry per clash, the frame beside the existing component, defaulting to the frame, in the shape `design-clashes.md` gives |
-| `## Screen Decisions` | a frame draws a screen the task builds or changes — one entry per screen: its regions named once, then what absorbs height, what the keyboard does, how each picture of unknown shape is fitted and which side wins where frames differ, each with its source, in the shape `decisions-and-access.md` gives |
+| `## Design Clashes` | a frame draws something an existing shared component or style draws differently — one entry per clash, the frame beside the existing component, defaulting to the app's component as it is, in the shape `design-clashes.md` gives |
+| `## Screen Decisions` | a frame draws a screen the task builds or changes — one entry per screen: its regions named once, the regions the task reuses, then what absorbs height, what the keyboard does, how each picture of unknown shape is fitted and which side wins where frames differ, each with its source, in the shape `decisions-and-access.md` gives |
 | `## Icon Reuse` | the design export has an icons folder — the icon agent's `icon-reuse.md`, copied whole: one row per icon: the call (reuse, reuse-with-change or new) the background icon agent made from the icon's contact sheet, the picked image set's preview, the How line for a change, and the other candidates' previews, in the shape `icon-reuse.md` gives |
 | `## Phase Breakdown` | always — one entry per phase, linked to its file, then the digraph |
 | `## Signature index` | a name is defined in one phase and used in another |
@@ -212,6 +212,25 @@ the reader. Otherwise read it from the export's `constraints`, `layoutMode` and 
 where they are not, read it off the picture and open the cell with `Guess:`. Never a coordinate or a
 frame offset: the frame is one example of the layout at one width, and the step builds the
 relations. `done` does not check this cell; a row not built leaves it empty.
+
+**For each region the task builds or changes, the cell answers five things**, so the coder has a
+relation for every size and not one picture's numbers:
+
+1. **what it is placed against**: the part, edge or safe area it is pinned to, centred between or
+   stacked under;
+2. **which edges it reaches**: a background, bar or sheet that runs to the screen's edges says so,
+   and a part held inside margins says which;
+3. **its limit on a wide screen**: how wide it may grow on a tablet or a desktop window, and where
+   it sits once it stops;
+4. **what gives way**: which region grows on a taller screen and shrinks on a shorter one, and
+   what a long text does: wrap, shrink or scroll;
+5. **whether a number is a rule or the frame's sample**: a value the build keeps at every size
+   (a 44 pt control, a 16 pt margin) is written as a rule, and a value that is only what this frame
+   happens to measure is left out, with the relation that produces it written instead.
+
+A region the task reuses is written as `as the app has it`. Where the project's `AGENTS.md` names
+a layout guide, take these answers from it first; with no guide, from the frames and the app's
+existing screens.
 
 **`Route` says how to reach the state the frame draws, in words.** It gives the launch options the
 project documents for opening a screen or state directly, read from the project's `AGENTS.md` and

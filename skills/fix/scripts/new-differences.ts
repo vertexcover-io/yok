@@ -37,7 +37,7 @@ const readDefects = async (path: string): Promise<readonly Difference[] | undefi
   // a device shot in another state shows another screen, so what differs on it says nothing
   const astray = review.devices.filter(({ sameState }) => !sameState).map(({ device }) => device);
   return review.differences
-    .filter(({ severity }) => severity === "defect")
+    .filter(({ severity }) => severity === "fix")
     .map((difference) => ({
       ...difference,
       devices: difference.devices.filter((device) => !astray.includes(device)),

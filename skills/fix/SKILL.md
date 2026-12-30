@@ -67,8 +67,8 @@ plan, when there is one, is context only; never build its phases here.
 Run `yok orchestrate skill ref implement.working-instructions` and follow it.
 
 **Read what the project already decided**, where it exists: `docs/learnings/index.md` and each learning whose line
-matches an item, `docs/design-rules.md`, and plan.md's `## Screen Decisions`. An item whose `hint` ends `Breaks:`
-names the rules, decisions and frames it breaks. Build to what they say, not to the one symptom the `trigger` shows.
+matches an item, and plan.md's `## Screen Decisions` with each screen's `Reused:` line. An item whose `hint` ends `Breaks:`
+names the decisions and frames it breaks. Build to what they say, not to the one symptom the `trigger` shows.
 
 Step 4 compares against a baseline: the run's `baseline.json` when it has one. Without one (the
 `quick` workflow, or standalone), run the unit and integration tests, typecheck and lint once now, before the
@@ -108,6 +108,15 @@ reviewers are sub-agents started from here, since a sub-agent cannot start one.
   else an item is proved by its unit and integration tests.
 - **An e2e test that is itself wrong** (a locator, a wait, a step that changed) is corrected in its page object
   or flow, and compiled. The item is `closed` with the note that qa runs it.
+- **Leave a reused part as the app has it.** Before changing a screen, read its `Reused:` line in plan.md's
+  `## Screen Decisions`, its `## Screen Reuse` entry and the `## Design Clashes` entries. Fix the item in the part
+  the task built or changed. Never close it by restyling a part the plan reuses, or by changing a component other
+  screens share unless its clash entry calls `shared`. An item that only such a change would close is `left`,
+  saying which part it would change.
+- **A problem the fix causes is solved before its commit.** For a fix that changes how a screen is laid out, run
+  `yok orchestrate skill ref implement.layout-check` and follow it for that screen: the project's layout guide
+  where `AGENTS.md` names one, the reference's own check where it names none. When the fix changed one of two
+  things the frame draws alike, give the other the same change.
 - **One commit per item**, as its tests pass, its message starting `fix(SOURCE-ROUND ID):`
   (such as `fix(review-2 defects-1):`), passed through a quoted heredoc (`git commit -F - <<'MSG'`):
   item text comes from another agent and may hold backticks or `$(…)`.

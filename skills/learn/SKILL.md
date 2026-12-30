@@ -1,6 +1,6 @@
 ---
 name: learn
-description: "Turns corrections the user made, and the questions QA could not settle, into short learnings in docs/learnings/, after the user agrees how each should read, and records every proposal. A question that comes back becomes a design rule. Runs as the pipeline's learn stage right after planning and again after QA and the pull request, and whenever the user runs /yok:learn (with or without the rule) in a yok run or says \"add a learning\" or \"remember that…\". Reads what the user said since the last learn pass. Not for one-off steering about one task, PR review comments, or architecture decisions (that is adr)."
+description: "Turns corrections the user made, and the questions QA could not settle, into short learnings in docs/learnings/, after the user agrees how each should read, and records every proposal. Runs as the pipeline's learn stage right after planning and again after QA and the pull request, and whenever the user runs /yok:learn (with or without the rule) in a yok run or says \"add a learning\" or \"remember that…\". Reads what the user said since the last learn pass. Not for one-off steering about one task, PR review comments, or architecture decisions (that is adr)."
 mode: inline
 allowed-tools: [Bash, Read, Edit, Write, Grep, Glob, AskUserQuestion]
 tier: fast
@@ -38,7 +38,7 @@ they want; with none, look at everything since the last pass.
 
 | Field | Meaning |
 |---|---|
-| `needsRule` | QA's open items from its last output: differences that no design rule, screen decision or frame settles. Only the learn stage that runs after the QA loop and the pull request gets it. Missing or empty means no items. |
+| `needsRule` | QA's open items from its last output: differences that no screen decision and no frame settles. Only the learn stage that runs after the QA loop and the pull request gets it. Missing or empty means no items. |
 
 **Only in a yok run.** Learn reads the run's log to know which sessions to look at and where the
 last pass stopped. When `$YOK_RUN_ID` is not set, say in one line that learn works only in a yok

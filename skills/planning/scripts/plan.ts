@@ -424,7 +424,12 @@ const readRunFacts = async (run: string, cwd: string): Promise<RunFacts> => {
 };
 
 type DecisionRow = Readonly<{ id: string; question: string; answer: string; source: string }>;
-type ScreenEntry = Readonly<{ screen: string; hasRegions: boolean; rows: readonly DecisionRow[] }>;
+type ScreenEntry = Readonly<{
+  screen: string;
+  hasRegions: boolean;
+  hasReused: boolean;
+  rows: readonly DecisionRow[];
+}>;
 
 // Each "### SCREEN" entry of the "## Screen Decisions" section, with the rows of its table.
 const screenEntries = (section: string): readonly ScreenEntry[] =>
@@ -438,6 +443,7 @@ const screenEntries = (section: string): readonly ScreenEntry[] =>
       return {
         screen: (entry.split("\n")[0] ?? "").replaceAll("`", "").trim(),
         hasRegions: /^Regions:[ \t]*\S/m.test(entry),
+        hasReused: /^Reused:[ \t]*\S/m.test(entry),
         rows: (table?.rows ?? []).map((row) => ({
           id: cell(row, "ID"),
           question: cell(row, "Question"),
@@ -454,31 +460,13 @@ const builtScreens = (plan: string): readonly Readonly<{ frame: string; screen: 
     .filter(({ built, screen }) => built && screen !== "")
     .map(({ frame, screen }) => ({ frame, screen: (screen.split(",")[0] ?? "").trim() }));
 
-const DESIGN_RULES = join("docs", "design-rules.md");
-
-// The id of every rule in the docs/design-rules.md of each checkout: its "### R4: RULE" headings.
-const readDesignRuleIds = async (checkouts: readonly string[]): Promise<ReadonlySet<string>> => {
-  const texts = await Promise.all(
-    checkouts.map((checkout) => readFile(join(checkout, DESIGN_RULES), "utf8").catch(() => "")),
-  );
-  return new Set(
-    texts.flatMap((text) => [...text.matchAll(/^### (R\d+):/gm)].map((match) => match[1] ?? "")),
-  );
-};
-
-// What a Source cell gets wrong: a rule the project lacks, an assumption made where a person
-// answers, or none of the four forms.
+// What a Source cell gets wrong: an assumption made where a person answers, or none of the five
+// forms.
 const sourceFaults = (
   label: string,
   source: string,
-  rules: ReadonlySet<string>,
   interaction: boolean | undefined,
 ): string[] => {
-  if (/^R\d+$/.test(source)) {
-    return rules.has(source)
-      ? []
-      : [`${label} cites ${source}, which ${DESIGN_RULES} does not have`];
-  }
   if (/^assumed:\s*\S/.test(source)) {
     return interaction === true
       ? [
@@ -486,10 +474,10 @@ const sourceFaults = (
         ]
       : [];
   }
-  return /^(user,\s*\d{4}-\d{2}-\d{2}$|frame\s+\S)/.test(source)
+  return /^(user,\s*\d{4}-\d{2}-\d{2}$|(frame|guide|app)\s+\S)/.test(source)
     ? []
     : [
-        `${label}'s Source is "${source}": it is a rule's id, "user, DATE", "frame PATH" or "assumed: REASON"`,
+        `${label}'s Source is "${source}": it is "guide PATH", "app FILE:LINE", "frame PATH", "user, DATE" or "assumed: REASON"`,
       ];
 };
 
@@ -500,7 +488,6 @@ const OWED_QUESTIONS = ["absorbs height", "keyboard up"] as const;
 const decisionRowFaults = (
   screen: string,
   { id, question, answer, source }: DecisionRow,
-  rules: ReadonlySet<string>,
   interaction: boolean | undefined,
 ): string[] => {
   const label = id === "" ? `a row of "${screen}"` : id;
@@ -525,7 +512,7 @@ const decisionRowFaults = (
       : [
           `${label}'s Question is "${question}": it opens with absorbs height, picture: NAME, keyboard up or frames differ: WHAT`,
         ]),
-    ...(source === "" ? [] : sourceFaults(label, source, rules, interaction)),
+    ...(source === "" ? [] : sourceFaults(label, source, interaction)),
     ...(question.startsWith("frames differ:") && !/^(user,|assumed:|$)/.test(source)
       ? [
           `${label} is settled by "${source}", but a person decides which side of a disagreement wins: ask in the question round, then write "user, DATE"`,
@@ -536,7 +523,7 @@ const decisionRowFaults = (
 
 // The planning stage's verifier: plan.md's "## Screen Decisions" has an entry for every screen a
 // built frame draws; every entry names its regions and answers what absorbs height and what the
-// keyboard does; no cell is empty and no id repeats; a rule id is one docs/design-rules.md has; and
+// keyboard does, and which of its regions the task reuses; no cell is empty and no id repeats; and
 // nothing is assumed in a run where a person answers. A plan with no built frame owes no entry.
 export const checkScreenDecisions = async (
   input: VerifierInput,
@@ -546,8 +533,7 @@ export const checkScreenDecisions = async (
   if (plan === undefined) return { pass: true, findings: [] };
   const planText = await readFile(plan.path, "utf8").catch(() => "");
   const entries = screenEntries(planSection(planText, "Screen Decisions") ?? "");
-  const { checkouts, interaction } = await readRunFacts(input.run, context.cwd);
-  const rules = await readDesignRuleIds(checkouts);
+  const { interaction } = await readRunFacts(input.run, context.cwd);
   const built = builtScreens(planText);
   const ids = entries.flatMap(({ rows }) => rows.map(({ id }) => id)).filter((id) => id !== "");
   const messages = [
@@ -561,14 +547,19 @@ export const checkScreenDecisions = async (
         ({ frame, screen }) =>
           `${frame} is a built frame of "${screen}", but ## Screen Decisions has no "### ${screen}" entry: head an entry with the screen's name, its Screen cell in ## Design Frames up to the first comma`,
       ),
-    ...entries.flatMap(({ screen, hasRegions, rows }) => [
+    ...entries.flatMap(({ screen, hasRegions, hasReused, rows }) => [
       ...(hasRegions
         ? []
         : [`"${screen}" has no "Regions:" line: name each part of the screen once, top to bottom`]),
+      ...(hasReused
+        ? []
+        : [
+            `"${screen}" has no "Reused:" line: name the regions the task leaves as the app has them, or write "Reused: none"`,
+          ]),
       ...OWED_QUESTIONS.filter(
         (opening) => !rows.some(({ question }) => question.startsWith(opening)),
       ).map((opening) => `"${screen}" has no "${opening}" row`),
-      ...rows.flatMap((row) => decisionRowFaults(screen, row, rules, interaction)),
+      ...rows.flatMap((row) => decisionRowFaults(screen, row, interaction)),
     ]),
     ...repeated(ids).map((id) => `${id} is the id of more than one Screen Decisions row`),
   ];

@@ -15,11 +15,11 @@ and the reviewers. This file points at its parts by their headings and repeats n
 ```
 .yok/RUN/artifacts/fixes/SOURCE-ROUND/pass-N/
 ├── shots-K.json           what run K of the frame-shots script printed in this pass
-├── DEVICE/                each shot, its pair, its bands and its capture record, as the script writes them
+├── DEVICE/                each shot, its pair and its capture record, as the script writes them
 ├── FRAME.checks.json      the checks asked of the frame, and the differences already accepted on it
 ├── FRAME.review.json      the reviewer's list of differences, in the shape of QA's reviews
-├── new-differences.json   which defects are new since before the fix, and which of those a second reviewer saw
-├── FRAME.second.json      a second reviewer's list, for a frame whose first list has a new defect
+├── new-differences.json   which `fix` differences are new since before the fix, and which of those a second reviewer saw
+├── FRAME.second.json      a second reviewer's list, for a frame whose first list has a new one
 └── FRAME.verdicts.json    the reviewer's answer to each check, on each device
 ```
 
@@ -114,7 +114,7 @@ For each other frame shot on at least one device, and the first of each group:
    that frame is still reviewed, for its list of differences.
 2. **Start the reviewer as *Review runners* in `qa.visual-verification` says**: a fresh sub-agent on the
    model QA's reviewers run on, one per frame, all frames at once, its prompt holding the things that part lists. The
-   pairs and bands are the ones in SCREENS, for every device the frame was shot on, and the answer's path
+   pairs are the ones in SCREENS, for every device the frame was shot on, and the answer's path
    is `SCREENS/FRAME.review.json`.
 3. **Add one last line to its prompt**, where BRIEF is `SCREENS/checks-brief.md`, a
    copy of the file `yok orchestrate skill ref --path fix.check-reviewer` prints:

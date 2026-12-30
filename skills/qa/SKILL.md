@@ -53,13 +53,13 @@ references:
     description: The parts of a headless walk, the guards that prove the code under test ran, and the order a headless scenario is driven in, each effect proven at its sink.
   visual-verification:
     path: references/visual-verification.md
-    description: The design check the main session orchestrates. Short e2e sections save each frame's state on every device, or capture runners reach it where the environment has no e2eShots step; then one fresh reviewer per frame judging every device's pair together, and a triage runner that merges defects into bugs, polish listed and never a bug, and ends on a clean check of the file it wrote. A bug leaves that file only by being dropped, with the reason recorded.
+    description: The design check the main session orchestrates. Short e2e sections save each frame's state on every device, or capture runners reach it where the environment has no e2eShots step; then one fresh reviewer per frame judging every device's pair together, and a triage runner that merges what is marked fix into bugs, lists what is marked report for the user and never as a bug, leaves the reused parts of a screen as the app has them, and ends on a clean check of the file it wrote. A bug leaves that file only by being dropped, with the reason recorded.
   design-reviewer:
     path: references/design-reviewer.md
-    description: The brief a design reviewer is given with one frame's pair on every device and the project's fidelity rule, and the answer it writes, each difference a defect, polish or not-app by how it looks, naming the devices it shows on.
+    description: The brief a design reviewer is given with one frame's whole pair on every device, and the answer it writes, each difference fix, report or not-app by what it does to the screen, naming the devices it shows on.
   design-pair:
     path: scripts/design-pair.ts
-    description: The script that puts a design frame beside the screen as built, at one scale, whole and in bands.
+    description: The script that puts a design frame beside the screen as built, at one scale, both whole.
   frame-shots:
     path: scripts/frame-shots.ts
     description: The script that runs the e2e sections that shoot the design frames wanted, on every device or the ones named, pairs each screenshot with its frame, and names the frames left and the devices a test failed on. With --with-flows the long flows run in the same test run; with --flows it runs the whole e2e suite and shoots nothing.
@@ -167,13 +167,14 @@ Everything else comes from the run's artifacts, whatever exists:
   Scenarios come from what those docs say the feature must do. Every phase file's `## Test Scenarios` row at
   level `qa-agent` is yours to prove: the row needs surroundings no test has, such as the real server,
   and a row whose `Expected` is only how a screen looks is proved by the design check (Step 2b).
-- **What the screens are held to**: `docs/design-rules.md` in the checkout, and plan.md's `## Screen Decisions`.
-  Step 2b judges by them beside the frames. A project without them is judged by its frames alone.
+- **What the screens are held to**: plan.md's `## Screen Decisions`, with each screen's `Reused:` line, and its
+  `## Screen Reuse` and `## Design Clashes` sections. Step 2b holds the parts the task built or changed to the
+  frames and leaves the reused parts as the app has them. A run without a plan is judged by its frames alone.
 - **The learnings**: read `docs/learnings/index.md` in the checkout and each learning whose line matches what this
   change touches, before you judge anything.
 - **The design frames** plan.md's `## Design Frames` table names, in `.yok/RUN/artifacts/design/`. Every built
   frame is captured and reviewed in Step 2b on every device the entry lists; the `visual-verification`
-  reference says how its rows, routes, fidelity rule and design export are read.
+  reference says how its rows, routes, fidelity and design export are read.
 - **The config's `environments` entry** — how the stack starts, seeds and authenticates, and which surface it
   drives: an entry whose `platform` is `ios` or `android` is a device walk, any other a browser walk.
 - **The project's stack skill** — the app facts verification turns on that no config key carries. It lives in

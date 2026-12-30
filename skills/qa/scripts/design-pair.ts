@@ -3,9 +3,7 @@
 // differs. One point (a CSS pixel in a browser) covers the same number of pixels in both pictures,
 // so an element of the same size looks the same size; a build drawn on a wider or taller screen
 // simply shows as the wider or taller picture. The design is always on the left.
-// It writes OUT_DIR/pair.png, both whole screens, and OUT_DIR/band-K.png, the same pair cut into
-// overlapping bands from top to bottom and enlarged, each band covering the same share of both
-// pictures' heights.
+// It writes OUT_DIR/pair.png, both whole screens: the one picture a reviewer is given for a device.
 // Usage: design-pair.ts DESIGN BUILD OUT_DIR [--design-width POINTS] [--build-width POINTS]
 // A width is the width in points the picture was drawn or shot at; without one, the picture's own
 // pixel width is taken, which is right only for a picture saved at one pixel a point.
@@ -20,25 +18,10 @@ import { type SpawnResult, spawn } from "@yok/sdk";
 export type Size = { readonly width: number; readonly height: number };
 export type Span = { readonly top: number; readonly height: number };
 
-// Pixels a point in the whole-screen pair, and in a band.
+// Pixels a point in the pair.
 const PAIR_ZOOM = 1;
-const BAND_ZOOM = 2;
-// A band this tall in points shows about a third of a phone screen, large enough to read.
-const BAND_POINTS = 240;
-// Neighbouring bands share this much of a band, so nothing is cut in half in every band it is in.
-const BAND_OVERLAP = 0.2;
 const GAP = 24;
 const BACKDROP = "0x808080";
-
-// The bands that cover a screen of this height in points, each as shares of the whole height.
-export const bandSpans = (heightPoints: number): readonly Span[] => {
-  const count = Math.max(1, Math.ceil(heightPoints / (BAND_POINTS * (1 - BAND_OVERLAP))));
-  const height = 1 / (count * (1 - BAND_OVERLAP) + BAND_OVERLAP);
-  return Array.from({ length: count }, (_, i) => ({
-    top: i * height * (1 - BAND_OVERLAP),
-    height,
-  }));
-};
 
 // A picture's size in points, from its pixel size and the width in points it was drawn at.
 export const inPoints = (pixels: Size, widthPoints: number | undefined): Size => {
@@ -123,17 +106,9 @@ export const pairPictures = async (pairing: Pairing): Promise<Paired> => {
   const build = inPoints(buildPixels, pairing.buildWidth);
   mkdirSync(outDir, { recursive: true });
   const size = (points: Size): string => `${Math.round(points.width)}x${Math.round(points.height)}`;
-  const scale = `scale design ${size(design)} points on the left, build ${size(build)} points on the right; one point is ${BAND_ZOOM}px in a band`;
+  const scale = `scale design ${size(design)} points on the left, build ${size(build)} points on the right; one point is ${PAIR_ZOOM}px`;
   const whole = { top: 0, height: 1 };
-  const outputs = [
-    { out: join(outDir, "pair.png"), span: whole, zoom: PAIR_ZOOM, label: "pair" },
-    ...bandSpans(design.height).map((span, i) => ({
-      out: join(outDir, `band-${i + 1}.png`),
-      span,
-      zoom: BAND_ZOOM,
-      label: `band ${Math.round(span.top * 100)}% to ${Math.round((span.top + span.height) * 100)}% of the height`,
-    })),
-  ];
+  const outputs = [{ out: join(outDir, "pair.png"), span: whole, zoom: PAIR_ZOOM, label: "pair" }];
   const results: Readonly<{ ok: boolean; line: string }>[] = [];
   for (const { out, span, zoom, label } of outputs) {
     const filter = pairFilter(design, build, span, zoom);

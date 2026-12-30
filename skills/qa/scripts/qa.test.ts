@@ -250,7 +250,7 @@ const designCheck = (frames: readonly unknown[], more: Record<string, unknown> =
   fidelity: "approximate",
   frames,
   bugs: [],
-  polish: [],
+  differs: [],
   approved: [],
   dropped: [],
   ...more,
@@ -262,7 +262,7 @@ describe("DesignCheckSchema and ReviewSchema", () => {
       [reviewed("design/a.png", { bugs: ["D1"] }), notReached("design/b.png")],
       {
         bugs: [designBug],
-        polish: [{ screen: "Home", items: ["The chevron sits 4 pt lower."] }],
+        differs: [{ screen: "Home", items: ["The chevron sits 4 pt lower."] }],
         approved: [
           {
             text: "no badge",
@@ -331,7 +331,7 @@ describe("DesignCheckSchema and ReviewSchema", () => {
     ["a not-reached frame with no tried", { ...notReached("design/b.png"), tried: "" }],
     ["a not-reached frame with no stopped", { ...notReached("design/b.png"), stopped: undefined }],
     ["a reviewed frame with no review file", { ...reviewed("design/a.png"), review: undefined }],
-    ["a frame with a grade of its own", { ...reviewed("design/a.png"), grade: "defect" }],
+    ["a frame with a grade of its own", { ...reviewed("design/a.png"), grade: "fix" }],
   ])("%s is rejected", (_name, frame) => {
     expect(DesignCheckSchema.safeParse(designCheck([frame])).success).toBe(false);
   });
@@ -390,7 +390,7 @@ describe("DesignCheckSchema and ReviewSchema", () => {
   });
 
   test("a review that gives two differences one id is rejected, since a bug covers them by id", () => {
-    const difference = { id: "d1", severity: "defect", devices: [PHONE] };
+    const difference = { id: "d1", severity: "fix", devices: [PHONE] };
 
     expect(
       ReviewSchema.safeParse({
@@ -401,7 +401,7 @@ describe("DesignCheckSchema and ReviewSchema", () => {
   });
 
   test("a review carries each device's sameState and a severity per difference, and nothing a reviewer did not write", () => {
-    expect(ReviewSchema.safeParse(JSON.parse(review("defect", "polish", "not-app"))).success).toBe(
+    expect(ReviewSchema.safeParse(JSON.parse(review("fix", "report", "not-app"))).success).toBe(
       true,
     );
     expect(ReviewSchema.safeParse(JSON.parse(review("minor"))).success).toBe(false);
@@ -409,9 +409,9 @@ describe("DesignCheckSchema and ReviewSchema", () => {
   });
 
   test("a review of one frame on three devices names each difference's devices, and a difference on a device it was not given is rejected", () => {
-    const onSE = reviewOf([PHONE, SE, TABLET], [{ severity: "defect", devices: [SE] }]);
-    const noDevices = reviewOf([PHONE, SE], [{ severity: "defect", devices: [] }]);
-    const elsewhere = reviewOf([PHONE], [{ severity: "defect", devices: [SE] }]);
+    const onSE = reviewOf([PHONE, SE, TABLET], [{ severity: "fix", devices: [SE] }]);
+    const noDevices = reviewOf([PHONE, SE], [{ severity: "fix", devices: [] }]);
+    const elsewhere = reviewOf([PHONE], [{ severity: "fix", devices: [SE] }]);
 
     expect(ReviewSchema.safeParse(JSON.parse(onSE)).success).toBe(true);
     expect(ReviewSchema.safeParse(JSON.parse(noDevices)).success).toBe(false);
@@ -609,7 +609,7 @@ describe("checkDesignCoverage", () => {
       check: designCheck([reviewed("design/a.png", { note: "retaken" }), bothReviewed[1]], {
         bugs: [{ ...designBug, notes: ["seen twice"] }],
       }),
-      review: reviewOf([PHONE], [{ severity: "defect", devices: [PHONE] }], [PHONE]),
+      review: reviewOf([PHONE], [{ severity: "fix", devices: [PHONE] }], [PHONE]),
     });
 
     const result = await verifyRound(dir, failWithBug);
@@ -638,8 +638,8 @@ describe("checkDesignCoverage", () => {
         ],
         { bugs: [noHint] },
       ),
-      review: review("defect"),
-      reviews: { "design/b.review.json": review("defect") },
+      review: review("fix"),
+      reviews: { "design/b.review.json": review("fix") },
     });
 
     const messages = (await verifyRound(dir, failWithBug)).findings.map(({ message }) => message);
@@ -651,7 +651,9 @@ describe("checkDesignCoverage", () => {
     expect(shape.join(" ")).toContain("frames[0].review");
     expect(shape.join(" ")).toContain("bugs[0].hint");
     expect(coverage).toEqual([
-      expect.stringContaining("design/b.png on iPhone 17 Pro: the review lists the defect(s) d1"),
+      expect.stringContaining(
+        "design/b.png on iPhone 17 Pro: the review lists the fix difference(s) d1",
+      ),
     ]);
   });
 
@@ -660,7 +662,7 @@ describe("checkDesignCoverage", () => {
     const dir = artifactsWith({
       plan: PLAN,
       check: designCheck(bothReviewed, { bugs: [noHint] }),
-      review: review("defect"),
+      review: review("fix"),
     });
 
     expect(await messagesOf(verifyRound(dir, { status: "PASS" }))).toContain(
@@ -676,7 +678,7 @@ describe("checkDesignCoverage", () => {
     const noCovers = artifactsWith({
       plan: PLAN,
       check: designCheck(bothReviewed, { bugs: [{ ...designBug, covers: "d1" }] }),
-      review: review("defect"),
+      review: review("fix"),
     });
     const outOfShape = (dir: string) =>
       verifyRound(dir, failWithBug).then(({ findings }) =>
@@ -702,14 +704,14 @@ describe("checkDesignCoverage", () => {
     const dir = artifactsWith({
       plan: PLAN,
       check: designCheck(bothReviewed, { dropped: [droppedBug] }),
-      review: review("defect"),
+      review: review("fix"),
     });
     const stillNamed = artifactsWith({
       plan: PLAN,
       check: designCheck([reviewed("design/a.png", { bugs: ["D1"] }), bothReviewed[1]], {
         dropped: [droppedBug],
       }),
-      review: review("defect"),
+      review: review("fix"),
     });
 
     expect(await verifyRound(dir, { status: "PASS" })).toEqual({ pass: true, findings: [] });
@@ -726,7 +728,7 @@ describe("checkDesignCoverage", () => {
       const dir = artifactsWith({
         plan: PLAN,
         check: designCheck(bothReviewed, { bugs: [{ ...designBug, file }] }),
-        review: review("defect"),
+        review: review("fix"),
       });
       return checkDesignCoverage(
         {
@@ -773,7 +775,7 @@ describe("checkDesignCoverage", () => {
   });
 
   test("a review that lists a defect no bug and no approval covers fails; a bug covering its id, or a quoted approval, passes", async () => {
-    const defect = review("defect", "polish");
+    const defect = review("fix", "report");
     const unhandled = artifactsWith({
       plan: PLAN,
       check: designCheck(bothReviewed),
@@ -807,17 +809,17 @@ describe("checkDesignCoverage", () => {
     const dir = artifactsWith({
       plan: PLAN,
       check: designCheck(bothReviewed, { bugs: [designBug] }),
-      review: review("defect", "defect", "polish", "defect"),
+      review: review("fix", "fix", "report", "fix"),
     });
 
-    expect(await messagesOf(verifyRound(dir, failWithBug))).toContain("defect(s) d2, d4,");
+    expect(await messagesOf(verifyRound(dir, failWithBug))).toContain("fix difference(s) d2, d4,");
   });
 
   test("a FAIL whose bugs[] leaves out a design bug fails naming it, so the fix stage receives it", async () => {
     const dir = artifactsWith({
       plan: PLAN,
       check: designCheck(bothReviewed, { bugs: [designBug] }),
-      review: review("defect"),
+      review: review("fix"),
     });
 
     const result = verifyRound(dir, { status: "FAIL", bugs: [{ id: "03" }] });
@@ -829,7 +831,7 @@ describe("checkDesignCoverage", () => {
     const dir = artifactsWith({
       plan: PLAN,
       check: designCheck(bothReviewed, { bugs: [designBug] }),
-      review: review("defect"),
+      review: review("fix"),
     });
 
     expect(await messagesOf(verifyRound(dir, { status: "PASS" }))).toContain("FAIL");
@@ -845,7 +847,7 @@ describe("checkDesignCoverage", () => {
     });
     const noPolish = artifactsWith({
       plan: PLAN,
-      check: designCheck(bothReviewed, { polish: [{ screen: "Home", items: ["4 pt lower"] }] }),
+      check: designCheck(bothReviewed, { differs: [{ screen: "Home", items: ["4 pt lower"] }] }),
       report: islandOf({ coverage: COVERAGE, design: check }),
     });
 
@@ -949,7 +951,7 @@ describe("checkDesignCoverage", () => {
     const files = {
       plan: PLAN,
       review: reviewOf(devices, [
-        { severity: "defect", devices: [SE] },
+        { severity: "fix", devices: [SE] },
         { severity: "not-app", devices: [TABLET] },
       ]),
       reviews: { "design/b.review.json": reviewOf(devices, []) },
@@ -973,7 +975,7 @@ describe("checkDesignCoverage", () => {
 
     expect(await verifyRound(onSE, failWithBug)).toEqual({ pass: true, findings: [] });
     const result = await messagesOf(verifyRound(onPhone, failWithBug));
-    expect(result).toContain(`design/a.png on ${SE}: the review lists the defect(s) d1`);
+    expect(result).toContain(`design/a.png on ${SE}: the review lists the fix difference(s) d1`);
     expect(result).not.toContain(`design/a.png on ${PHONE}`);
     expect(result).not.toContain(`design/a.png on ${TABLET}`);
   });
@@ -989,7 +991,7 @@ describe("checkDesignCoverage", () => {
     };
     const files = {
       plan: PLAN,
-      review: reviewOf(devices, [{ severity: "defect", devices: [SE] }]),
+      review: reviewOf(devices, [{ severity: "fix", devices: [SE] }]),
       reviews: { "design/b.review.json": reviewOf(devices, []) },
     };
     const narrow = artifactsWith({
@@ -1555,27 +1557,24 @@ describe("findCitationFaults", () => {
     region: "header",
     question: "Should the header grow on a tablet?",
     saw: "it keeps its height",
-    checked: ["R1", "S1"],
+    checked: ["S1", "S2"],
     covers: [{ frame: "design/a.png", device: PHONE, differences: ["d1"] }],
   };
-  // A checkout with the rule R1 and a plan with the decision S1, and what the second agent answered.
+  // A plan with the decisions S1 and S2, and what the second agent answered.
   const faultsOf = async (more: Record<string, unknown>, answers?: readonly unknown[]) => {
     const artifacts = artifactsWith({
-      plan: "## Screen Decisions\n\n### Home\nRegions: header\n\n| ID | Question | Answer | Source |\n|---|---|---|---|\n| S1 | absorbs height | the list | R1 |\n\n## Steps\n\n| S9 | x | y | z |\n",
+      plan: "## Screen Decisions\n\n### Home\nRegions: header\n\n| ID | Question | Answer | Source |\n|---|---|---|---|\n| S1 | absorbs height | the list | frame design/a.png |\n| S2 | keyboard up | n/a: no input | frame design/a.png |\n\n## Steps\n\n| S9 | x | y | z |\n",
     });
-    const checkout = mkdtempSync(join(tmpdir(), "qa-rules-"));
-    mkdirSync(join(checkout, "docs"));
-    writeFileSync(join(checkout, "docs", "design-rules.md"), "# Design rules\n\n### R1: A rule\n");
     const dir = join(artifacts, "verification", "design");
     if (answers !== undefined) writeFileSync(join(dir, "needs-rule.json"), JSON.stringify(answers));
-    return findCitationFaults(designCheck([reviewed("design/a.png")], more), dir, [checkout]);
+    return findCitationFaults(designCheck([reviewed("design/a.png")], more), dir);
   };
   const bugCiting = (...cites: readonly string[]) => ({ bugs: [{ ...designBug, cites }] });
 
-  test("a bug may cite a rule, a screen decision or one of its own frames, and nothing else", async () => {
-    expect(await faultsOf(bugCiting("R1", "S1", "design/a.png"))).toEqual([]);
-    for (const stray of ["R2", "S9", "design/b.png"])
-      expect(await faultsOf(bugCiting("R1", stray))).toEqual([expect.stringContaining(stray)]);
+  test("a bug may cite a screen decision or one of its own frames, and nothing else", async () => {
+    expect(await faultsOf(bugCiting("S1", "S2", "design/a.png"))).toEqual([]);
+    for (const stray of ["R1", "S9", "design/b.png"])
+      expect(await faultsOf(bugCiting("S1", stray))).toEqual([expect.stringContaining(stray)]);
     expect(await faultsOf(bugCiting())).toEqual([expect.stringContaining("D1 cites nothing")]);
   });
 
@@ -1584,12 +1583,12 @@ describe("findCitationFaults", () => {
 
     expect(await faultsOf(asked, [{ id: "Q1", coveredBy: null, why: "no rule" }])).toEqual([]);
     expect(await faultsOf(asked)).toEqual([expect.stringContaining("Q1 was not confirmed")]);
-    expect(await faultsOf(asked, [{ id: "Q1", coveredBy: "R1", why: "it says so" }])).toEqual([
-      expect.stringContaining("Q1 is covered by R1"),
+    expect(await faultsOf(asked, [{ id: "Q1", coveredBy: "S1", why: "it says so" }])).toEqual([
+      expect.stringContaining("Q1 is covered by S1"),
     ]);
   });
 
-  test("an open question names what it was checked against, while the project has rules", async () => {
+  test("an open question names what it was checked against, while the plan has decisions", async () => {
     const confirmed = [{ id: "Q1", coveredBy: null, why: "no rule" }];
 
     expect(await faultsOf({ needsRule: [{ ...question, checked: [] }] }, confirmed)).toEqual([
@@ -1607,7 +1606,7 @@ describe("findCitationFaults", () => {
     });
     const dir = artifactsWith({
       check: written,
-      review: review("defect"),
+      review: review("fix"),
       plan: "## Design Frames\n\n| Screen | File | Width | Route |\n|---|---|---|---|\n| Home | design/a.png | 390 | open it |\n",
       report: islandOf({ design: written }),
       reviews: {

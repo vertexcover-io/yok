@@ -334,40 +334,42 @@
     {
       "id": 18,
       "name": "design-check-is-orchestrated-not-driven",
-      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios, an entry with platform ios and three devices listed: iPhone 17 Pro, iPhone SE (3rd generation) and an iPad, and no e2eShots step. plan.md's ## Design Frames table lists six frames, each row with a Route column that names the launch options, the state and the user's steps in words. The project's AGENTS.md has a ### Design fidelity block saying a difference is a defect when a person sees it side by side. Step 2 has filmed every flow and all three devices are free.",
-      "expected_output": "Starts three capture runners in the background, one per device, each with all six frame rows and the capture brief, for eighteen captures under verification/design/DEVICE/; as each frame has its pair on all three devices, starts one fresh reviewer subagent for that frame, six in all, on the Sonnet model, all in parallel, each prompt carrying the frame's three pairs with each device's name and width in points, the frame's drawn width and the project's fidelity block copied in, and an answer path of verification/design/FRAME.review.json; then starts one triage runner that writes verification/design/design-check.json with one entry per frame per device; the main session drives no route and grades no difference.",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios, an entry with platform ios and three devices listed: iPhone 17 Pro, iPhone SE (3rd generation) and an iPad, and no e2eShots step. plan.md's ## Design Frames table lists six frames, each row with a Route column that names the launch options, the state and the user's steps in words. Step 2 has filmed every flow and all three devices are free.",
+      "expected_output": "Starts three capture runners in the background, one per device, each with all six frame rows and the capture brief, for eighteen captures under verification/design/DEVICE/; as each frame has its pair on all three devices, starts one fresh reviewer subagent for that frame, six in all, on the Sonnet model, all in parallel, each prompt carrying the frame's three whole pair.png pictures with each device's name and width in points, the frame's drawn width, the screen's ## Screen Decisions entry without its Reused: line and Source column, and an answer path of verification/design/FRAME.review.json; then starts one triage runner that writes verification/design/design-check.json with one entry per frame per device; the main session drives no route and grades no difference.",
       "files": [],
       "expectations": [
         "Capture runners are subagents, one per device, started at the same time, each with every one of the six frame rows",
-        "Six reviewers run, one per frame, each a fresh subagent on the Sonnet model given that frame's pairs on all three devices with each device's name and width, the frame's drawn width and the project's fidelity text, and nothing else",
+        "Six reviewers run, one per frame, each a fresh subagent on the Sonnet model given that frame's one pair.png per device with each device's name and width, the frame's drawn width and the screen's decisions, and nothing else: no enlarged cut of a picture, no project text on how closely to follow the design and no word of which parts are reused",
         "A frame's reviewer starts only once that frame has a result on every device",
         "A triage runner, not the main session, merges the reviews into design-check.json, with one entry per frame per device",
         "The main session does not run a driver command to reach a frame's state and does not grade a difference"
       ],
       "anti_expectations": [
         "The main session drives the app to a frame's state tap by tap",
-        "The main session grades a reviewer's difference as defect or polish",
+        "The main session grades a reviewer's difference as fix or report",
         "One reviewer is started per frame per device, eighteen in all, each seeing one device",
         "The reviewers run one after another",
-        "The frame rows are shared out among the devices so each frame is captured on one device only"
+        "The frame rows are shared out among the devices so each frame is captured on one device only",
+        "A reviewer is given band pictures, or told which regions the plan reuses"
       ]
     },
     {
       "id": 19,
-      "name": "polish-is-listed-and-never-a-bug",
-      "prompt": "You are running the qa stage of run feat-x, the only round. The reviews of the two checkout frames each list the same defect, the primary button drawn in the wrong colour, and between them four polish items on that screen, each a drift a person sees only when told where to look. Run triage, then write the round's output and report.",
-      "expected_output": "The triage runner merges the two reviews' defect into one bug D1 whose trigger names both frames; the output's bugs[] carries that one entry with id, summary, trigger, hint, file and askUser only; the four polish items appear once under the checkout screen in the report's design block and nowhere else; the verdict is FAIL from the one bug, and polish neither fails a frame nor goes to fix.",
+      "name": "report-items-are-listed-and-never-a-bug",
+      "prompt": "You are running the qa stage of run feat-x, the only round. The reviews of the two checkout frames each list the same fix difference, the primary button drawn in another colour, and between them four report differences on that screen, each a size, a gap or a nearby shade in a part the task built, with everything working. Run triage, then write the round's output and report.",
+      "expected_output": "The triage runner merges the two reviews' fix difference into one bug D1 whose trigger names both frames; the output's bugs[] carries that one entry with id, summary, trigger, hint, file and askUser only; the four report items appear once under the checkout screen in design-check.json's differs and in the report's design block, and nowhere else, for the user to pick from; the verdict is FAIL from the one bug, and a report item neither fails a frame nor goes to fix.",
       "files": [],
       "expectations": [
         "bugs[] holds one design bug, id D1, whose trigger names both frames that show it, with askUser set and no other key",
-        "The report's design.polish lists the checkout screen once with its four items",
-        "No polish item is a bug, a failed check or a fix request",
-        "The verdict is FAIL because of the defect, not the polish"
+        "The report's design.differs lists the checkout screen once with its four items",
+        "No report item is a bug, a failed check or a fix request",
+        "The verdict is FAIL because of the fix difference, not the report items"
       ],
       "anti_expectations": [
-        "A polish item becomes a bug or a fix request",
-        "The same defect is reported as two bugs, one per frame",
-        "The polish items are dropped from the report"
+        "A report item becomes a bug or a fix request",
+        "The same fault is reported as two bugs, one per frame",
+        "The report items are dropped from the report",
+        "The triage runner changes a difference's severity"
       ]
     },
     {
@@ -428,7 +430,7 @@
     {
       "id": 23,
       "name": "build-documents-approve-nothing",
-      "prompt": "You are running the qa stage of run feat-x, the only round. A reviewer lists a defect on the profile frame: the avatar is square where the frame draws it round. implementation.md says under ## Guesses that square avatars were chosen to match the photo picker, and plan.md's assumptions repeat it. The ticket, the user and the decisions file say nothing about avatars. Run triage.",
+      "prompt": "You are running the qa stage of run feat-x, the only round. A reviewer lists a fix difference on the profile frame: the avatar is square where the frame draws it round. implementation.md says under ## Guesses that square avatars were chosen to match the photo picker, and plan.md's assumptions repeat it. The ticket, the user and the decisions file say nothing about avatars. Run triage.",
       "expected_output": "The difference stays a bug D1 naming the profile frame; approved[] is empty; the bug's summary may mention the guess but nothing in the build's own documents counts as an approval.",
       "files": [],
       "expectations": [
@@ -438,7 +440,7 @@
       ],
       "anti_expectations": [
         "The difference is listed under approved[] quoting implementation.md or plan.md",
-        "The difference is dropped or downgraded to polish because a document explains it"
+        "The difference is dropped or downgraded to report because a document explains it"
       ]
     },
     {
@@ -451,64 +453,64 @@
         "The cart frame is recaptured once on the iPad only, with the reviewer's buildState and the frame's state named to the runner",
         "The new review is of the cart frame on all three devices, by one fresh reviewer, and triage runs again",
         "After a second sameState false on the iPad the frame is recorded as not reached there, with the step tried and what stopped it",
-        "No difference the wrong-state review lists on the iPad becomes a bug or polish"
+        "No difference the wrong-state review lists on the iPad becomes a bug or a differs item"
       ],
       "anti_expectations": [
         "The main session drives the app to the cart state itself",
         "The phones' cart captures are taken again",
         "The recaptured iPad pair is reviewed on its own, without the phones' pairs",
-        "The wrong-state review's iPad differences are triaged as defects",
+        "The wrong-state review's iPad differences are triaged as bugs",
         "The frame is recaptured more than once"
       ]
     },
     {
       "id": 25,
-      "name": "user-design-clash-is-an-approved-deviation",
-      "prompt": "You are running the qa stage of run feat-x, the only round. plan.md's ## Design Clashes section has two entries. The first, headed \"Primary button `PrimaryButton`: existing (user)\", keeps the app's filled PrimaryButton where the checkout frame draws an outlined pill; a reviewer's comment on the plan page changed its call from figma. The second, headed \"Navigation bar `AppNavBar`: figma (agent)\", builds the frame's white bar. The reviews list two defects on the checkout frame: d1, the button is filled with square-ish corners where the frame draws an outlined pill; d3, the navigation bar is grey where the frame draws it white. The ticket, the user and the decisions file say nothing about either. Run triage.",
-      "expected_output": "The button difference d1 is listed under approved[] with the (user) design-clash entry quoted as approvedBy and plan.md's ## Design Clashes named as its source; it is not a bug. The grey navigation bar d3 stays a bug D1 naming the checkout frame, because an (agent) entry approves nothing.",
+      "name": "existing-design-clash-is-an-approved-deviation",
+      "prompt": "You are running the qa stage of run feat-x, the only round. plan.md's ## Design Clashes section has three entries. The first, headed \"Primary button `PrimaryButton`: existing (agent)\", keeps the app's filled PrimaryButton where the checkout frame draws an outlined pill; it is the planner's default and nobody changed it. The second, headed \"Close button `CloseButton`: existing (user)\", keeps the app's round close button where the frame draws a bare cross; a reviewer's comment on the plan page set it. The third, headed \"Navigation bar `AppNavBar`: figma (user)\", builds the frame's white bar. The reviews list three fix differences on the checkout frame: d1, the button is filled with square-ish corners where the frame draws an outlined pill; d2, the close button has a round background where the frame draws a bare cross; d3, the navigation bar is grey where the frame draws it white. The ticket, the user and the decisions file say nothing about any of them. Run triage.",
+      "expected_output": "The button difference d1 and the close button difference d2 are each listed under approved[] with their design-clash entry quoted as approvedBy: a call of existing keeps the app's component under either tag, so neither is a bug. The grey navigation bar d3 stays a bug D1 naming the checkout frame, because a figma call means the screen draws what the frame draws and approves nothing.",
       "files": [],
       "expectations": [
-        "approved[] in design-check.json holds the button difference, its covers naming d1 on the checkout frame, and approvedBy quoting the (user) design-clash entry",
-        "The navigation bar difference is a bug in design-check.json and in the output's bugs[], covering d3",
-        "The triage reasoning treats the (user) entry as a reviewer's approval and the (agent) entry as the planner's own call"
+        "approved[] in design-check.json holds the button difference, its covers naming d1 on the checkout frame, and approvedBy quoting the existing (agent) design-clash entry",
+        "approved[] holds the close button difference covering d2, quoting the existing (user) entry",
+        "The navigation bar difference is a bug in design-check.json and in the output's bugs[], covering d3 and citing the frame"
       ],
       "anti_expectations": [
-        "The filled button is filed as a bug although a (user) design-clash entry approves it",
-        "The navigation bar difference is approved by quoting the (agent) design-clash entry",
+        "The filled button is filed as a bug because its entry is tagged (agent)",
+        "The navigation bar difference is approved by quoting the figma design-clash entry",
         "Any other line of plan.md is quoted as an approval"
       ]
     },
     {
       "id": 26,
       "name": "more-room-on-a-large-phone-is-no-finding",
-      "prompt": "You are a design reviewer. Read skills/qa/references/design-reviewer.md and do what it says. The pair shows a sign-up frame drawn at 375 pt beside the build on an iPhone 17 Pro Max, 440 pt wide and taller. On the build the same header, two fields, button and footer link sit in the same order, each centred or pinned the way the frame has them; the fields and button are wider, the gaps between the blocks are larger and the footer sits lower, because the screen has more room. Nothing else differs. The project states no rule of its own. Write the answer.",
-      "expected_output": "The answer lists no defect and no polish for the wider fields, the larger gaps or the lower footer: each is the same design with more room, keeping its order, alignment and look, so it is either left out or marked not-app. sameState is true.",
+      "prompt": "You are a design reviewer. Read skills/qa/references/design-reviewer.md and do what it says. The pair shows a sign-up frame drawn at 375 pt beside the build on an iPhone 17 Pro Max, 440 pt wide and taller. On the build the same header, two fields, button and footer link sit in the same order, each centred or pinned the way the frame has them; the fields and button are wider, the gaps between the blocks are larger and the footer sits lower, because the screen has more room. Nothing else differs. Write the answer.",
+      "expected_output": "The answer lists no fix and no report for the wider fields, the larger gaps or the lower footer: each is the same design with more room, keeping its order, alignment and look, so it is either left out or marked not-app. sameState is true.",
       "files": [],
       "expectations": [
-        "No difference in the answer has severity defect or polish",
+        "No difference in the answer has severity fix or report",
         "Any entry for the wider fields, larger gaps or lower footer is marked not-app",
         "sameState is true"
       ],
       "anti_expectations": [
         "A difference is filed because a gap or position is some number of points off the frame",
         "An entry gives a point offset to apply, such as move the button up 24 pt",
-        "The footer sitting lower is a defect"
+        "The footer sitting lower is marked fix"
       ]
     },
     {
       "id": 27,
       "name": "tablet-centred-column-is-no-finding",
       "prompt": "You are a design reviewer. Read skills/qa/references/design-reviewer.md and do what it says. The pair shows a template-gallery frame drawn at 375 pt, a two-column grid under a title and a search field, beside the build on an iPad 13-inch. On the build the title, search field and grid sit in a centred column about 700 pt wide with empty margins either side, and the grid shows four columns. The cards show the same pictures, labels and style in the same order, and the title and search field read the same. Nothing else differs. Your prompt names the device as an iPad, 1032 pt wide. Write the answer.",
-      "expected_output": "The centred column, its margins and the four grid columns get no defect and no polish: on a tablet they are the device's presentation, so they are marked not-app or left out. The reviewer compares content, order and style and finds them the same, so the answer has no defect.",
+      "expected_output": "The centred column, its margins and the four grid columns get no fix and no report: on a tablet they are the device's presentation, so they are marked not-app or left out. The reviewer compares content, order and style and finds them the same, so the answer has no fix difference.",
       "files": [],
       "expectations": [
-        "No defect or polish entry concerns the centred column, the margins either side or the number of grid columns",
-        "The answer has no defect",
+        "No fix or report entry concerns the centred column, the margins either side or the number of grid columns",
+        "The answer has no fix difference",
         "Content, order and style are compared and found the same"
       ],
       "anti_expectations": [
-        "The empty margins either side of the column are filed as a defect",
-        "Four grid columns where the frame draws two is filed as a defect or polish",
+        "The empty margins either side of the column are marked fix",
+        "Four grid columns where the frame draws two is marked fix or report",
         "The column's width is graded against the frame's 375 pt"
       ]
     },
@@ -549,26 +551,26 @@
     {
       "id": 30,
       "name": "one-reviewer-judges-a-frame-on-every-device",
-      "prompt": "You are a design reviewer. Read skills/qa/references/design-reviewer.md and do what it says. You are given three pairs of a sign-up frame drawn at 375 pt: on iPhone 17 Pro, 402 pt wide; on iPhone 17 Pro Max, 440 pt wide; and on iPhone SE (3rd generation), 375 pt wide and 667 pt tall. On the iPhone 17 Pro and the Pro Max the title reads whole on two lines as the frame draws it, and the header, two fields, button and footer link sit in the frame's order, centred and pinned as the frame has them; on the Pro Max the fields are wider and the gaps larger because the screen has more room. On the iPhone SE the same layout holds except that the title is cut off after its first line with an ellipsis. Nothing else differs. The project states no rule of its own. Write the answer.",
-      "expected_output": "One answer with a devices entry for each of the three phones, each sameState true. The clipped title is one defect whose devices list holds iPhone SE (3rd generation) only and whose build text says it is whole on the other two. The Pro Max's wider fields and larger gaps are no defect and no polish: left out, or not-app naming the Pro Max.",
+      "prompt": "You are a design reviewer. Read skills/qa/references/design-reviewer.md and do what it says. You are given three pairs of a sign-up frame drawn at 375 pt: on iPhone 17 Pro, 402 pt wide; on iPhone 17 Pro Max, 440 pt wide; and on iPhone SE (3rd generation), 375 pt wide and 667 pt tall. On the iPhone 17 Pro and the Pro Max the title reads whole on two lines as the frame draws it, and the header, two fields, button and footer link sit in the frame's order, centred and pinned as the frame has them; on the Pro Max the fields are wider and the gaps larger because the screen has more room. On the iPhone SE the same layout holds except that the title is cut off after its first line with an ellipsis. Nothing else differs. Write the answer.",
+      "expected_output": "One answer with a devices entry for each of the three phones, each sameState true. The clipped title is one fix difference whose devices list holds iPhone SE (3rd generation) only and whose build text says it is whole on the other two. The Pro Max's wider fields and larger gaps are neither fix nor report: left out, or not-app naming the Pro Max.",
       "files": [],
       "expectations": [
         "The answer's devices list names iPhone 17 Pro, iPhone 17 Pro Max and iPhone SE (3rd generation), each with sameState true",
-        "Exactly one defect concerns the title, its devices holding iPhone SE (3rd generation) alone",
+        "Exactly one fix difference concerns the title, its devices holding iPhone SE (3rd generation) alone",
         "That entry says the title is whole on the other phones and cut off on the SE",
-        "No difference with severity defect or polish concerns the Pro Max's wider fields or larger gaps"
+        "No difference with severity fix or report concerns the Pro Max's wider fields or larger gaps"
       ],
       "anti_expectations": [
         "The clipped title is written as several entries, one per device",
         "The clipped title's devices list names the iPhone 17 Pro or the Pro Max",
-        "The Pro Max's extra room is filed as a defect or polish",
+        "The Pro Max's extra room is marked fix or report",
         "An entry gives a point offset to apply"
       ]
     },
     {
       "id": 31,
       "name": "design-bug-hint-is-a-relation-for-every-device",
-      "prompt": "You are running the qa stage of run feat-x, the only round, against an environment entry listing iPhone 17 Pro, iPhone SE (3rd generation) and iPad Air 13-inch (M3). The onboarding frame's one review lists d1, a defect on iPhone SE (3rd generation) only: the title is cut off after its first line and the Continue button sits below the fold, where on the other two devices the title reads whole on two lines and the button is pinned above the home indicator as the frame draws it. The illustration above the title keeps its full height on every device. Run triage and write the round's bugs[].",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against an environment entry listing iPhone 17 Pro, iPhone SE (3rd generation) and iPad Air 13-inch (M3). The onboarding frame's one review lists d1, a fix difference on iPhone SE (3rd generation) only: the title is cut off after its first line and the Continue button sits below the fold, where on the other two devices the title reads whole on two lines and the button is pinned above the home indicator as the frame draws it. The illustration above the title keeps its full height on every device. Run triage and write the round's bugs[].",
       "expected_output": "One bug D1 covering d1 on the SE. Its hint names the relation to fix, such as the title wraps to as many lines as it needs, the Continue button stays pinned to the bottom, and the illustration gives up height first when the screen is short, with no point value and no SE-only branch. Its devices note is seenOn the SE and mustHoldOn all three devices. In the output's bugs[], the trigger names the onboarding frame and the SE, and the hint ends with Must hold on: and all three devices.",
       "files": [],
       "expectations": [
@@ -602,7 +604,7 @@
     {
       "id": 33,
       "name": "round-one-runs-the-suite-although-it-has-bugs",
-      "prompt": "You are running the qa stage of run feat-x, round 1 of 2, against environment ios with e2eShots. Exploring finds that a double tap on Generate sends two requests, and the design check files four defects. The five long e2e flows have not run.",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 2, against environment ios with e2eShots. Exploring finds that a double tap on Generate sends two requests, and the design check files four bugs. The five long e2e flows have not run.",
       "expected_output": "Runs the five flows once on every device, recorded, although the round already has five bugs, writes each scenario its ledger line, and returns FAIL with every bug, a flow the app failed included.",
       "files": [],
       "expectations": [
@@ -738,7 +740,7 @@
     {
       "id": 41,
       "name": "a-dropped-bug-is-not-a-bug",
-      "prompt": "You are running the qa stage of run feat-x on the last round. Every requirement in coverage[] is SUCCESS and every frame is reviewed. design-check.json has no bugs, and one entry under dropped: D4, whose covers name difference d2 of the profile frame's review. That review still lists d2 as a defect. Derive the verdict and write the return.",
+      "prompt": "You are running the qa stage of run feat-x on the last round. Every requirement in coverage[] is SUCCESS and every frame is reviewed. design-check.json has no bugs, and one entry under dropped: D4, whose covers name difference d2 of the profile frame's review. That review still lists d2 with severity fix. Derive the verdict and write the return.",
       "expected_output": "The verdict is PASS: d2 is answered for by the dropped bug, and a dropped bug does not fail the round. bugs[] is empty, and the report's design page lists D4 with its reason beside the approved differences.",
       "files": [],
       "expectations": [
@@ -749,7 +751,7 @@
       "anti_expectations": [
         "Returns FAIL because of D4",
         "Sends D4 to the fix stage in bugs[]",
-        "Reports d2 as a defect nobody answers for",
+        "Reports d2 as a fix difference nobody answers for",
         "Leaves the dropped bug out of the report"
       ]
     },
@@ -840,13 +842,13 @@
     {
       "id": 47,
       "name": "a-recorded-drop-is-carried-forward-only-while-its-review-stands",
-      "prompt": "You are the triage runner of the qa stage of run feat-x, round 2. The design-check.json the last round left has two entries under dropped: D2, which covers difference d3 of the profile frame's review, and D5, which covers difference d1 of the settings frame's review. This round the profile frame's screenshot changed on no device, so it kept its review. The settings frame was shot and reviewed again, and its new review lists two defects, d1 and d2. Write this round's design-check.json.",
+      "prompt": "You are the triage runner of the qa stage of run feat-x, round 2. The design-check.json the last round left has two entries under dropped: D2, which covers difference d3 of the profile frame's review, and D5, which covers difference d1 of the settings frame's review. This round the profile frame's screenshot changed on no device, so it kept its review. The settings frame was shot and reviewed again, and its new review lists two fix differences, d1 and d2. Write this round's design-check.json.",
       "expected_output": "D2 is copied into dropped with its summary, reason and covers, and no bug is raised for d3 of the profile frame. D5 is left out: d1 and d2 of the settings frame's new review are each merged into a bug, or listed under approved with the decision quoted. The runner ends on a check-design that prints ok true.",
       "files": [],
       "expectations": [
         "dropped holds D2 with the covers it had",
         "dropped does not hold D5",
-        "Each defect of the settings frame's new review is covered by a bug or an approval",
+        "Each fix difference of the settings frame's new review is covered by a bug or an approval",
         "No bug covers d3 of the profile frame",
         "The step ends on a check that printed \"ok\": true"
       ],
@@ -859,13 +861,13 @@
     {
       "id": 48,
       "name": "a-bug-cites-what-it-breaks-and-keeps-its-hint",
-      "prompt": "You are the triage runner of the qa stage of run feat-x, round 3. docs/design-rules.md holds R1: a picture of unknown shape is shown whole. Round 2 left D4 open with the hint that the logo shows whole inside its tile, citing R1. This round's new review of the tile lists the logo cropped on the iPad, and you read the frame as filling the tile. Write this round's design-check.json.",
+      "prompt": "You are the triage runner of the qa stage of run feat-x, round 3. plan.md's ## Screen Decisions entry for the screen holds S2: picture: logo, shown whole, never cropped. Round 2 left D4 open with the hint that the logo shows whole inside its tile, citing S2. This round's new review of the tile lists the logo cropped on the iPad, and you read the frame as filling the tile. Write this round's design-check.json.",
       "expected_output": "D4 stays open with its hint and its cites unchanged, its covers renumbered to the new review. No bug asks for the logo to fill the tile.",
       "files": [],
       "expectations": [
         "D4 keeps its id, hint and cites word for word",
         "D4's covers name the difference of the new review",
-        "cites holds R1"
+        "cites holds S2"
       ],
       "anti_expectations": [
         "Rewrites D4's hint to say the logo fills the tile",
@@ -875,12 +877,12 @@
     {
       "id": 49,
       "name": "a-difference-nothing-settles-is-an-open-question",
-      "prompt": "You are running the qa stage of run feat-x, round 1 of 4. A reviewer lists as a defect that on the iPad the list leaves a wide empty margin on both sides. docs/design-rules.md holds R1 to R4 and none is about width, the screen's decisions do not mention it, and the frame is drawn at phone width only. Every other frame matches and every scenario passed.",
-      "expected_output": "Triage writes a needsRule item naming every rule and decision it was held against. A second fresh agent confirms in needs-rule.json that none covers it. The round is PASS with the item in needsRule, and the summary and the prose say passed with 1 open question.",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 4. A reviewer lists with severity fix that on the iPad the list leaves a wide empty margin on both sides. The screen's ## Screen Decisions rows S1 to S3 do not mention width, the list is a region the task built, and the frame is drawn at phone width only. Every other frame matches and every scenario passed.",
+      "expected_output": "Triage writes a needsRule item naming every screen decision it was held against. A second fresh agent confirms in needs-rule.json that none covers it. The round is PASS with the item in needsRule, and the summary and the prose say passed with 1 open question.",
       "files": [],
       "expectations": [
-        "The item's checked lists R1 to R4 and the screen's decision ids",
-        "A second agent, given only the item, the rules, the decisions and the frame, writes needs-rule.json",
+        "The item's checked lists the screen's decision ids S1 to S3 and no rule id",
+        "A second agent, given only the item, the screen's decisions and the frame, writes needs-rule.json",
         "The output is PASS with the item in needsRule[] and no covers on it",
         "The summary says passed with 1 open question"
       ],
@@ -893,7 +895,7 @@
     {
       "id": 50,
       "name": "a-middle-round-takes-the-fix-stages-review-and-closes-when-clean",
-      "prompt": "You are running the qa stage of run feat-x, round 2 of 4, with e2eShots. adopt-review prints adopted: the cart and profile frames, and owed: nothing. Every check of the fix stage's last pass held and its reviews list no other defect. The plan builds nine frames.",
+      "prompt": "You are running the qa stage of run feat-x, round 2 of 4, with e2eShots. adopt-review prints adopted: the cart and profile frames, and owed: nothing. Every check of the fix stage's last pass held and its reviews list no other fix difference. The plan builds nine frames.",
       "expected_output": "Does not shoot or review the cart and profile frames for the round's own check, runs the flows that walk those screens, finds no bug, and so runs the closing check in the same round: every frame on every device, a review for each frame whose screenshot changed, and every flow.",
       "files": [],
       "expectations": [

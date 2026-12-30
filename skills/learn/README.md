@@ -21,7 +21,7 @@ The agent needs Sonnet or Opus: on Haiku the learning files and events were not 
 - Otherwise asks you to pick one of up to three different fixes, write your own, or reject it with a reason.
 - Writes `docs/learnings/<title>.md` (a short body, then `Occurrences` and `Stale when`) and its index line. It goes in with your current changes.
 - For each item from QA (`references/qa-items.md`):
-  - An answer that holds on every screen becomes a learning. When a learning from an earlier run already answers the question, it offers to promote that learning to a new rule in `docs/design-rules.md`, and deletes the learning on yes.
+  - An answer that holds on every screen becomes a learning. When a learning from an earlier run already answers the question, it asks nothing and adds the occurrence to that learning.
   - An answer about one screen is written nowhere and goes in the reply.
   - An answer the build does not follow is listed in the reply as a follow-up, with a ready `yok run quick --prompt "…"` line. It never changes code or starts a run.
   - With the pull request open, it commits the files it wrote to the run's branch in one `docs:` commit and pushes it.

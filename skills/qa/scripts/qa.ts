@@ -104,7 +104,7 @@ export const ReviewSchema = z
       .array(
         z.looseObject({
           id: NonEmptyStringSchema,
-          severity: z.enum(["defect", "polish", "not-app"]),
+          severity: z.enum(["fix", "report", "not-app"]),
           devices: z.array(NonEmptyStringSchema).min(1),
         }),
       )
@@ -220,8 +220,8 @@ export const DesignCheckSchema = z
     bugs: z
       .array(DesignBugSchema)
       .refine((bugs) => unique(bugs.map((bug) => bug.id)), { message: "each bug id appears once" }),
-    // small drifts, listed once per screen, never a bug
-    polish: z.array(
+    // what differs from the design with nothing broken, listed once per screen, never a bug
+    differs: z.array(
       z.strictObject({ screen: NonEmptyStringSchema, items: z.array(NonEmptyStringSchema) }),
     ),
     approved: z.array(ApprovalSchema),
@@ -443,7 +443,6 @@ export const findDesignCheckFaults = async (
   checkouts: readonly string[],
 ): Promise<readonly string[]> => (await readDesignCheck(raw, checkouts)).faults;
 
-const DESIGN_RULES = join("docs", "design-rules.md");
 // Beside design-check.json: what the second agent answered about each open question.
 export const RULE_CHECK = "needs-rule.json";
 
@@ -455,48 +454,32 @@ const RuleCheckSchema = z.array(
   }),
 );
 
-// The ids a bug may cite beside its frames: each "### R1:" heading of the project's design rules,
-// and each S-numbered row of plan.md's "## Screen Decisions".
-const readRuleIds = async (
-  artifactsDir: string,
-  checkouts: readonly string[],
-): Promise<ReadonlySet<string>> => {
-  const rules = await Promise.all(
-    checkouts.map(async (checkout) => (await readOptional(join(checkout, DESIGN_RULES))) ?? ""),
-  );
+// The ids a bug may cite beside its frames: each S-numbered row of plan.md's "## Screen Decisions".
+const readDecisionIds = async (artifactsDir: string): Promise<ReadonlySet<string>> => {
   const plan = (await readOptional(join(artifactsDir, "plan.md"))) ?? "";
   const decisions = plan.split(/^## Screen Decisions[ \t]*$/m)[1]?.split(/^## /m)[0] ?? "";
-  const firstGroups = (text: string, pattern: RegExp): readonly string[] =>
-    [...text.matchAll(pattern)].map((match) => match[1] ?? "");
-  return new Set([
-    ...rules.flatMap((text) => firstGroups(text, /^### (R\d+):/gm)),
-    ...firstGroups(decisions, /^\|\s*(S\d+)\s*\|/gm),
-  ]);
+  return new Set([...decisions.matchAll(/^\|\s*(S\d+)\s*\|/gm)].map((match) => match[1] ?? ""));
 };
 
 // Every bug says what it breaks, and every open question was held against ids that exist and
 // confirmed by a second agent. DIR is the folder design-check.json is in.
-export const findCitationFaults = async (
-  raw: unknown,
-  dir: string,
-  checkouts: readonly string[],
-): Promise<readonly string[]> => {
+export const findCitationFaults = async (raw: unknown, dir: string): Promise<readonly string[]> => {
   const check = DesignCheckSchema.safeParse(raw).data;
   if (check === undefined) return [];
-  const known = await readRuleIds(dirname(dirname(dir)), checkouts);
+  const known = await readDecisionIds(dirname(dirname(dir)));
   const answers =
     RuleCheckSchema.safeParse(parseJson((await readOptional(join(dir, RULE_CHECK))) ?? "")).data ??
     [];
   const ofBugs = check.bugs.flatMap(({ id, cites = [], frames }) => {
     if (cites.length === 0)
       return [
-        `${id} cites nothing: name in cites the design rule, the screen decision or the frame the build breaks, or make it a needsRule item`,
+        `${id} cites nothing: name in cites the screen decision or the frame the build breaks, or make it a needsRule item`,
       ];
     const stray = cites.filter((cite) => !known.has(cite) && !frames.includes(cite));
     return stray.length === 0
       ? []
       : [
-          `${id} cites ${stray.join(", ")}, which is no rule of ${DESIGN_RULES}, no screen decision of plan.md and no frame of the bug`,
+          `${id} cites ${stray.join(", ")}, which is no screen decision of plan.md and no frame of the bug`,
         ];
   });
   const ofQuestions = (check.needsRule ?? []).flatMap(({ id, checked }) => {
@@ -506,12 +489,10 @@ export const findCitationFaults = async (
       ...(stray.length === 0
         ? []
         : [
-            `${id} was checked against ${stray.join(", ")}, which is no design rule and no screen decision`,
+            `${id} was checked against ${stray.join(", ")}, which is no screen decision of plan.md`,
           ]),
       ...(checked.length === 0 && known.size > 0
-        ? [
-            `${id} names nothing in checked: name every rule and screen decision it was held against`,
-          ]
+        ? [`${id} names nothing in checked: name every screen decision it was held against`]
         : []),
       ...(answer === undefined
         ? [
@@ -536,7 +517,7 @@ type Verdict = {
 
 // The ways one reviewed frame on one device departs from what a passing design check owes: the
 // frame's review is beside the report, is the reviewer's answer, covers this device in the frame's
-// state, and every defect it lists on this device is a bug, an approval or a dropped bug.
+// state, and every fix difference it lists on this device is a bug, an approval or a dropped bug.
 const reviewProblems = async (
   entry: Extract<DesignCheck["frames"][number], { status: "reviewed" }>,
   covers: PartialCheck["covers"],
@@ -569,13 +550,13 @@ const reviewProblems = async (
   const open = review.data.differences
     .filter(
       ({ id, severity, devices }) =>
-        severity === "defect" && devices.includes(entry.device) && !covered.has(id),
+        severity === "fix" && devices.includes(entry.device) && !covered.has(id),
     )
     .map(({ id }) => id);
   return open.length === 0
     ? []
     : [
-        `${on}: the review lists the defect(s) ${open.join(", ")}, which no bug, approval, dropped bug or needsRule item covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
+        `${on}: the review lists the fix difference(s) ${open.join(", ")}, which no bug, approval, dropped bug or needsRule item covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
       ];
 };
 
@@ -815,7 +796,7 @@ export const checkDesignCoverage = async (
   const checkFindings = [
     ...faults.map((fault) => `design-check.json is out of shape: ${fault}`),
     ...frameMessages,
-    ...(await findCitationFaults(raw, dirname(designCheck.path), checkouts)),
+    ...(await findCitationFaults(raw, dirname(designCheck.path))),
     ...findQuestionFaults(raw, verdict.data),
   ].map((message) => ({ message, path: designCheck.path }));
   // a check out of shape is rewritten, so the report's copy is compared once it is in shape

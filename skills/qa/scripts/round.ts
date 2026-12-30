@@ -37,7 +37,7 @@ export const checkDesignFile = async (
   const raw = await readJson(file);
   return [
     ...(await findDesignCheckFaults(raw, checkouts)),
-    ...(await findCitationFaults(raw, dirname(file), checkouts)),
+    ...(await findCitationFaults(raw, dirname(file))),
   ];
 };
 

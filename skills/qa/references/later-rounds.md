@@ -26,7 +26,7 @@ It copies each frame's last shots, pairs and review from `artifacts/fixes/qa-ROU
 `verification/design/`, and prints:
 
 - `adopted`: the frames whose review now stands, with the `pass` it came from. Do not shoot or review them again
-  here. `rejected` holds the ids of the review's defects that a second reviewer looked for and did not see.
+  here. `rejected` holds the ids of the review's `fix` differences that a second reviewer looked for and did not see.
 - `owed`: the frames this round must look at itself, each with why: a bug or a missing shot no pass settled, or code
   that changed after the last pass.
 
@@ -55,13 +55,13 @@ Start the triage runner as `visual-verification.md` says, and give it these too:
 frame's `FRAME.verdicts.json` from its `pass`, what `adopt-review` printed, and the last round's `design-check.json`. It settles each earlier bug first:
 
 - **`left`, or never seen by a reviewer and still in the new review**: the bug stays open.
-- **`closed`, and its check held on every device**: the bug leaves the file. A defect of the same review that shows
+- **`closed`, and its check held on every device**: the bug leaves the file. A `fix` difference of the same review that shows
   its relation broken keeps it open all the same.
 - **A bug that stays open keeps its `id`, `hint` and `cites` word for word.** Only `covers` and `devices.seenOn`
   follow the new review, and `covers` is empty when the check failed and the review lists no such difference. Another reading of the same frame is no new bug and no reason to reword an old one.
 
-**A defect in `rejected` is no bug**: list it under `dropped` with the next free `D` id, what it says as the `summary`, and `a second
-reviewer did not see it` as the `reason`. Every other defect of a new review is merged like any other. A defect the fix brought in is a bug of its own.
+**A difference in `rejected` is no bug**: list it under `dropped` with the next free `D` id, what it says as the `summary`, and `a second
+reviewer did not see it` as the `reason`. Every other `fix` difference of a new review is merged like any other. A fault the fix brought in is a bug of its own.
 
 ## 4. Run the flows of the touched screens
 

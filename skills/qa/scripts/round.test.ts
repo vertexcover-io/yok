@@ -40,7 +40,7 @@ const check = {
   fidelity: "approximate",
   frames: [frame("a", ["D1", "D2"]), frame("b", ["D2"])],
   bugs: [bug("D1", "d1"), bug("D2", "d2")],
-  polish: [],
+  differs: [],
   approved: [],
 };
 
@@ -357,7 +357,7 @@ describe("adopt-review", () => {
 describe("share-review", () => {
   const review = {
     devices: [{ device: PHONE, sameState: true }],
-    differences: [{ id: "d1", severity: "polish", devices: [PHONE] }],
+    differences: [{ id: "d1", severity: "report", devices: [PHONE] }],
   };
 
   test("the other frames get each answer the reviewer wrote, saying whose it is", async () => {

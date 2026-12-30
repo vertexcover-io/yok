@@ -6,7 +6,7 @@ import { findNewDifferences } from "./new-differences.ts";
 
 const defect = (id: string, region: string, property: string) => ({
   id,
-  severity: "defect",
+  severity: "fix",
   region,
   property,
   devices: ["phone"],
@@ -72,14 +72,14 @@ describe("findNewDifferences", () => {
 
   test("a new polish entry is not a new difference", async () => {
     const before = folderOf({ "home.review": [] });
-    const after = folderOf({ "home.review": [{ ...chips, severity: "polish" }] });
+    const after = folderOf({ "home.review": [{ ...chips, severity: "report" }] });
 
     expect((await findNewDifferences(before, after)).toConfirm).toEqual([]);
   });
 
   test("a frame with no earlier review, or one written before reviews named a region, is not compared", async () => {
     const before = folderOf({
-      "old.review": [{ id: "d1", severity: "defect", devices: ["phone"] }],
+      "old.review": [{ id: "d1", severity: "fix", devices: ["phone"] }],
     });
     const after = folderOf({ "new.review": [chips], "old.review": [chips] });
 
