@@ -572,6 +572,12 @@ describe("what was just answered", () => {
       [],
     ],
     ["an open question has no answer", [ASKED], []],
+    ["an answer given once the run is over never shows", [ENDED, ASKED, ANSWERED], []],
+    [
+      "an answer shows in a run that was picked up again",
+      [ENDED, event("workflow.resumed"), ASKED, ANSWERED],
+      answers,
+    ],
   ])("SC14: %s", (_label, after, shown) => {
     expect(listJustAnswered(log(RUN, started("implement"), ...after))).toEqual(shown);
   });

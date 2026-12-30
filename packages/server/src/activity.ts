@@ -142,6 +142,17 @@ const findQuestion = ({ raw, events }: Around, toolUseId: string | undefined) =>
   return asked === undefined ? undefined : { at: asked.ts, ...read("agent.question.asked", asked) };
 };
 
+const RUN_ENDS: ReadonlySet<string> = new Set([
+  "workflow.completed",
+  "workflow.failed",
+  "workflow.cancelled",
+]);
+
+const isRunOver = (events: readonly Event[]): boolean =>
+  RUN_ENDS.has(
+    events.findLast(({ type }) => RUN_ENDS.has(type) || type === "workflow.resumed")?.type ?? "",
+  );
+
 const ENDS_JUST_ANSWERED: ReadonlySet<string> = new Set([
   "agent.question.asked",
   "workflow.node.completed",
@@ -150,11 +161,12 @@ const ENDS_JUST_ANSWERED: ReadonlySet<string> = new Set([
   "workflow.node.interrupted",
 ]);
 
-// What a person last answered, until a step ends or the agent asks again.
+// What a person last answered, until a step ends or the agent asks again. A run that is over shows
+// none, since nothing after its end would clear it.
 export const listJustAnswered = (events: readonly Event[]): readonly AnsweredQuestion[] => {
   const at = events.findLastIndex(({ type }) => type === "agent.question.answered");
   const answered = events[at];
-  if (answered === undefined) return [];
+  if (answered === undefined || isRunOver(events)) return [];
   if (events.slice(at + 1).some(({ type }) => ENDS_JUST_ANSWERED.has(type))) return [];
   return read("agent.question.answered", answered)?.payload.answers ?? [];
 };
@@ -628,12 +640,6 @@ const findRound = (
 // A loop passes over the steps its first round has no work for; only a person's skip is news.
 const isSkippedByPerson = (event: Event): boolean =>
   read("workflow.node.skipped", event)?.payload.skip.reason === "user-skipped";
-
-const RUN_ENDS: ReadonlySet<string> = new Set([
-  "workflow.completed",
-  "workflow.failed",
-  "workflow.cancelled",
-]);
 
 // The run's story from its log: a box for each step, in the order they started, with the lines about
 // the whole run between them. What happens while no step is open gets the next one ready, so it goes
