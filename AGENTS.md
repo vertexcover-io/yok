@@ -1,32 +1,29 @@
-# Preferences
-- If the project is using TDD always prefer TDD Approach
-- Ask before committing to git
-- Prefer editing existing files over creating new ones. 
-- Try keeping flat folder structure and lesser no of files
-- Keep code simple — no over-engineering
-- Comment only what the code can't say — see code-quality
-- Capture learnings with the learn skill: short rules from corrections, in docs/learnings/
-- Use typescript:strict mode, and use type hints for all functions in python
-- Use code-quality skill for writing high quality code and try to make it functional
+# Working on yok
 
-## Workflow
-- Explore codebase before implementing changes
+Rules for every agent and person who changes this repo.
+
+## Before you start
+- Before writing code or running tests or lint, read `docs/learnings/index.md` and open the learnings that apply
+- Explore the codebase before implementing changes
 - Plan before coding on complex tasks
-- When something goes sideways, stop and re-plan — don't keep pushing
-- After finishing a task: run typecheck, tests, and lint before calling it done
+- Ask clarifying questions before architectural changes
 
-## Style
-- Prefer small, focused functions
+## Code
+- Work test-first (TDD), and use the code-quality skill
+- Keep code simple, no over-engineering; prefer small, focused functions, in a functional style
 - Use early returns over nested conditionals
+- Prefer editing existing files over creating new ones; keep folders flat
+- Comment only what the code can't say
+- Use strict TypeScript, and type hints on all Python functions
+- Define schemas with Zod and infer their TypeScript types; don't write the same shape twice
 
-## Communication
-Ask clarifying questions before architectural changes
-Explain reasoning for non-obvious decisions
+## Architecture
+- `yok …` (`packages/cli`) is for people and goes through the server. `yok orchestrate …` (`packages/core/src/orchestrate.ts`) is for skills: it calls core directly, never the server
+- A new action a skill needs goes in the orchestrate commands, not in `yok` and not as a server route
+- Where code lives: `docs/site/contribute/code-map.md`. How to make common changes: `docs/site/contribute/change-yok.md`. Decisions that bind: `docs/adr/INDEX.md`
 
-## Prior Learnings
-- Before implementing, read `docs/learnings/index.md` and open the learnings that apply
-- Critical gotchas that caused pipeline failures:
-  - In a nested worktree, run `bun install --frozen-lockfile` before testing. Otherwise Bun may resolve workspace packages from the parent checkout and test stale code.
-
-## Codex compatibility
-- Subagent roles: `.codex/agents/explore.toml`, `plan.toml`, `worker.toml`
+## While you work
+- When something goes sideways, stop and re-plan; don't keep pushing
+- Explain the reasoning for non-obvious decisions
+- After finishing a task, run typecheck, tests and lint before calling it done
+- Capture corrections with the learn skill, in `docs/learnings/`

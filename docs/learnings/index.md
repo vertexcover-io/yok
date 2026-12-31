@@ -16,3 +16,7 @@
 - [After writing or shortening a design doc, check it against every goal and decision](design-doc-check-goals-and-decisions.md) — Use when writing or shortening a design doc
 - [A mocked env spreads the real one](mock-env-spreads-process-env.md) — Use when a test needs custom environment values
 - [Ask before keeping an old way working beside the new one](ask-before-a-backward-compatible-fallback.md) — Use when a change replaces an old way of doing something and you consider keeping the old way working beside it
+- [Don't name a schema that only renames a plain Zod schema](no-alias-schemas.md) — Use when naming a Zod schema, or needing one for a plain string, time or id
+- [No closure factories: write one plain function that takes every argument](no-closure-factories.md) — Use when writing a function that returns a function, or an object of functions, holding its arguments
+- [In a nested `.worktrees` checkout, lint with a temporary Biome config](lint-in-a-nested-worktree.md) — Use when running lint in a checkout under `.worktrees`
+- [In a nested `.worktrees` checkout, run `bun install --frozen-lockfile` before testing](install-in-a-nested-worktree.md) — Use when running tests in a checkout under `.worktrees`

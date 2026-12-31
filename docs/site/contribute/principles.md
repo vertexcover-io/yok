@@ -72,7 +72,7 @@ The Stop hook sends an agent back when it ends a turn with work owed. The auto-r
 
 **Why.** A skill that needs the server fails when the server is down. A person who needs the engine's internals is using the wrong tool.
 
-**If you ignore it.** You add a server route for something a skill needs. Add an orchestrate subcommand instead. This rule is also in the repo's `CLAUDE.md`.
+**If you ignore it.** You add a server route for something a skill needs. Add an orchestrate subcommand instead. This rule is also in the repo's `AGENTS.md`.
 
 ## 10. Schemas first. Types come from them.
 
