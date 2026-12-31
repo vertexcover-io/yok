@@ -800,6 +800,34 @@ describe("includes, loops and agents", () => {
     });
   });
 
+  test("an include by a bare name finds a yok workflow, else one in the project's workflowPath folder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wf-named-"));
+    mkdirSync(join(dir, "flows"));
+    writeIn(join(dir, "flows"), "nightly.yaml", workflow(script("sweep")));
+    const root = writeIn(
+      dir,
+      "root.yml",
+      workflow(includeNode("shipped", "regression") + includeNode("own", "nightly")),
+    );
+    const project = noProjectConfig(dir);
+    const config = { ...project, config: { ...project.config, workflowPath: "flows" } };
+
+    const plan = await compileWorkflow(root, { cwd: dir, config });
+
+    expect(plan.nodes).toMatchObject([
+      { id: "shipped", plan: { name: "regression" } },
+      { id: "own", plan: { name: "test", nodes: [{ id: "sweep" }] } },
+    ]);
+  });
+
+  test("an include by a name no workflow has is refused as missing-workflow, naming it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wf-ghost-"));
+    const root = writeIn(dir, "root.yml", workflow(includeNode("a", "ghost")));
+    const error = await compileRejection(root, dir);
+    expect(error.code).toBe("missing-workflow");
+    expect(error.message).toContain("no workflow ghost");
+  });
+
   test("SC50 — an agent node needs a stage or a prompt", async () => {
     const agent = (fields: string) =>
       workflow(`\n  - id: a\n    type: agent\n    input: null${fields}`);

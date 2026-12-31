@@ -6,6 +6,7 @@ import { nodePath } from "@yok/sdk/internal";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import {
+  findWorkflowPath,
   loadProjectConfig,
   loadSkill,
   noProjectConfig,
@@ -450,7 +451,11 @@ const compileInclude = async (node: IncludeNode, at: Compiling): Promise<Workflo
       `includes nest deeper than ${MAX_INCLUDE_DEPTH}: ${chain}`,
     );
   }
-  const included = resolve(at.cwd, node.workflow);
+  const found = findWorkflowPath(node.workflow, at.cwd, at.config);
+  if (!found.ok) {
+    throw new WorkflowError("missing-workflow", `${node.id}: ${found.error}`, node.workflow);
+  }
+  const included = found.value;
   if (at.chain.includes(included)) {
     const cycle = [...at.chain, included].join(" -> ");
     throw new WorkflowError("include-recursion", `include cycle: ${cycle}`, node.workflow);
