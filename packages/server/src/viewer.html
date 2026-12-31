@@ -1389,6 +1389,8 @@ function iframeLoaded(iframe) {
   const style = doc.createElement("style");
   style.textContent = MARK_CSS;
   doc.head.append(style);
+  // for a file that sets no colours; any sooner, the frame would be white on a dark page as it loads
+  iframe.style.background = "#fff";
   toldRoot = doc.documentElement.dataset.theme ? null : doc.documentElement;
   passTheme();
   doc.addEventListener("selectionchange", scheduleSelection);
@@ -1657,7 +1659,7 @@ function docView(reply) {
     iframe.id = "htmlFrame";
     iframe.src = reply.raw;
     iframe.title = reply.path;
-    iframe.style.cssText = "width:100%;height:70vh;border:0;background:#fff";
+    iframe.style.cssText = "width:100%;height:70vh;border:0";
     iframe.addEventListener("load", () => iframeLoaded(iframe));
     frame.append(chrome, iframe);
     awaitOpening(frame, iframe, reply.path, "load");

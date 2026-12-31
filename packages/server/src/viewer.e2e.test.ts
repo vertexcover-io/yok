@@ -780,6 +780,36 @@ describe("viewer in a browser", () => {
     await becomes(colours.inFrame, "dark");
   }, 30000);
 
+  test("on a dark page, the Artifacts frame shows no white while an HTML file is on its way, and is white behind a file that sets no colours from its first words, before its last picture has come", async () => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    writeFileSync(
+      join(runDir, "artifacts", "mock.html"),
+      "<!doctype html><p>A plain page</p><img src='https://pictures.example/late.png'>",
+    );
+    const [file, picture] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    await page.route(/mock\.html/, async (route) => {
+      if (route.request().resourceType() === "document") await file.promise;
+      await route.continue();
+    });
+    await page.route("https://pictures.example/**", async (route) => {
+      await picture.promise;
+      await route.abort();
+    });
+    await page.goto(`${url}#artifacts/design.md`);
+    await filePage.isOpen("design.md");
+    await page.goto(`${url}#artifacts/mock.html`);
+    const opening = page.locator(".html-frame .opening");
+    await opening.waitFor();
+    await becomes(colours.seenInFrame, "dark", 1000);
+    file.resolve();
+    await page.frameLocator("#htmlFrame").getByText("A plain page").waitFor();
+    await becomes(colours.seenInFrame, "light");
+    await expectPage(opening).toBeVisible();
+    picture.resolve();
+    await filePage.frameReady();
+    await becomes(colours.seenInFrame, "light");
+  }, 30000);
+
   const flowOf = (body: string): string => `flowchart LR\n  ${body}`;
   const styleOf = (css: string): string => `%%{init: {${css}}}%%\n${flowOf("A --> B")}`;
   // What each of these diagrams would ask an outside server for, were it drawn.

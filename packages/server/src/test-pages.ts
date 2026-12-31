@@ -87,6 +87,22 @@ export const colours = {
       const [red = 0] = getComputedStyle(document.body).backgroundColor.match(/\d+/g) ?? [];
       return Number(red) > 127 ? "light" : "dark";
     }),
+  // the colour a person sees low in the frame, under the words of a short file
+  seenInFrame: async (): Promise<string> => {
+    const png = (await page.locator("#htmlFrame").screenshot()).toString("base64");
+    return page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const drawn = canvas.getContext("2d");
+      drawn?.drawImage(image, 0, 0);
+      const [red = 0] = drawn?.getImageData(image.width / 2, image.height / 2, 1, 1).data ?? [];
+      return red > 127 ? "light" : "dark";
+    }, png);
+  },
   // the same for the file open in a frame on Artifacts
   inFrame: (): Promise<string> =>
     page.locator("#htmlFrame").evaluate((frame) => {
