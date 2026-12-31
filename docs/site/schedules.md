@@ -56,7 +56,7 @@ trigger:
       Leave major versions alone, and list them in the pull request.
 ```
 
-You find a pull request waiting on Monday morning. Any other workflow yok ships can be scheduled the same way.
+You find a pull request waiting on Monday morning. The run [stays on it](./life-of-a-run.md#while-it-waits-for-the-merge) until you merge it. Any other workflow yok ships can be scheduled the same way.
 
 ## Sum up yesterday every morning
 
@@ -124,8 +124,8 @@ On a good night the `explain` step is skipped, so the run costs little. On a ser
 
 ## Good to know
 
-- **Nobody is asked anything.** Designs and plans are [approved automatically](./unattended-runs.md), and a run that needs a person fails.
-- **It skips a turn** when the last run is still going.
+- **Nobody is asked anything.** Designs and plans are [approved automatically](./unattended-runs.md), and a run that needs a person fails. A check that keeps failing on its pull request is left, and named there.
+- **It skips a turn** when the last run is still going. A run that only waits for its merge does not count.
 - **After a sleep,** only the latest missed turn runs, and none that is over 6 hours late.
 - `yok trigger log morning-digest` shows the last 20 turns, and why any was skipped or failed.
 - `yok trigger rm morning-digest` turns it off.

@@ -68,7 +68,7 @@ yok init
 yok run quick --prompt "Rename the Save button to Save changes"
 ```
 
-yok opens the agent in your terminal and the run's page in your browser. When it is done, you have a pull request.
+yok opens the agent in your terminal and the run's page in your browser. You get a pull request, and the run stays on it until you merge.
 
 > [!NOTE]
 > The agent runs on your machine, as you. [What a run can touch](https://yok.vertexcover.io/what-a-run-can-touch).

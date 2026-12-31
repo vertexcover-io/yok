@@ -14,3 +14,4 @@ Source: review of `packages/core/src/stages/baseline.ts`, PR #142.
 
 **Occurrences:**
 - 2026-12-03 · PR #119: `IGitHost`'s methods (`find`, `open`, `view`, `edit`) didn't say they act on a pull request, so `host.find(branch)` was unclear where it was called; its types `Note` and `Discussion` used GitLab's words for what GitHub and Bitbucket call comments and review threads
+- 2026-12-27 · wait-for-merge plan: `mayGiveWork` did not say it reads the login's permission on the repo; the user asked for a name that does

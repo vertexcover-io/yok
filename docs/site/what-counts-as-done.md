@@ -97,6 +97,9 @@ What happens at that number is also the workflow's choice. In the `task` workflo
 |---|---|---|
 | review, then fix | 2 passes | The run goes on. The findings still open stay in the review report. |
 | QA, then fix | 4 rounds | The run goes on and opens the pull request, which says QA ended `FAIL`. The bugs stay in the QA report. |
+| wait for the merge, then a round on the pull request | 50 rounds | The run fails. The pull request stays open. |
+
+A round on the pull request has rules of its own. It makes one commit and one push, next to a merge of the base branch when there was a conflict, and never force-pushes. It pushes nothing when the pull request has been merged or closed meanwhile. A bot gets three rounds in a row; after that its comments are left alone until a person comments.
 
 A loop you write fails at its limit, unless its condition says to carry on.
 
