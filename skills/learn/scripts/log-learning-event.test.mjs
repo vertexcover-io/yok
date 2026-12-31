@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { runDirOf } from "@yok/sdk";
+import { writeAutoReply } from "@yok/sdk/internal";
 import { seedRuns } from "../../../packages/cli/src/test-runs.ts";
 import {
   buildEvent,
@@ -239,6 +240,61 @@ test("only what the user said and the agent wrote or ran is searchable, minus ca
   );
 });
 
+const QUESTION = "The plan retries inside each job. Approve it?";
+
+// A call and its result as Claude Code stores them: the result's text repeats the question.
+const askedAndAnswered = (toolUseResult, name = "AskUserQuestion") =>
+  [
+    {
+      type: "assistant",
+      uuid: "ask",
+      message: {
+        content: [
+          { type: "tool_use", id: "q1", name, input: { questions: [{ question: QUESTION }] } },
+        ],
+      },
+    },
+    {
+      type: "user",
+      uuid: "answer",
+      message: {
+        content: [{ type: "tool_result", tool_use_id: "q1", content: `"${QUESTION}"="…"` }],
+      },
+      toolUseResult,
+    },
+  ]
+    .map((record) => JSON.stringify(record))
+    .join("\n");
+
+test("a correction given as the answer to a question, or in its notes, is found", () => {
+  const messages = parseTranscript(
+    askedAndAnswered({
+      answers: { [QUESTION]: "Revise: retries go in the job runner" },
+      annotations: { [QUESTION]: { notes: "one place for backoff" } },
+    }),
+  );
+  for (const said of ["retries go in the job runner", "one place for backoff"]) {
+    assert.deepEqual(resolveEvidence(messages, "retries inside each job", said), {
+      ids: { evidenceFromMessage: "ask", evidenceToMessage: "answer" },
+      missing: [],
+    });
+  }
+});
+
+test("the agent's question, yok's automatic reply and another tool's output are never the user's words", () => {
+  const reply = writeAutoReply(30);
+  const cases = [
+    [askedAndAnswered({ answers: { [QUESTION]: "Revise" } }), "retries inside each job"],
+    [askedAndAnswered({ answers: { [QUESTION]: reply } }), reply],
+    [askedAndAnswered({ answers: { [QUESTION]: "from a file" } }, "Read"), "from a file"],
+    [askedAndAnswered("User rejected tool use"), "User rejected tool use"],
+  ];
+  for (const [raw, quote] of cases) {
+    const { missing } = resolveEvidence(parseTranscript(raw), "", quote);
+    assert.deepEqual(missing, ["evidenceTo was not found"], quote);
+  }
+});
+
 const evidenceCases = [
   [
     "ignores case and spacing",
@@ -337,6 +393,8 @@ const logInRun = async (sessions, env = {}) => {
       CLAUDE_CONFIG_DIR: "/nowhere",
       YOK_HOME: home,
       YOK_RUN_ID: "r-1",
+      CLAUDE_CODE_SESSION_ID: "",
+      CODEX_THREAD_ID: "",
       ...env,
     },
   });
@@ -353,13 +411,30 @@ test("SC415: without a session id, the event goes under after-compact, the sessi
   assert.equal(existsSync(eventsFile(cwd, "first")), false);
 });
 
-test("SC416: without a session id, a run with no linked session and no run at all are both refused", async () => {
+test("SC416: without a session id, a run with no linked session is refused, and so is no run and no agent session", async () => {
   const none = await logInRun([]);
   assert.equal(none.ran.status, 1);
   assert.match(none.ran.stderr, /no agent session linked/);
   const outside = await logInRun([{ agent: "claude", sessionId: "s1" }], { YOK_RUN_ID: "" });
   assert.equal(outside.ran.status, 1);
-  assert.match(outside.ran.stderr, /learn works only in a yok run/);
+  assert.match(outside.ran.stderr, /no yok run and no agent session/);
+});
+
+for (const variable of ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]) {
+  test(`without a session id or a run, the event goes under the session in ${variable}`, async () => {
+    const { cwd, ran } = await logInRun([], { YOK_RUN_ID: "", [variable]: "current" });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(readEvents(eventsFile(cwd, "current")).length, 1);
+  });
+}
+
+test("a run id that names no run is refused, even in an agent session", async () => {
+  const { cwd, ran } = await logInRun([], {
+    YOK_RUN_ID: "gone",
+    CLAUDE_CODE_SESSION_ID: "current",
+  });
+  assert.equal(ran.status, 1);
+  assert.equal(existsSync(eventsFile(cwd, "current")), false);
 });
 
 test("buildEvent: generated fields win over the input's, snippets become message ids and eventId is a UUID", () => {

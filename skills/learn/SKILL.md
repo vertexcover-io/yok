@@ -1,6 +1,6 @@
 ---
 name: learn
-description: "Turns corrections the user made, and the questions QA could not settle, into short learnings in docs/learnings/, after the user agrees how each should read, and records every proposal. Runs as the pipeline's learn stage right after planning and again after QA and the pull request, and whenever the user runs /yok:learn (with or without the rule) in a yok run or says \"add a learning\" or \"remember that…\". Reads what the user said since the last learn pass. Not for one-off steering about one task, PR review comments, or architecture decisions (that is adr)."
+description: "Turns corrections the user made, and the questions QA could not settle, into short learnings in docs/learnings/, after the user agrees how each should read, and records every proposal. Runs as the pipeline's learn stage right after planning and again after QA and the pull request, and whenever the user runs /yok:learn (with or without the rule), in a yok run or in any other session, or says \"add a learning\" or \"remember that…\". Reads what the user said since the last learn pass. Not for one-off steering about one task, PR review comments, or architecture decisions (that is adr)."
 summary: |-
   Name each learning that was written, or say that nothing was, and why.
   For example:
@@ -45,9 +45,9 @@ they want; with none, look at everything since the last pass.
 |---|---|
 | `needsRule` | QA's open items from its last output: differences that no screen decision and no frame settles. Only the learn stage that runs after the QA loop and the pull request gets it. Missing or empty means no items. |
 
-**Only in a yok run.** Learn reads the run's log to know which sessions to look at and where the
-last pass stopped. When `$YOK_RUN_ID` is not set, say in one line that learn works only in a yok
-run, and stop.
+**In a yok run or outside one.** With `$YOK_RUN_ID` set, the run's log says which sessions to look
+at and where the last pass stopped. With it unset, a pass covers the current session from its start.
+The steps are the same for both, except where they say otherwise.
 
 **When the run's `learning` policy is off,** the learn stage finishes at once with an empty
 output, as the run's policies file says. A learn the user started with `/yok:learn` runs as
@@ -65,8 +65,8 @@ whole pass.
 
 When the user gave the rule, skip the script: that rule is the only candidate.
 
-Otherwise run `candidates` with no arguments. It lists the run's sessions, starting after the last
-pass's mark. It reads Claude Code transcripts only:
+Otherwise run `candidates` with no arguments. In a run it lists the run's sessions, starting
+after the last pass's mark; outside one, the current session. It reads Claude Code transcripts only:
 in another agent, or when it prints no session, work from this conversation, and ask the user what
 they corrected if it isn't clear. Run as a subagent, you cannot see that conversation: ask the user
 what they corrected.
@@ -152,10 +152,10 @@ correctly in a different one.
 
 ## 5. Ask the user
 
-Prepare every candidate first (steps 2 to 4), then ask about them together: one `AskUserQuestion`
+Prepare every candidate first (steps 2 to 4), then ask about them together: one question call
 holding up to 4 questions, one per candidate, so the user answers them on one screen. With more than
-4, ask the rest in a second call. Each question has the fix options, plus `Reject` (the tool adds
-"Other" itself). Where `AskUserQuestion` isn't available, ask in plain text, numbered, with the same
+4, ask the rest in a second call. Each question has the fix options, plus `Reject`, and lets the
+user write their own answer. With no question tool, ask in plain text, numbered, with the same
 choices.
 
 The question may come a while after the correction, so open each one with one line of context:
@@ -175,7 +175,8 @@ fix first") or moved on without answering, nothing is approved: ask again when t
 
 ## 6. Write it
 
-Read [references/learning-format.md](references/learning-format.md) and copy its template exactly:
+Read the `learning-format` reference (`yok orchestrate skill ref learn.learning-format`) and copy its
+template exactly:
 frontmatter with `signal`, `paths` (inline list), `tags` and `strength`, then `# <title>`, a body of a
 few sentences, `**Occurrences:**` and `**Stale when:**` with a concrete condition a later cleanup can
 check. Save it as `docs/learnings/<kebab-title>.md` and add its line to `docs/learnings/index.md`.
@@ -201,14 +202,15 @@ EOF
 
 SESSION_ID is the session the `candidates` list showed the correction under. When it showed none
 (the user stated the rule, or the agent's transcripts can't be read), leave SESSION_ID out: the
-script uses the run's current session.
+script uses the run's current session, or outside a run the agent's own.
 
 Every event has `trigger` (`manual`/`auto`) and `whyTriggered` (one sentence: what in the session
 made this a candidate). An item from QA came from no exchange, and `qa-items` says what its event
 carries. Every other event has the two ends of the exchange it came from, each a few words copied
 character for character from one message (not from tool output, not a paraphrase):
-- `evidenceTo`: from the user's correction, the first time they made it. When the user stated the
-  rule with `/yok:learn <rule>` and nothing was corrected, it is from that message.
+- `evidenceTo`: from the user's correction, the first time they made it: a message, or their own
+  words in an `ANSWER`. When the user stated the rule with `/yok:learn <rule>` and nothing was
+  corrected, it is from that message.
 - `evidenceFrom`: from your own message or tool call (code you wrote or a command you ran counts)
   that they corrected. Never the user's words. Leave it out only for a rule the user stated with
   nothing corrected.
@@ -245,8 +247,10 @@ One line per candidate: what happened, and the file written or updated.
 
 ## 9. Mark the pass
 
-Record that everything said so far was looked at, so the next pass starts after it. Do this even
-when there were no candidates:
+**Outside a run, skip this step:** there is no log to mark.
+
+In a run, record that everything said so far was looked at, so the next pass starts after it. Do
+this even when there were no candidates:
 
 ```bash
 yok orchestrate emit learning.reviewed --source learn --payload '{}'

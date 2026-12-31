@@ -28,7 +28,7 @@ references:
     description: >-
       Every check, its severity, and the reasoning behind it. Work it top to bottom in step 2.
   check:
-    path: scripts/check.py
+    path: scripts/check.ts
     description: The script that runs the mechanical checks. A script, not a rubric.
 ---
 
@@ -57,7 +57,7 @@ attention there.
 ## Step 1 — deterministic pass
 
 ```bash
-python3 "$(yok orchestrate skill ref --path skill-audit.check)" "PATH" --json
+yok orchestrate skill run skill-audit.check "PATH" --json
 ```
 
 Exit code 1 means a blocker fired; the JSON is complete either way. Those findings are settled:

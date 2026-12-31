@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { readRunSessions, requireRun } from "@yok/sdk";
+import { isAutoReply, pickRun, processEnv, readRunSessions } from "@yok/sdk";
 import { PLUGIN, readPlugin } from "./plugin.mjs";
 import { parseRecords } from "./transcript.mjs";
 
@@ -63,13 +63,17 @@ export const skillVersion = (manifestPath) => {
 };
 
 // The run's current session is the last one linked to it: yok links each session the run starts
-// and each one a context step replaces, for every agent.
-const currentRunSessionId = async () => {
-  const run = await requireRun({
-    env: process.env,
-    cwd: process.cwd(),
-  });
-  if (!run.ok) throw new Error(`learn works only in a yok run: ${run.error}`);
+// and each one a context step replaces, for every agent. Outside a run it is the one the agent
+// names in its environment.
+const currentSessionId = async () => {
+  const run = await pickRun({ cwd: process.cwd() });
+  if (!run.ok) throw new Error(run.error);
+  if (run.value === undefined) {
+    const { CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID } = processEnv();
+    const current = CLAUDE_CODE_SESSION_ID || CODEX_THREAD_ID;
+    if (!current) throw new Error("no yok run and no agent session: pass SESSION_ID");
+    return current;
+  }
   const sessionId = (await readRunSessions(run.value)).at(-1)?.sessionId;
   if (sessionId === undefined) throw new Error("the run has no agent session linked");
   return sessionId;
@@ -94,33 +98,56 @@ const stringsIn = (value) => {
   return [];
 };
 
-// What the user said and what the agent wrote or ran. Thinking, tool output, injected skill text
-// and compaction summaries are left out, and so are calls to this script, whose heredoc repeats
-// both snippets.
-const searchableText = (record) => {
+const blocksOf = (record, type) => {
+  const content = record.message?.content;
+  return Array.isArray(content) ? content.filter((block) => block.type === type) : [];
+};
+
+// What the user picked or wrote for each question, and their notes. It comes from the structured
+// result, since the result's text repeats the agent's question beside the answer.
+const answerTexts = (record, questionIds) => {
+  if (!blocksOf(record, "tool_result").some((block) => questionIds.has(block.tool_use_id)))
+    return [];
+  const { answers, annotations } = record.toolUseResult ?? {};
+  return stringsIn([
+    answers,
+    Object.values(annotations ?? {}).map((annotation) => annotation?.notes),
+  ]).filter((text) => !isAutoReply(text));
+};
+
+// What the user said and what the agent wrote or ran. Thinking, tool output other than the
+// user's answers, injected skill text and compaction summaries are left out, and so are calls to
+// this script, whose heredoc repeats both snippets.
+const searchableText = (record, questionIds) => {
   if (record.type !== "user" && record.type !== "assistant") return null;
   if (record.isMeta || record.isCompactSummary || !record.uuid) return null;
   const content = record.message?.content;
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return null;
-  const text = content
-    .flatMap((block) => {
-      if (block.type === "text") return [block.text];
-      if (block.type !== "tool_use" || String(block.input?.command).includes("log-learning-event"))
-        return [];
-      return stringsIn(block.input);
-    })
-    .join("\n");
-  return text || null;
+  const said = content.flatMap((block) => {
+    if (block.type === "text") return [block.text];
+    if (block.type !== "tool_use" || String(block.input?.command).includes("log-learning-event"))
+      return [];
+    return stringsIn(block.input);
+  });
+  return [...said, ...answerTexts(record, questionIds)].join("\n") || null;
 };
 
-export const parseTranscript = (raw) =>
-  parseRecords(raw).flatMap((record) => {
-    const text = searchableText(record);
+export const parseTranscript = (raw) => {
+  const records = parseRecords(raw);
+  const questionIds = new Set(
+    records
+      .flatMap((record) => blocksOf(record, "tool_use"))
+      .filter((block) => block.name === "AskUserQuestion")
+      .map((block) => block.id),
+  );
+  return records.flatMap((record) => {
+    const text = searchableText(record, questionIds);
     return text
       ? [{ uuid: record.uuid, byUser: record.type === "user", text: normalize(text) }]
       : [];
   });
+};
 
 // The exchange ends at the first message from the user with the `to` snippet (the correction) and
 // starts at the agent's last message with the `from` snippet before it (the mistake it corrected).
@@ -246,7 +273,7 @@ export const logEvent = (raw, sessionId, { env = process.env, cwd = process.cwd(
 // Node before 24.2 has no import.meta.main, so the file's own path decides there.
 export const main = async (argv) => {
   try {
-    const sessionId = argv[0] || (await currentRunSessionId());
+    const sessionId = argv[0] || (await currentSessionId());
     console.log(`logged to ${logEvent(readFileSync(0, "utf8"), sessionId)}`);
     return 0;
   } catch (error) {
