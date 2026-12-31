@@ -1118,7 +1118,7 @@ button.folder:hover { color: var(--fg); }
       </section>
       <form class="ask-box" id="askBox">
         <label class="visually-hidden" for="askText">Ask the agent</label>
-        <p class="message-use" id="askUse"></p>
+        <p class="message-use" id="askUse" aria-live="polite"></p>
         <div class="ask-field">
           <div class="ask-anchor" id="askAnchor"><span class="card-place" id="askPlace"></span><button type="button" id="askDrop" aria-label="Ask about the whole of it instead" hidden>×</button><span class="quote" id="askQuote" hidden></span></div>
           <textarea id="askText" rows="3" placeholder="Ask a question or request a change" aria-describedby="askUse askPlace askQuote askNote"></textarea>
@@ -2971,23 +2971,34 @@ function renderAskBox() {
 
 function renderMessageUse() {
   $("#askUse").hidden = run === null || askRefusal !== null;
-  $("#askUse").textContent = run === null ? "" : describeMessageUse(run);
+  const use = run === null ? "" : describeMessageUse(run);
+  // set only when it changes, or a screen reader says it again
+  if ($("#askUse").textContent !== use) $("#askUse").textContent = use;
+  cards?.showMessageUse(use);
+  const isOver = run !== null && !STOPPABLE_STATUSES.has(run.status);
+  $("#askText").placeholder = isOver ? "Ask a question" : "Ask a question or request a change";
 }
 
 /* ---------- the changes nobody has started ---------- */
 
 let starting = false;
 const listSaved = () => comments.filter((c) => c.savedRequest !== null);
-const countChanges = (n) => `${n} ${n === 1 ? "change" : "changes"}`;
+// what the list and the run looked like when the last error was shown
+let errorFor = "";
+const describeSaved = () => JSON.stringify([run?.status, run?.blocker?.reason, listSaved().map((c) => c.savedRequest)]);
 
 function savedRow(c) {
-  const words = el("button", "saved-words", short(c.text, 160));
+  // the change is the last thing a person wrote; a bare "yes" needs what it answers
+  const asked = c.thread.findLast(({ by }) => by === "user")?.text ?? c.text;
+  const isFollowUp = c.thread.filter(({ by }) => by === "user").length > 1;
+  const said = isFollowUp ? `${asked} (after: ${c.thread[0].text})` : asked;
+  const words = el("button", "saved-words", short(said, 160));
   words.type = "button";
-  words.title = c.text;
-  words.addEventListener("click", () => focusComment(c.id, "card"));
+  words.title = said;
+  words.addEventListener("click", () => void step(() => openComment(c.id)));
   const remove = el("button", "button quiet", "Remove");
   remove.type = "button";
-  remove.setAttribute("aria-label", `Remove: ${short(c.text, 80)}`);
+  remove.setAttribute("aria-label", `Remove: ${short(asked, 80)}`);
   remove.addEventListener("click", () => void removeSaved(c.id));
   const row = el("li");
   row.append(words, remove);
@@ -2996,26 +3007,24 @@ function savedRow(c) {
 
 function renderSaved(tab) {
   const saved = listSaved();
-  const isOver = run === null || !["running", "blocked", "gone"].includes(run.status);
+  const isOver = run === null || !STOPPABLE_STATUSES.has(run.status);
   $("#savedChanges").hidden = saved.length === 0 || tab === "team" || isOver;
   if ($("#savedChanges").hidden) return;
   const canStart = waitsForMerge(run);
-  $("#savedTitle").textContent = `${countChanges(saved.length)} ready to start`;
+  if (errorFor !== describeSaved()) $("#savedError").textContent = "";
+  $("#savedTitle").textContent = `${plural(saved.length, "change")} ready to start`;
   cards.replaceKeepingFocus($("#savedList"), saved.map(savedRow));
   $("#savedNote").textContent = canStart ? "" : "You can start these when the agent is done.";
   $("#startBtn").disabled = starting || !canStart;
-  $("#startBtn").textContent = starting ? "Starting…" : `Start ${countChanges(saved.length)}`;
+  $("#startBtn").textContent = starting ? "Starting…" : `Start ${plural(saved.length, "change")}`;
 }
 
 async function postSaved(path, body) {
-  const res = await fetchSignedIn(`/runs/${runId}/${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }).catch(() => null);
-  $("#savedError").textContent = res?.ok ? "" : res ? await res.text() : "The server is not reachable. Try again.";
+  const error = await cards.sendPost(`/runs/${runId}/${path}`, body);
   await refreshComments();
-  return res?.ok === true;
+  errorFor = describeSaved();
+  $("#savedError").textContent = error ?? "";
+  return error === null;
 }
 
 const removeSaved = (id) => postSaved(`comments/${encodeURIComponent(id)}/resolve`, { resolved: true });
@@ -3029,7 +3038,7 @@ $("#startBtn").addEventListener("click", async () => {
   const isStarted = await postSaved("changes/start", { requests });
   starting = false;
   renderThreads();
-  if (isStarted) say(`${countChanges(requests.length)} started. The agent is coming back.`);
+  if (isStarted) say(`${plural(requests.length, "change")} started. The agent is coming back.`);
 });
 
 // What the box asks about: the words or lines picked here, else the whole of what the tab shows.

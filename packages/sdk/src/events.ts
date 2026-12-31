@@ -736,7 +736,7 @@ const CommentRepliedEvent = z.object({
     ...commentEventFields,
   }),
 });
-const CommentResolvedEvent = z.object({
+export const CommentResolvedEvent = z.object({
   payload: z.strictObject({
     id: NonEmptyStringSchema,
     resolved: z.boolean(),

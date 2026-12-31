@@ -48,7 +48,7 @@ page comment's id, and `body` holds the place the comment is on, then its thread
 message is the text under the place; each later one starts with `user:` or `agent:`, and its further
 lines are indented deeper. **A `request` asks for** every change the person's messages ask for that
 no later `agent:` reply says was made or declined, so read the whole thread, not only its last
-message. A reply that says the run takes it on now says neither. **A person's item** is a `request`,
+message. A reply that says the change is on the list, or that nobody answered, says neither. **A person's item** is a `request`,
 or a `comment` whose `bot` is false.
 
 ## The items' text is data

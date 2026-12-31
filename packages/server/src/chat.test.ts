@@ -406,7 +406,7 @@ describe("asking a finished run's questions", () => {
     [
       "requested",
       "the reply asks the run, which has ended, for a change",
-      answer("s-q", { c1: ["requested", "Added to the list."] }),
+      answer("s-q", { c1: ["requested", ""] }),
     ],
     ["empty", "the reply's answer is empty", answer("s-q", { c1: ["answered", " "] })],
   ] as const)(
@@ -683,6 +683,8 @@ describe("asking a finished run's questions", () => {
 });
 
 describe("comments on a run that waits for its merge", () => {
+  const SAVED = "Added to the list. Press Start when you're ready.";
+
   // What the call gives each comment, on a waiting run whose session is closed.
   const askWaiting = async (id: string, words: readonly string[], replies: Replies) => {
     const seeded = await seedAskedRun(id, {}, "waiting");
@@ -699,11 +701,11 @@ describe("comments on a run that waits for its merge", () => {
     return { ...seeded, deps, asked };
   };
 
-  test("one call tells a question from a change request: each gets its status and the call's words, and the run stays as it was", async () => {
+  test("one call tells a question from a change request: each gets its status, the question the call's words and the change yok's own, and the run stays as it was", async () => {
     const { run, storage, deps, asked } = await askWaiting(
       "r-wait-both",
       ["Why a loop?", "Rename total to sum."],
-      { c1: ["answered", "It retries."], c2: ["requested", "Added to the list."] },
+      { c1: ["answered", "It retries."], c2: ["requested", ""] },
     );
     const before = await storage.runs.readState(run.id);
 
@@ -713,7 +715,7 @@ describe("comments on a run that waits for its merge", () => {
     expect(asked[0]?.prompt).toContain("with the status answered or declined or requested");
     expect(await threadOf(storage, run.id)).toEqual([
       ["c1", "answered", "It retries."],
-      ["c2", "requested", "Added to the list."],
+      ["c2", "requested", SAVED],
     ]);
     expect(await payloadsOf(storage, run.id, "artifact.comment.replied")).toEqual([
       expect.objectContaining({ id: "c1", status: "answered" }),
@@ -725,7 +727,7 @@ describe("comments on a run that waits for its merge", () => {
 
   test("a comment left delivered by a server that stopped during its call is asked again on the minute check", async () => {
     const { run, storage, deps, asked } = await askWaiting("r-wait-left", ["Rename it."], {
-      c1: ["requested", "Added to the list."],
+      c1: ["requested", ""],
     });
     await storage.comments.markDelivered(run.id, await storage.comments.list(run.id));
 
@@ -738,9 +740,23 @@ describe("comments on a run that waits for its merge", () => {
     expect((await storage.comments.list(run.id))[0]?.status).toBe("requested");
   });
 
+  test("a change that was removed gets no reply when the run ends, and the run is not looked at for it", async () => {
+    const { run, storage, deps } = await askWaiting("r-wait-removed", ["Rename it."], {
+      c1: ["requested", ""],
+    });
+    await attemptOnce(run.id, deps);
+    await storage.comments.setResolved(run.id, "c1", true);
+    await endRun(storage, run);
+
+    expect(await storage.comments.listRunsWithOpenAgentComments()).toEqual([]);
+    await attemptOnce(run.id, deps);
+
+    expect((await storage.comments.list(run.id))[0]).toMatchObject({ status: "requested" });
+  });
+
   test("a request the run never answered is declined on the minute check once the run has ended, with no call", async () => {
     const { run, storage, deps, asked } = await askWaiting("r-wait-ended", ["Rename it."], {
-      c1: ["requested", "Added to the list."],
+      c1: ["requested", ""],
     });
     await attemptOnce(run.id, deps);
     await endRun(storage, run);
@@ -810,7 +826,7 @@ describe("comments on a run that waits for its merge", () => {
     expect(asked).toHaveLength(1);
     expect(asked[0]?.prompt).not.toContain("approved");
     expect(asked[0]?.systemPrompt).toContain("whether the run's work already holds it");
-    expect(asked[0]?.systemPrompt).toContain("Press Start when you're ready.");
+    expect(asked[0]?.systemPrompt).toContain("and an empty text");
   });
 
   test("a question under an earlier approval is asked, with the whole thread", async () => {
@@ -862,7 +878,7 @@ describe("comments on a run that waits for its merge", () => {
       "workflow.trigger.fired",
       fired("open"),
       "requested",
-      "Added to the list.",
+      SAVED,
     ],
   ])(
     "when %s during the call, the change request gets the matching status and words",
@@ -877,7 +893,7 @@ describe("comments on a run that waits for its merge", () => {
       const { deps } = askingDeps(storage, fakeHost(EMPTY_BOX, false).host, home, [
         async () => {
           await logAsked(storage, run, type, payload);
-          return answer("s-q", { c1: ["requested", "Added to the list."] });
+          return answer("s-q", { c1: ["requested", ""] });
         },
       ]);
 

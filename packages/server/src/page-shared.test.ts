@@ -710,6 +710,15 @@ describe("a run's one status", () => {
     ["completed", null, FINISHED],
     ["failed", null, FINISHED],
     ["cancelled", null, FINISHED],
+    ["starting", null, "The agent is starting. It will see your message soon."],
+    [
+      "blocked",
+      BLOCKERS["usage-limit"],
+      "The agent is paused and goes on by itself. It sees your message then.",
+    ],
+    ["blocked", BLOCKERS.stuck, "The agent stopped. Your message goes to its session."],
+    ["unreadable", null, ""],
+    ["missing", null, ""],
     ["gone", null, "The agent isn't running. It sees your message once the run is resumed."],
   ] as const)(
     "what a message does on a run that is %s, blocked by %p",

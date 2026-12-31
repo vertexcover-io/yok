@@ -95,7 +95,7 @@ import {
 import { renderPage } from "./page-frame.ts";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
-import { buildRequestId, sortUnsentRequests } from "./pr-watch.ts";
+import { buildRequestId, listSavedRequestIds } from "./pr-watch.ts";
 import { publicOrigin } from "./protocol.ts";
 import RUNS_HTML from "./runs.html" with { type: "text" };
 import VIEWER_HTML from "./viewer.html" with { type: "text" };
@@ -663,7 +663,7 @@ const commentsBody = async (
   ]);
   const read = (path: string) => readWords(page, path);
   const placed = await placeComments({ ...deps, readWords: read }, page, comments);
-  const saved = new Set(sortUnsentRequests(comments, events).saved.map(buildRequestId));
+  const saved = listSavedRequestIds(comments, events);
   return {
     comments: placed.map((comment) => {
       const request = buildRequestId(comment);
@@ -1049,7 +1049,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
           deps.storage.comments.list(id),
           deps.storage.runs.readEvents(id),
         ]);
-        const saved = new Set(sortUnsentRequests(comments, events).saved.map(buildRequestId));
+        const saved = listSavedRequestIds(comments, events);
         if (requests.some((request) => !saved.has(request))) {
           return c.text("The list changed. Check it, then press Start again.", 409);
         }

@@ -21,6 +21,7 @@ import type {
 } from "@yok/sdk";
 import {
   appendRunEvent,
+  CommentResolvedEvent,
   describeThread,
   findTriggerWait,
   loadRunGitHubEnv,
@@ -86,8 +87,8 @@ const summarizePullRequests = (snapshots: readonly PRSnapshot[]): PullRequestUpd
 
 type DecisionInput = Readonly<{
   snapshots: readonly PRSnapshot[];
-  // the comments on the run's page whose change a person started and that were not sent yet
-  requests: readonly PageComment[];
+  // the changes a person started on the run's page and that were not sent yet
+  requests: readonly StartedRequest[];
   // the run's log so far
   events: readonly Event[];
   settings: TriggerSettings;
@@ -137,25 +138,43 @@ const findRequestPosition = ({ thread }: PageComment): number =>
 export const buildRequestId = (comment: PageComment): string =>
   `request ${comment.id} ${findRequestPosition(comment)}`;
 
-const buildRequestItem = (comment: PageComment): NewItem => {
+// It counts as written when it was started: that is when a person set the run to work.
+const buildRequestItem = ({ comment, startedAt }: StartedRequest): NewItem => {
   const position = findRequestPosition(comment);
   const id = buildRequestId(comment);
   const body = describeThread({ ...comment, thread: comment.thread.slice(0, position + 1) });
   return {
     item: { type: "request", id, comment: comment.id, body },
-    at: comment.thread[position]?.at ?? null,
+    at: startedAt,
   };
 };
 
+// startedAt: when a person pressed Start on the change the comment asks for
+type StartedRequest = Readonly<{ comment: PageComment; startedAt: string }>;
 type UnsentRequests = Readonly<{
-  started: readonly PageComment[];
+  started: readonly StartedRequest[];
   saved: readonly PageComment[];
 }>;
+
+// When the change a comment asks for was started; resolving the thread takes the press back.
+const findStart = (comment: PageComment, events: readonly Event[]): string | undefined => {
+  const last = events.findLast(({ type, payload }) => {
+    if (type === "artifact.comment.started") {
+      return RequestsStartedEvent.parse({ payload }).payload.requests.includes(
+        buildRequestId(comment),
+      );
+    }
+    if (type !== "artifact.comment.resolved") return false;
+    const { id, resolved } = CommentResolvedEvent.parse({ payload }).payload;
+    return id === comment.id && resolved;
+  });
+  return last?.type === "artifact.comment.started" ? last.ts : undefined;
+};
 
 // The changes asked for on the run's page that no update held yet. Resolving a thread withdraws its
 // request until a reply reopens it.
 // Started: a person pressed Start on them, so they may wake the run; the saved ones wait for that.
-export const sortUnsentRequests = (
+const sortUnsentRequests = (
   comments: readonly PageComment[],
   events: readonly Event[],
 ): UnsentRequests => {
@@ -163,17 +182,22 @@ export const sortUnsentRequests = (
     (comment) => comment.status === "requested" && comment.resolvedAt === undefined,
   );
   const sent = listSentIds(events);
-  const pressed = new Set(
-    events
-      .filter((event) => event.type === "artifact.comment.started")
-      .flatMap((event) => RequestsStartedEvent.parse(event).payload.requests),
-  );
-  const unsent = requested.filter((comment) => !sent.has(buildRequestId(comment)));
+  const unsent = requested
+    .filter((comment) => !sent.has(buildRequestId(comment)))
+    .map((comment) => ({ comment, startedAt: findStart(comment, events) }));
   return {
-    started: unsent.filter((comment) => pressed.has(buildRequestId(comment))),
-    saved: unsent.filter((comment) => !pressed.has(buildRequestId(comment))),
+    started: unsent.flatMap(({ comment, startedAt }) =>
+      startedAt === undefined ? [] : [{ comment, startedAt }],
+    ),
+    saved: unsent.flatMap(({ comment, startedAt }) => (startedAt === undefined ? [comment] : [])),
   };
 };
+
+// The changes the page lists, and the only ones Start takes.
+export const listSavedRequestIds = (
+  comments: readonly PageComment[],
+  events: readonly Event[],
+): ReadonlySet<string> => new Set(sortUnsentRequests(comments, events).saved.map(buildRequestId));
 
 const readUnsentRequests = async (runId: string, storage: IStorage): Promise<UnsentRequests> => {
   const comments = await storage.comments.list(runId);
@@ -426,7 +450,12 @@ const endWait = async (
 ): Promise<Result<unknown, LaunchError>> => {
   if (update.state !== "open") {
     const { started, saved } = await readUnsentRequests(run.id, deps.storage);
-    await declineComments(run, [...started, ...saved], closedReason(update.state), deps);
+    await declineComments(
+      run,
+      [...started.map(({ comment }) => comment), ...saved],
+      closedReason(update.state),
+      deps,
+    );
   }
   if (update.state === "closed") {
     unwrap(await storeFiredUpdate(deps.storage, run, nodeRunId, update));

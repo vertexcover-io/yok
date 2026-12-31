@@ -1602,6 +1602,46 @@ describe("a run's page", () => {
         "You can start these when the agent is done.",
       );
       await expectPage(savedChanges.start()).toBeDisabled();
+
+      await askQuestion(app, woken, {
+        toolUseId: "tu1",
+        questions: [{ question: "Keep the name?", options: ["Yes", "No"] }],
+      });
+      await expectPage(agentPanel.use()).toHaveText(
+        "The agent asked you a question. It sees your message after you answer.",
+      );
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a saved change is listed by what its last message asks, opens the document it is on, and an error of Start goes once the list changes",
+    async () => {
+      const app = await start({ answer: sortComments });
+      const run = await addRunWaitingForMerge(app);
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      await agentPanel.ask("Is total the right name?");
+      const card = agentPanel.card("Is total the right name?");
+      await card.filter({ hasText: "Yes." }).waitFor();
+      await agentPanel.reply("Is total the right name?", "Rename it to sum");
+      const row = "Rename it to sum (after: Is total the right name?)";
+      await expectPage(savedChanges.words()).toHaveText([row]);
+
+      await runPage.openTab("Overview");
+      await expectPage(card).toBeHidden();
+      await savedChanges.words().click();
+      await card.waitFor();
+      expect(new URL(page.url()).hash).toBe("#artifacts/design.md");
+
+      const refusal = "The list changed. Check it, then press Start again.";
+      await page.route("**/changes/start", (route) =>
+        route.fulfill({ status: 409, body: refusal }),
+      );
+      await savedChanges.start().click();
+      await expectPage(savedChanges.error()).toHaveText(refusal);
+      await agentPanel.ask("Rename the file");
+      await expectPage(savedChanges.title()).toHaveText("2 changes ready to start");
+      await expectPage(savedChanges.error()).toBeHidden();
     },
     JOURNEY_MS,
   );

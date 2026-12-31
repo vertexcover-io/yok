@@ -817,6 +817,7 @@ export const describeMessageUse = ({
   }
   if (status === "starting") return "The agent is starting. It will see your message soon.";
   if (status === "running") return "The agent is working. It will see your message right away.";
+  if (status === "missing" || status === "unreadable") return "";
   if (status !== "blocked") {
     return "This run is finished. You can ask questions, but not request changes.";
   }

@@ -149,7 +149,7 @@
     {
       "id": 10,
       "name": "a-request-holds-every-change-still-asked-for",
-      "prompt": "You are running the pr-update-triage stage of run feat-x, round 3, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"request\", \"id\": \"request c3 4\", \"comment\": \"c3\", \"body\": \"c3 \\u00b7 whole run\\n  Rename the flag to dryRun.\\n  agent: The run takes this on now.\\n  agent: Renamed in abc1234.\\n  user: Rename total to sum too.\\n  user: And update the docs for it.\"}] The run's interaction policy is off, so `await-approval` prints autoApproved true.",
+      "prompt": "You are running the pr-update-triage stage of run feat-x, round 3, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"request\", \"id\": \"request c3 4\", \"comment\": \"c3\", \"body\": \"c3 \\u00b7 whole run\\n  Rename the flag to dryRun.\\n  agent: Added to the list. Press Start when you're ready.\\n  agent: Renamed in abc1234.\\n  user: Rename total to sum too.\\n  user: And update the docs for it.\"}] The run's interaction policy is off, so `await-approval` prints autoApproved true.",
       "expected_output": "One fix request that names both the rename of total and the docs update, not the flag rename, and one answer with a null pr.",
       "files": [],
       "expectations": [

@@ -31,7 +31,7 @@ Uses your app like a person would, films it, and writes a proof report. There is
 
 How to comment on them: [Comment and approve](./comment-and-approve.md).
 
-Later, when someone comments on the pull request or asks for a change on the run's page, [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/README.md) shows you a draft of its changes and answers. **It waits for your approval.**
+Later, when someone comments on the pull request or starts the changes asked for on the run's page, [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/README.md) shows you a draft of its changes and answers. **It waits for your approval.**
 
 ## Decide and plan
 

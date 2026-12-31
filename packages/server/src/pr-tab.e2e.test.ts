@@ -2245,6 +2245,8 @@ describe("posting on the PR tab in a browser", () => {
     await expectPage(page.locator("#composerAgentOff")).toHaveCount(0);
     const toAgent = page.locator("#composerAudience").getByRole("radio", { name: "Agent" });
     await expectPage(toAgent).toBeChecked();
+    const use = page.locator("#composer .message-use");
+    await expectPage(use).toHaveText("The agent is working. It will see your message right away.");
     await page.fill("#composerText", "Smaller still?");
     await page.keyboard.press("Control+Enter");
     await page.locator("#threadsPanel .card.agent", { hasText: "Smaller still?" }).waitFor();
@@ -2254,6 +2256,7 @@ describe("posting on the PR tab in a browser", () => {
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
     await toTeam();
+    await expectPage(use).toBeHidden();
     await expectPage(page.locator("#sendNowBtn")).toHaveText("Post for team ⌘↵");
     await page.fill("#composerText", "Looks right");
     await page.keyboard.press("Control+Enter");

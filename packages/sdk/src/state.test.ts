@@ -263,6 +263,7 @@ describe("emitRunEvent", () => {
     ["orchestrate.done", {}],
     ["hooks.session-start.called", {}],
     ["artifact.updated", { artifactId: "a1", metadata: { head: "b" } }],
+    ["artifact.comment.started", { requests: ["request c1 0"] }],
   ])("SC8: refuses the engine-owned %s and leaves the log untouched", async (type, payload) => {
     const { run, storage } = await runWithHandlers({});
 

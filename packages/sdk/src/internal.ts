@@ -46,6 +46,7 @@ export {
   CommentFieldsSchema,
   type CommentPlace,
   CommentPlaceSchema,
+  CommentResolvedEvent,
   CommentStatusSchema,
   type DoneStatus,
   DoneStatusSchema,

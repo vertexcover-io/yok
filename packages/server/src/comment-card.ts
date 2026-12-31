@@ -219,7 +219,7 @@ const post = async (url: string, body: unknown): Promise<PostResult> => {
     if (res.ok) return { ok: true, res };
     return { ok: false, error: (await res.text()) || `the server answered ${res.status}` };
   } catch {
-    return { ok: false, error: "the yok server did not answer; press Send again" };
+    return { ok: false, error: "the yok server did not answer; try again" };
   }
 };
 
@@ -267,6 +267,12 @@ export type ComposerParts = Readonly<{
 }>;
 
 let closeOpenComposer: (() => void) | null = null;
+
+// Says in an open box what happens to a comment for the agent now, as the run moves on.
+export const showMessageUse = (use: string): void => {
+  const line = document.querySelector(`#${COMPOSER_ID} .message-use`);
+  if (line !== null) line.textContent = use;
+};
 
 export const isComposerOpen = (): boolean => closeOpenComposer !== null;
 // A box whose post is out stays, to show why the post failed.

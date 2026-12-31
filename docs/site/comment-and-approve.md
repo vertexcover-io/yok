@@ -29,7 +29,7 @@ Some steps wait for your OK, such as [design](./skills.md#design) and [planning]
 
 You can also type `approve` in the agent's terminal.
 
-When someone comments on [the pull request a run waits on](./ask-for-changes.md#on-the-pull-request), or asks for a change on the run's page, the agent writes a draft first: the change it will make for each comment, and the exact words it will post. Nothing is pushed or posted until you approve it. Comment on the draft to change either.
+When someone comments on [the pull request a run waits on](./ask-for-changes.md#on-the-pull-request), or starts the changes asked for on the run's page, the agent writes a draft first: the change it will make for each comment, and the exact words it will post. Nothing is pushed or posted until you approve it. Comment on the draft to change either.
 
 > [!NOTE]
 > When a run [asks no questions](./unattended-runs.md), these are approved automatically. You can still comment and ask the agent anything here.

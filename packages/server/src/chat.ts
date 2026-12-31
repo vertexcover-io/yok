@@ -34,6 +34,7 @@ import {
 
 export const FOLDER_GONE = "asking after the run is off: this run's folder is gone";
 export const NO_ANSWER = "no answer was given";
+const SAVED_REPLY = "Added to the list. Press Start when you're ready.";
 export const RUN_ENDED = "Not done: the run ended first.";
 export const closedReason = (state: PullRequestUpdate["state"]): string =>
   `Not done: the pull request was ${state} first.`;
@@ -55,7 +56,7 @@ const WAITING_RULES = [
   "Decide for each comment whether it asks a question or asks for a change to the run's work:",
   "- It asks a question: answer it, with the status `answered`.",
   "- It asks for a change: first check the diff for whether the run's work already holds it, since an earlier comment may have been acted on with no reply. If it does, say where, and give it the status `answered`.",
-  '- It asks for a change the work does not hold: give it the status `requested`, and exactly this text: "Added to the list. Press Start when you\'re ready." A person starts the change later, so never say that it is made or begun. When it asks a question too, answer that first, in the same text.',
+  "- It asks for a change the work does not hold: give it the status `requested`, and an empty text: yok itself tells the person that the change is saved until they press Start. When it asks a question too, the text is the answer to that alone. Never say that the change is made or begun.",
   "- You cannot tell which: answer it, ask whether the person wants the change made, and give it the status `answered`. Their yes on the same thread then asks for the change.",
   "- It can be neither answered nor taken on: say why, with the status `declined`.",
   "",
@@ -92,8 +93,11 @@ const readAnswers = (
   const answers = parsed.success ? parsed.data.answers : [];
   return new Map(
     answers
-      .filter((a) => a.text.trim() !== "")
-      .map(({ id, status, text }) => [id, { status, text }]),
+      .filter((a) => a.text.trim() !== "" || a.status === "requested")
+      .map(({ id, status, text }) => [
+        id,
+        { status, text: status === "requested" ? `${text}\n\n${SAVED_REPLY}`.trim() : text },
+      ]),
   );
 };
 
@@ -153,6 +157,11 @@ export const declineComments = (
 ): Promise<void> =>
   postReplies(run, comments, { answers: new Map(), otherwise, sessions: [] }, deps);
 
+const RepliedStatus = z.object({
+  id: z.string(),
+  by: z.string(),
+  status: z.string().optional(),
+});
 const RepliedSessions = z.object({
   sessions: z.array(z.object({ sessionId: z.string() })).optional(),
 });
@@ -237,6 +246,26 @@ const findMissedReason = async (
   return hasRunEnded(await readStateOrNull(deps.storage, runId)) ? RUN_ENDED : null;
 };
 
+// What a follow-up on a saved change is told when the call gives it no answer: the change stands, so
+// a call that failed takes nothing off the list.
+const keepSaved = (
+  asked: readonly Comment[],
+  events: readonly Event[],
+): ReadonlyMap<string, AgentReply> => {
+  const statuses = new Map(
+    events
+      .filter((event) => event.type === "artifact.comment.replied")
+      .map((event) => RepliedStatus.parse(event.payload))
+      .filter(({ by }) => by === "agent")
+      .map(({ id, status }) => [id, status]),
+  );
+  return new Map(
+    asked
+      .filter(({ id }) => statuses.get(id) === "requested")
+      .map(({ id }) => [id, { status: "requested", text: NO_ANSWER }]),
+  );
+};
+
 // Marks the questions delivered, asks them, and posts what came back.
 const askQuestions = async (
   run: WorkflowRun & RunRef,
@@ -262,7 +291,8 @@ const askQuestions = async (
   );
   if (!result.ok) {
     deps.log.error({ runId: run.id, err: result.error }, "a run's questions not answered");
-    await declineComments(run, asked, NO_ANSWER, deps);
+    const kept = { answers: keepSaved(asked, events), otherwise: NO_ANSWER, sessions: [] };
+    await postReplies(run, asked, kept, deps);
     return { kind: "failed", reason: `the ${agent} call gave no answer` };
   }
   const session = { agent, sessionId: result.sessionId };
@@ -271,7 +301,7 @@ const askQuestions = async (
   const read = readAnswers(result.output, listStatuses(hasRunEnded(state)));
   const missed = await findMissedReason(run.id, events.length, deps);
   const answers = new Map(
-    [...read].map(([id, reply]): [string, AgentReply] =>
+    [...keepSaved(asked, events), ...read].map(([id, reply]): [string, AgentReply] =>
       missed !== null && reply.status === "requested"
         ? [id, { status: "declined", text: missed }]
         : [id, reply],
@@ -295,7 +325,9 @@ export const deliverQuestions = async (
   // run's own agent, which may still answer until its terminal closes.
   const runAgentGone = !(await isAgentAlive(run, deps.host));
   if (hasRunEnded(state) && runAgentGone) {
-    const unanswered = comments.filter((c) => c.status === "requested");
+    const unanswered = comments.filter(
+      (c) => c.status === "requested" && c.resolvedAt === undefined,
+    );
     await declineComments(named, unanswered, RUN_ENDED, deps);
   }
   const isLeft = (c: Comment): boolean =>
