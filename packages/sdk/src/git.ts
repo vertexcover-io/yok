@@ -148,11 +148,13 @@ export const createGit = (
       return code === 0 ? { ok: true, value: undefined } : { ok: false, error: stderr.trim() };
     },
 
+    // --no-track: git would make a branch started from origin/main track it, and a run pushes to
+    // the branch it tracks.
     addWorktree: async (cwd, worktree) => {
       const args =
         worktree.base === undefined
           ? ["worktree", "add", worktree.path, worktree.branch]
-          : ["worktree", "add", "-b", worktree.branch, worktree.path, worktree.base];
+          : ["worktree", "add", "--no-track", "-b", worktree.branch, worktree.path, worktree.base];
       const { code, stderr } = await run(cwd, args);
       return code === 0 ? { ok: true, value: undefined } : { ok: false, error: stderr.trim() };
     },

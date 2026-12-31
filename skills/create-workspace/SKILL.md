@@ -11,7 +11,7 @@ summary: |-
     Branch: saved-cards, from main
     Path: .worktrees/saved-cards
 mode: inline
-allowed-tools: [Bash]
+allowed-tools: [Bash, Read]
 tier: fast
 inputs:
   description: Spec name, and optionally the request text, base branch and repo list.
