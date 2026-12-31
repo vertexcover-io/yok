@@ -3,8 +3,8 @@ name: skill-audit
 description: >
   Audit one agent skill against a rubric covering description, structure, integrity, test
   coverage, security, content, convention and cost, then write a report plus machine-readable
-  findings. Runs as the audit step of the skill workflow, after skill-author; the skill-fix step
-  after it fixes what it finds.
+  findings. Runs as the audit step of the create-skill workflow, after skill-author; the
+  skill-fix step after it fixes what it finds.
 summary: |-
   Say whether the skill is ready to use and the number of rounds, then count the findings by
   severity and give the worst one.
@@ -76,7 +76,7 @@ anything marked `[script]`.
 
 Section 10 applies only to a yok stage; for any other skill it is not applicable.
 
-In a run, T5, T6 and T7 are not applicable: the skill workflow writes evals but never runs them,
+In a run, T5, T6 and T7 are not applicable: the create-skill workflow writes evals but never runs them,
 so no review in it can measure a baseline, compare models or compare versions. Record them as
 not applicable.
 

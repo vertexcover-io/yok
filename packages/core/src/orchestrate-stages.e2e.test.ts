@@ -643,6 +643,72 @@ describe("SC26: the task workflow's ticket-fetcher stage", () => {
   });
 });
 
+describe("the shipped create-skill workflow", () => {
+  const CREATE_SKILL = readFileSync(
+    join(import.meta.dir, "..", "..", "..", "workflows", "create-skill.yaml"),
+    "utf8",
+  );
+
+  // Drives a run to its end with a clean audit; returns the input each stage was given, in order.
+  const stagesOf = async (inputs: Readonly<Record<string, string>>) => {
+    const { repo, home } = await startedRun(
+      CREATE_SKILL,
+      {},
+      { inputs },
+      { env: { YOK_SKILLS_DIR: undefined } },
+    );
+    const report = "artifacts/skill-audit/round-1.md";
+    mkdirSync(join(runDirOf(repo, "feat-x"), "artifacts", "skill-audit"), { recursive: true });
+    writeFileSync(join(runDirOf(repo, "feat-x"), report), "# clean");
+    const outputs: Readonly<Record<string, unknown>> = {
+      "create-workspace": WORKSPACE,
+      "skill-author": { name: "notes", path: "/work/feat-x/.claude/skills/notes" },
+      "skill-audit": { clean: true, report, findings: [] },
+    };
+    const step = (args: readonly string[]) => orchestrate(repo, home, args);
+    const seen: [string, unknown][] = [];
+    for (;;) {
+      const reply = parseStep(step(["next", "--run", "feat-x"]).stdout);
+      if (reply.nodeId === undefined) return { seen, reply };
+      seen.push([reply.nodeId, reply.input]);
+      const output = JSON.stringify(outputs[reply.nodeId] ?? "Done.");
+      const artifact =
+        reply.nodeId === "skill-audit" ? ["--artifact", fileArtifact("skill-audit", report)] : [];
+      const args = ["--run", "feat-x", "--summary", "Did it.", "--output", output, ...artifact];
+      const done = step(["done", reply.nodeRunId, ...args]);
+      expect(done.stderr).toBe("");
+    }
+  };
+  const WORKSPACE = {
+    layout: "mono",
+    branch: "feat-x",
+    workspaceDir: "/work/feat-x",
+    repos: [{ name: "app", worktreeDir: "/work/feat-x" }],
+  };
+  const prompt = "Write a skill that takes notes";
+
+  test("a project skill is written in the run's own worktree, audited, committed and opened as a pull request", async () => {
+    const { seen, reply } = await stagesOf({ prompt });
+
+    expect(seen).toEqual([
+      ["create-workspace", { request: prompt }],
+      ["skill-author", expect.objectContaining({ prompt, workspace: WORKSPACE, scope: "project" })],
+      ["skill-audit", expect.objectContaining({ path: "/work/feat-x/.claude/skills/notes" })],
+      ["commit", { workspace: WORKSPACE }],
+      ["pr", { workspace: WORKSPACE, task: prompt }],
+    ]);
+    expect(reply).toMatchObject({ status: "completed" });
+  }, 30_000);
+
+  test("a skill for the home folder is written and audited with no worktree, commit or pull request", async () => {
+    const { seen, reply } = await stagesOf({ prompt, scope: "user" });
+
+    expect(seen.map(([id]) => id)).toEqual(["skill-author", "skill-audit"]);
+    expect(seen[0]?.[1]).toMatchObject({ workspace: null, scope: "user" });
+    expect(reply).toMatchObject({ status: "completed" });
+  }, 30_000);
+});
+
 describe("SC26: orchestrate statusline", () => {
   const runWithRunningNode = async () => {
     const repo = tempRepo();

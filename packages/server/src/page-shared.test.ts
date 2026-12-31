@@ -540,10 +540,18 @@ test.each([
 });
 
 test("workflows stand in yok's own order, with a project's after them by name", () => {
-  const names = ["flows/b.yaml", "pr-fix", "flows/a.yaml", "task", "skill", "regression", "quick"];
+  const names = [
+    "flows/b.yaml",
+    "pr-fix",
+    "flows/a.yaml",
+    "task",
+    "create-skill",
+    "regression",
+    "quick",
+  ];
   expect(orderWorkflows(names.map((workflow) => ({ workflow }))).map((w) => w.workflow)).toEqual([
     ...["task", "quick", "pr-fix", "regression"],
-    ...["flows/a.yaml", "flows/b.yaml", "skill"],
+    ...["create-skill", "flows/a.yaml", "flows/b.yaml"],
   ]);
 });
 
