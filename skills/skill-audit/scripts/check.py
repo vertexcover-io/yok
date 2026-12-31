@@ -260,8 +260,8 @@ class Checker:
             if p.name != "SKILL.md" and ".git" not in p.parts and not is_test_data(p.relative_to(self.root))
         }
 
-    def check_references(self, body: str):
-        top = mentioned_md(body)
+    def check_references(self, body: str, declared: str):
+        top = mentioned_md(body) | cited_by_name(body, declared)
         ref_files = sorted(self.reference_files())
         for path in ref_files:
             rel = path.relative_to(self.root).as_posix()
@@ -272,7 +272,9 @@ class Checker:
                 self.add("N4", "convention", "undescriptive_filename", MINOR, rel, path.name,
                          "Name the file after its content, e.g. form_validation_rules.md.")
 
-            if path.name not in top:
+            # A README is for people; the agent never needs a way to it.
+            is_readme = path.name == "README.md"
+            if path.name not in top and not is_readme:
                 self.add("S2", "structure", "orphan_reference", MAJOR, rel, path.name,
                          "Link it directly from SKILL.md, or delete it.")
 
@@ -280,7 +282,7 @@ class Checker:
             # in any form. The source side stays link-only — a reference naming CLAUDE.md in
             # prose is not declaring a second level of references.
             for nested in MD_LINK.findall(text):
-                if Path(nested).name not in top:
+                if Path(nested).name not in top and not is_readme:
                     self.add("S2", "structure", "nested_reference", MAJOR, rel, nested,
                              "Keep references one level deep; nested files get partially read.")
 
@@ -363,7 +365,7 @@ class Checker:
         fm, body, offset = self.check_frontmatter(raw)
         self.check_body(body, offset)
         self.check_fences(body, "SKILL.md", offset)
-        self.check_references(body)
+        self.check_references(body, fm.get("references", ""))
         self.check_tests()
         self.check_scripts()
         self.check_tools(fm, body)
@@ -488,6 +490,15 @@ def mentioned_md(text: str) -> set[str]:
     names = {Path(p).name for p in MD_LINK.findall(text)}
     names |= {Path(raw).name for raw in MD_MENTION.findall(URL.sub(" ", text))}
     return names
+
+
+def cited_by_name(body: str, declared: str) -> set[str]:
+    """Basenames of the frontmatter `references` the body cites by name: `NAME` or SKILL.NAME."""
+    return {
+        Path(path).name
+        for name, path in re.findall(r"([\w-]+):\s+path:\s*(\S+)", declared)
+        if re.search(rf"(?:`|\w\.){re.escape(name)}(?![\w-])", body)
+    }
 
 
 def read(path: Path) -> str:
