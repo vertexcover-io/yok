@@ -8,6 +8,7 @@ import * as sdkInternal from "@yok/sdk/internal";
 import { memoryStorage } from "@yok/sdk/internal";
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import { questionGuard, questionNotice, recordGuard } from "../hooks/pre-tool-use.ts";
+import { linkSession } from "../hooks/session-start.ts";
 import { continueWorkflow } from "../hooks/stop.ts";
 import { initializeRun, nextStep } from "../runs.ts";
 import { agentAdapters } from "./index.ts";
@@ -108,6 +109,40 @@ describe("piAdapter.stop", () => {
     expect(JSON.parse(blocked ?? "")).toEqual({ decision: "block", reason: "keep going" });
     expect(allowed).toBe("");
     expect(seen[0]).toEqual(["pi", "s1"]);
+  });
+});
+
+describe("piAdapter.sessionStart", () => {
+  test("SC9742: the inbox pi's extension reports is stored with the session, and a compaction that reports none keeps it", async () => {
+    const { deps } = await openPiRun();
+    const start = async (input: Readonly<Record<string, string>>) => {
+      const stdin = JSON.stringify({ session_id: "s1", ...input });
+      await piAdapter.sessionStart?.(stdin, deps, linkSession);
+      return (await deps.storage.runs.findRun("r-1"))?.sessions;
+    };
+    const linked = [{ agent: "pi" as const, sessionId: "s1", inbox: "/tmp/yok-pi-1/inbox.sock" }];
+
+    expect(await start({ source: "startup", inbox: "/tmp/yok-pi-1/inbox.sock" })).toEqual(linked);
+    expect(await start({ source: "compact" })).toEqual(linked);
+  });
+
+  test("defects-5: a reload stores pi's new inbox, and is not recorded as another session start", async () => {
+    const { deps } = await openPiRun();
+    const start = (source: string, inbox: string) =>
+      piAdapter.sessionStart?.(
+        JSON.stringify({ session_id: "s1", source, inbox }),
+        deps,
+        linkSession,
+      );
+
+    await start("startup", "/tmp/a.sock");
+    await start("reload", "/tmp/b.sock");
+
+    const sessions = [{ agent: "pi" as const, sessionId: "s1", inbox: "/tmp/b.sock" }];
+    expect((await deps.storage.runs.findRun("r-1"))?.sessions).toEqual(sessions);
+    const events = await deps.storage.runs.readEvents("r-1");
+    const starts = events.filter((e) => e.type === "hooks.session-start.called");
+    expect(starts.map((e) => e.payload)).toMatchObject([{ source: "startup" }]);
   });
 });
 

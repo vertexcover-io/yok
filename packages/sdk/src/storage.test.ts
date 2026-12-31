@@ -511,6 +511,26 @@ describe("runs, events and projects", () => {
     ]);
   });
 
+  test("SC9721: a session's inbox path is stored with it, and a new one replaces the old in place", async () => {
+    storage = memoryStorage();
+    await seedRun(storage);
+    const s1 = { agent: "claude", sessionId: "s1" } as const;
+    const later = { agent: "claude", sessionId: "s2" } as const;
+    const cases = [
+      ["a first path is stored", { ...s1, inbox: "/tmp/a.sock" }, "/tmp/a.sock"],
+      ["a new path replaces it", { ...s1, inbox: "/tmp/b.sock" }, "/tmp/b.sock"],
+      ["a link without a path keeps it", s1, "/tmp/b.sock"],
+    ] as const;
+    for (const [name, session, inbox] of cases) {
+      await storage.runs.linkSession("r-1", session);
+      await storage.runs.linkSession("r-1", later);
+      expect((await storage.runs.findRun("r-1"))?.sessions, name).toEqual([
+        { ...s1, inbox },
+        later,
+      ]);
+    }
+  });
+
   test("SC210: removing a run with two stored events takes the run and its events", async () => {
     storage = memoryStorage();
     await seedRun(storage);

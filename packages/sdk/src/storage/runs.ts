@@ -122,12 +122,17 @@ const linkSessionIn = (db: Db, runId: string, session: RunSession): void =>
       .get();
     if (run === undefined) return;
     const sessions = WorkflowRunSchema.shape.sessions.parse(run.sessions);
-    const linked = sessions.some(
+    const at = sessions.findIndex(
       (existing) => existing.agent === session.agent && existing.sessionId === session.sessionId,
     );
-    if (linked) return;
+    const linked = sessions[at];
+    const { inbox } = session;
+    if (linked !== undefined && (inbox === undefined || inbox === linked.inbox)) return;
     tx.update(tables.runs)
-      .set({ sessions: [...sessions, session] })
+      .set({
+        sessions:
+          linked === undefined ? [...sessions, session] : sessions.with(at, { ...linked, inbox }),
+      })
       .where(eq(tables.runs.id, runId))
       .run();
   }, IMMEDIATE);
