@@ -335,39 +335,26 @@ test("SC1010: on the one port in server.port, /runs/view is the dashboard page a
   }
 });
 
-// Reads the stream until the next whole runs event and returns its data.
 type RunsEvent = { runs: { id: string }[] };
 
-const nextRunsEvent = async (
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-): Promise<RunsEvent> => {
-  const decoder = new TextDecoder();
-  let text = "";
-  for (;;) {
-    const match = /event: runs\ndata: (.*)\n\n/.exec(text);
-    if (match?.[1] !== undefined) return JSON.parse(match[1]) as RunsEvent;
-    const { value, done } = await reader.read();
-    if (done) throw new Error(`stream closed after: ${text}`);
-    text += decoder.decode(value, { stream: true });
-  }
-};
-
-test("SC1011: a dashboard /stream connection stays open through 11 idle seconds and delivers the next change", async () => {
+test("SC1011: a dashboard /stream socket stays open through 11 idle seconds and delivers the next change", async () => {
   const { home, server, origin } = await startedServer();
-  const controller = new AbortController();
   try {
-    const res = await fetch(`${origin}/stream`, { signal: controller.signal });
-    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-    expect((await nextRunsEvent(reader)).runs.map((run) => run.id)).toEqual(["r-1"]);
+    const socket = new WebSocket(`${origin.replace("http", "ws")}/stream`);
+    const received: Readonly<{ data: RunsEvent }>[] = [];
+    socket.addEventListener("message", ({ data }) => received.push(JSON.parse(String(data))));
 
     // Bun checks its 10-second idle limit in coarse ticks and cuts at about 12 seconds.
     await Bun.sleep(13_000);
     await withStorage(home, (storage) => seedRun(storage, namedRun("r-2")));
 
-    const next = await Promise.race([nextRunsEvent(reader), Bun.sleep(3_000).then(() => null)]);
-    expect(next?.runs.map((run) => run.id).sort()).toEqual(["r-1", "r-2"]);
+    for (let i = 0; i < 60 && received.length < 2; i++) await Bun.sleep(50);
+    expect(received.map(({ data }) => data.runs.map((run) => run.id).sort())).toEqual([
+      ["r-1"],
+      ["r-1", "r-2"],
+    ]);
+    expect(socket.readyState).toBe(WebSocket.OPEN);
   } finally {
-    controller.abort();
     await server.stop();
   }
 }, 30_000);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, rmSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   Blocker,
@@ -46,6 +46,7 @@ import {
   homePage,
   notices,
   questionForm,
+  reconnecting,
   runPage,
   runsPage,
   sessionsTab,
@@ -1137,6 +1138,106 @@ describe("Runs", () => {
       await runsPage.open(app.origin);
       await becomes(menus, { project: "shop", person: "", names: ["shop-asha", "shop-maya"] });
       expect(runsPage.query()).toBe("?project=shop");
+    },
+    JOURNEY_MS,
+  );
+});
+
+describe("live updates", () => {
+  test(
+    "a run opens in a ninth tab within 3 seconds while 8 tabs of the same browser are live on the runs list and on run pages",
+    async () => {
+      const app = await start();
+      const run = await addWaitingRun(app);
+      for (let count = 0; count < 4; count++) {
+        const list = await page.context().newPage();
+        await list.goto(`${app.origin}/runs`, { timeout: 5000 });
+        await expectPage(list.locator("#list .item")).toHaveCount(1);
+        const open = await page.context().newPage();
+        await open.goto(`${app.origin}/runs/${run.id}`, { timeout: 5000 });
+        await expectPage(open.locator("#runStatus .mark")).toBeVisible();
+      }
+
+      await page.goto(`${app.origin}/runs/${run.id}`, { timeout: 3000 });
+      await expectPage(runPage.status()).toHaveText("Blocked: approve plan.md", {
+        timeout: 3000,
+      });
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "each page says so while the server is down, comes back by itself once it is up, and shows what changed meanwhile",
+    async () => {
+      const app = await start();
+      const run = await addTestRun(app, {
+        name: "gift-cards",
+        project: "shop",
+        cwd: await addTestProject(app, "shop"),
+        live: true,
+        files: { "artifacts/plan.md": DESIGN },
+      });
+      const context = page.context();
+      const [home, runs, automations] = [
+        await context.newPage(),
+        await context.newPage(),
+        await context.newPage(),
+      ];
+      await home.goto(app.origin);
+      await runs.goto(`${app.origin}/runs`);
+      await automations.goto(`${app.origin}/automations`);
+      // a run's page says so beside the name of the open file
+      await runPage.open(app.origin, run.id, "#artifacts/plan.md");
+      await filePage.reads("Start small and grow.");
+      await expectPage(home.locator("#working .run-name")).toHaveText(["gift-cards"]);
+      await expectPage(runs.locator("#list .item")).toHaveCount(1);
+      const tabs = [home, runs, automations, page];
+      for (const tab of tabs) await expectPage(reconnecting(tab)).toBeHidden();
+
+      await app.goDown();
+      for (const tab of tabs) await expectPage(reconnecting(tab)).toBeVisible();
+      await addTestRun(app, {
+        name: "retry-bug",
+        project: "shop",
+        cwd: run.cwd,
+        live: true,
+        state: blockedOn(waitsFor("artifacts/plan.md")),
+      });
+      const ended = await appendRunEvent(
+        app.storage,
+        { id: run.id, cwd: run.cwd, name: "gift-cards" },
+        { type: "workflow.completed", source: "workflow", payload: {} },
+      );
+      expect(ended.ok).toBe(true);
+      const plan = join(runDirOf(run.cwd, "gift-cards"), "artifacts/plan.md");
+      writeFileSync(plan, `${DESIGN}\nWritten while the server was down.\n`);
+      app.comeBack();
+
+      for (const tab of tabs) await expectPage(reconnecting(tab)).toBeHidden({ timeout: 20_000 });
+      await expectPage(home.locator("#needs .run-name")).toHaveText(["retry-bug"]);
+      await expectPage(home.locator("#working .run-name")).toHaveCount(0);
+      await expectPage(runs.locator("#list .item")).toHaveCount(2);
+      await expectPage(automations.locator("#needsBadge")).toHaveText("1");
+      await expectPage(runPage.status()).toHaveText("Done");
+      await filePage.reads("Written while the server was down.");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "on a gated server, a page whose sign-in ended goes to /login once its connection drops",
+    async () => {
+      const app = await start({ gated: true });
+      const github = { id: 1, login: "asha" };
+      const asha = await seedUser(app.storage, { name: "Asha Rao", github });
+      const run = await addWaitingRun(app);
+      await app.signIn(asha);
+      await runPage.open(app.origin, run.id);
+      await page.context().clearCookies();
+      await app.goDown();
+      app.comeBack();
+
+      await page.waitForURL(`${app.origin}/login?next=%2Fruns%2F${run.id}`, { timeout: 20_000 });
     },
     JOURNEY_MS,
   );

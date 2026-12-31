@@ -245,7 +245,7 @@ describe("the run's terminal websocket", () => {
 });
 
 describe("a server stopped by a signal", () => {
-  test("it exits within a few seconds of SIGTERM while the runs-list stream, a run-page stream and a terminal socket are open", async () => {
+  test("it exits within a few seconds of SIGTERM while the runs-list, run-page and terminal sockets are open", async () => {
     const { home, socket } = await seedHome();
     const server = Bun.spawn(
       [
@@ -262,14 +262,15 @@ describe("a server stopped by a signal", () => {
     });
     await until(() => readPort(home) !== null, 10_000);
     const port = readPort(home) as number;
-    const readers = await Promise.all(
-      ["/stream", "/runs/r-1/stream"].map(async (path) => {
-        const reply = await fetch(`http://127.0.0.1:${port}${path}`);
-        const reader = (reply.body as ReadableStream<Uint8Array>).getReader();
-        await reader.read();
-        return reader;
-      }),
-    );
+    const live = ["/stream", "/runs/r-1/stream"].map((path) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
+      const listen = <E>(name: string) =>
+        new Promise<E>((resolve) =>
+          socket.addEventListener(name, (event) => resolve(event as E), { once: true }),
+        );
+      return { first: listen("message"), closed: listen<CloseEvent>("close") };
+    });
+    for (const { first } of live) await first;
     const client = connect(port, "r-1");
     await until(() => client.screen().includes("pane-ready"));
 
@@ -277,12 +278,7 @@ describe("a server stopped by a signal", () => {
 
     const code = await Promise.race([server.exited, Bun.sleep(5_000).then(() => "still running")]);
     expect(code).toBe(0);
-    expect((await client.closed).code).toBe(1001);
-    // A stream cut off instead of ended would make a read reject.
-    for (const reader of readers) {
-      let chunk = await reader.read();
-      while (!chunk.done) chunk = await reader.read();
-    }
+    for (const { closed } of [...live, client]) expect((await closed).code).toBe(1001);
   }, 30_000);
 
   test("a terminal socket still looking up its run when the server stops is closed with 1001, and the stop finishes", async () => {

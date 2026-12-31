@@ -21,9 +21,9 @@ import {
   fakeHost,
   git,
   gitOrigin,
-  type SseEvent,
+  type LiveEvent,
+  liveReader,
   seedPullRequestRun,
-  sseReader,
   writeTree,
 } from "./fake-host.ts";
 import { viewerRoutes } from "./viewer.ts";
@@ -395,7 +395,7 @@ describe("the changes event of a run's stream", () => {
       changesEveryMs: EVERY_MS,
     };
     const app = new Hono().route("/", viewerRoutes(deps)).route("/", changesRoutes(deps));
-    const openPage = async () => sseReader(await app.request(`/runs/${id}/stream`));
+    const openPage = () => liveReader(app, `/runs/${id}/stream`);
     const emit = async (event: Parameters<typeof appendRunEvent>[2]): Promise<void> => {
       const added = await appendRunEvent(storage, { ...run, name: id }, event);
       if (!added.ok) throw new Error(added.error);
@@ -403,9 +403,9 @@ describe("the changes event of a run's stream", () => {
     return { id, app, storage, openPage, emit };
   };
 
-  type ChangesEvent = SseEvent & Readonly<{ data: ChangesSummary }>;
-  const isChanges = (event: SseEvent): event is ChangesEvent => event.event === "changes";
-  const changesOf = (sse: ReturnType<typeof sseReader>): readonly ChangesSummary[] =>
+  type ChangesEvent = LiveEvent & Readonly<{ data: ChangesSummary }>;
+  const isChanges = (event: LiveEvent): event is ChangesEvent => event.event === "changes";
+  const changesOf = (sse: Awaited<ReturnType<typeof liveReader>>): readonly ChangesSummary[] =>
     sse.seen.filter(isChanges).map(({ data }) => data);
   const waitUntil = async (check: () => boolean): Promise<void> => {
     for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(25);

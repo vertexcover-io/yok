@@ -44,7 +44,6 @@ import {
 } from "@yok/sdk/internal";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
-import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import * as z from "zod";
 import { listActivity, listActors, listJustAnswered } from "./activity.ts";
 import type { Vars } from "./api.ts";
@@ -70,10 +69,13 @@ import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import HIGHLIGHT_WORKER_JS from "./generated/highlight-worker.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import LIVE_JS from "./generated/live.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import QUESTION_FORM_JS from "./generated/question-form.js" with { type: "text" };
 import HOME_HTML from "./home.html" with { type: "text" };
+import { type LiveStream, streamLive } from "./live-stream.ts";
 import {
   findViewedRun,
   foldRounds,
@@ -713,12 +715,12 @@ const fileStamps = async (
 const sameStamp = (a: Stamp | undefined, b: Stamp): boolean =>
   a !== undefined && a.mtimeMs === b.mtimeMs && a.size === b.size;
 
-const sendEvent = (stream: SSEStreamingApi, event: string, data: unknown) =>
-  stream.writeSSE({ event, data: JSON.stringify(data) });
+const sendEvent = (stream: LiveStream, event: string, data: unknown) =>
+  stream.send(event, JSON.stringify(data));
 
 // Sends the event only when its JSON differs from the last one sent under that name.
 const sendChanged = async (
-  stream: SSEStreamingApi,
+  stream: LiveStream,
   sent: Map<string, string>,
   event: string,
   data: unknown,
@@ -726,7 +728,7 @@ const sendChanged = async (
   const json = JSON.stringify(data);
   if (sent.get(event) === json) return;
   sent.set(event, json);
-  await stream.writeSSE({ event, data: json });
+  await stream.send(event, json);
 };
 
 const hasPastRounds = (nodeRuns: State["nodeRuns"]): boolean =>
@@ -752,7 +754,7 @@ const readRounds = (
 };
 
 const streamRun = async (
-  stream: SSEStreamingApi,
+  stream: LiveStream,
   deps: ViewerDeps,
   id: string,
   you: string | null,
@@ -767,10 +769,10 @@ const streamRun = async (
     seq: -1,
     byLoop: undefined,
   };
-  while (!stream.aborted && !deps.stopping.aborted) {
+  while (!stream.isClosed() && !deps.stopping.aborted) {
     const page = await findViewedRun(deps.storage, id);
     if (page.kind === "missing") {
-      await stream.sleep(deps.pollMs ?? POLL_MS);
+      await Bun.sleep(deps.pollMs ?? POLL_MS);
       continue;
     }
     const runFiles = await readRunFiles(deps.storage, page.run);
@@ -811,21 +813,21 @@ const streamRun = async (
       sent.set("plain comments", plain);
       await sendEvent(stream, "comments", withEntryHtml(comments));
     }
-    await stream.sleep(deps.pollMs ?? POLL_MS);
+    await Bun.sleep(deps.pollMs ?? POLL_MS);
   }
 };
 
-const streamRuns = async (stream: SSEStreamingApi, deps: ViewerDeps): Promise<void> => {
+const streamRuns = async (stream: LiveStream, deps: ViewerDeps): Promise<void> => {
   let sent = "";
-  while (!stream.aborted && !deps.stopping.aborted) {
+  while (!stream.isClosed() && !deps.stopping.aborted) {
     const json = JSON.stringify({
       runs: await listRunSummaries(deps.storage, deps.host),
     });
     if (json !== sent) {
       sent = json;
-      await stream.writeSSE({ event: "runs", data: json });
+      await stream.send("runs", json);
     }
-    await stream.sleep(deps.pollMs ?? POLL_MS);
+    await Bun.sleep(deps.pollMs ?? POLL_MS);
   }
 };
 
@@ -835,13 +837,16 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/", (c) => c.html(renderPage(HOME_PAGE, "home", deps.gated)))
     .get("/runs", (c) => c.html(renderPage(RUNS_PAGE, "runs", deps.gated)))
     .get("/automations", (c) => c.html(renderPage(AUTOMATIONS_PAGE, "automations", deps.gated)))
-    .get("/stream", (c) => streamSSE(c, (stream) => streamRuns(stream, deps)))
+    .get("/stream", (c) => streamLive(c, deps, (stream) => streamRuns(stream, deps)))
     .get("/runs/:id", (c) => c.html(renderPage(VIEWER_PAGE, "runs", deps.gated)))
     .get("/assets/anchor.js", (c) =>
       c.body(ANCHOR_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
     .get("/assets/shared.js", (c) =>
       c.body(SHARED_JS, 200, { "content-type": "text/javascript; charset=utf-8" }),
+    )
+    .get("/assets/live.js", (c) =>
+      c.body(LIVE_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
     .get("/assets/pr-page.js", (c) =>
       c.body(PR_PAGE_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
@@ -872,7 +877,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       const id = c.req.param("id");
       if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
       const you = c.get("caller")?.userId ?? null;
-      return streamSSE(c, (stream) => streamRun(stream, deps, id, you));
+      return streamLive(c, deps, (stream) => streamRun(stream, deps, id, you));
     })
     // What the Sessions tab shows of a log, with its text rendered. The API's log route has it whole.
     .get("/runs/:id/sessions/:sid/log", async (c) => {

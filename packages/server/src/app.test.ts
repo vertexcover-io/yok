@@ -71,9 +71,9 @@ import {
   fakePane,
   fakeProvider,
   fakePullRequests,
+  liveReader,
   seedState,
   seedUser,
-  sseReader,
   seedRun as storeRun,
 } from "./fake-host.ts";
 import { hashToken, sessionSecret, signValue } from "./identity.ts";
@@ -1352,6 +1352,7 @@ describe("what a browser may keep", () => {
     "/",
     "/runs/r-1",
     "/assets/shared.js",
+    "/assets/live.js",
     "/assets/pr-page.js",
     "/api/runs",
     "/runs/r-1/files",
@@ -1387,17 +1388,15 @@ describe("what a browser may keep", () => {
     expect(new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(packed)))).toBe(whole);
   });
 
-  test("a live stream starts at once, neither held for a tag nor compressed", async () => {
+  test("a live stream starts at once", async () => {
     const { app } = await rootApp("yok.example.com");
     for (const [path, event] of [
       ["/stream", "runs"],
       ["/runs/r-1/stream", "files"],
     ] as const) {
-      const res = await send(app, "GET", path, LOCAL);
-      expect([res.headers.get("etag"), res.headers.get("content-encoding")]).toEqual([null, null]);
-      const sse = sseReader(res);
-      await sse.waitFor((e) => e.event === event, 2000);
-      await sse.close();
+      const reader = await liveReader(app, path, LOCAL);
+      await reader.waitFor((e) => e.event === event, 2000);
+      await reader.close();
     }
   });
 });
@@ -1879,14 +1878,18 @@ describe("createRoot caller gate", () => {
 
   // The upgrade request as a browser sends it, over a real listener, since app.request cannot
   // upgrade. It reports how the server answered: a plain reply (the refusal) or the upgrade.
-  const upgrade = async (app: ReturnType<typeof createRoot>, headers: Record<string, string>) => {
+  const upgrade = async (
+    app: ReturnType<typeof createRoot>,
+    path: string,
+    headers: Record<string, string>,
+  ) => {
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: app.fetch, websocket });
     try {
       return await new Promise<"upgraded" | number>((resolve, reject) => {
         const req = httpRequest({
           host: "127.0.0.1",
           port: server.port,
-          path: "/api/runs/r-1/terminal",
+          path,
           headers: {
             host: DOMAIN,
             connection: "Upgrade",
@@ -1916,11 +1919,21 @@ describe("createRoot caller gate", () => {
       (cookie: Readonly<{ cookie: string }>) => ({ ...cookie, origin: SIGNED_IN.origin }),
       "upgraded",
     ],
-  ] as const)("SC8: a terminal websocket upgrade %s", async (_label, headersFor, outcome) => {
-    const { app, cookie } = await gatedRoot();
+    [
+      "from another site's page is answered 403, signed in or not",
+      (cookie: Readonly<{ cookie: string }>) => ({ ...cookie, origin: "https://evil.example" }),
+      403,
+    ],
+  ] as const)(
+    "SC8: a websocket upgrade of a terminal, of the runs list and of a run's page %s",
+    async (_label, headersFor, outcome) => {
+      const { app, cookie } = await gatedRoot();
 
-    expect(await upgrade(app, headersFor(cookie))).toBe(outcome);
-  });
+      for (const path of ["/api/runs/r-1/terminal", "/stream", "/runs/r-1/stream"]) {
+        expect([path, await upgrade(app, path, headersFor(cookie))]).toEqual([path, outcome]);
+      }
+    },
+  );
 });
 
 const SLACK_NOW = new Date("2026-10-29T12:00:00.000Z");

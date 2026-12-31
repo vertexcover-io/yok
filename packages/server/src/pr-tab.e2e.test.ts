@@ -5,6 +5,7 @@ import type { IStorage, PRComment, PRDiscussion, PullRequest, Result, WorkflowRu
 import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
+import { websocket } from "hono/bun";
 import type { Locator } from "playwright";
 import type { Vars } from "./api.ts";
 import { stopDeliveries } from "./delivery.ts";
@@ -305,7 +306,13 @@ describe("PR tab in a browser", () => {
       .route("/", viewerRoutes(deps))
       .route("/", pullRequestRoutes(deps))
       .route("/", changesRoutes(deps));
-    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: app.fetch });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch: app.fetch,
+      websocket,
+    });
     origin = `http://localhost:${server.port}`;
     stop = async () => {
       await server.stop(true);
@@ -1785,7 +1792,13 @@ describe("posting on the PR tab in a browser", () => {
       .route("/", viewerRoutes(deps))
       .route("/", pullRequestRoutes(deps))
       .route("/", changesRoutes(deps));
-    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: app.fetch });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch: app.fetch,
+      websocket,
+    });
     origin = `http://localhost:${server.port}`;
     stop = async () => {
       await server.stop(true);

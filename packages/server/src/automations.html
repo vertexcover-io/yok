@@ -59,8 +59,9 @@ p { margin: 0; }
 </div>
 
 <script type="module">
+import { followLive } from "/assets/live.js";
 import {
-  checkSignedIn, classifyRun, describeCron, describeElapsed, describeStatus, describeSteps, fetchSignedIn,
+  classifyRun, describeCron, describeElapsed, describeStatus, describeSteps, fetchSignedIn,
   formatUntil, formatZoned, iconSvg, mountFrame, mountProjectMenu, opensOnSaved, readRefusal, replaceIfChanged, showBadge, statusMark,
 } from "/assets/shared.js";
 
@@ -236,16 +237,15 @@ const [me] = await Promise.all([mountFrame(), mountProjectMenu($("project"), ope
   render();
 })]);
 
-const source = new EventSource("/stream");
-source.addEventListener("runs", (event) => {
-  $("conn").hidden = true;
-  view.runs = JSON.parse(event.data).runs;
-  showBadge(view.runs, me);
-  render();
-});
-source.addEventListener("error", () => {
-  $("conn").hidden = false;
-  checkSignedIn();
+followLive("/stream", {
+  showConnection: (isLive) => { $("conn").hidden = isLive; },
+  on: {
+    runs: ({ runs }) => {
+      view.runs = runs;
+      showBadge(view.runs, me);
+      render();
+    },
+  },
 });
 </script>
 </body>

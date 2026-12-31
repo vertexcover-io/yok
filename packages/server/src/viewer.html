@@ -1106,6 +1106,7 @@ button.folder:hover { color: var(--fg); }
 
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
+import { followLive } from "/assets/live.js";
 import { drawQuestionForm } from "/assets/question-form.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
@@ -1789,10 +1790,13 @@ async function showFile(path, { keepScroll }) {
   if (current !== path) return;
   if (reply === "lost" && keepScroll) return;
   if (typeof reply === "string") {
+    currentReply = null;
     $("#docHost").replaceChildren(el("p", "empty", "This file could not be read."));
     renderOutline(null);
     return;
   }
+  // drawn again, it would lose the words a person has selected
+  if (keepScroll && JSON.stringify(reply) === JSON.stringify(currentReply)) return;
   currentReply = reply;
   const pane = $("#docPane");
   const top = pane.scrollTop;
@@ -5368,34 +5372,36 @@ $(".app").classList.toggle("no-panel", readSaved(SAVED.panel) === "hidden");
 }
 
 function connect() {
-  const source = new EventSource(`/runs/${runId}/stream`);
-  source.onopen = () => { $("#live").hidden = true; };
-  source.onerror = () => {
-    $("#live").hidden = false;
-    checkSignedIn();
-  };
-  source.addEventListener("files", (e) => applyFiles(JSON.parse(e.data)));
-  source.addEventListener("file", (e) => onFile(JSON.parse(e.data)));
-  source.addEventListener("agent", (e) => applyAgent(JSON.parse(e.data)));
-  source.addEventListener("comments", (e) => applyComments(JSON.parse(e.data)));
-  source.addEventListener("steps", (e) => {
-    applySteps(JSON.parse(e.data));
-    void findCode();
-    void prModule?.checkPullRequests();
-  });
-  source.addEventListener("activity", (e) => applyActivity(JSON.parse(e.data)));
-  source.addEventListener("answered", (e) => applyAnswered(JSON.parse(e.data)));
-  source.addEventListener("changes", (e) => {
-    applyChanges(JSON.parse(e.data));
-    void findCode();
-    void prModule?.followChanges(changes.etag);
-  });
-  source.addEventListener("summary", (e) => applySummary(JSON.parse(e.data)));
-  // the Sessions tab keeps its own state, so its summaries reach it as an event on its pane
-  source.addEventListener("sessions", (e) => {
-    const detail = JSON.parse(e.data);
-    applySessions(detail);
-    $("#sessionsPane").dispatchEvent(new CustomEvent("sessions", { detail }));
+  followLive(`/runs/${runId}/stream`, {
+    showConnection: (isLive) => {
+      // a new connection tells of no file that changed before it opened, so the open one is read again
+      if (isLive && !$("#live").hidden && current) void showFile(current, { keepScroll: true });
+      $("#live").hidden = isLive;
+    },
+    on: {
+      files: applyFiles,
+      file: onFile,
+      agent: applyAgent,
+      comments: applyComments,
+      steps: (body) => {
+        applySteps(body);
+        void findCode();
+        void prModule?.checkPullRequests();
+      },
+      activity: applyActivity,
+      answered: applyAnswered,
+      changes: (body) => {
+        applyChanges(body);
+        void findCode();
+        void prModule?.followChanges(changes.etag);
+      },
+      summary: applySummary,
+      // the Sessions tab keeps its own state, so its summaries reach it as an event on its pane
+      sessions: (detail) => {
+        applySessions(detail);
+        $("#sessionsPane").dispatchEvent(new CustomEvent("sessions", { detail }));
+      },
+    },
   });
 }
 

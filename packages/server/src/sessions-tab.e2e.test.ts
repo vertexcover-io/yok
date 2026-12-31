@@ -11,6 +11,7 @@ import {
   type SessionRowsInput,
 } from "@yok/sdk/internal";
 import { Hono } from "hono";
+import { websocket } from "hono/bun";
 import { createApi } from "./app.ts";
 import { claudeOver, fakeHost, seedRun, seedState } from "./fake-host.ts";
 import {
@@ -201,7 +202,13 @@ describe("sessions tab in a browser", () => {
           pollMs: SHORT_POLL_MS,
         }),
       );
-    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: app.fetch });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch: app.fetch,
+      websocket,
+    });
     open.push(async () => {
       await server.stop(true);
       await storage.close();
