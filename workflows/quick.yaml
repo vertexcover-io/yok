@@ -74,10 +74,11 @@ nodes:
           rounds: "{{ iteration.max }}"
           previous: "{{ iteration.previous }}"
 
+  # As in task.yaml: a FAIL gets a fix and another round, and the last round ends the loop either way.
   - id: qa-loop
     type: loop
     when: "{{ inputs.qa }}"
-    until: "{{ iteration.nodes.qa.output.status != 'FAIL' }}"
+    until: "{{ iteration.nodes.qa.output.status != 'FAIL' or iteration.index == iteration.max }}"
     maxIterations: 4
     input:
       workspace: "{{ nodes.create-workspace.output }}"
@@ -106,20 +107,17 @@ nodes:
           round: "{{ iteration.index }}"
           rounds: "{{ iteration.max }}"
 
-  # A BLOCKED qa could not verify the change, so nothing is published: commit and pr are both
-  # skipped. A qa that was off or skipped passes, and pr gets qa: null. They stay outside a group so
-  # that `--skip pr` names pr.
+  # They run whatever QA's verdict, which pr writes in the pull request. A qa that was off or
+  # skipped gives pr qa: null. They stay outside a group so that `--skip pr` names pr.
   - id: commit
     type: agent
     stage: git-commit
-    when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"
     input:
       workspace: "{{ nodes.create-workspace.output }}"
 
   - id: pr
     type: agent
     stage: visual-pr
-    when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ nodes.ticket-fetcher.output.task }}"

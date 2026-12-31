@@ -90,10 +90,15 @@ One fixer works the list from top to bottom, under a node's `mode: subagent` too
 reviewers are sub-agents started from here, since a sub-agent cannot start one.
 
 - **`askUser: true`** — the fix is a product call, or goes against the plan, or needs a bigger
-  change than the item names. Ask the user before changing code, and
-  record the answer as the item's `decision`. When the answer is "leave it" or "that is
-  intended", the item is `left` with that answer as its reason. With the run's `interaction`
-  policy off, ask once, at the end:
+  change than the item names. Ask the user before changing code, then record what came back:
+  - **The person answered:** the answer is the item's `decision`. When it is "leave it" or "that is
+    intended", the item is `left` with that answer as its reason.
+  - **Nobody did, and yok's automatic reply came** (it opens `No one answered in`): the item gets no
+    `decision`. Fix it the way you recommended when that is safe and can be undone; otherwise leave
+    it, with a reason that says nobody answered. Either way, write what you took as given as the
+    item's `assumption`.
+
+  With the run's `interaction` policy off, ask once, at the end:
   1. **Work every other item first**, and leave the `askUser` items until they are done.
   2. **Open the question** with `yok orchestrate allow-question --reason "askUser: ID, ID"`,
      naming every `askUser` item's id. Running as a sub-agent, send the questions to the agent
@@ -101,8 +106,7 @@ reviewers are sub-agents started from here, since a sub-agent cannot start one.
   3. **Ask about every `askUser` item in one question call**, one question per item with the
      item's id in it. A call holds up to 4 questions; for more items, run `allow-question` again
      before each further call.
-  4. **Record each answer as that item's `decision`**, then fix or leave the item as it says.
-     Write a `decision` only from the person's answer.
+  4. **Record what came back for each item** as above, then fix or leave the item.
 - **Already fixed by an earlier attempt?** A stage restarted after an interruption may find a
   commit whose subject starts `fix(SOURCE-ROUND ID):`. Run the test that commit added. If it
   passes on the current code, the item is `closed` with that commit, and a look item goes on to
@@ -201,7 +205,7 @@ instructions say: in a run only.
 **The result file.** With `source` and `round` in the input, write `.yok/RUN/artifacts/fixes/SOURCE-ROUND.json`
 (`fixes/review-2.json`, `fixes/qa-3.json`): a JSON array with one entry per item, in the items'
 order — `{ "id", "status": "closed", "commit" }` or `{ "id", "status": "left", "reason" }`, each
-with `"decision"` when the user answered. Never overwrite another pass's file. Finish the stage with
+with `"decision"` when the user answered, or `"assumption"` when nobody did in time. Never overwrite another pass's file. Finish the stage with
 `--artifact '{"type":"fix-result","name":"SOURCE-ROUND","path":"artifacts/fixes/SOURCE-ROUND.json"}'`.
 Without `source` and `round`, give the same per-item result in the reply.
 
@@ -219,6 +223,7 @@ Other defects seen: FRAME on DEVICE: WHERE AND WHAT, ...
   them in the pass's reviews and makes them bugs.
 
 **`done` checks the file.** A malformed one is refused first. When `fixes` is a list, a well-formed one has
-every order and `decision` problem named at once. A `closed` look item is refused unless, in the last pass
+every order problem, and every `askUser` item with no `decision`, named at once. An `assumption` stands in for
+the `decision` only when yok's automatic reply came during this step. A `closed` look item is refused unless, in the last pass
 that shot each of its frames, the reviewer answered its check `holds` on every device the frame was shot on;
 a frame that could not be shot is not judged. Fix each finding and call `done` again.

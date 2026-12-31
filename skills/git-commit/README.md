@@ -4,7 +4,7 @@ Turns a dirty working tree into a few commits a reviewer can read: one logical c
 
 ## When it runs
 
-`task` and `quick` run it as the `commit` stage after the qa loop, and skip it when qa was BLOCKED. In `quick` that loop runs only when its `qa` input is true. `co-design` builds through `quick`. `visual-pr` runs next and does the push.
+The shipped workflows run it as the `commit` stage: `task` and `quick` after the qa loop, whatever its verdict, `create-skill` after the audit loop. In `quick` the qa loop runs only when its `qa` input is true. `co-design` builds through `quick`. `visual-pr` runs next and does the push.
 
 Standalone, invoke it with `/yok:git-commit` in Claude Code or `$yok:git-commit` in Codex, or ask to commit, split, squash or tidy your changes. It never pauses for approval: commits are local and easy to undo.
 

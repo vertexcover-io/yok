@@ -24,7 +24,7 @@ export type TerminalDeps = Readonly<{
 export const DETACHED = 4000;
 export const REFUSED = 4001;
 // The server is stopping: the page retries, as for a dropped socket, and finds the next server.
-const GOING_AWAY = 1001;
+export const GOING_AWAY = 1001;
 
 const SizeSchema = z.object({
   cols: z.coerce.number().int().min(2).max(1000).catch(80),

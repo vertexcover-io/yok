@@ -2,8 +2,10 @@ import { parse } from "yaml";
 import * as z from "zod";
 import type { Result } from "./contracts.ts";
 
+const TIMEOUT_RANGE = { error: "must be a whole number of minutes from 0 to 1440" };
+
 // Every run policy: the values it takes, its default and its help text. A new policy is one line
-// here; the config, workflows, `yok run --NAME VALUE` and every step reply pick it up.
+// here; the config, workflows, its `yok run` flag and every step reply pick it up.
 export const PoliciesSchema = z.strictObject({
   interaction: z
     .boolean({ error: "must be true or false" })
@@ -16,6 +18,14 @@ export const PoliciesSchema = z.strictObject({
     .default(true)
     .describe(
       "false: the learn stage does nothing and no learning session is offered after the PR",
+    ),
+  questionTimeout: z
+    .int(TIMEOUT_RANGE)
+    .min(0, TIMEOUT_RANGE)
+    .max(1440, TIMEOUT_RANGE)
+    .default(0)
+    .describe(
+      "minutes a question waits for a person before yok tells the agent to go on without one, up to 1440; 0 waits forever; Claude only",
     ),
 });
 export type Policies = z.output<typeof PoliciesSchema>;
@@ -68,6 +78,28 @@ export const resolvePolicies = (layers: PolicyLayers): SavedPolicies => ({
 export const readPolicies = (saved: Pick<SavedPolicies, "values"> | undefined): Policies =>
   saved?.values ?? PoliciesSchema.parse({});
 
+// When yok answers a question asked at `since` by itself, or null when it waits for a person.
+export const readQuestionDeadline = (
+  { questionTimeout }: Pick<Policies, "questionTimeout">,
+  since: string,
+): Date | null =>
+  questionTimeout === 0 ? null : new Date(Date.parse(since) + questionTimeout * 60_000);
+
+// What yok answers then. It names no option: a recommended one can be "Force push", which only a
+// person may allow.
+export const writeAutoReply = (minutes: number): string =>
+  `No one answered in ${minutes} minutes. Use your recommended option if it is safe and can be ` +
+  "undone. This is not permission for anything else: take the safest option there. Record what " +
+  "you assumed.";
+
+// Whether an answer read back from an agent's transcript holds that reply, so no person gave it.
+export const isAutoReply = (text: string): boolean =>
+  /No one answered in \d+ minutes\. Use your recommended option/.test(text);
+
+// "question-timeout" for questionTimeout.
+export const policyFlag = (name: PolicyName): string =>
+  name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+
 const readYaml = (text: string): unknown => {
   try {
     return parse(text);
@@ -76,8 +108,8 @@ const readYaml = (text: string): unknown => {
   }
 };
 
-// `yok run --NAME TEXT`: the text is read as YAML, so `--interaction false` passes the same check
-// as `interaction: false` in a file.
+// Each policy's flag text under the policy's own name. The text is read as YAML, so
+// `--interaction false` passes the same check as `interaction: false` in a file.
 export const parsePolicyFlags = (flags: Readonly<Record<string, unknown>>): Result<PolicyLayer> => {
   const given = POLICY_NAMES.flatMap((name) => {
     const text = flags[name];
@@ -87,9 +119,11 @@ export const parsePolicyFlags = (flags: Readonly<Record<string, unknown>>): Resu
     Object.fromEntries(given.map(([name, text]) => [name, readYaml(text)])),
   );
   if (parsed.success) return { ok: true, value: parsed.data };
-  const errors = parsed.error.issues.map((issue) => {
-    const name = String(issue.path[0]);
-    return `--${name} ${String(flags[name])}: ${issue.message}`;
-  });
+  const { issues } = parsed.error;
+  const errors = given.flatMap(([name, text]) =>
+    issues
+      .filter(({ path }) => path[0] === name)
+      .map(({ message }) => `--${policyFlag(name)} ${text}: ${message}`),
+  );
   return { ok: false, error: errors.join("\n") };
 };

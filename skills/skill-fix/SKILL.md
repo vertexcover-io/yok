@@ -2,7 +2,7 @@
 name: skill-fix
 description: >
   Fix the findings a skill audit reported in an agent skill, one at a time, and record what
-  happened to each. Runs as the fix step of the skill workflow's audit loop, after
+  happened to each. Runs as the fix step of the create-skill workflow's audit loop, after
   skill-audit; also use it when handed a skill-audit.json to fix.
 summary: |-
   Count the findings: fixed and left. Name the most important fix, and why any were left.
@@ -57,7 +57,7 @@ The step is done when every finding is `fixed` or `left`.
 ## 2. Check the mechanical findings again
 
 ```bash
-python3 "$(yok orchestrate skill ref --path skill-audit.check)" "PATH" --json
+yok orchestrate skill run skill-audit.check "PATH" --json
 ```
 
 A finding you marked `fixed` that the script still reports at the same location is not fixed:

@@ -144,7 +144,8 @@ Asking mechanics:
   and write it as a `Decisions` line tagged *(agent)*.
 
 After each round, record each answer in `design.md` at once: the decision marked resolved in
-the tree, written as a `Decisions` line tagged *(user)*, and applied to the block it changes.
+the tree, written as a `Decisions` line tagged *(user)*, and applied to the block it changes. A
+question yok answered because nobody did in time is decided by you: tag its line *(agent)*.
 Then check the answers against each other; a clash is the next round's first question.
 
 Deferring is the user's call. A decision the user defers becomes a `Non-goals` line saying

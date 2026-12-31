@@ -325,6 +325,10 @@ clash and an icon's call are never asked in a round.
 **Write every answer down, then build on it.** Change each step, scenario and row an answer
 changes. From here the answer is settled, and nothing in it is asked again in this run.
 
+**When yok answered because nobody did in time,** the user settled nothing. Follow the run's
+`questionTimeout` policy, give each row it settles the source `assumed: REASON`, and record every
+other item in `## Assumptions`. Write `user, DATE` only for what a person answered.
+
 **With the run's `interaction` policy off, there is no round.** No one will answer, so settle
 each open item yourself:
 

@@ -49,8 +49,9 @@ Each key under the workflow's `inputs:` is a flag:
 A workflow that declares no `prompt` gets no `--prompt`.
 
 Policies are flags too: `--interaction false` when the user wants the run unattended (no stage
-asks them anything), and `--learning false` when they want no learnings kept (no learn stage and
-no learning session offered after the PR). Add `--name NAME` when the user named the run.
+asks them anything), `--question-timeout MINUTES` when a question should wait only that long for
+them before the agent goes on without an answer (Claude only), and `--learning false` when they
+want no learnings kept (no learn stage and no learning session offered after the PR). Add `--name NAME` when the user named the run.
 
 A stage the user asks to skip ("skip qa") is `--skip PATH`, one flag per stage:
 

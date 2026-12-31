@@ -25,7 +25,7 @@ afterEach(() => mock.restore());
 const deps = { storage: memoryStorage(), log: noopLogger };
 
 const INTERACTION_OFF: SavedPolicies = {
-  values: { interaction: false, learning: true },
+  values: { interaction: false, learning: true, questionTimeout: 0 },
   sources: { interaction: "cli" },
 };
 const NO_SWITCHES = new Set<never>();

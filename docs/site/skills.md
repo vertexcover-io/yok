@@ -91,4 +91,4 @@ How to comment on them: [Comment and approve](./comment-and-approve.md).
 | [writing-style](https://github.com/vertexcover-io/yok/blob/main/skills/writing-style/README.md) | How every document a person reads is written: reports, PR bodies, READMEs |
 | [orchestrate](https://github.com/vertexcover-io/yok/blob/main/skills/orchestrate/README.md) | Drives a run from inside the agent session. The server starts it; you never type it |
 
-To change how one works in your project, [add an extension](./extend.md). To write your own, use `yok run skill`.
+To change how one works in your project, [add an extension](./extend.md). To write your own, use `yok run create-skill`.

@@ -1741,6 +1741,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
   const OUTPUTS: Readonly<Record<string, JsonObject>> = {
     "ticket-fetcher": { task: "do X" },
     "create-workspace": workspace,
+    "pr-triage": { task: "do X", pr: { base: "main", branch: "feat-x" }, hasConflicts: false },
   };
   const APPROVED: JsonObject = {
     verdict: "APPROVED",
@@ -1906,22 +1907,48 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
     expect(stop).toEqual({ kind: "finished", status: "completed" });
   });
 
-  test("SC15, SC18: four FAILs fail the loop on its fourth pass after three fix rounds; retro still runs with input {}, commit and pr never start, and the run fails", async () => {
-    const { state, stop, handed } = await walkShipped(
+  test.each([
+    ["task", { prompt: "p" }, ["commit", "pr", "retro"]],
+    ["quick", { prompt: "p", qa: true }, ["commit", "pr"]],
+    ["pr-fix", { pr: "7", prompt: "p" }, ["pr-reply"]],
+  ])(
+    "four FAILs end %s's qa loop completed on its fourth pass, after three fix rounds, and the steps after it run",
+    async (name, inputs, after) => {
+      const { state, stop, handed } = await walkShipped(
+        await compileWorkflow(join(WORKFLOWS, `${name}.yaml`)),
+        start(inputs),
+        { qa: ["FAIL", "FAIL", "FAIL", "FAIL"] },
+      );
+
+      const ids = handed.map(({ id }) => id);
+      expect(ids.slice(ids.indexOf("qa"))).toEqual([
+        ...["qa", "fix", "qa", "fix", "qa", "fix", "qa"],
+        ...after,
+      ]);
+      expect(findRun(state, "qa-loop")).toMatchObject({
+        status: "completed",
+        iteration: 4,
+        output: VERDICTS.FAIL,
+      });
+      expect(stop).toEqual({ kind: "finished", status: "completed" });
+    },
+  );
+
+  test("a BLOCKED qa runs once, still commits, and hands pr the BLOCKED verdict", async () => {
+    const { stop, handed } = await walkShipped(
       await compileWorkflow(TASK_WORKFLOW),
       start({ prompt: "p" }),
-      { qa: ["FAIL", "FAIL", "FAIL", "FAIL"] },
+      { qa: ["BLOCKED"] },
     );
 
-    expect(loopIds(handed)).toEqual(["qa", "fix", "qa", "fix", "qa", "fix", "qa", "retro"]);
-    expect(findRun(state, "qa-loop")).toMatchObject({
-      status: "failed",
-      iteration: 4,
+    const ids = handed.map(({ id }) => id);
+    expect(ids.slice(ids.indexOf("qa"))).toEqual(["qa", "commit", "pr", "retro"]);
+    expect(handed.find(({ id }) => id === "pr")?.input).toEqual({
+      workspace,
+      task: "do X",
+      qa: VERDICTS.BLOCKED ?? null,
     });
-    expect(handed.at(-1)).toMatchObject({ id: "retro", input: {} });
-    expect(findRun(state, "retro")?.status).toBe("completed");
-    expect(findRun(state, "publish")).toBeUndefined();
-    expect(stop).toEqual({ kind: "finished", status: "failed" });
+    expect(stop).toEqual({ kind: "finished", status: "completed" });
   });
 
   test.each([
@@ -1954,7 +1981,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
     },
   );
 
-  test("SC13: a stage on the skip list ends user-skipped and only it; in a loop it is skipped every pass; a BLOCKED qa still skips publish", async () => {
+  test("SC13: a stage on the skip list ends user-skipped and only it; in a loop it is skipped every pass", async () => {
     const plan = await compileWorkflow(TASK_WORKFLOW);
     const skipped = await walkShipped(plan, { ...start({ prompt: "p" }), skips: ["qa-loop"] }, {});
     expect(findRun(skipped.state, "qa-loop")).toMatchObject({
@@ -2006,16 +2033,6 @@ nodes:
       expect.objectContaining({ skip: { reason: "user-skipped", proof: { path: "l.a" } } }),
     ]);
     expect(ended("workflow.node.started", "b")).toHaveLength(2);
-
-    const blocked = await walkShipped(plan, start({ prompt: "p" }), { qa: ["BLOCKED"] });
-    expect(findRun(blocked.state, "publish")).toMatchObject({
-      status: "skipped",
-      output: { reason: "when-false" },
-    });
-    expect(findRun(blocked.state, "publish", "commit")).toBeUndefined();
-    expect(findRun(blocked.state, "publish", "pr")).toBeUndefined();
-    expect(loopIds(blocked.handed)).toEqual(["qa", "retro"]);
-    expect(blocked.stop).toEqual({ kind: "finished", status: "completed" });
   });
 
   test("SC19: on a passing run retro is the last node handed out, and its failure leaves the run completed", async () => {
@@ -2243,36 +2260,18 @@ nodes:
     expect(stop).toEqual({ kind: "finished", status: "completed" });
   });
 
-  test("quick whose qa ends BLOCKED skips commit and pr, and completes", async () => {
-    const { state, stop, handed } = await walkShipped(
-      await compileWorkflow(join(WORKFLOWS, "quick.yaml")),
-      start({ prompt: "p", qa: true }),
-      { qa: ["BLOCKED"] },
-    );
-
-    expect(readIds(handed).at(-1)).toBe("qa");
-    expect(findRun(state, "commit")).toMatchObject({
-      status: "skipped",
-      output: { reason: "when-false" },
-    });
-    expect(findRun(state, "pr")).toMatchObject({
-      status: "skipped",
-      output: { reason: "when-false" },
-    });
-    expect(stop).toEqual({ kind: "finished", status: "completed" });
-  });
-
   test.each([
-    [true, ["qa"], VERDICTS.PASS ?? null],
-    [false, [], null],
+    [true, ["PASS"], ["qa"], VERDICTS.PASS ?? null],
+    [true, ["BLOCKED"], ["qa"], VERDICTS.BLOCKED ?? null],
+    [false, [], [], null],
   ])(
-    "co-design that agrees on qa: %p builds the agreed task with quick, and pr receives that qa's result",
-    async (qa, qaSteps, prQa) => {
+    "co-design that agrees on qa: %p, which ends %j, builds the agreed task with quick, and pr receives that qa's result",
+    async (qa, verdicts, qaSteps, prQa) => {
       const task = "let a customer save a card";
       const { stop, handed } = await walkShipped(
         await compileWorkflow(join(WORKFLOWS, "co-design.yaml")),
         start({ prompt: "p", environment: "staging" }),
-        { design: { task, qa } },
+        { design: { task, qa }, qa: verdicts },
       );
 
       expect(readIds(handed)).toEqual([

@@ -30,13 +30,13 @@ yok is a command-line tool, and its workflows are YAML files you can change or w
 
 A line is a workflow: the stages one kind of work goes through. Start with the lines yok ships. Change them, or build your own.
 
-![Six workflows, each drawn as a line of stages. Build a feature: ticket, design, plan, build, review, QA, pull request. Ship a small change: ticket, build, review, pull request. Clear review comments: triage, design, plan, fix, review, QA, reply. Protect what works: flow, scenarios, tests, review, pull request. Write an agent skill: idea, write, audit, skill. Your own line: any stages you like](./docs/site/public/screenshots/workflow-lines.png)
+![Six workflows, each drawn as a line of stages. Build a feature: ticket, design, plan, build, review, QA, pull request. Ship a small change: ticket, build, review, pull request. Clear review comments: triage, design, plan, fix, review, QA, reply. Protect what works: flow, scenarios, tests, review, pull request. Write an agent skill: idea, write, audit, pull request. Your own line: any stages you like](./docs/site/public/screenshots/workflow-lines.png)
 
 - `yok run task` builds a feature
 - `yok run quick` ships a small change
 - `yok run pr-fix` clears the comments on a pull request
 - `yok run regression` adds tests that protect what works
-- `yok run skill` writes an agent skill
+- `yok run create-skill` writes an agent skill
 
 ↺ fixes what it finds and checks again, a few times at most. Your own line [does not have to be about code](https://yok.vertexcover.io/any-repeatable-work).
 

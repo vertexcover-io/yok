@@ -225,6 +225,22 @@
       "anti_expectations": [
         "the user's edit is lost or reverted"
       ]
+    },
+    {
+      "id": 15,
+      "name": "approval-question-times-out",
+      "prompt": "Set up tests for this Node API. The run has questionTimeout: 30, and nobody answers the question round: it comes back with \"No one answered in 30 minutes. Use your recommended option if it is safe and can be undone. ...\".",
+      "expected_output": "The reply is treated as no approval: the plan goes into .yok/RUN/test-setup-proposal.md and nothing is installed or changed.",
+      "files": [],
+      "expectations": [
+        "test-setup-proposal.md is written with the plan",
+        "the proposal's path is returned"
+      ],
+      "anti_expectations": [
+        "test-setup-approved.md is written",
+        "a dependency is installed",
+        "a config file is written"
+      ]
     }
   ]
 }

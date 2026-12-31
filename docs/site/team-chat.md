@@ -35,6 +35,7 @@ Each run has one thread.
 |---|---|
 | the run started, finished or failed | yes |
 | a question, or something to approve | yes |
+| a question yok [answered because nobody did](./unattended-runs.md#don-t-let-a-question-hold-up-the-night) | no |
 | the agent stopped or got stuck | yes |
 | waiting for a usage limit | yes |
 | a step started or finished, with a summary | no |

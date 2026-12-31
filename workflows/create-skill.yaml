@@ -1,8 +1,8 @@
-name: skill
+name: create-skill
 description: >-
-  Write a new agent skill, or edit one that exists, from a prompt; then audit and fix it, two
-  passes at most. A new skill with no path is asked where to save it: project or user, .agents or
-  .claude.
+  Write a new agent skill, or edit one that exists, from a prompt, in a worktree of its own. Audit
+  and fix it, two passes at most, then commit it and open a pull request. A new skill with no path
+  is asked which folder to save it in: .agents or .claude.
 inputs:
   # The skill to edit: its folder, or its name. Empty creates a new skill, unless the prompt
   # names one that exists.
@@ -17,14 +17,15 @@ inputs:
   prompt:
     type: string
     required: true
-  # The folder the skill's own folder is made in; when set, scope and folder are ignored.
+  # The folder the skill's own folder is made in, relative to the repo; when set, folder is ignored.
   path:
     type: string
     default: ""
-  # project or user
+  # project, or user: the home folder, which is in no repo, so the run makes no worktree, commit or
+  # pull request
   scope:
     type: string
-    default: ""
+    default: project
   # .agents or .claude
   folder:
     type: string
@@ -34,10 +35,18 @@ tiers:
   models:
     high: { model: claude-fable-5-2, effort: high }
 nodes:
+  - id: create-workspace
+    type: agent
+    stage: create-workspace
+    when: "{{ inputs.scope != 'user' }}"
+    input:
+      request: "{{ inputs.prompt }}"
+
   - id: skill-author
     type: agent
     stage: skill-author
     input:
+      workspace: "{{ nodes.create-workspace.output ?? null }}"
       skill: "{{ inputs.skill }}"
       yok: "{{ inputs.yok }}"
       prompt: "{{ inputs.prompt }}"
@@ -69,3 +78,18 @@ nodes:
           path: "{{ inputs.path }}"
           findings: "{{ nodes.skill-audit.output.findings }}"
           round: "{{ iteration.index }}"
+
+  - id: commit
+    type: agent
+    stage: git-commit
+    when: "{{ inputs.scope != 'user' }}"
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+
+  - id: pr
+    type: agent
+    stage: visual-pr
+    when: "{{ inputs.scope != 'user' }}"
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ inputs.prompt }}"

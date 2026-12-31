@@ -788,7 +788,13 @@ describe("SC26: orchestrate next and exec", () => {
     const { repo, home } = await startedRun(
       'name: one\nnodes:\n  - { id: only, type: exec, runtime: sh, script: "true", input: {} }\n',
       undefined,
-      { inputs: {}, policies: { values: { interaction: false, learning: true }, sources: {} } },
+      {
+        inputs: {},
+        policies: {
+          values: { interaction: false, learning: true, questionTimeout: 0 },
+          sources: {},
+        },
+      },
     );
 
     const skip = orchestrate(repo, home, ["skip", "only", "--run", "feat-x"]);
@@ -1348,12 +1354,12 @@ describe("orchestrate workflows", () => {
 
     expect(workflows.map((workflow) => workflow.name)).toEqual([
       "co-design",
+      "create-skill",
       "pr-fix",
       "quick",
       "regression",
       "setup-codex",
       "setup",
-      "skill",
       "task",
     ]);
     for (const workflow of workflows) {
@@ -1376,12 +1382,12 @@ describe("orchestrate workflows", () => {
 
     expect(workflows.map((workflow) => workflow.name)).toEqual([
       "co-design",
+      "create-skill",
       "pr-fix",
       "quick",
       "regression",
       "setup-codex",
       "setup",
-      "skill",
       "task",
       "nightly",
     ]);

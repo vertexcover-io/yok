@@ -140,8 +140,9 @@
 </div>
 
 <script type="module">
+import { followLive } from "/assets/live.js";
 import {
-  checkSignedIn, classifyRun, createPager, cutPage, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed,
+  classifyRun, createPager, cutPage, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed,
   filterRuns, formatAgo, iconSvg, keepScroll, labelRun, listPeople,
   mountFrame, mountProjectMenu, nameStarter, opensOnSaved, personLabel, pullLink, readBlockerError, readRefusal, readSaved, readTops, relaunchRunRequest, replaceIfChanged,
   SAVED, STOPPABLE_STATUSES, save, showBadge, showTops, sortRuns, statusMark, stopQuestion, stopRunRequest, updatePager,
@@ -445,18 +446,17 @@ const filterBy = (change) => {
 // The stream's first event carries the whole list, so the page paints from it, and only then can
 // the rows go back to where a person who returns had scrolled them.
 const load = (scroll) => {
-  const source = new EventSource("/stream");
-  source.addEventListener("runs", (event) => {
-    $("conn").hidden = true;
-    const isFirst = view.runs === null;
-    view.runs = JSON.parse(event.data).runs;
-    showBadge(view.runs, view.me);
-    render();
-    if (isFirst) showTops(scroll);
-  });
-  source.addEventListener("error", () => {
-    $("conn").hidden = false;
-    checkSignedIn();
+  followLive("/stream", {
+    showConnection: (isLive) => { $("conn").hidden = isLive; },
+    on: {
+      runs: ({ runs }) => {
+        const isFirst = view.runs === null;
+        view.runs = runs;
+        showBadge(view.runs, view.me);
+        render();
+        if (isFirst) showTops(scroll);
+      },
+    },
   });
 };
 

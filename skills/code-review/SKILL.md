@@ -286,7 +286,8 @@ Read these first:
 - `review.md`: the findings so far, each with its id.
 - `previous`: the last pass's output, with the head it reviewed in each repo.
 - `.yok/RUN/artifacts/fixes/review-ROUND.json`: what the fixer did with each finding —
-  `closed` with its commit, or `left` with why (and the user's `decision`, if it asked).
+  `closed` with its commit, or `left` with why (and, if it asked, the user's `decision`, or the
+  `assumption` it made when nobody answered).
 
 Then:
 

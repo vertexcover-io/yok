@@ -727,16 +727,19 @@ describe("yok project", () => {
 });
 
 describe("yok run flag checks", () => {
-  test(
-    "SC509, SC606: yok run --interaction maybe exits 1 naming the flag and the allowed values, and starts no server",
-    async () => {
+  test.each([
+    ["--interaction", "maybe", "must be true or false"],
+    ["--question-timeout", "soon", "must be a whole number of minutes from 0 to 1440"],
+  ])(
+    "SC509, SC606: yok run %s %s exits 1 naming the flag and the allowed values, and starts no server",
+    async (flag, text, allowed) => {
       const { env, home } = makeEnv();
-      const args = ["run", "task", "--project", "demo", "--prompt", "x", "--interaction", "maybe"];
+      const args = ["run", "task", "--project", "demo", "--prompt", "x", flag, text];
 
       const run = await spawnHarness(makeRepo(), env, args);
 
       expect(run.code).toBe(1);
-      expect(run.stderr).toContain("--interaction maybe: must be true or false");
+      expect(run.stderr).toContain(`${flag} ${text}: ${allowed}`);
       expect(existsSync(join(home, "server.pid"))).toBe(false);
     },
     TIMEOUT_MS,
@@ -1430,8 +1433,8 @@ describe("yok --remote beside a local server", () => {
       const [runId = "", view = ""] = remote.stdout.trim().split("\n");
       expect(view).toStartWith("view: http://localhost:");
       expect((await savedRun(server.home, runId))?.policies).toEqual({
-        values: { interaction: false, learning: true },
-        sources: { interaction: "cli", learning: "default" },
+        values: { interaction: false, learning: true, questionTimeout: 0 },
+        sources: { interaction: "cli", learning: "default", questionTimeout: "default" },
       });
       expect(hasNoServer(remote.home)).toBe(true);
 

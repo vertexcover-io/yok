@@ -199,6 +199,7 @@ export {
   WorkspaceRepositoryAddFailedEvent,
   WorkspaceRepositoryRemovedEvent,
   WorkspaceRepositoryRemoveFailedEvent,
+  wasAutoAnswered,
 } from "./events.ts";
 export {
   parseFrontmatter,
@@ -246,6 +247,7 @@ export {
   resolveMcpServers,
 } from "./mcp-servers.ts";
 export {
+  isAutoReply,
   POLICY_NAMES,
   type Policies,
   PoliciesSchema,

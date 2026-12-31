@@ -20,7 +20,7 @@ The **Contribute** pages of the docs are the onboarding path for this repo. This
 
 Two more references sit beside the guide. [GLOSSARY.md](./GLOSSARY.md) has the project's words and the words to avoid. [docs/adr/INDEX.md](./docs/adr/INDEX.md) lists every architecture decision, and those decisions bind future changes.
 
-Before writing code, read [CLAUDE.md](./CLAUDE.md). It has the style rules every person and agent follows here, including test-first development.
+Before writing code, read [AGENTS.md](./AGENTS.md). It has the style rules every person and agent follows here, including test-first development.
 
 ## Set up a dev build
 
@@ -69,7 +69,7 @@ What to know before your first run on this repo:
 - **The config is already here.** [orchestrate.config.yaml](./orchestrate.config.yaml) sets the baseline, the worktree path under `.worktrees/`, and each package's commands.
 - **The Slack notifier is on.** Put `SLACK_BOT_TOKEN` and `SLACK_CHANNEL_ID` in `.env` at the repo root, or pass a local config with the notifier off. [Setup and first run](./docs/site/contribute/dev-setup.md) shows how.
 - **Tickets need a key.** A Linear URL needs `LINEAR_API_KEY` in `.env`. A plain prompt needs nothing.
-- **Commit and PR happen without asking.** In a `yok run`, the `git-commit` and `visual-pr` stages commit, push and open the PR on their own. Everywhere else in this repo, ask before committing.
+- **Commit and PR happen without asking.** In a `yok run`, the `git-commit` and `visual-pr` stages commit, push and open the PR on their own.
 - **Read the retro.** The last stage of `task` audits the run for yok defects. A finding there is often your next change.
 
 You can also make a change by hand. Use the skills directly in a Claude Code session, such as `/yok:implement` and `/yok:code-review`, and the same checks below apply.
@@ -102,7 +102,7 @@ packages/core         config, workflows, run events and state, the orchestrate c
 packages/server       the local server and the run viewer
 packages/sdk          shared primitives and the public @yok/sdk
 skills/               one folder per stage or slash command, each with a README.md and SKILL.md
-workflows/            shipped workflows: task.yaml, quick.yaml, co-design.yaml, regression.yaml, skill.yaml, and pr-fix.yaml
+workflows/            shipped workflows: task.yaml, quick.yaml, co-design.yaml, regression.yaml, create-skill.yaml, and pr-fix.yaml
 demo-workflows/       small workflows that exercise each node type
 scripts/              repo scripts: the check summary, SDK types, release versioning and smoke tests
 .claude-plugin/       Claude Code plugin manifest

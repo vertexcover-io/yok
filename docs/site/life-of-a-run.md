@@ -60,7 +60,7 @@ An agent does not always keep to the loop. These are the ways it leaves it, and 
 | What happens | What yok does |
 |---|---|
 | The agent ends its turn with a step still open, or without asking what is next | Sends it back, with the command it still owes. If it stops again at the same place without doing any work, the run becomes `blocked` and you are told. In a run with [questions off](./unattended-runs.md), the step fails instead. |
-| The agent asks you a question | Marks the run `blocked` until you answer. |
+| The agent asks you a question | Marks the run `blocked` until you answer, or until its [time limit](./unattended-runs.md#don-t-let-a-question-hold-up-the-night) is over. |
 | The agent asks a question in a run with questions off | Refuses the question. The agent must pick a sensible default and write it down, or fail the step and list what it needed to know. A review, QA or fix step may ask one question and wait, but not on Codex and not in a scheduled run. |
 | A design or a plan waits for [your approval](./comment-and-approve.md#approve) | Lets the agent stop. Your approval, or your comments, start it again. |
 | Claude reaches a usage limit, or its servers return an error | Waits, then carries on. See below. |

@@ -1,6 +1,6 @@
 {
   "name": "harness-engineering",
-  "version": "0.0.29",
+  "version": "0.0.31",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -27,7 +27,7 @@
     "test:scripts": "node --test scripts/*.test.ts",
     "test:scripts:bun": "bun test ./scripts/",
     "test:hooks": "node --test hooks/*.test.mjs",
-    "test:python": "python3 -B -m unittest discover -s skills/test-audit/scripts -p 'test_*.py' && python3 -B skills/skill-audit/scripts/test_check.py && python3 -B skills/test-setup/assets/test_xcode_test.py && python3 -B deploy/test_inventory.py"
+    "test:python": "python3 -B -m unittest discover -s skills/test-audit/scripts -p 'test_*.py' && python3 -B skills/test-setup/assets/test_xcode_test.py && python3 -B deploy/test_inventory.py"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2"

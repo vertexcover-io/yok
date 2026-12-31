@@ -26,7 +26,7 @@
 | `--skip PATH` | leave one step out of this run, by its id, or the block ids down to it (`--skip prep.baseline`). Repeat it for more. yok refuses a step a later step needs. |
 | `--no-attach` | stay in your own terminal |
 | `--no-open` | do not open the browser |
-| `--interaction false`, `--learning false` | [policies](./config-file.md#policies) for this run |
+| `--interaction false`, `--learning false`, `--question-timeout MINUTES` | [policies](./config-file.md#policies) for this run |
 | `--config FILE` | use another config file |
 | `--project NAME` | run in another project the server knows |
 

@@ -6,6 +6,7 @@ import { summarize } from "@yok/core";
 import type { IStorage, NodeRun, State, WorkflowRun } from "@yok/sdk";
 import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage, withStorage } from "@yok/sdk/internal";
+import { websocket } from "hono/bun";
 import type { Locator, Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
@@ -274,6 +275,7 @@ describe("viewer in a browser", () => {
           return { ok: true, value: null };
         },
       }).fetch,
+      websocket,
     });
     viewer = { origin: `http://localhost:${server.port}`, stop: () => server.stop(true) };
     url = `${viewer.origin}/runs/r1`;
@@ -968,7 +970,7 @@ describe("viewer in a browser", () => {
   }, 60000);
 
   const UNATTENDED = {
-    values: { interaction: false, learning: true },
+    values: { interaction: false, learning: true, questionTimeout: 0 },
     sources: { interaction: "cli" as const },
   };
   test.each([
@@ -1676,7 +1678,7 @@ describe("viewer in a browser", () => {
 
   test("SC531: an unattended going run's page still takes team comments on selected words", async () => {
     const policies = {
-      values: { interaction: false, learning: true },
+      values: { interaction: false, learning: true, questionTimeout: 0 },
       sources: { interaction: "cli" as const },
     };
     await putState({ ...seedState(runDir, {}), policies });
@@ -2118,6 +2120,7 @@ describe("asking after the run in a browser", () => {
         stopping: new AbortController().signal,
         openInEditor: () => ({ ok: true, value: null }),
       }).fetch,
+      websocket,
     });
     origin = `http://localhost:${server.port}`;
     stop = () => server.stop(true);
@@ -2265,6 +2268,7 @@ describe("runs page in a browser", () => {
         stopping: new AbortController().signal,
         openInEditor: () => ({ ok: true, value: null }),
       }).fetch,
+      websocket,
     });
     viewer = { origin: `http://localhost:${server.port}`, stop: () => server.stop(true) };
   });
@@ -2444,10 +2448,12 @@ describe("a shared server's dashboard in a browser", () => {
   // is missing from one of them, and its 401 sends the page to /login before the test acts.
   const openRunPage = async (origin: string, session: string): Promise<void> => {
     await page.context().addCookies([{ name: "yok_session", value: session, url: origin }]);
-    const live = page.waitForResponse((res) => res.url().endsWith("/runs/r-1/stream"));
+    const live = page
+      .waitForEvent("websocket", (socket) => socket.url().endsWith("/runs/r-1/stream"))
+      .then((socket) => socket.waitForEvent("framereceived"));
     await page.goto(`${origin}/runs/r-1`);
     await until("document.querySelector('#runId')?.textContent === 'r-1'");
-    expect((await live).status()).toBe(200);
+    await live;
   };
 
   test("a button on a run's page, pressed after the cookie goes, sends the browser to /login and back to that run", async () => {

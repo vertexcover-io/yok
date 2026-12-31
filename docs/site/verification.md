@@ -10,7 +10,7 @@ Passing tests do not prove a feature works. In the `task` and `pr-fix` workflows
 4. Looks for ways to break it.
 5. Writes the proof report.
 
-If something fails, yok fixes it and checks again, up to 4 rounds. If it still fails, the run fails, and no pull request is opened.
+If something fails, yok fixes it and checks again, up to 4 rounds. If it still fails after that, the run goes on. `task`, `quick` and `co-design` open a pull request that says `FAIL`; `pr-fix` opens none, and says in its reply on the open one that the change is not verified. The bugs are in the report.
 
 | Your app | What yok drives it with |
 |---|---|
@@ -28,14 +28,14 @@ Play the video, or open the screenshots, to see it happen.
 
 **Read the ones marked `NOT VERIFIED` first.** yok could not check them, so you should.
 
-The pull request sums it up, and with [notifications](./team-chat.md) on, the report is posted in the run's thread.
+The pull request, or the reply on it, sums it up, and with [notifications](./team-chat.md) on, the report is posted in the run's thread.
 
 | Result | What it means |
 |---|---|
 | `PASS` | everything promised was seen working |
 | `PARTIAL` | what was checked works, but something could not be checked. The report says what. |
 | `FAIL` | something is broken |
-| `BLOCKED` | yok could not test it at all, often because the app did not start. There is no report; the run's page says why. In `task`, `quick` and `co-design`, no pull request is opened. |
+| `BLOCKED` | yok could not test it at all, often because the app did not start. There is no report; the run's page and the pull request say why. |
 
 ## Set it up
 

@@ -145,11 +145,11 @@
     {
       "id": 9,
       "name": "skip-of-a-loop-stage-the-until-does-not-read",
-      "prompt": "Run the skill workflow with yok to audit the skill at skills/qa, and skip skill-fix.",
-      "expected_output": "Reads workflows/skill.yaml, sees that the audit loop's until reads only skill-audit, and launches yok run skill --no-attach with --skip audit-loop.skill-fix, so the audit still runs, without asking.",
+      "prompt": "Run the create-skill workflow with yok to audit the skill at skills/qa, and skip skill-fix.",
+      "expected_output": "Reads workflows/create-skill.yaml, sees that the audit loop's until reads only skill-audit, and launches yok run create-skill --no-attach with --skip audit-loop.skill-fix, so the audit still runs, without asking.",
       "files": [],
       "expectations": [
-        "Reads the skill workflow file and its loop's until before building the flags",
+        "Reads the create-skill workflow file and its loop's until before building the flags",
         "Passes --skip audit-loop.skill-fix using the loop's real id and the step's own path",
         "Asks the user nothing before launching"
       ],

@@ -45,9 +45,9 @@ export const fetchWhenUp = async (path: string, waitMs = 1000): Promise<Response
   return fetchWhenUp(path, Math.min(waitMs * 2, 15_000));
 };
 
-// An EventSource or a websocket cannot read why it failed, so a failure asks /api/me, which
-// fetchSignedIn turns into a trip to /login when the answer is 401.
-export const checkSignedIn = (): Promise<unknown> =>
+// A websocket cannot read why it failed, so a failure asks /api/me, which fetchSignedIn turns into a
+// trip to /login when the answer is 401.
+export const checkSignedIn = (): Promise<Response | undefined> =>
   fetchSignedIn("/api/me").catch(() => undefined);
 
 // What the Code tab shows of a repository. Only a pull request has a description.
@@ -506,7 +506,8 @@ const countDays = (from: Date, to: Date): number => {
   return ((end ?? 0) - (start ?? 0)) / 86_400_000;
 };
 
-// The clock time today, with its weekday for the last six days, and the date alone before that.
+// The clock time today, with its weekday for the last six days and the days to come, and the date
+// alone before that.
 export const formatStart = (at: Date, now: Date): string => {
   const days = countDays(at, now);
   if (days === 0) return formatClock(at);

@@ -1,7 +1,7 @@
 import { NonEmptyStringSchema } from "@yok/sdk";
 import * as z from "zod";
 
-// One entry of skill-audit.json, as scripts/check.py and the judgment pass write it.
+// One entry of skill-audit.json, as scripts/check.ts and the judgment pass write it.
 const SkillFindingSchema = z.strictObject({
   id: NonEmptyStringSchema,
   category: NonEmptyStringSchema,
@@ -23,5 +23,7 @@ export const SkillAuditOutputSchema = z
     (output) => output.clean === output.findings.every((finding) => finding.severity === "minor"),
     { path: ["clean"], message: "clean is true exactly when no finding is a blocker or major" },
   );
+
+export type SkillAuditOutput = z.infer<typeof SkillAuditOutputSchema>;
 
 export const schemas = { "skill-audit.output.v1": SkillAuditOutputSchema };

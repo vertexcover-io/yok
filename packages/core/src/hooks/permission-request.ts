@@ -1,13 +1,14 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type {
-  AnsweredQuestion,
-  AskedQuestion,
-  HookDeps,
-  PermissionRequestHandler,
-  RunRef,
-  State,
+import {
+  type AnsweredQuestion,
+  type AskedQuestion,
+  type HookDeps,
+  type PermissionRequestHandler,
+  type RunRef,
+  readPolicies,
+  type State,
 } from "@yok/sdk";
-import { findQuestion } from "@yok/sdk/internal";
+import { findQuestion, readQuestionDeadline, writeAutoReply } from "@yok/sdk/internal";
 import { findSessionState, recordRunEvent } from "./common.ts";
 
 const POLL_MS = 1000;
@@ -22,31 +23,58 @@ const findAskedCall = (state: State, questions: readonly AskedQuestion[]): strin
         details.questions.every((asked, i) => asked.question === questions[i]?.question),
     )?.details.toolUseId;
 
-type Wait = Readonly<{ run: RunRef; toolUseId: string; since: number; agentPid: number }>;
+const isUnanswered = (state: State | null, toolUseId: string): boolean => {
+  const question = state === null ? undefined : findQuestion(state, toolUseId);
+  return question !== undefined && question.details.submitted === undefined;
+};
 
-// Looks for new events once a second, each time in a read of its own, until the run holds the
-// person's answers or no longer waits on the question. An agent that is killed leaves this process
-// to another parent, and with it nobody to answer to.
+type Wait = Readonly<{
+  run: RunRef;
+  state: State;
+  toolUseId: string;
+  since: number;
+  agentPid: number;
+}>;
+
+// Looks for new events once a second, each time in a read of its own, until the run holds answers
+// or no longer waits on the question. Past the deadline it stores the automatic reply, unless a
+// person was first, and the next look finds whichever answer the run holds. An agent that is killed
+// leaves this process to another parent, and with it nobody to answer to.
 const waitForAnswers = async (
-  { run, toolUseId, since, agentPid }: Wait,
+  { run, state: asked, toolUseId, since, agentPid }: Wait,
   deps: HookDeps,
 ): Promise<readonly AnsweredQuestion[] | undefined> => {
+  const question = findQuestion(asked, toolUseId);
+  if (question === undefined) return undefined;
+  const policies = readPolicies(asked.policies);
+  const deadline = readQuestionDeadline(policies, question.since);
   let seen = since;
   while (process.ppid === agentPid) {
     const last = (await deps.storage.runs.readEvents(run.id, seen)).at(-1);
     if (last !== undefined) {
       seen = last.seq;
       const state = await deps.storage.runs.readState(run.id);
-      const question = state === null ? undefined : findQuestion(state, toolUseId);
-      if (question === undefined) return undefined;
-      if (question.details.submitted !== undefined) return question.details.submitted.answers;
+      const latest = state === null ? undefined : findQuestion(state, toolUseId);
+      if (latest === undefined) return undefined;
+      if (latest.details.submitted !== undefined) return latest.details.submitted.answers;
+    }
+    if (deadline !== null && Date.now() >= deadline.getTime()) {
+      const autoAfterMinutes = policies.questionTimeout;
+      const answer = writeAutoReply(autoAfterMinutes);
+      const answers = question.details.questions.map((q) => ({ question: q.question, answer }));
+      const reply = {
+        type: "agent.question.submitted",
+        payload: { toolUseId, answers, autoAfterMinutes },
+      };
+      await recordRunEvent(run, reply, deps, (state) => isUnanswered(state, toolUseId));
     }
     await sleep(POLL_MS);
   }
   return undefined;
 };
 
-// Hands the agent the answers a person sends to yok, while the agent's own menu takes one too.
+// Hands the agent the answers a person sends to yok, or yok's own once the question timed out, while
+// the agent's own menu takes one too.
 export const answerWait: PermissionRequestHandler = {
   name: "answer-wait",
   run: async ({ agent, sessionId, questions }, deps) => {
@@ -66,7 +94,8 @@ export const answerWait: PermissionRequestHandler = {
       (state) => state !== null && findQuestion(state, toolUseId) !== undefined,
     );
     if (waiting === undefined) return undefined;
-    return waitForAnswers({ run: found.run, toolUseId, since: waiting.seq, agentPid }, deps);
+    const { run, state } = found;
+    return waitForAnswers({ run, state, toolUseId, since: waiting.seq, agentPid }, deps);
   },
 };
 

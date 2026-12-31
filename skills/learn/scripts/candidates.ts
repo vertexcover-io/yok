@@ -1,6 +1,7 @@
 // Prints what the user said since the last learn pass, each message with the end of the agent's
 // reply before it, for the learn skill to pick corrections from.
-//   candidates.ts [--run NAME | --run-id ID]  a yok run's sessions; with neither, $YOK_RUN_ID's
+//   candidates.ts [--run NAME | --run-id ID]  a yok run's sessions; with neither, $YOK_RUN_ID's,
+//                                             else the current Claude Code session
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -11,13 +12,14 @@ import {
   type Event,
   findTranscript,
   humanMessages,
+  isAutoReply,
   loadRecords,
   parseTime,
+  pickRun,
   processEnv,
   type Rec,
   type Result,
   readRunEvents,
-  requireRun,
 } from "@yok/sdk";
 
 // Enough to recognise the exchange; a pasted log or a long plan summary is cut.
@@ -56,7 +58,9 @@ export const exchanges = (recs: readonly Rec[], since: string | undefined): read
   const after = parseTime(since)?.getTime();
   const said = [
     ...humanMessages(recs),
-    ...answers(recs).map((a) => ({ ...a, kind: "ANSWER" as const })),
+    ...answers(recs)
+      .filter(({ text }) => !isAutoReply(text))
+      .map((a) => ({ ...a, kind: "ANSWER" as const })),
   ];
   return said
     .filter((m) => isAfter(m.ts, after))
@@ -91,19 +95,28 @@ const report = (since: string | undefined, blocks: readonly string[]): string =>
   return blocks.length === 0 ? `${header}: nothing new was said` : [header, ...blocks].join("\n\n");
 };
 
+const listSessions = (
+  projectsDir: string,
+  sessionIds: readonly string[],
+  since: string | undefined,
+): string =>
+  report(
+    since,
+    sessionIds.flatMap((sessionId) => {
+      const list = readSession(projectsDir, sessionId, since);
+      return list && list.length > 0 ? [formatSession(sessionId, list)] : [];
+    }),
+  );
+
 export const listRun = (options: {
   readonly events: readonly Event[];
   readonly projectsDir: string;
 }): string => {
-  const { events } = options;
-  const since = lastReviewedAt(events);
-  const sessions = collectEventSessions(events)
+  const { events, projectsDir } = options;
+  const sessionIds = collectEventSessions(events)
     .filter((session) => session.agent === "claude")
-    .flatMap(({ sessionId }) => {
-      const list = readSession(options.projectsDir, sessionId, since);
-      return list && list.length > 0 ? [formatSession(sessionId, list)] : [];
-    });
-  return report(since, sessions);
+    .map((session) => session.sessionId);
+  return listSessions(projectsDir, sessionIds, lastReviewedAt(events));
 };
 
 const pick = async (argv: readonly string[]): Promise<Result<string>> => {
@@ -118,12 +131,18 @@ const pick = async (argv: readonly string[]): Promise<Result<string>> => {
   const projectsDir =
     values.projects ??
     join(processEnv().CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
-  const run = await requireRun({
+  const run = await pickRun({
     name: values.run,
     id: values["run-id"],
     cwd: process.cwd(),
   });
-  if (!run.ok) return { ok: false, error: `learn works only in a yok run: ${run.error}` };
+  if (!run.ok) return run;
+  if (run.value === undefined) {
+    const sessionId = processEnv().CLAUDE_CODE_SESSION_ID;
+    return sessionId
+      ? { ok: true, value: listSessions(projectsDir, [sessionId], undefined) }
+      : { ok: false, error: "no yok run and no Claude Code session to read" };
+  }
   const events = await readRunEvents(run.value);
   return { ok: true, value: listRun({ events, projectsDir }) };
 };

@@ -44,12 +44,12 @@ import {
   fakeHost,
   git,
   type HeadlessCall,
+  type LiveEvent,
+  liveReader,
   RULE,
-  type SseEvent,
   seedRun,
   seedState,
   seedUser,
-  sseReader,
 } from "./fake-host.ts";
 import type { Caller } from "./identity.ts";
 import { folderSlug } from "./protocol.ts";
@@ -129,12 +129,13 @@ const BUNDLES = [
   "anchor.js",
   "comment-card.js",
   "highlight-worker.js",
+  "live.js",
   "pr-page.js",
   "question-form.js",
 ];
 
-describe("the run page's bundles", () => {
-  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, highlight-worker.js, pr-page.js and question-form.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
+describe("the pages' bundles", () => {
+  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, highlight-worker.js, live.js, pr-page.js and question-form.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     const out = tempDir("bundle");
     const built = spawnSync("bun", ["scripts/build-bundles.ts", out], {
@@ -357,6 +358,7 @@ const setup = async (
     sessions,
     app,
     get,
+    live: (path: string) => liveReader(app, path),
     post,
     calls,
     typed,
@@ -727,7 +729,10 @@ describe("comment routes", () => {
     put(runDir, "artifacts/design.md", "# d");
     const state: State = {
       ...seedState(runDir, {}),
-      policies: { values: { interaction: false, learning: true }, sources: { interaction: "cli" } },
+      policies: {
+        values: { interaction: false, learning: true, questionTimeout: 0 },
+        sources: { interaction: "cli" },
+      },
     };
     await putState(storage, "r-named", state);
 
@@ -740,7 +745,7 @@ describe("comment routes", () => {
   });
 
   const offPolicies = {
-    values: { interaction: false, learning: true },
+    values: { interaction: false, learning: true, questionTimeout: 0 },
     sources: { interaction: "cli" },
   } as const;
 
@@ -898,7 +903,7 @@ describe("answering a question on Overview: the route", () => {
     interaction = true,
   }: Readonly<{ pid?: number; interaction?: boolean }> = {}) => {
     const { app, storage, runDir, cwd } = await setup();
-    const policies = { values: { interaction, learning: true }, sources: {} };
+    const policies = { values: { interaction, learning: true, questionTimeout: 0 }, sources: {} };
     await putState(storage, "r-named", { ...seedState(runDir, {}), policies });
     const record = async (type: string, payload: EmitInput["payload"]) => {
       const run = { id: "r-named", cwd, name: "demo" };
@@ -1035,16 +1040,14 @@ describe("run stream", () => {
   ] as const)(
     "a stream given a poll of %p ms looks at the run again every %p ms",
     async (pollMs, every) => {
-      const { app, sessions } = await setup(undefined, true, "r-named", undefined, pollMs);
+      const { live, sessions } = await setup(undefined, true, "r-named", undefined, pollMs);
       const looks: number[] = [];
       const listForRun = sessions.listForRun.bind(sessions);
       const listed = spyOn(sessions, "listForRun").mockImplementation((id) => {
         looks.push(performance.now());
         return listForRun(id);
       });
-      const sse = sseReader(
-        await app.request("/runs/r-named/stream", { headers: { host: "localhost:4000" } }),
-      );
+      const sse = await live("/runs/r-named/stream");
       try {
         await until(async () => looks.length >= 2);
         const [first = 0, second = 0] = looks;
@@ -1059,11 +1062,15 @@ describe("run stream", () => {
   );
 
   test("SC321 (SC30): the stream sends the run's state at once and again when something changes", async () => {
-    const { app, storage, cwd } = await setup(undefined, true, "r-named", undefined, SHORT_POLL_MS);
+    const { live, storage, cwd } = await setup(
+      undefined,
+      true,
+      "r-named",
+      undefined,
+      SHORT_POLL_MS,
+    );
     await seedRun(storage, runRecord("r-late", cwd, null));
-    const res = await app.request("/runs/r-late/stream", { headers: { host: "localhost:4000" } });
-    expect(res.headers.get("content-type")).toContain("text/event-stream");
-    const sse = sseReader(res);
+    const sse = await live("/runs/r-late/stream");
     try {
       await sse.waitFor(
         (e) => e.event === "files" && (e.data as { state: string }).state === "starting",
@@ -1113,7 +1120,7 @@ describe("run stream", () => {
   }, 20000);
 
   test("while the page is open, a teammate who never commented answers and another merges: the stream sends the answers and both names, and the comments reply has the names too", async () => {
-    const { storage, cwd, get, handOver } = await setup(
+    const { storage, cwd, get, live, handOver } = await setup(
       undefined,
       true,
       "r-named",
@@ -1128,7 +1135,7 @@ describe("run stream", () => {
       const stored = await appendRunEvent(storage, run, { type, source: "test", payload });
       if (!stored.ok) throw new Error(stored.error);
     };
-    const sse = sseReader(await get("/runs/r-named/stream"));
+    const sse = await live("/runs/r-named/stream");
     try {
       const first = await sse.waitFor((e) => e.event === "comments");
       expect(first.data).toMatchObject({ people: {} });
@@ -1146,7 +1153,7 @@ describe("run stream", () => {
 
       await sse.waitFor((e) => e.event === "answered" && Bun.deepEquals(e.data, { answers }));
       const people = { [ann]: "Ann", [bo]: "Bo" };
-      const named = (e: SseEvent) =>
+      const named = (e: LiveEvent) =>
         Bun.deepEquals((e.data as { people?: unknown }).people, people);
       await sse.waitFor((e) => e.event === "comments" && named(e));
       expect(await (await get("/runs/r-named/comments")).json()).toMatchObject({ people });
@@ -1156,7 +1163,13 @@ describe("run stream", () => {
   });
 
   test("SC9703: every thread entry is served with its markdown rendered, a person's raw HTML as text, and the stream renders each once per change", async () => {
-    const { app, storage, get } = await setup(undefined, true, "r-named", undefined, SHORT_POLL_MS);
+    const { live, storage, get } = await setup(
+      undefined,
+      true,
+      "r-named",
+      undefined,
+      SHORT_POLL_MS,
+    );
     await storage.comments.add(
       "r-named",
       [{ artifactId: null, audience: "agent", kind: "global", text: "hi **there**" }],
@@ -1164,9 +1177,7 @@ describe("run stream", () => {
     );
     await storage.comments.reply("r-named", "c1", { status: "answered", text: "**Because.**" });
     const render = spyOn(core, "renderMarkdown");
-    const sse = sseReader(
-      await app.request("/runs/r-named/stream", { headers: { host: "localhost:4000" } }),
-    );
+    const sse = await live("/runs/r-named/stream");
     try {
       await sse.waitFor(
         (e) =>
@@ -1307,14 +1318,13 @@ describe("agent status on the stream", () => {
   ): Promise<unknown> => {
     const ctx = await setup(screen, alive, `r-named-${crypto.randomUUID()}`);
     const runId = run === "named" ? ctx.namedId : "r-starting";
-    const res = await ctx.get(`/runs/${runId}/stream`);
-    const sse = sseReader(res);
+    const sse = await ctx.live(`/runs/${runId}/stream`);
     try {
       await after?.(ctx);
       const want =
         after === undefined
           ? () => true
-          : (e: SseEvent) => JSON.stringify(e.data).includes("waiting");
+          : (e: LiveEvent) => JSON.stringify(e.data).includes("waiting");
       return (await sse.waitFor((e) => e.event === "agent" && want(e))).data;
     } finally {
       await sse.close();
@@ -1675,7 +1685,7 @@ type ListedRun = { id: string; folder: string; status: string };
 
 // The whole list, as the first event of /stream sends it.
 const firstRuns = async (app: ReturnType<typeof listRoutes>): Promise<ListedRun[]> => {
-  const sse = sseReader(await app.request("/stream", { headers: { host: "localhost:4000" } }));
+  const sse = await liveReader(app, "/stream");
   try {
     const first = await sse.waitFor((e) => e.event === "runs", 500);
     return (first.data as { runs: ListedRun[] }).runs;
@@ -1793,12 +1803,8 @@ describe("runs list stream", () => {
     const cwd = tempDir("list-cwd");
     const storage = memoryStorage();
     await seedRun(storage, { ...runRecord("r-live", cwd, null), terminal: "s1" });
-    const res = await listRoutes(storage).request("/stream", {
-      headers: { host: "localhost:4000" },
-    });
-    expect(res.headers.get("content-type")).toContain("text/event-stream");
-    const sse = sseReader(res);
-    const statusIs = (status: string) => (e: SseEvent) =>
+    const sse = await liveReader(listRoutes(storage), "/stream");
+    const statusIs = (status: string) => (e: LiveEvent) =>
       e.event === "runs" && (e.data as { runs: ListedRun[] }).runs[0]?.status === status;
     try {
       await sse.waitFor(statusIs("starting"), 500);
@@ -1831,6 +1837,51 @@ describe("runs list stream", () => {
   }, 10000);
 });
 
+describe("a live connection", () => {
+  const POLL_MS = 50;
+  const PATHS = ["/stream", "/runs/r-named/stream"];
+
+  test.each(PATHS)("%s answers a request for no WebSocket with 426", async (path) => {
+    const { get } = await setup();
+    const res = await get(path);
+    expect([res.status, res.headers.get("upgrade")]).toEqual([426, "websocket"]);
+    expect(await res.text()).toContain("WebSocket");
+  });
+
+  test.each(PATHS)("%s reads nothing more once its page has closed", async (path) => {
+    const { live, storage } = await setup(undefined, true, "r-named", undefined, POLL_MS);
+    // every look at a run, or at the list, asks for the users
+    const looks = spyOn(storage.users, "list");
+    const page = await live(path);
+    await until(async () => looks.mock.calls.length >= 3);
+    expect(looks.mock.calls.length).toBeGreaterThanOrEqual(3);
+
+    await page.close();
+    await Bun.sleep(4 * POLL_MS);
+    const left = looks.mock.calls.length;
+    await Bun.sleep(6 * POLL_MS);
+    expect(looks.mock.calls.length).toBe(left);
+  });
+
+  test.each(PATHS)(
+    "%s closes when the server cannot read, so its page connects again",
+    async (path) => {
+      const { live, storage } = await setup();
+      spyOn(storage.users, "list").mockRejectedValue(new Error("disk I/O error"));
+      const page = await live(path);
+
+      expect((await page.closed).code).toBe(1011);
+      await page.close();
+    },
+  );
+
+  test("a run that does not exist is refused with 404 before the upgrade", async () => {
+    const { get } = await setup();
+    const res = await get("/runs/r-none/stream", { upgrade: "websocket" });
+    expect(res.status).toBe(404);
+  });
+});
+
 const THREE_STEPS_YAML = [
   "name: w",
   "nodes:",
@@ -1844,16 +1895,16 @@ const stateWithRuns = (cwd: string, nodeRuns: Record<string, unknown>): State =>
   stateJson("r-named", cwd, "running", { nodeRuns });
 
 type StepsBody = { steps: { id: string; status: string }[] };
-const stepsOf = (e: SseEvent): StepsBody["steps"] | null =>
+const stepsOf = (e: LiveEvent): StepsBody["steps"] | null =>
   e.event === "steps" ? (e.data as StepsBody).steps : null;
 
 describe("steps on the run stream", () => {
   test("SC123: a named run streams its folder's steps, a named run with no workflow.yaml streams none, and an unnamed run streams no steps", async () => {
-    const { get, cwd, runDir, storage } = await setup();
+    const { live, cwd, runDir, storage } = await setup();
     put(runDir, "workflow.yaml", THREE_STEPS_YAML);
     await putState(storage, "r-named", stateWithRuns(cwd, { design: nodeRun([]) }));
 
-    const named = sseReader(await get("/runs/r-named/stream"));
+    const named = await live("/runs/r-named/stream");
     try {
       const first = stepsOf(await named.waitFor((e) => stepsOf(e) !== null)) ?? [];
       expect(first.map((step) => [step.id, step.status])).toEqual([
@@ -1865,14 +1916,14 @@ describe("steps on the run stream", () => {
       await named.close();
     }
 
-    const bare = sseReader(await get("/runs/r-empty/stream"));
+    const bare = await live("/runs/r-empty/stream");
     try {
       await bare.waitFor((e) => stepsOf(e)?.length === 0);
     } finally {
       await bare.close();
     }
 
-    const starting = sseReader(await get("/runs/r-starting/stream"));
+    const starting = await live("/runs/r-starting/stream");
     try {
       await starting.waitFor((e) => e.event === "comments");
       expect(starting.seen.filter((e) => e.event === "steps")).toEqual([]);
@@ -1884,7 +1935,7 @@ describe("steps on the run stream", () => {
 
 describe("steps of a run started before written order", () => {
   test("SC9: a run whose workflow.yaml still names dependsOn streams its steps from its state alone", async () => {
-    const { get, cwd, runDir, storage } = await setup();
+    const { live, cwd, runDir, storage } = await setup();
     put(
       runDir,
       "workflow.yaml",
@@ -1892,7 +1943,7 @@ describe("steps of a run started before written order", () => {
     );
     await putState(storage, "r-named", stateWithRuns(cwd, { design: nodeRun([]) }));
 
-    const sse = sseReader(await get("/runs/r-named/stream"));
+    const sse = await live("/runs/r-named/stream");
     try {
       const steps = stepsOf(await sse.waitFor((e) => stepsOf(e) !== null)) ?? [];
       expect(steps.map((step) => [step.id, step.status])).toEqual([["design", "completed"]]);
@@ -1904,16 +1955,16 @@ describe("steps of a run started before written order", () => {
 
 describe("steps on the run stream, live", () => {
   test("SC124: the stream sends the steps at once with design running, and again once state has design completed", async () => {
-    const { get, cwd, runDir, storage } = await setup();
+    const { live, cwd, runDir, storage } = await setup();
     put(runDir, "workflow.yaml", THREE_STEPS_YAML);
-    const designIs = (status: string) => (e: SseEvent) => stepsOf(e)?.[0]?.status === status;
+    const designIs = (status: string) => (e: LiveEvent) => stepsOf(e)?.[0]?.status === status;
     await putState(
       storage,
       "r-named",
       stateWithRuns(cwd, { design: { ...nodeRun([]), status: "running" } }),
     );
 
-    const sse = sseReader(await get("/runs/r-named/stream"));
+    const sse = await live("/runs/r-named/stream");
     try {
       await sse.waitFor(designIs("running"), 1000);
 
@@ -1927,7 +1978,7 @@ describe("steps on the run stream, live", () => {
 
 describe("a loop's rounds on the run stream", () => {
   test("SC11: the stream's steps carry the loop's finished round, and send it as the next one begins", async () => {
-    const { get, cwd, storage } = await setup();
+    const { live, cwd, storage } = await setup();
     await putState(storage, "r-named", stateWithRuns(cwd, {}));
     const run = { id: "r-named", cwd, name: "demo" };
     const emit = async (outcome: string, nodeId: string, payload: Record<string, unknown>) => {
@@ -1940,10 +1991,10 @@ describe("a loop's rounds on the run stream", () => {
     await emit("started", "loop", { nodeType: "loop" });
     await emit("started", "fix", fix);
     await emit("completed", "fix", { ...fix, attempts: 1, summary: "Fixed it." });
-    const roundsIn = (e: SseEvent) =>
+    const roundsIn = (e: LiveEvent) =>
       stepsOf(e)?.map((step) => (step as unknown as { rounds: unknown[] }).rounds);
 
-    const sse = sseReader(await get("/runs/r-named/stream"));
+    const sse = await live("/runs/r-named/stream");
     try {
       await sse.waitFor((e) => roundsIn(e)?.[0]?.length === 0);
 
@@ -1959,18 +2010,18 @@ describe("a loop's rounds on the run stream", () => {
 });
 
 test("each look reads the users once, and of the log only what is new", async () => {
-  const { get, cwd, storage } = await setup();
+  const { live, cwd, storage } = await setup();
   const loop = { ...nodeRun([]), nodeType: "loop", status: "running", iteration: 1 };
   const inRound = (status: string) =>
     stateWithRuns(cwd, { loop: { ...loop, nodes: { fix: { ...nodeRun([]), status } } } });
   await putState(storage, "r-named", inRound("running"));
   type WithChildren = StepsBody["steps"][number] & { children: StepsBody["steps"] };
-  const fixIn = (e: SseEvent) => (stepsOf(e)?.[0] as WithChildren | undefined)?.children[0];
+  const fixIn = (e: LiveEvent) => (stepsOf(e)?.[0] as WithChildren | undefined)?.children[0];
   const readEvents = spyOn(storage.runs, "readEvents");
   const listUsers = spyOn(storage.users, "list");
   const listComments = spyOn(storage.comments, "list");
 
-  const sse = sseReader(await get("/runs/r-named/stream"));
+  const sse = await live("/runs/r-named/stream");
   try {
     await sse.waitFor((e) => e.event === "comments");
     await putState(storage, "r-named", { ...inRound("completed"), lastEventSeq: 0 });
@@ -1995,11 +2046,11 @@ describe("activity on the run stream", () => {
   type ActivityBody = {
     items: { kind: string; path?: string; lines?: { details: unknown[] }[] }[];
   };
-  const itemsOf = (e: SseEvent) =>
+  const itemsOf = (e: LiveEvent) =>
     e.event === "activity" ? (e.data as ActivityBody).items : undefined;
 
   test("a step shows as it starts, and a comment written after the run's end arrives with no reload", async () => {
-    const { get, cwd, storage } = await setup();
+    const { live, cwd, storage } = await setup();
     await putState(storage, "r-named", stateWithRuns(cwd, {}));
     const run = { id: "r-named", cwd, name: "demo" };
     const emit = async (event: EmitInput) => {
@@ -2008,12 +2059,12 @@ describe("activity on the run stream", () => {
     };
     const node = { source: "test", nodeId: "design", nodeRunId: "nr-design" };
 
-    const sse = sseReader(await get("/runs/r-named/stream"));
+    const sse = await live("/runs/r-named/stream");
     try {
       await sse.waitFor((e) => itemsOf(e)?.length === 0);
       await emit({ ...node, type: "workflow.node.started", payload: { nodeType: "agent" } });
-      const live = await sse.waitFor((e) => itemsOf(e)?.length === 1);
-      expect(itemsOf(live)).toMatchObject([{ kind: "step", path: "design", state: "running" }]);
+      const begun = await sse.waitFor((e) => itemsOf(e)?.length === 1);
+      expect(itemsOf(begun)).toMatchObject([{ kind: "step", path: "design", state: "running" }]);
 
       const done = { nodeType: "agent", attempts: 1 };
       await emit({ ...node, type: "workflow.node.completed", payload: done });
@@ -2032,7 +2083,7 @@ describe("activity on the run stream", () => {
 
 describe("an event log that cannot be replayed", () => {
   test("the stream still sends the steps, without earlier rounds, and the summary and comments after them", async () => {
-    const { get, cwd, storage } = await setup();
+    const { live, cwd, storage } = await setup();
     const loop = { ...nodeRun([]), nodeType: "loop", status: "running", iteration: 2 };
     const nodes = { fix: nodeRun([]) };
     await putState(storage, "r-named", stateWithRuns(cwd, { loop: { ...loop, nodes } }));
@@ -2050,7 +2101,7 @@ describe("an event log that cannot be replayed", () => {
     };
     const readEvents = spyOn(storage.runs, "readEvents").mockResolvedValue([orphan]);
 
-    const sse = sseReader(await get("/runs/r-named/stream"));
+    const sse = await live("/runs/r-named/stream");
     try {
       const steps = stepsOf(await sse.waitFor((e) => stepsOf(e) !== null)) ?? [];
       expect(steps).toMatchObject([{ id: "loop", rounds: [], children: [{ id: "fix" }] }]);
@@ -2065,14 +2116,14 @@ describe("an event log that cannot be replayed", () => {
 
 describe("summary on the run stream", () => {
   test("the run stream sends the run's summary at once, and again when the run blocks with its steps unchanged", async () => {
-    const { get, cwd, runDir, storage } = await setup(EMPTY_BOX, true);
+    const { live, cwd, runDir, storage } = await setup(EMPTY_BOX, true);
     put(runDir, "workflow.yaml", THREE_STEPS_YAML);
     const nodeRuns = { design: { ...nodeRun([]), status: "running" } };
     await putState(storage, "r-named", stateWithRuns(cwd, nodeRuns));
-    const statusIs = (status: string) => (e: SseEvent) =>
+    const statusIs = (status: string) => (e: LiveEvent) =>
       e.event === "summary" && (e.data as ListedRun).status === status;
 
-    const sse = sseReader(await get("/runs/r-named/stream"));
+    const sse = await live("/runs/r-named/stream");
     try {
       await sse.waitFor(statusIs("running"), 1000);
 
@@ -2109,9 +2160,7 @@ describe("summary on the run stream", () => {
       openInEditor: () => ({ ok: true, value: null }),
     });
 
-    const sse = sseReader(
-      await app.request("/runs/r-owned/stream", { headers: { host: "localhost:4000" } }),
-    );
+    const sse = await liveReader(app, "/runs/r-owned/stream");
     try {
       const summary = await sse.waitFor((e) => e.event === "summary", 1000);
       expect(summary.data).toMatchObject({ startedBy: { user: userId, name: "Ritesh" } });
@@ -2165,7 +2214,7 @@ describe("agent and team comments", () => {
     put(runDir, "artifacts/design.md", "# d\n\nStart small.\n");
     put(runDir, "artifacts/phases/phase-1.md", "# phase 1\n");
     const policies = {
-      values: { interaction: run.interaction, learning: true },
+      values: { interaction: run.interaction, learning: true, questionTimeout: 0 },
       sources: { interaction: "cli" },
     } as const;
     const pr: NodeRun = {

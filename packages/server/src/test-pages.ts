@@ -77,6 +77,9 @@ export const homePage = {
   },
 };
 
+// Says that TAB is not live, until its connection is back.
+export const reconnecting = (tab = page): Locator => tab.locator("#conn, #live");
+
 // Runs and Automations keep the picked project in their address.
 const projectMenu = {
   project: () => page.locator("#project").inputValue(),

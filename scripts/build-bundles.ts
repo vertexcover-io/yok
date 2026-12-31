@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { BunPlugin } from "bun"
 
-/** Builds the run page's five browser files into packages/server/src/generated/ (or the folder given), which viewer.ts embeds: pr-page.js, the PR tab with @pierre/diffs, highlight-worker.js, which colours that tab's code in a worker, comment-card.js, the comment card every tab draws, question-form.js, the form that answers the agent's question, and anchor.js, which finds a comment's words. The server runs anchor.ts too, so viewer.ts cannot embed that file as text: a compiled yok would then have no module of it. */
+/** Builds the pages' browser files into packages/server/src/generated/ (or the folder given), which viewer.ts embeds: live.js, which keeps every page live with partysocket, and for the run page pr-page.js, the PR tab with @pierre/diffs, highlight-worker.js, which colours that tab's code in a worker, comment-card.js, the comment card every tab draws, question-form.js, the form that answers the agent's question, and anchor.js, which finds a comment's words. The server runs anchor.ts too, so viewer.ts cannot embed that file as text: a compiled yok would then have no module of it. */
 
 const SERVER_SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "server", "src")
 const OUT_DIR = process.argv[2] ?? join(SERVER_SRC, "generated")
@@ -82,3 +82,4 @@ writeFileSync(join(OUT_DIR, "highlight-worker.js"), await bundle("highlight-work
 writeFileSync(join(OUT_DIR, "comment-card.js"), await bundle("comment-card.ts", []))
 writeFileSync(join(OUT_DIR, "question-form.js"), await bundle("question-form.ts", []))
 writeFileSync(join(OUT_DIR, "anchor.js"), await bundle("anchor.ts", []))
+writeFileSync(join(OUT_DIR, "live.js"), await bundle("live.ts", []))

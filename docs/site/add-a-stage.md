@@ -7,10 +7,10 @@ A stage is a step of a workflow, written once and used anywhere. It is a folder 
 ## Let yok write it
 
 ```sh
-yok run skill --prompt "Write release notes for a change" --input yok=true
+yok run create-skill --prompt "Write release notes for a change" --input yok=true
 ```
 
-yok plans the stage with you, writes it and checks it.
+yok plans the stage, writes it in a worktree of its own, checks it and opens a pull request.
 
 ## Or write it yourself
 

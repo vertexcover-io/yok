@@ -34,7 +34,9 @@ Step 1 or a later step ends the round `BLOCKED`.
 - **`BLOCKED` means you could not drive the feature at all.** Its `reason` opens with the token for what was
   missing — `no-infra:`, `no-agent-browser:`, `no-agent-device:`, `no-ffmpeg:` or `no-bun:` — then names it
   and what you tried. A missing tool names its install: `npm i -g agent-browser && agent-browser install`,
-  `npm i -g agent-device@latest`, `npm i -g bun`. `report` is `null`, and on a missing tool `gaps[]` lists
+  `npm i -g agent-device@latest`, `npm i -g bun`. Put no password, token or key in it, since the reason goes
+  into the pull request: write `***` where one stood in a command or an error, and keep the rest as it was.
+  `report` is `null`, and on a missing tool `gaps[]` lists
   every scenario you could not prove against the requirement it carried.
 - **`gaps[]` carries one entry per requirement `coverage[]` marks `NOT VERIFIED`**, each with those three
   fields and its own `req`: a scenario that left two requirements unproven gives two entries. A frame not

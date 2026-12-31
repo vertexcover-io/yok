@@ -1437,11 +1437,9 @@ describe("the shipped task workflow", () => {
         { id: "code-review" },
       ],
     });
-    expect(plan.nodes.find((node) => node.id === "publish")).toMatchObject({
-      type: "group",
-      when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}",
-      nodes: [{ id: "commit" }, { id: "pr" }],
-    });
+    const publish = plan.nodes.find((node) => node.id === "publish");
+    expect(publish).toMatchObject({ type: "group", nodes: [{ id: "commit" }, { id: "pr" }] });
+    expect(publish).not.toHaveProperty("when");
   });
 
   test("checks bun, and the browser and video tools its qa stage requires, and no ticket key", async () => {
@@ -1580,7 +1578,7 @@ describe("the shipped workflows", () => {
     await expect(compileWorkflow(file, { cwd: ROOT })).resolves.toBeDefined();
   });
 
-  test.each(["task", "pr-fix", "quick", "regression"])(
+  test.each(["task", "pr-fix", "quick", "regression", "create-skill"])(
     "SC14: %s declares no gh check; the built-in git-host row checks the PR host",
     async (name) => {
       const file = join(import.meta.dir, "..", "..", "..", "..", "workflows", `${name}.yaml`);

@@ -119,8 +119,9 @@ p { margin: 0; }
 </div>
 
 <script type="module">
+import { followLive } from "/assets/live.js";
 import {
-  BLOCKER_WORDS, cellBar, checkSignedIn, classifyRun, describeBlocker, describePosition, describeSource,
+  BLOCKER_WORDS, cellBar, classifyRun, describeBlocker, describePosition, describeSource,
   describeStatus, describeSteps, FIRST_WORKFLOWS, fetchSignedIn, fetchWhenUp, formatElapsed, isWaitingOnMe, keepScroll, mountFrame,
   nameStarter, nameStep, orderWaiting, orderWorkflows, orderWorking, parseStart, readErrorMessage, readRefusal, readSaved, readTops, replaceIfChanged, SAVED, save, showBadge, showTops, statusMark, stepBar,
 } from "/assets/shared.js";
@@ -362,20 +363,19 @@ const render = () => {
 };
 
 // The stream's first event carries the whole list, so the page paints from it. Answers once it has.
-const streamRuns = () => {
-  const source = new EventSource("/stream");
-  source.addEventListener("runs", (event) => {
-    $("conn").hidden = true;
-    view.runs = JSON.parse(event.data).runs;
-    showBadge(view.runs, view.me);
-    render();
+const streamRuns = () => new Promise((resolve) => {
+  followLive("/stream", {
+    showConnection: (isLive) => { $("conn").hidden = isLive; },
+    on: {
+      runs: ({ runs }) => {
+        view.runs = runs;
+        showBadge(view.runs, view.me);
+        render();
+        resolve();
+      },
+    },
   });
-  source.addEventListener("error", () => {
-    $("conn").hidden = false;
-    checkSignedIn();
-  });
-  return new Promise((resolve) => source.addEventListener("runs", resolve, { once: true }));
-};
+});
 
 $("project").addEventListener("change", loadWorkflows);
 $("workflow").addEventListener("change", () => {

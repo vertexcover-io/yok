@@ -2,7 +2,7 @@
 
 Recipes for the changes people make most. Each one says where the code goes, what else must move with it, and how to prove it works. The first question for any change is from [Core principles](./principles.md): is this a decision, a performance, or a record? Decisions go in the engine, performances in skills, records through events.
 
-Before any of these: read the repo's `CLAUDE.md`. It has the style rules, and the rule that the project uses test-first development.
+Before any of these: read the repo's `AGENTS.md`. It has the style rules, and the rule that the project uses test-first development.
 
 ## Add a stage
 
@@ -54,7 +54,7 @@ To prove it works, run `yok doctor`, whose `mcp-servers` row names any variable 
 
 ## Add an action a skill can take on a run
 
-Every action a skill takes is a subcommand of `yok orchestrate`. Not a server route, not a `yok` command for people. This is in `CLAUDE.md` and in [principle 9](./principles.md).
+Every action a skill takes is a subcommand of `yok orchestrate`. Not a server route, not a `yok` command for people. This is in `AGENTS.md` and in [principle 9](./principles.md).
 
 1. Put the logic in [packages/core/src/runs.ts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/runs.ts) or a sibling, as a plain function that takes a `RunRef` and returns a `Result`.
 2. Add the command in [packages/core/src/orchestrate.ts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/orchestrate.ts). Take the run with `--run NAME` or `--run-id ID`, falling back to `$YOK_RUN_ID`, the way the others do. Print one JSON reply.
@@ -68,6 +68,8 @@ Every action a skill takes is a subcommand of `yok orchestrate`. Not a server ro
 2. Register it in [packages/cli/src/index.ts](https://github.com/vertexcover-io/yok/blob/main/packages/cli/src/index.ts).
 3. If it needs the server: parse flags, `await ensureServer()`, call one route through `yokClient()`, print the reply. `ensureServer()` starts the local server when none answers, and replaces one of another version. If it needs a new route, add it in `packages/server/src/` and its typed client method in `client.ts`.
 4. Errors go through `fail()` so the exit code and `LOG_LEVEL=debug` behave like the other commands.
+
+`yok init` is the exception to step 3. It acts only on the checkout it runs in, so it writes the starter `orchestrate.config.yaml` and the `.yok/` and `.worktrees/` ignore lines itself before it calls `/runs`. A server route for them would be one more route for a gated server to guard.
 
 ## Add a fact to the record
 
@@ -125,4 +127,4 @@ When you add a noun people will say out loud, add it to [GLOSSARY.md](https://gi
 bun run check
 ```
 
-Zero typecheck errors, zero lint errors, zero failed tests. Then the normal flow: a branch, conventional commits, a PR with the change outline. The repo has the `git-commit` and `visual-pr` skills for that. Ask before committing; the one exception is a `yok run` workflow, whose commit and pr stages commit without asking.
+Zero typecheck errors, zero lint errors, zero failed tests. Then the normal flow: a branch, conventional commits, a PR with the change outline. The repo has the `git-commit` and `visual-pr` skills for that.
