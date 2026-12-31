@@ -6,6 +6,7 @@ import { extname, join, normalize } from "node:path";
 import { indexedFrames, planFrameTable, type RunRef, runDirOf } from "@yok/sdk";
 import { colorFile, DOC_STYLES, type RepoFiles, renderMarkdown, repoFiles } from "./markdown.ts";
 import TEMPLATE_IMPORT from "./plan-page.html" with { type: "text" };
+import { THEME_SCRIPT } from "./theme-script.ts";
 import { isInsideDir } from "./workflow/done.ts";
 
 // Bun's types call any .html import an HTMLBundle; a text import is the file's text.
@@ -341,8 +342,8 @@ const readDocs = async (artifactsDir: string): Promise<readonly [Doc, ...Doc[]]>
   return [{ id: "plan", label: "Plan", path: "plan.md", markdown: plan }, ...phases.flat()];
 };
 
-// The template's slots; the style and JSON ones sit in a comment and a string so the file parses.
-const SLOT = /\/\* \{\{DOC_STYLES\}\} \*\/|"\{\{[A-Z_]+\}\}"|\{\{[A-Z_]+\}\}/g;
+// The template's slots; the style, script and JSON ones sit in a comment and a string so the file parses.
+const SLOT = /\/\* \{\{(?:DOC_STYLES|THEME_SCRIPT)\}\} \*\/|"\{\{[A-Z_]+\}\}"|\{\{[A-Z_]+\}\}/g;
 
 const toScriptJson = (value: unknown): string => JSON.stringify(value).replace(/</g, "\\u003c");
 
@@ -389,6 +390,7 @@ export const buildPlanPage = async (artifactsDir: string, repo: RepoFiles): Prom
   );
   const slots: Readonly<Record<string, string>> = {
     "{{TITLE}}": escapeHtml(titleOf(docs[0])),
+    "/* {{THEME_SCRIPT}} */": THEME_SCRIPT,
     "/* {{DOC_STYLES}} */": DOC_STYLES,
     "{{FILE_BUTTONS}}": docs.map(fileButton).join(""),
     "{{DOCUMENTS}}": documents,

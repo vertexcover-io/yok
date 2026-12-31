@@ -476,6 +476,21 @@
   }
 }</script>
 
+<script>
+/* Opened inside yok, the report shows the light or dark mode picked there from its first paint, and
+   follows each later pick. Opened from disk, it finds none and goes by the computer's setting. */
+{
+  const showPicked = () => {
+    let picked = null;
+    try { picked = localStorage.getItem('yok:theme'); } catch {}
+    const root = document.documentElement;
+    if (picked === 'light' || picked === 'dark') root.setAttribute('data-theme', picked);
+    else root.removeAttribute('data-theme');
+  };
+  showPicked();
+  addEventListener('storage', ({ key }) => { if (key === 'yok:theme') showPicked(); });
+}
+</script>
 <style>
 :root {
   --bg:      #F4F6F8;

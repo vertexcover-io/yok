@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { summarize } from "@yok/core";
+import { buildPlanPage, repoFiles, summarize } from "@yok/core";
 import type { IStorage, NodeRun, State, WorkflowRun } from "@yok/sdk";
 import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage, withStorage } from "@yok/sdk/internal";
@@ -31,7 +31,7 @@ import {
   waitFor,
   wordsPlus,
 } from "./test-browser.ts";
-import { agentPanel, filePage, shownButtons } from "./test-pages.ts";
+import { agentPanel, colours, filePage, shownButtons } from "./test-pages.ts";
 import { viewerRoutes } from "./viewer.ts";
 
 openBrowser();
@@ -666,6 +666,148 @@ describe("viewer in a browser", () => {
     await page.click("#threadsPanel [data-tab=team]");
     await card("c2").locator("pre.mermaid svg", { hasText: "Server" }).waitFor();
     await expectPage(card("c2").getByRole("button", { name: "Open large" })).toBeVisible();
+  }, 30000);
+
+  test("a press of Light mode draws the diagrams of an open document and of a comment again in light colours, and turns the page in the Artifacts frame light, with no reload", async () => {
+    await serveMermaid();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await answer(FLOW);
+    const artifacts = join(runDir, "artifacts");
+    writeFileSync(join(artifacts, "design.md"), `${DESIGN}\n${FLOW}\n`);
+    writeFileSync(join(artifacts, "plan.md"), DIAGRAM);
+    writeFileSync(join(artifacts, "mock.html"), await buildPlanPage(artifacts, repoFiles(cwd)));
+    writeFileSync(
+      join(artifacts, "drawn.html"),
+      "<!doctype html><style>body { background: #eee } :root[data-theme=dark] body { background: #111 } @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) body { background: #111 } }</style><p>A report</p>",
+    );
+    const nodeFill = (within: Locator): Promise<string> =>
+      within
+        .locator("svg .node rect")
+        .first()
+        .evaluate((node) => getComputedStyle(node).fill);
+    const inDocument = page.locator("#docRoot pre.mermaid");
+    const inComment = card("c1").locator(".msg.agent pre.mermaid");
+    const inPlan = page.frameLocator("#htmlFrame").locator("pre.mermaid");
+    const dark = "rgb(31, 32, 32)";
+    const light = "rgb(236, 236, 255)";
+
+    await page.goto(`${url}#artifacts/design.md`);
+    await card("c1").locator(".fold-line").click();
+    for (const diagram of [inDocument, inComment]) await becomes(() => nodeFill(diagram), dark);
+    await colours.button("Light").click();
+    for (const diagram of [inDocument, inComment]) await becomes(() => nodeFill(diagram), light);
+    await expectPage(inDocument).toHaveAttribute("data-source", /Browser/);
+
+    await page.goto(`${url}#artifacts/mock.html`);
+    await becomes(() => nodeFill(inPlan), light);
+    expect(await colours.inFrame()).toBe("light");
+    await colours.button("Dark").click();
+    await becomes(() => nodeFill(inPlan), dark);
+    await becomes(colours.inFrame, "dark");
+
+    await page.goto(`${url}#artifacts/drawn.html`);
+    await becomes(colours.inFrame, "dark");
+    await colours.button("Light").click();
+    await becomes(colours.inFrame, "light");
+    await page.reload();
+    await becomes(colours.inFrame, "light");
+    await colours.button("Dark").click();
+    await becomes(colours.inFrame, "dark");
+  }, 30000);
+
+  test("two quick presses leave a diagram in the first mode's colours, once the drawing for the mode between them is ready too", async () => {
+    await serveMermaid();
+    await page.emulateMedia({ colorScheme: "dark" });
+    writeFileSync(join(runDir, "artifacts", "design.md"), `${DESIGN}\n${FLOW}\n`);
+    await page.goto(`${url}#artifacts/design.md`);
+    const node = page.locator("#docRoot pre.mermaid svg .node rect").first();
+    const fill = (): Promise<string> => node.evaluate((rect) => getComputedStyle(rect).fill);
+    const dark = "rgb(31, 32, 32)";
+    await becomes(fill, dark);
+    await colours.button("Light").evaluate((button: HTMLElement) => {
+      button.click();
+      button.click();
+    });
+    // a late drawing in light would land in this time
+    await page.waitForTimeout(1000);
+    await becomes(fill, dark, 0);
+    await expectPage(colours.button("Light")).toBeVisible();
+  }, 30000);
+
+  test("an HTML file that sets its own mode keeps it in the Artifacts frame when the page changes mode, when it opens with a choice saved, and when that choice is cleared", async () => {
+    await page.emulateMedia({ colorScheme: "light" });
+    writeFileSync(
+      join(runDir, "artifacts", "mock.html"),
+      "<!doctype html><html data-theme=light><style>body { background: #111 } :root[data-theme=light] body { background: #eee }</style><p>A mockup</p>",
+    );
+    await page.goto(`${url}#artifacts/mock.html`);
+    await filePage.frameReady();
+    expect(await colours.inFrame()).toBe("light");
+    await colours.button("Dark").click();
+    await becomes(colours.shown, "dark");
+    expect(await colours.inFrame()).toBe("light");
+    await page.reload();
+    await filePage.frameReady();
+    expect(await colours.inFrame()).toBe("light");
+    await colours.button("Light").click();
+    await becomes(colours.shown, "light");
+    expect(await colours.inFrame()).toBe("light");
+  }, 30000);
+
+  test("with light saved on a computer set to dark, the QA report in the Artifacts frame is light from the moment its body starts, follows each press of the menu's button, and still has its own", async () => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    const report = readFileSync(
+      join(import.meta.dir, "../../../skills/qa/references/proof-report-template.html"),
+      "utf8",
+    );
+    const probe =
+      "<script>window.firstColour = getComputedStyle(document.body).backgroundColor</script>";
+    writeFileSync(
+      join(runDir, "artifacts", "mock.html"),
+      report.replace("\n<body>\n", `\n<body>\n${probe}\n`),
+    );
+    await page.goto(`${url}#artifacts/design.md`);
+    await colours.button("Light").click();
+    await page.goto(`${url}#artifacts/mock.html`);
+    const firstColour = "document.querySelector('#htmlFrame')?.contentWindow.firstColour";
+    await becomes(() => evaluate(firstColour), "rgb(244, 246, 248)");
+    await filePage.frameReady();
+    await colours.button("Dark").click();
+    await becomes(colours.inFrame, "dark");
+    await colours.button("Light").click();
+    await becomes(colours.inFrame, "light");
+    await page.frameLocator("#htmlFrame").locator("#b-theme").click();
+    await becomes(colours.inFrame, "dark");
+  }, 30000);
+
+  test("on a dark page, the Artifacts frame shows no white while an HTML file is on its way, and is white behind a file that sets no colours from its first words, before its last picture has come", async () => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    writeFileSync(
+      join(runDir, "artifacts", "mock.html"),
+      "<!doctype html><p>A plain page</p><img src='https://pictures.example/late.png'>",
+    );
+    const [file, picture] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    await page.route(/mock\.html/, async (route) => {
+      if (route.request().resourceType() === "document") await file.promise;
+      await route.continue();
+    });
+    await page.route("https://pictures.example/**", async (route) => {
+      await picture.promise;
+      await route.abort();
+    });
+    await page.goto(`${url}#artifacts/design.md`);
+    await filePage.isOpen("design.md");
+    await page.goto(`${url}#artifacts/mock.html`);
+    const opening = page.locator(".html-frame .opening");
+    await opening.waitFor();
+    await becomes(colours.seenInFrame, "dark", 1000);
+    file.resolve();
+    await page.frameLocator("#htmlFrame").getByText("A plain page").waitFor();
+    await becomes(colours.seenInFrame, "light");
+    await expectPage(opening).toBeVisible();
+    picture.resolve();
+    await filePage.frameReady();
+    await becomes(colours.seenInFrame, "light");
   }, 30000);
 
   const flowOf = (body: string): string => `flowchart LR\n  ${body}`;
