@@ -1,11 +1,12 @@
 import * as z from "zod";
-import { type JsonValue, NonEmptyStringSchema } from "./contracts.ts";
+import { type Event, type JsonValue, NonEmptyStringSchema } from "./contracts.ts";
 import {
   type Anchor,
   CommentAnchorSchema,
   CommentDraftSchema,
   CommentStatusSchema,
   type EmitInput,
+  TriggerFiredEvent,
 } from "./events.ts";
 import type { SessionRef } from "./registry.ts";
 
@@ -210,6 +211,34 @@ export const commentRepliedEvent = (
       ...toYokFields(comment, sessions),
     }),
   };
+};
+
+// What yok adds to the reply under a change that is saved: when it becomes one, and when the run's
+// own agent only answered a question on it.
+export const SAVED_REPLY = "Added to the list. Press Start when you're ready.";
+export const STILL_SAVED_REPLY = "The change is still on the list.";
+
+const RepliedStatus = z.object({
+  id: z.string(),
+  by: z.string(),
+  status: z.string().optional(),
+});
+
+// The comments that ask for a change the run was not sent: the agent's last word on them, by the
+// log, is that they do. A question on one since says nothing against it.
+export const findSavedComments = (events: readonly Event[]): ReadonlySet<string> => {
+  const latest = new Map(
+    events.flatMap((event): readonly (readonly [string, string | undefined])[] => {
+      if (event.type === "artifact.comment.replied") {
+        const { id, by, status } = RepliedStatus.parse(event.payload);
+        return by === "agent" ? [[id, status]] : [];
+      }
+      if (event.type !== "workflow.trigger.fired") return [];
+      const { items } = TriggerFiredEvent.parse(event).payload;
+      return items.flatMap((item) => (item.type === "request" ? [[item.comment, "sent"]] : []));
+    }),
+  );
+  return new Set([...latest].flatMap(([id, status]) => (status === "requested" ? [id] : [])));
 };
 
 export const commentResolvedEvent = (comment: Comment, userId: string | undefined): EmitInput => ({

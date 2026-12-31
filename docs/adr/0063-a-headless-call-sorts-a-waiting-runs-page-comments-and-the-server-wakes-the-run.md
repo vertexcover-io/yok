@@ -29,6 +29,7 @@ An unsent request is a `requested` comment whose item no `workflow.trigger.fired
 A follow-up on a started change is a new request, so it has to be started again.
 `yok orchestrate emit` refuses `artifact.comment.started`: the server writes it for a press of Start. That keeps an agent from starting a change by mistake; an agent with a shell on a server without sign-in could still send the page's own request.
 Resolving a thread takes its change off the list and its Start back.
+When the run's own agent only answers a question on a saved change, `yok orchestrate comments reply` keeps the comment `requested`, so the change stays on the list; the agent has no status of its own for that. A person who takes a change back while the agent works presses Remove.
 The server writes the words a saved change is answered with; the call gives only its status and the answer to a question beside it.
 The run answers a request on the page's thread, never on GitHub, and a request the run never got to is declined there with the reason.
 On a shared server, any signed-in teammate can start the changes, and the run then acts with its owner's GitHub login, unlike `yok resume` and `yok retry`, which only the owner may ask for. A signed-in teammate can already type to a running agent, so the page adds no new trust; a server lets in only people it trusts.

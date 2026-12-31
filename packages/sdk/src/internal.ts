@@ -9,11 +9,14 @@ export {
   commentsAddedEvent,
   deliveryMessage,
   describeThread,
+  findSavedComments,
   type ImportedComment,
   ImportedCommentSchema,
   isOpen,
   questionMessage,
   type RunState,
+  SAVED_REPLY,
+  STILL_SAVED_REPLY,
 } from "./comments.ts";
 export { PullRequestSettingsSchema, resolveTiers, uniqueNames } from "./config.ts";
 export {

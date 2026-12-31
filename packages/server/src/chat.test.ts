@@ -802,6 +802,15 @@ describe("comments on a run that waits for its merge", () => {
       "Rename total · Which files?",
     ],
     [
+      "two questions the working agent answered",
+      [
+        ["Rename total", SAVED],
+        ["Which files?", "Only cart.ts.\n\nThe change is still on the list."],
+        ["Any tests?", "One.\n\nThe change is still on the list."],
+      ],
+      "Rename total · Which files? · Any tests?",
+    ],
+    [
       "a question whose call failed",
       [
         ["Rename total", SAVED],

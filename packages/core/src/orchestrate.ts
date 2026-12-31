@@ -41,6 +41,7 @@ import {
   callMode,
   commentRepliedEvent,
   devPluginDir,
+  findSavedComments,
   type ISessionStore,
   isOpen,
   messageText,
@@ -49,6 +50,7 @@ import {
   processEnv,
   runMode,
   runScriptFile,
+  STILL_SAVED_REPLY,
   type StepOutcome,
   workflowSessions,
 } from "@yok/sdk/internal";
@@ -988,10 +990,18 @@ const commentsCommand = () => {
       if (!picked.ok) return fail(picked.error);
       const run = picked.value;
       const text = await readValue(opts.text);
-      const replied = await storage().comments.reply(run.id, opts.id, {
-        status: opts.status,
-        text,
-      });
+      // a question answered on a saved change leaves the change to be started
+      const isStillSaved =
+        opts.status === "answered" &&
+        text.trim() !== "" &&
+        findSavedComments(await storage().runs.readEvents(run.id)).has(opts.id);
+      const replied = await storage().comments.reply(
+        run.id,
+        opts.id,
+        isStillSaved
+          ? { status: "requested", text: `${text.trim()}\n\n${STILL_SAVED_REPLY}` }
+          : { status: opts.status, text },
+      );
       if (!replied.ok) return fail(replied.error);
       const sessions = (await storage().runs.findRun(run.id))?.sessions ?? [];
       const logged = await emitRunEvent(

@@ -15,10 +15,13 @@ import {
   appendRunEvent,
   type Comment,
   commentRepliedEvent,
+  findSavedComments,
   findTriggerWait,
   foldModelSwitch,
   type PullRequestUpdate,
   questionMessage,
+  SAVED_REPLY,
+  STILL_SAVED_REPLY,
   selfArgv,
   TriggerFiredEvent,
   writeShim,
@@ -34,7 +37,6 @@ import {
 
 export const FOLDER_GONE = "asking after the run is off: this run's folder is gone";
 export const NO_ANSWER = "no answer was given";
-const SAVED_REPLY = "Added to the list. Press Start when you're ready.";
 export const RUN_ENDED = "Not done: the run ended first.";
 export const closedReason = (state: PullRequestUpdate["state"]): string =>
   `Not done: the pull request was ${state} first.`;
@@ -123,7 +125,7 @@ export const describeSavedChange = (
   thread: readonly Pick<Comment["thread"][number], "by" | "text">[],
 ): string => {
   const isStanding = ({ text }: { text: string }): boolean =>
-    text.endsWith(SAVED_REPLY) || text === NO_ANSWER;
+    text.endsWith(SAVED_REPLY) || text.endsWith(STILL_SAVED_REPLY) || text === NO_ANSWER;
   // the reply to the last message is the one that saved it, whatever its words
   const last = thread.findLastIndex((entry) => entry.by === "user");
   const before = thread.slice(0, last);
@@ -177,11 +179,6 @@ export const declineComments = (
 ): Promise<void> =>
   postReplies(run, comments, { answers: new Map(), otherwise, sessions: [] }, deps);
 
-const RepliedStatus = z.object({
-  id: z.string(),
-  by: z.string(),
-  status: z.string().optional(),
-});
 const RepliedSessions = z.object({
   sessions: z.array(z.object({ sessionId: z.string() })).optional(),
 });
@@ -272,21 +269,10 @@ const keepSaved = (
   asked: readonly Comment[],
   events: readonly Event[],
 ): ReadonlyMap<string, AgentReply> => {
-  const latest = new Map(
-    events.flatMap((event): readonly (readonly [string, string | undefined])[] => {
-      if (event.type === "artifact.comment.replied") {
-        const { id, by, status } = RepliedStatus.parse(event.payload);
-        return by === "agent" ? [[id, status]] : [];
-      }
-      if (event.type !== "workflow.trigger.fired") return [];
-      // the run has it, so it is saved no more
-      const { items } = TriggerFiredEvent.parse(event).payload;
-      return items.flatMap((item) => (item.type === "request" ? [[item.comment, "sent"]] : []));
-    }),
-  );
+  const saved = findSavedComments(events);
   return new Map(
     asked
-      .filter(({ id }) => latest.get(id) === "requested")
+      .filter(({ id }) => saved.has(id))
       .map(({ id }) => [id, { status: "requested", text: NO_ANSWER }]),
   );
 };
