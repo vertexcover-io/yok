@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { runDirOf } from "@yok/sdk";
+import { writeAutoReply } from "@yok/sdk/internal";
 import { seedRuns } from "../../../packages/cli/src/test-runs.ts";
 import {
   buildEvent,
@@ -237,6 +238,61 @@ test("only what the user said and the agent wrote or ran is searchable, minus ca
     parseTranscript(transcript).map((message) => message.uuid),
     ["u1", "a2", "a3", "u2"],
   );
+});
+
+const QUESTION = "The plan retries inside each job. Approve it?";
+
+// A call and its result as Claude Code stores them: the result's text repeats the question.
+const askedAndAnswered = (toolUseResult, name = "AskUserQuestion") =>
+  [
+    {
+      type: "assistant",
+      uuid: "ask",
+      message: {
+        content: [
+          { type: "tool_use", id: "q1", name, input: { questions: [{ question: QUESTION }] } },
+        ],
+      },
+    },
+    {
+      type: "user",
+      uuid: "answer",
+      message: {
+        content: [{ type: "tool_result", tool_use_id: "q1", content: `"${QUESTION}"="…"` }],
+      },
+      toolUseResult,
+    },
+  ]
+    .map((record) => JSON.stringify(record))
+    .join("\n");
+
+test("a correction given as the answer to a question, or in its notes, is found", () => {
+  const messages = parseTranscript(
+    askedAndAnswered({
+      answers: { [QUESTION]: "Revise: retries go in the job runner" },
+      annotations: { [QUESTION]: { notes: "one place for backoff" } },
+    }),
+  );
+  for (const said of ["retries go in the job runner", "one place for backoff"]) {
+    assert.deepEqual(resolveEvidence(messages, "retries inside each job", said), {
+      ids: { evidenceFromMessage: "ask", evidenceToMessage: "answer" },
+      missing: [],
+    });
+  }
+});
+
+test("the agent's question, yok's automatic reply and another tool's output are never the user's words", () => {
+  const reply = writeAutoReply(30);
+  const cases = [
+    [askedAndAnswered({ answers: { [QUESTION]: "Revise" } }), "retries inside each job"],
+    [askedAndAnswered({ answers: { [QUESTION]: reply } }), reply],
+    [askedAndAnswered({ answers: { [QUESTION]: "from a file" } }, "Read"), "from a file"],
+    [askedAndAnswered("User rejected tool use"), "User rejected tool use"],
+  ];
+  for (const [raw, quote] of cases) {
+    const { missing } = resolveEvidence(parseTranscript(raw), "", quote);
+    assert.deepEqual(missing, ["evidenceTo was not found"], quote);
+  }
 });
 
 const evidenceCases = [
