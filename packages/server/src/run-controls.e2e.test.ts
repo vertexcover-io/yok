@@ -499,10 +499,11 @@ describe("resume and retry buttons in a browser", () => {
       hostname: "127.0.0.1",
       port: 0,
       idleTimeout: 0,
-      fetch: (request) =>
+      fetch: (request, server) =>
         request.method === "POST" && new URL(request.url).pathname.startsWith("/api/runs/")
           ? stub.fetch(request)
-          : views.fetch(request),
+          : views.fetch(request, server),
+      websocket,
     });
     viewer = { stop: () => server.stop(true) };
     url = `http://localhost:${server.port}/runs/r1`;
@@ -835,7 +836,13 @@ describe("stop and delete in a browser", () => {
           openInEditor: () => ({ ok: true, value: null }),
         }),
       );
-    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: app.fetch });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch: app.fetch,
+      websocket,
+    });
     open.push(async () => {
       await server.stop(true);
       await storage.close();

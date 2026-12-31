@@ -4,8 +4,8 @@ import { join, resolve } from "node:path";
 import type { Exec, ILogger, Repository } from "@yok/sdk";
 import { execWithTimeout } from "@yok/sdk";
 import { Hono } from "hono";
-import type { SSEStreamingApi } from "hono/streaming";
 import { hasRunEnded, readStateOrNull } from "./delivery.ts";
+import type { LiveStream } from "./live-stream.ts";
 import { findViewedRun, type ReadyRun, requireReadyRun } from "./overview.ts";
 import {
   type Commit,
@@ -342,7 +342,7 @@ const needsRefresh = async (deps: ChangesDeps, page: ReadyRun, every: number): P
 // Sends a page the "changes" event, in a loop beside the stream's own, so a slow git holds up
 // nothing else the stream sends. While no page is open on a run, nothing reads its changes.
 export const streamChanges = async (
-  stream: SSEStreamingApi,
+  stream: LiveStream,
   deps: ViewerDeps,
   id: string,
 ): Promise<void> => {
@@ -356,7 +356,7 @@ export const streamChanges = async (
   const cache = findCache(id);
   cache.openStreams += 1;
   let sent: string | null = null;
-  while (!stream.aborted && !stream.closed && !stopping.aborted) {
+  while (!stream.isClosed() && !stopping.aborted) {
     try {
       const page = await findViewedRun(storage, id);
       if (page.kind === "ready" && (await needsRefresh(deps, page, changesEveryMs))) {
@@ -365,10 +365,10 @@ export const streamChanges = async (
     } catch (error) {
       log.warn({ err: error, runId: id }, "a run's changes were not read");
     }
-    const data = cache.snapshot === null ? null : JSON.stringify(cache.snapshot.summary);
-    if (data !== null && data !== sent) await stream.writeSSE({ event: "changes", data });
-    sent = data;
-    await stream.sleep(pollMs);
+    const json = cache.snapshot === null ? null : JSON.stringify(cache.snapshot.summary);
+    if (json !== null && json !== sent) await stream.send("changes", json);
+    sent = json;
+    await Bun.sleep(pollMs);
   }
   cache.openStreams -= 1;
   evictIfUnused(id);

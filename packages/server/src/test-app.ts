@@ -9,6 +9,7 @@ import {
   memoryStorage,
   type SessionRowsInput,
 } from "@yok/sdk/internal";
+import type { Hono } from "hono";
 import { websocket } from "hono/bun";
 import {
   claudeOver,
@@ -34,6 +35,9 @@ export type TestApp = Readonly<{
   // the tmux sessions that are up; a launch adds its own
   alive: Set<string>;
   stop: () => Promise<void>;
+  // cuts every connection and answers nothing until comeBack, as a server that restarts does
+  goDown: () => Promise<void>;
+  comeBack: () => void;
   // signs the browser in as a yok user of a gated server
   signIn: (userId: string) => Promise<void>;
 }>;
@@ -88,14 +92,11 @@ export const startTestApp = async ({
       return { ok: true, value: { terminalName, terminal: host.find(terminalName) } };
     },
   };
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    idleTimeout: 0,
-    fetch: () => new Response("starting", { status: 503 }),
-    websocket,
-  });
-  const domain = `localhost:${server.port}`;
+  const serve = (port: number, fetch: Hono["fetch"]) =>
+    Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, fetch, websocket });
+  let server = serve(0, () => new Response("starting", { status: 503 }));
+  const port = Number(server.port);
+  const domain = `localhost:${port}`;
   const origin = `http://${domain}`;
   const stopping = new AbortController();
   const root = createRoot({
@@ -115,7 +116,7 @@ export const startTestApp = async ({
     githubFetch,
     gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
     checkCheckout: async () => ({ env: { ok: true, value: {} }, report: summarize(checks) }),
-    port: Number(server.port),
+    port,
     domain,
     gated,
     now: () => new Date(),
@@ -129,6 +130,10 @@ export const startTestApp = async ({
     storage,
     sessions,
     alive,
+    goDown: () => server.stop(true),
+    comeBack: () => {
+      server = serve(port, root.fetch);
+    },
     signIn: async (userId) => {
       const session = { sub: userId, purpose: "session" as const, exp: Date.now() + 3_600_000 };
       const value = signValue(await sessionSecret(home), session);
