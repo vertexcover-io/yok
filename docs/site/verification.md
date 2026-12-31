@@ -1,6 +1,6 @@
 # Verification
 
-Passing tests do not prove a feature works. In the `task` and `pr-fix` workflows, the `qa` step uses your app the way a person would, films it, and writes a proof report.
+Passing tests do not prove a feature works. In the `task` and `pr-fix` workflows, and in `quick` when you add `--input qa=true`, the `qa` step uses your app the way a person would, films it, and writes a proof report.
 
 ## What it does
 
@@ -10,7 +10,7 @@ Passing tests do not prove a feature works. In the `task` and `pr-fix` workflows
 4. Looks for ways to break it.
 5. Writes the proof report.
 
-If something fails, yok fixes it and checks again, up to 4 rounds. If it still fails after that, the run goes on. `task` opens a pull request that says `FAIL`; `pr-fix` opens none, and says in its reply on the open one that the change is not verified. The bugs are in the report.
+If something fails, yok fixes it and checks again, up to 4 rounds. If it still fails after that, the run goes on. `task`, `quick` and `co-design` open a pull request that says `FAIL`; `pr-fix` opens none, and says in its reply on the open one that the change is not verified. The bugs are in the report.
 
 | Your app | What yok drives it with |
 |---|---|

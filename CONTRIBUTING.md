@@ -56,7 +56,8 @@ yok-dev run task --prompt "Describe the change, or paste a Linear ticket URL"
 ```
 
 - **`task`** runs the full pipeline: design, plan, implement, review, QA with proof, commit and PR. Use it for features and anything that needs thought first.
-- **`quick`** skips baseline, design, planning and QA. Use it for small, well-understood changes such as a bug fix with a clear cause or a docs edit.
+- **`quick`** skips baseline, design and planning, and runs QA only with `--input qa=true`. Use it for small, well-understood changes such as a bug fix with a clear cause or a docs edit.
+- **`co-design`** talks a rough idea into a design you approve, then builds it with `quick`, with QA when the design asks for it.
 - **`regression`** writes regression tests for a flow that already works: you pick the factors, approve the scenarios, and get a PR with the tests.
 
 ```bash
@@ -101,7 +102,7 @@ packages/core         config, workflows, run events and state, the orchestrate c
 packages/server       the local server and the run viewer
 packages/sdk          shared primitives and the public @yok/sdk
 skills/               one folder per stage or slash command, each with a README.md and SKILL.md
-workflows/            shipped workflows: task.yaml, quick.yaml, regression.yaml, create-skill.yaml, and pr-fix.yaml
+workflows/            shipped workflows: task.yaml, quick.yaml, co-design.yaml, regression.yaml, create-skill.yaml, and pr-fix.yaml
 demo-workflows/       small workflows that exercise each node type
 scripts/              repo scripts: the check summary, SDK types, release versioning and smoke tests
 .claude-plugin/       Claude Code plugin manifest

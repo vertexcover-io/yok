@@ -11,6 +11,7 @@ yok run WORKFLOW --prompt "what you want"
 | Workflow | Use it when | Asks you things? |
 |---|---|---|
 | `quick` | you could describe the change in two sentences | rarely |
+| `co-design` | the idea is rough and you want to talk it through, then have it built | until you approve the design |
 | `task` | the change needs decisions, touches several parts, or must be proven in the running app | design and plan |
 | `pr-fix` | an open pull request needs changes | design and plan |
 | `regression` | the code works and you want tests that keep it so | which cases to cover |
@@ -27,13 +28,17 @@ Say what should change, where, and how you will know it is right.
 >
 > **Good:** Login fails when the email has a capital letter. Compare emails without case in the sign-in API. Signing in as Ana@x.com must reach the account ana@x.com.
 
+For `quick`, add `--input qa=true` to have the change [proven in the running app](./verification.md) before the pull request. `co-design` settles that with you, in the design.
+
 Name the limits too: "do not change the database", "keep the old endpoint working".
 
-With [Linear or Asana](./issue-trackers.md) set up, give the ticket instead:
+With [Linear or Asana](./issue-trackers.md) set up, you can give `task` or `quick` a ticket instead:
 
 ```sh
 yok run task --prompt "https://linear.app/acme/issue/ENG-123"
 ```
+
+`co-design` does not read tickets, so give it the idea in words.
 
 ## Useful options
 

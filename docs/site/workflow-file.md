@@ -177,7 +177,7 @@ With no match and no `default`, it is skipped.
 
 ### include
 
-Runs another workflow file in place. `input` fills that workflow's inputs.
+Runs another workflow in place. `input` fills that workflow's inputs. `workflow` is a file's path, or a name: one of yok's own workflows, such as `quick`, else one in your `workflowPath` folder.
 
 ```yaml
 - id: ship

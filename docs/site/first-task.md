@@ -15,6 +15,8 @@ yok run quick --prompt "Rename the Save button on the settings page to Save chan
 
 Use a real, small change from your own project. `quick` is the short workflow, so it is a good first run.
 
+`quick` needs `ffmpeg` and `agent-browser`, because it can also test the running app. yok stops before the run starts when one is missing: [install them](./verification.md#set-it-up).
+
 yok prints the run's id, a command to attach to it, and the address of its page. It opens the page in your browser and puts your terminal inside the agent's session.
 
 ## 2. Watch it, or walk away

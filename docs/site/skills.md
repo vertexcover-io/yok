@@ -37,6 +37,7 @@ How to comment on them: [Comment and approve](./comment-and-approve.md).
 |---|---|
 | [ticket-fetcher](https://github.com/vertexcover-io/yok/blob/main/skills/ticket-fetcher/README.md) | Fetches a Linear or Asana ticket into a bundle the other stages read |
 | [design](https://github.com/vertexcover-io/yok/blob/main/skills/design/README.md) | Reads the code, asks you the questions that shape the build, writes a one-page design you approve |
+| [co-design](https://github.com/vertexcover-io/yok/blob/main/skills/co-design/README.md) | Talks a rough idea into a design you approve, on one page you comment on; the `co-design` workflow then builds it |
 | [planning](https://github.com/vertexcover-io/yok/blob/main/skills/planning/README.md) | Turns an approved design into phases, each change as a diff with its test scenarios |
 | [adr](https://github.com/vertexcover-io/yok/blob/main/skills/adr/README.md) | Records one architecture decision in `docs/adr/` and adds it to the index |
 

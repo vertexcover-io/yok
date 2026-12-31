@@ -800,6 +800,34 @@ describe("includes, loops and agents", () => {
     });
   });
 
+  test("an include by a bare name finds a yok workflow, else one in the project's workflowPath folder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wf-named-"));
+    mkdirSync(join(dir, "flows"));
+    writeIn(join(dir, "flows"), "nightly.yaml", workflow(script("sweep")));
+    const root = writeIn(
+      dir,
+      "root.yml",
+      workflow(includeNode("shipped", "regression") + includeNode("own", "nightly")),
+    );
+    const project = noProjectConfig(dir);
+    const config = { ...project, config: { ...project.config, workflowPath: "flows" } };
+
+    const plan = await compileWorkflow(root, { cwd: dir, config });
+
+    expect(plan.nodes).toMatchObject([
+      { id: "shipped", plan: { name: "regression" } },
+      { id: "own", plan: { name: "test", nodes: [{ id: "sweep" }] } },
+    ]);
+  });
+
+  test("an include by a name no workflow has is refused as missing-workflow, naming it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wf-ghost-"));
+    const root = writeIn(dir, "root.yml", workflow(includeNode("a", "ghost")));
+    const error = await compileRejection(root, dir);
+    expect(error.code).toBe("missing-workflow");
+    expect(error.message).toContain("no workflow ghost");
+  });
+
   test("SC50 — an agent node needs a stage or a prompt", async () => {
     const agent = (fields: string) =>
       workflow(`\n  - id: a\n    type: agent\n    input: null${fields}`);
@@ -1353,6 +1381,7 @@ describe("the shipped quick workflow", () => {
     expect(ids.slice(ids.indexOf("implement"))).toEqual([
       "implement",
       "review-loop",
+      "qa-loop",
       "commit",
       "pr",
     ]);
@@ -1504,6 +1533,19 @@ describe("the shipped pr-fix workflow", () => {
     const stages = JSON.stringify(plan.nodes);
     expect(stages).not.toContain('"ref":"git-commit"');
     expect(stages).not.toContain('"ref":"visual-pr"');
+  });
+
+  test("the review loop tells fix that qa follows, so the e2e tests run once, in qa", async () => {
+    const plan = await compileWorkflow(
+      join(import.meta.dir, "..", "..", "..", "..", "workflows", "pr-fix.yaml"),
+    );
+
+    expect(plan.nodes.find((node) => node.id === "review-loop")).toMatchObject({
+      nodes: [
+        { nodes: [{ id: "compact-before-fix" }, { id: "fix", input: { qa: true } }] },
+        { id: "code-review" },
+      ],
+    });
   });
 
   test("SC42: pr-reply compiles as an always, allowFailure node after qa-loop that reads only the workflow's inputs", async () => {
@@ -1677,6 +1719,18 @@ describe("checkSkips", () => {
     [["prep"]],
   ])("the shipped task workflow accepts skipping %j", async (paths) => {
     expect(checkSkips(await compileWorkflow(shipped("task")), paths)).toBeUndefined();
+  });
+
+  test("quick can skip pr or its qa loop, co-design can skip both inside its build, and cannot skip its co-design step", async () => {
+    const quick = await compileWorkflow(shipped("quick"));
+    expect(checkSkips(quick, ["pr"])).toBeUndefined();
+    expect(checkSkips(quick, ["qa-loop"])).toBeUndefined();
+    const coDesign = await compileWorkflow(shipped("co-design"));
+    expect(checkSkips(coDesign, ["build.pr"])).toBeUndefined();
+    expect(checkSkips(coDesign, ["build.qa-loop"])).toBeUndefined();
+    expect(checkSkips(coDesign, ["co-design"])).toBe(
+      "co-design is skippable: false, so co-design cannot be skipped",
+    );
   });
 
   test("a skippable: false step is refused, and so is the block around it, while its sibling can be skipped", async () => {

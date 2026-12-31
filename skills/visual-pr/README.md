@@ -4,7 +4,7 @@ Creates or updates a pull request with a clear title, a visual outline of the ch
 
 ## When it runs
 
-The `pr` stage of both shipped workflows, `task` and `quick`, right after `git-commit`. In `task` it runs whatever QA's verdict, and the body's QA section says what that was.
+The `pr` stage of the `task` and `quick` workflows, right after `git-commit`, and of `co-design`, which builds through `quick`. It runs whatever QA's verdict, and the body's QA section says what that was.
 
 Invoke it yourself with `/yok:visual-pr` in Claude Code or `$yok:visual-pr` in Codex to raise a PR or improve an existing description. Outside a run it expects the branch to be pushed already.
 

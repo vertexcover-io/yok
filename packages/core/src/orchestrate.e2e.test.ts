@@ -1353,6 +1353,7 @@ describe("orchestrate workflows", () => {
     const workflows = list(tempRepo());
 
     expect(workflows.map((workflow) => workflow.name)).toEqual([
+      "co-design",
       "create-skill",
       "pr-fix",
       "quick",
@@ -1380,6 +1381,7 @@ describe("orchestrate workflows", () => {
     const workflows = list(repo);
 
     expect(workflows.map((workflow) => workflow.name)).toEqual([
+      "co-design",
       "create-skill",
       "pr-fix",
       "quick",
