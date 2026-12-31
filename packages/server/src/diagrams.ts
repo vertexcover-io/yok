@@ -26,6 +26,8 @@ type Mermaid = Readonly<{
 declare global {
   interface Window {
     mermaid?: Mermaid;
+    // set by core's theme script, in the head of every page
+    readonly yokTheme: Readonly<{ isDark: () => boolean }>;
   }
 }
 
@@ -235,25 +237,59 @@ const showDrawing = (block: Element, drawing: Drawing, author: Author): void => 
   block.replaceChildren(box);
 };
 
-// Puts a drawing in place of every marked diagram's source, once it is ready. One that cannot be
-// drawn, or that anyone wrote and names something to load, becomes a plain code block. Mermaid's own
-// functions write a diagram's words into the page as HTML, so only an agent's diagrams get them.
-export const drawDiagrams = (within: ParentNode, author: Author): void => {
-  const theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default";
-  for (const block of within.querySelectorAll("pre.mermaid")) {
-    const source = block.textContent ?? "";
-    const key = `${author}\n${theme}\n${source}`;
-    const show = (): void => {
-      const drawing = finished.get(key) ?? null;
-      if (drawing === null) showSource(block, source);
-      else showDrawing(block, drawing, author);
-    };
-    if (finished.has(key)) {
-      show();
-      continue;
-    }
-    const drawn = underway.get(key) ?? finishDrawing({ key, author, source, theme });
-    underway.set(key, drawn);
-    void drawn.then(show);
+type Marked = Readonly<{ block: Element; author: Author; source: string }>;
+const pageTheme = (): Theme => (window.yokTheme.isDark() ? "dark" : "default");
+
+// One that cannot be drawn, or that anyone wrote and names something to load, becomes a plain code
+// block. Until the drawing is ready, the block keeps what it shows.
+const drawBlock = ({ block, author, source }: Marked): void => {
+  const theme = pageTheme();
+  const key = `${author}\n${theme}\n${source}`;
+  const show = (): void => {
+    // the page changed its mode meanwhile, and the block is being drawn for that
+    if (theme !== pageTheme()) return;
+    const drawing = finished.get(key) ?? null;
+    if (drawing === null) showSource(block, source);
+    else showDrawing(block, drawing, author);
+  };
+  if (finished.has(key)) {
+    show();
+    return;
   }
+  const drawn = underway.get(key) ?? finishDrawing({ key, author, source, theme });
+  underway.set(key, drawn);
+  void drawn.then(show);
+};
+
+// Every block drawn so far, with its author and source, which the page no longer holds once the drawing
+// is in place. Weak, since each redraw of a card makes new blocks.
+type Remembered = Omit<Marked, "block"> & Readonly<{ block: WeakRef<Element> }>;
+let remembered: readonly Remembered[] = [];
+
+const listMarked = (): readonly Marked[] =>
+  remembered.flatMap(({ block: held, ...rest }) => {
+    const block = held.deref();
+    // one that showed as code stays so: another theme cannot draw it either
+    return block?.classList.contains("mermaid") ? [{ ...rest, block }] : [];
+  });
+
+// Puts a drawing in place of every marked diagram's source, once it is ready. Mermaid's own functions
+// write a diagram's words into the page as HTML, so only an agent's diagrams get them.
+export const drawDiagrams = (within: ParentNode, author: Author): void => {
+  const found = [...within.querySelectorAll("pre.mermaid")].map((block) => ({
+    block,
+    author,
+    source: block.textContent ?? "",
+  }));
+  if (found.length === 0) return;
+  remembered = [...listMarked(), ...found].map(({ block, ...rest }) => ({
+    ...rest,
+    block: new WeakRef(block),
+  }));
+  for (const marked of found) drawBlock(marked);
+};
+
+// Draws them all again in the colours of the page's mode, after a change of it.
+export const redrawDiagrams = (): void => {
+  for (const marked of listMarked()) drawBlock(marked);
 };

@@ -140,7 +140,7 @@ The release binary and the dev build never share a home, so they never share a s
 | change what a hook decides | `packages/core/src/hooks/*.ts` |
 | change what the doctor checks | `packages/core/src/doctor.ts` |
 | change a web page | `packages/server/src/`: `home.html`, `runs.html` and `automations.html` are pages, and `viewer.html` is a run's page. `integrations.ts` and `identity.ts` draw Integrations and Settings. `viewer.ts` serves the HTML files. |
-| change what every web page shares | `packages/server/src/page-frame.ts` (the menu), `theme.css` (colours, type and parts), `page-shared.ts` (wording, marks and requests), `live.ts` (the live connection, built by `scripts/build-bundles.ts` into `/assets/live.js`) |
+| change what every web page shares | `packages/server/src/page-frame.ts` (the menu), `theme.css` (colours, type and parts), `packages/core/src/theme-script.ts` (light or dark, in the head of every page and of plan.html), `page-shared.ts` (wording, marks and requests), `live.ts` (the live connection, built by `scripts/build-bundles.ts` into `/assets/live.js`) |
 | change what a run's **Overview** says | `packages/server/src/overview.ts` |
 | change the form that answers the agent's question | `packages/server/src/question-form.ts` (built by `scripts/build-bundles.ts` into `/assets/question-form.js`), its styles in `viewer.html` |
 | change what **Activity** says of a step | `packages/server/src/activity.ts` |

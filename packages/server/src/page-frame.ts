@@ -1,3 +1,4 @@
+import { THEME_SCRIPT } from "@yok/core";
 import { VERSION } from "@yok/sdk/internal";
 import { html, raw } from "hono/html";
 import THEME from "./theme.css" with { type: "text" };
@@ -52,6 +53,26 @@ const FOLD_SCRIPT = `{
   try { show(localStorage.getItem("yok:menu") === "folded"); } catch {}
 }`;
 
+const SUN =
+  '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>';
+const MOON = '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>';
+
+// The button names the mode a press gives.
+const THEME_BUTTON_SCRIPT = `{
+  const button = document.getElementById("switchTheme");
+  const show = () => {
+    const isDark = yokTheme.isDark();
+    button.title = isDark ? "Light mode" : "Dark mode";
+    button.setAttribute("aria-label", button.title);
+    button.querySelector("span").textContent = button.title;
+    button.querySelector(".sun").toggleAttribute("hidden", !isDark);
+    button.querySelector(".moon").toggleAttribute("hidden", isDark);
+  };
+  button.addEventListener("click", yokTheme.toggle);
+  document.addEventListener("yok:theme", show);
+  show();
+}`;
+
 const menu = (active: MenuItem, gated: boolean): string => {
   const links = LINKS.map(({ item, href, word, icon }) => {
     const current = item === active ? ' aria-current="page"' : "";
@@ -62,16 +83,19 @@ const menu = (active: MenuItem, gated: boolean): string => {
   return `<nav class="side" aria-label="Main">
 ${brand(`<span class="version">v${VERSION}</span>`)}
 <div class="side-links">${links.join("")}</div>
-<button type="button" class="side-fold" id="foldMenu" aria-label="Collapse menu" aria-expanded="true" title="Collapse menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5M19 5v14"/></svg><span>Collapse</span></button>
+<button type="button" class="side-button" id="switchTheme"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true">${SUN}</svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true">${MOON}</svg><span></span></button>
+<button type="button" class="side-button" id="foldMenu" aria-label="Collapse menu" aria-expanded="true" title="Collapse menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5M19 5v14"/></svg><span>Collapse</span></button>
 <a class="side-person" id="person" href="/settings" hidden><span class="initials" id="personInitials" aria-hidden="true"></span><span class="who"><span id="personName"></span><span class="login" id="personLogin"></span></span></a>
 </nav>
-<script>${FOLD_SCRIPT}</script>`;
+<script>${THEME_BUTTON_SCRIPT}
+${FOLD_SCRIPT}</script>`;
 };
 
 // Fills a page file's two slots. With no sign-in the Settings link is hidden; page-shared.ts shows
 // it once /api/me names a person.
 export const renderPage = (html: string, active: MenuItem, gated: boolean): string =>
   html
+    .replace("/* {{THEME_SCRIPT}} */", () => THEME_SCRIPT)
     .replace("/* {{THEME}} */", () => THEME as unknown as string)
     .replace("<!-- {{MENU}} -->", () => menu(active, gated));
 
@@ -79,6 +103,7 @@ export const renderPage = (html: string, active: MenuItem, gated: boolean): stri
 export const pageHead = (title: string, style = "") => html`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} · yok</title>
+<script>${raw(THEME_SCRIPT)}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">

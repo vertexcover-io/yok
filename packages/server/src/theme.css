@@ -1,28 +1,30 @@
 /* What every page shares: colours, type, the menu, buttons, inputs, ruled frames, status marks and step bars. */
 
-/* As specific as doc.css's own dark rule, so these win on the run page, which carries both. */
-:root:not([data-theme="light"]) {
-  color-scheme: dark;
-  --bg: #1a1a1a;
-  --panel: #242424;
-  --panel-2: #2f2f2f;
-  --line: #3f3f3f;
-  --border: #737373;
-  --fg: #ededed;
-  --muted: #b4b4b4;
-  --faint: #939393;
+/* Each colour is light-dark(LIGHT, DARK), and color-scheme picks: the computer's setting, or the choice
+   the menu's button saved. :root twice is as specific as doc.css's own dark rules, so these win on the
+   run page, which carries both. */
+:root:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f6f4, #1a1a1a);
+  --panel: light-dark(#ffffff, #242424);
+  --panel-2: light-dark(#ececea, #2f2f2f);
+  --line: light-dark(#d8d8d2, #3f3f3f);
+  --border: light-dark(#8a8a84, #737373);
+  --fg: light-dark(#131313, #ededed);
+  --muted: light-dark(#55554f, #b4b4b4);
+  --faint: light-dark(#6b6b65, #939393);
   /* accent is text and marks; accent-fill is the one filled button and the shape of what needs you */
-  --accent: #f5a623;
+  --accent: light-dark(#935600, #f5a623);
   --accent-fill: #f5a623;
   --accent-fill-hover: #ffba47;
-  --accent-edge: #f5a623;
+  --accent-edge: light-dark(#935600, #f5a623);
   --accent-fg: #131313;
-  --info: #8fb8f2;
-  --lane-violet: #c3a6f5;
-  --lane-teal: #6fcfcf;
-  --ok: #7cc79a;
-  --warn: #f5a623;
-  --del: #f2757c;
+  --info: light-dark(#1f5fbf, #8fb8f2);
+  --lane-violet: light-dark(#6b3fc0, #c3a6f5);
+  --lane-teal: light-dark(#0f6d6d, #6fcfcf);
+  --ok: light-dark(#1f7a43, #7cc79a);
+  --warn: light-dark(#935600, #f5a623);
+  --del: light-dark(#b3262e, #f2757c);
   --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--bg));
   --info-soft: color-mix(in srgb, var(--info) 16%, var(--bg));
   --ok-soft: color-mix(in srgb, var(--ok) 16%, var(--bg));
@@ -34,26 +36,11 @@
   /* what the menu covers at the bottom of a phone's window */
   --menu-h: 0px;
 }
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="light"]) {
-    color-scheme: light;
-    --bg: #f6f6f4;
-    --panel: #ffffff;
-    --panel-2: #ececea;
-    --line: #d8d8d2;
-    --border: #8a8a84;
-    --fg: #131313;
-    --muted: #55554f;
-    --faint: #6b6b65;
-    --accent: #935600;
-    --accent-edge: #935600;
-    --info: #1f5fbf;
-    --lane-violet: #6b3fc0;
-    --lane-teal: #0f6d6d;
-    --ok: #1f7a43;
-    --warn: #935600;
-    --del: #b3262e;
-  }
+:root:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 * {
@@ -219,25 +206,27 @@ h2 {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.side-fold {
+.side-button {
   display: flex;
   align-items: center;
   gap: 12px;
   min-height: 42px;
-  margin-top: 6px;
   padding: 0 14px;
   border: 0;
   background: none;
   color: var(--muted);
   font-size: 15px;
 }
-.side-fold:hover {
+.side-links + .side-button {
+  margin-top: 6px;
+}
+.side-button:hover {
   color: var(--fg);
 }
-.side-fold:focus-visible {
+.side-button:focus-visible {
   outline-offset: -2px;
 }
-.side-fold svg {
+.side-button svg {
   width: 18px;
   height: 18px;
   fill: none;
@@ -302,7 +291,7 @@ h2 {
       .side-brand a span,
       .side-brand .version,
       .side-links a > span,
-      .side-fold span,
+      .side-button span,
       .side-person .who
     ) {
     display: none;
@@ -322,7 +311,7 @@ h2 {
   .menu-folded .side-person {
     padding: 14px 12px;
   }
-  .menu-folded .side-fold svg {
+  .menu-folded #foldMenu svg {
     transform: scaleX(-1);
   }
 }
@@ -810,7 +799,7 @@ textarea.field {
 }
 
 @media (max-width: 760px) {
-  :root:not([data-theme="light"]) {
+  :root:root {
     --menu-h: 59px;
   }
   h1 {
@@ -828,7 +817,7 @@ textarea.field {
     display: contents;
   }
   .side-brand {
-    padding: 10px 16px;
+    padding: 10px 52px 10px 16px;
     border-bottom: 1px solid var(--line);
   }
   .side-links {
@@ -864,8 +853,20 @@ textarea.field {
     background: var(--bg);
   }
   .side-person,
-  .side-fold {
+  #foldMenu,
+  #switchTheme span {
     display: none;
+  }
+  /* at the right of the top bar, which leaves it the room */
+  #switchTheme {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    justify-content: center;
+    width: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
   }
   .button,
   .button.primary,

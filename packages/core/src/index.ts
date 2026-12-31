@@ -74,5 +74,6 @@ export {
   type Stage,
   StageSchema,
 } from "./stage.ts";
+export { THEME_SCRIPT } from "./theme-script.ts";
 export { isInsideDir, listMatchingFiles } from "./workflow/done.ts";
 export * from "./workflow/index.ts";

@@ -18,7 +18,7 @@ yok view RUN_NAME     # one run
 
 ![yok's Home page: a box to start a run, the runs that need you, and the runs that are working](./public/screenshots/dashboard.png)
 
-**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu shows which version of yok is running, folds to its icons with **Collapse**, and has five pages:
+**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu shows which version of yok is running, folds to its icons with **Collapse**, and turns every page light or dark with **Light mode** or **Dark mode** (on a phone, the icon at the top right). Until you press it, yok follows your computer's setting; your choice is kept in this browser, and pressing back to the computer's own setting makes yok follow it again. The menu has five pages:
 
 | Page | What it is for |
 |---|---|

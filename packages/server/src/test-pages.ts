@@ -77,6 +77,26 @@ export const homePage = {
   },
 };
 
+// Light and dark, the same on every page. An action takes the tab it happens in.
+export const colours = {
+  // the menu's button, by the mode a press of it gives
+  button: (gives: "Light" | "Dark") => page.getByRole("button", { name: `${gives} mode` }),
+  // the mode the page is drawn in, from the colour behind it
+  shown: (tab = page): Promise<string> =>
+    tab.evaluate(() => {
+      const [red = 0] = getComputedStyle(document.body).backgroundColor.match(/\d+/g) ?? [];
+      return Number(red) > 127 ? "light" : "dark";
+    }),
+  // the same for the file open in a frame on Artifacts
+  inFrame: (): Promise<string> =>
+    page.locator("#htmlFrame").evaluate((frame) => {
+      const body = frame instanceof HTMLIFrameElement ? frame.contentDocument?.body : undefined;
+      if (!body) return "no page";
+      const [red = 0] = getComputedStyle(body).backgroundColor.match(/\d+/g) ?? [];
+      return Number(red) > 127 ? "light" : "dark";
+    }),
+};
+
 // Says that TAB is not live, until its connection is back.
 export const reconnecting = (tab = page): Locator => tab.locator("#conn, #live");
 
@@ -449,6 +469,14 @@ export const filePage = {
     ((await page.locator("#docPath").textContent()) ?? "").replace(/^artifacts\//, ""),
   // Waits until the file's own words are drawn, which come a moment after its path.
   reads: (words: string) => page.locator("#docRoot", { hasText: words }).first().waitFor(),
+  // Waits until an HTML file has loaded in its frame, and the page has put its own style there.
+  frameReady: () =>
+    page.waitForFunction(() => {
+      const frame = document.querySelector("#htmlFrame");
+      if (!(frame instanceof HTMLIFrameElement)) return false;
+      const styles = [...(frame.contentDocument?.querySelectorAll("head style") ?? [])];
+      return styles.some(({ textContent }) => textContent?.includes("mark.hl"));
+    }),
   // a link in the file's own words
   link: (words: string) => page.locator("#docRoot a", { hasText: words }),
   scrollTo: (top: number) =>
