@@ -62,6 +62,8 @@ sudo systemctl enable --now caddy
 sudo systemctl reload caddy
 ```
 
+Pages update over WebSockets, so the proxy must pass WebSocket upgrades. Caddy does this with no extra setting.
+
 **6. Add your repositories,** from your laptop:
 
 ```sh
