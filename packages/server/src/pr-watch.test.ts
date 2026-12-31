@@ -908,13 +908,13 @@ describe("what a person writes on a waiting run's page", () => {
     await settle(world, run);
   };
 
-  type ShownComment = Readonly<{ id: string; savedRequest: string | null }>;
+  type ShownComment = Readonly<{ id: string; saved: { request: string } | null }>;
 
   // The requests the page lists as not started.
   const listSaved = async (world: World, run: RunRef): Promise<readonly string[]> => {
     const shown = await request(world.deps(), "GET", `/runs/${run.id}/comments`);
     const { comments } = (await shown.json()) as { comments: readonly ShownComment[] };
-    return comments.flatMap(({ savedRequest }) => (savedRequest === null ? [] : [savedRequest]));
+    return comments.flatMap(({ saved }) => (saved === null ? [] : [saved.request]));
   };
 
   const pressStart = (world: World, run: RunRef, requests: readonly string[]) =>

@@ -14,7 +14,7 @@ import type {
 } from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
 import { appendRunEvent, type IStorage, memoryStorage, openStorage } from "@yok/sdk/internal";
-import { FOLDER_GONE, NO_ANSWER, RUN_ENDED } from "./chat.ts";
+import { describeSavedChange, FOLDER_GONE, NO_ANSWER, RUN_ENDED } from "./chat.ts";
 import {
   deliverLeftQuestions,
   lastDelivery,
@@ -780,6 +780,50 @@ describe("comments on a run that waits for its merge", () => {
 
     const said = "Not done: the pull request was merged first.";
     expect(await threadOf(storage, run.id)).toEqual([["c1", "declined", said]]);
+  });
+
+  test.each<[string, readonly (readonly [string, string])[], string]>([
+    ["one message", [["Rename total", SAVED]], "Rename total"],
+    ["one saved with other words", [["Rename total", "The run takes it."]], "Rename total"],
+    [
+      "a question that became a change",
+      [
+        ["Is total right?", "Yes."],
+        ["Rename it", SAVED],
+      ],
+      "Rename it (after: Is total right?)",
+    ],
+    [
+      "a question about the saved change",
+      [
+        ["Rename total", SAVED],
+        ["Which files?", `Only cart.ts.\n\n${SAVED}`],
+      ],
+      "Rename total · Which files?",
+    ],
+    [
+      "a question whose call failed",
+      [
+        ["Rename total", SAVED],
+        ["Which files?", "no answer was given"],
+      ],
+      "Rename total · Which files?",
+    ],
+    [
+      "a change after one that was made",
+      [
+        ["Rename total", SAVED],
+        ["Done?", "Renamed in abc1234."],
+        ["Rename the test too", SAVED],
+      ],
+      "Rename the test too (after: Rename total)",
+    ],
+  ])("a saved change is listed by %s", (_name, said, words) => {
+    const thread = said.flatMap(([asked, answer]) => [
+      { by: "user" as const, text: asked },
+      { by: "agent" as const, text: answer },
+    ]);
+    expect(describeSavedChange(thread)).toBe(words);
   });
 
   test("a change that was removed gets no reply when the run ends, and the run is not looked at for it", async () => {

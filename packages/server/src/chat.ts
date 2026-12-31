@@ -116,6 +116,23 @@ const wasAskedAfterRun = (comment: Comment): boolean =>
 export const findAfterRunRefusal = (run: WorkflowRun): string | null =>
   run.name === null || !existsSync(runDirOf(run.cwd, run.name)) ? FOLDER_GONE : null;
 
+// What a saved change asks for, for the page's list: every message since the agent last said
+// something else, so a question about the change does not hide it. A bare "yes" says nothing without
+// the thread's first message, which stands after it.
+export const describeSavedChange = (
+  thread: readonly Pick<Comment["thread"][number], "by" | "text">[],
+): string => {
+  const isStanding = ({ text }: { text: string }): boolean =>
+    text.endsWith(SAVED_REPLY) || text === NO_ANSWER;
+  // the reply to the last message is the one that saved it, whatever its words
+  const last = thread.findLastIndex((entry) => entry.by === "user");
+  const before = thread.slice(0, last);
+  const since = before.findLastIndex((entry) => entry.by === "agent" && !isStanding(entry)) + 1;
+  const asked = thread.slice(since).flatMap(({ by, text }) => (by === "user" ? [text] : []));
+  const words = asked.join(" · ");
+  return since === 0 ? words : `${words} (after: ${thread[0]?.text})`;
+};
+
 type Deps = Pick<DeliveryDeps, "storage" | "log">;
 
 const logEvent = async (run: RunRef, input: EmitInput, deps: Deps): Promise<void> => {

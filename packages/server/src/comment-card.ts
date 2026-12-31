@@ -11,6 +11,7 @@ import {
   statusMark,
 } from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
+import type { SavedChange } from "./viewer.ts";
 
 // The run page's one comment card and the side panel that lists them all. viewer.html loads this file
 // as /assets/comment-card.js, and pr-page.js imports it from that address, so every tab runs one copy.
@@ -18,10 +19,10 @@ import type { ThreadsBody } from "./pull-request-routes.ts";
 export type Audience = "agent" | "team";
 type Entry = Comment["thread"][number];
 // A yok comment as GET /runs/:id/comments and the stream send it: each entry's markdown rendered.
-// savedRequest: the change it asks for that nobody has started, or null
+// saved: the change it asks for that nobody has started, or null
 export type ShownComment = Omit<PlacedComment, "thread"> &
   Readonly<{
-    savedRequest: string | null;
+    saved: SavedChange | null;
     thread: readonly (Entry & Readonly<{ html: string }>)[];
   }>;
 type HostThread = ThreadsBody["threads"][number];
@@ -432,7 +433,7 @@ const yokStatus = (c: ShownComment, waiting: string | null): CardThread["status"
   if (c.status === "sent" && waiting !== null) {
     return { key: "waiting", label: `Waiting: ${waiting}` };
   }
-  if (c.savedRequest !== null) return { key: c.status, label: "Not started" };
+  if (c.saved !== null) return { key: c.status, label: "Not started" };
   return { key: c.status, label: YOK_STATUS[c.status] };
 };
 

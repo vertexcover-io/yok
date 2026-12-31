@@ -2538,7 +2538,7 @@ const TOGETHER_MS = 800;
 
 function noteAnswers(isFirst) {
   // that a change is on the list is no answer, and the list shows it
-  const isJustSaved = (c) => c.savedRequest !== null && answersOf(c).length === 1;
+  const isJustSaved = (c) => c.saved !== null && answersOf(c).length === 1;
   const all = comments.filter((c) => !isJustSaved(c)).flatMap((c) => answersOf(c).map(({ at }) => ({ id: c.id, key: `${c.id} ${at}` })));
   const arrived = isFirst ? [] : all.filter(({ id, key }) => !hadAnswers.has(key) && !isAnswerInView(id));
   hadAnswers = new Set(all.map(({ key }) => key));
@@ -2992,23 +2992,20 @@ function renderMessageUse() {
 /* ---------- the changes nobody has started ---------- */
 
 let starting = false;
-const listSaved = () => comments.filter((c) => c.savedRequest !== null);
+const listSaved = () => comments.filter((c) => c.saved !== null);
 // what the list and the run looked like when the last error was shown
 let errorFor = "";
-const describeSaved = () => JSON.stringify([run?.status, run?.blocker?.reason, listSaved().map((c) => c.savedRequest)]);
+const describeSaved = () => JSON.stringify([run?.status, run?.blocker?.reason, listSaved().map((c) => c.saved.request)]);
 
 function savedRow(c) {
-  // the change is the last thing a person wrote; a bare "yes" needs what it answers
-  const asked = c.thread.findLast(({ by }) => by === "user")?.text ?? c.text;
-  const isFollowUp = c.thread.filter(({ by }) => by === "user").length > 1;
-  const said = isFollowUp ? `${asked} (after: ${c.thread[0].text})` : asked;
-  const words = el("button", "saved-words", short(said, 160));
+  const said = c.saved.words;
+  const words = el("button", "saved-words", said);
   words.type = "button";
   words.title = said;
   words.addEventListener("click", () => void step(() => openComment(c.id)));
   const remove = el("button", "saved-remove", "Remove");
   remove.type = "button";
-  remove.setAttribute("aria-label", `Remove: ${short(asked, 80)}`);
+  remove.setAttribute("aria-label", `Remove: ${short(said, 80)}`);
   remove.addEventListener("click", () => void removeSaved(c.id));
   const row = el("li");
   row.append(words, remove);
@@ -3041,7 +3038,7 @@ const removeSaved = (id) => postSaved(`comments/${encodeURIComponent(id)}/resolv
 
 $("#startBtn").addEventListener("click", async () => {
   // what the button counts, so a change a teammate adds meanwhile is not started unseen
-  const requests = listSaved().map((c) => c.savedRequest);
+  const requests = listSaved().map((c) => c.saved.request);
   if (starting || requests.length === 0) return;
   starting = true;
   renderThreads();

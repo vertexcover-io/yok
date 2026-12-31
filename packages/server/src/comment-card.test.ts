@@ -41,7 +41,7 @@ const c1: ShownComment = {
   artifactId: null,
   outdated: false,
   now: null,
-  savedRequest: null,
+  saved: null,
   file: "",
   audience: "agent",
   userId: "u1",
@@ -160,7 +160,7 @@ describe("turning comments into card threads", () => {
     ["a change a person started", { status: "requested" }, {}, "Change requested"],
     [
       "a change nobody started",
-      { status: "requested", savedRequest: "request c1 0" },
+      { status: "requested", saved: { request: "request c1 0", words: "Rename it" } },
       {},
       "Not started",
     ],

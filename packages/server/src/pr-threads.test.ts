@@ -108,7 +108,7 @@ describe("placeQuestions", () => {
     }>,
   ): ShownComment => ({
     id,
-    savedRequest: null,
+    saved: null,
     artifactId: "apr",
     file: "https://github.com/o/r/pull/7",
     audience: "agent",

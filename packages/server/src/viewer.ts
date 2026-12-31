@@ -50,7 +50,7 @@ import * as z from "zod";
 import { listActivity, listActors, listJustAnswered } from "./activity.ts";
 import type { Vars } from "./api.ts";
 import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
-import { findAfterRunRefusal } from "./chat.ts";
+import { describeSavedChange, findAfterRunRefusal } from "./chat.ts";
 import {
   type ArtifactWords,
   type PlacedComment,
@@ -598,8 +598,10 @@ type FilesBody = Readonly<{
 // askRefusal: why the run takes no agent comment now, or null; the page shows it on Ask agent
 // you: the caller's user id, or null with no sign-in; people: the name of each comment's author, and
 // of each person the activity tells of
-// savedRequest: the id of the change the comment asks for while nobody has started it, or null
-type ListedComment = PlacedComment & Readonly<{ savedRequest: string | null }>;
+// saved: the change the comment asks for while nobody has started it, or null
+type ListedComment = PlacedComment & Readonly<{ saved: SavedChange | null }>;
+// request: the id Start takes; words: what the list calls it
+export type SavedChange = Readonly<{ request: string; words: string }>;
 type CommentsBody = Readonly<{
   comments: readonly ListedComment[];
   delivery: unknown;
@@ -667,7 +669,8 @@ const commentsBody = async (
   return {
     comments: placed.map((comment) => {
       const request = buildRequestId(comment);
-      return { ...comment, savedRequest: saved.has(request) ? request : null };
+      const words = describeSavedChange(comment.thread);
+      return { ...comment, saved: saved.has(request) ? { request, words } : null };
     }),
     delivery: lastDelivery(page.run.id) ?? null,
     askRefusal: findAskRefusal(page, state),
