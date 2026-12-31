@@ -667,10 +667,11 @@ describe("a CLI token's last use", () => {
 });
 
 describe("the identity pages look like the dashboard", () => {
-  // Every colour token the dashboard sets, light and dark, as `--name: value` pairs.
+  // Every colour token the dashboard sets, as `--name: value` pairs that hold light and dark.
   const dashboardTokens = (): string[] =>
-    readFileSync(join(import.meta.dir, "theme.css"), "utf8").match(/--[a-z0-9-]+: #[0-9a-f]{6}/g) ??
-    [];
+    readFileSync(join(import.meta.dir, "../../core/src/tokens.css"), "utf8").match(
+      /--[a-z0-9-]+: .*#[0-9a-f]{6}.*;/g,
+    ) ?? [];
 
   test("sign-in and settings carry the dashboard's colour tokens and its brand back to the dashboard", async () => {
     const s = setup();
@@ -678,7 +679,7 @@ describe("the identity pages look like the dashboard", () => {
     const headers = { cookie: cookieOf((await signIn(s)).done) };
     const settings = await (await s.app.request("/settings", { headers })).text();
 
-    expect(dashboardTokens().length).toBeGreaterThan(20);
+    expect(dashboardTokens().length).toBeGreaterThan(15);
     for (const page of [login, settings]) {
       for (const token of dashboardTokens()) expect(page).toContain(token);
       expect(page).toContain('<div class="side-brand"><a href="/"');

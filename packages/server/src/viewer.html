@@ -13,13 +13,12 @@
 /* {{DOC_STYLES}} */
 /* {{THEME}} */
 
-/* the marks and the document's own tokens, in the theme's colours */
-:root:not([data-theme="light"]) {
+/* the marks' colours, a shadow and the heights */
+:root {
   --mark: color-mix(in srgb, var(--accent-fill) 14%, transparent);
   --mark-line: var(--accent);
   --rep: var(--accent);
-  --rep-soft: var(--accent-soft);
-  --code-bg: var(--panel);
+  --shadow: 0 8px 28px light-dark(rgba(16, 32, 26, 0.14), rgba(0, 0, 0, 0.5));
   /* the line about the run, which stands over the tabs once its head has scrolled away, and both */
   --mini-h: 52px;
   --bar-h: 98px;
@@ -295,17 +294,10 @@ html { scroll-padding-top: var(--bar-h); }
 .doc-path { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
 .live { font-size: 14px; color: var(--muted); }
 .doc-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.doc { max-width: none; padding: 24px 28px 30px; font-size: 16px; color: var(--muted); }
-.doc :is(h1, h2, h3, h4, h5, h6, strong, code, th) { color: var(--fg); }
-.doc :is(h1, h2, h3, h4) { margin: 24px 0 12px; padding: 0; border: 0; font-family: var(--heading); font-weight: 400; }
+.doc { max-width: none; padding: 24px 28px 30px; }
+.doc :is(h1, h2, h3, h4) { margin-top: 24px; }
 .doc h1 { font-size: 30px; }
-.doc h2 { font-size: 21px; }
-.doc h3 { font-size: 18px; }
-.doc strong { font-weight: 500; }
 .doc :is(ul, ol) { padding-left: 22px; }
-.doc a { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
-.doc :not(pre) > code { padding: 0; background: none; font-size: 14px; }
-.doc pre { border-radius: 2px; }
 .doc.flash > [data-lines].changed, .doc .gone-to { animation: changed 2.2s ease-out; }
 @keyframes changed { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
 .code-view { margin: 0; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.6; counter-reset: ln; padding: 14px 0; }

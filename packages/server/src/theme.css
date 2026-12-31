@@ -1,59 +1,8 @@
-/* What every page shares: colours, type, the menu, buttons, inputs, ruled frames, status marks and step bars. */
+/* What every page shares beside the colours and fonts of core's tokens.css: type, the menu, buttons, inputs, ruled frames, status marks and step bars. */
 
-/* As specific as doc.css's own dark rule, so these win on the run page, which carries both. */
-:root:not([data-theme="light"]) {
-  color-scheme: dark;
-  --bg: #1a1a1a;
-  --panel: #242424;
-  --panel-2: #2f2f2f;
-  --line: #3f3f3f;
-  --border: #737373;
-  --fg: #ededed;
-  --muted: #b4b4b4;
-  --faint: #939393;
-  /* accent is text and marks; accent-fill is the one filled button and the shape of what needs you */
-  --accent: #f5a623;
-  --accent-fill: #f5a623;
-  --accent-fill-hover: #ffba47;
-  --accent-edge: #f5a623;
-  --accent-fg: #131313;
-  --info: #8fb8f2;
-  --lane-violet: #c3a6f5;
-  --lane-teal: #6fcfcf;
-  --ok: #7cc79a;
-  --warn: #f5a623;
-  --del: #f2757c;
-  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--bg));
-  --info-soft: color-mix(in srgb, var(--info) 16%, var(--bg));
-  --ok-soft: color-mix(in srgb, var(--ok) 16%, var(--bg));
-  --warn-soft: color-mix(in srgb, var(--warn) 16%, var(--bg));
-  --del-soft: color-mix(in srgb, var(--del) 16%, var(--bg));
-  --heading: Marcellus, Georgia, serif;
-  --ui: Jost, system-ui, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+:root {
   /* what the menu covers at the bottom of a phone's window */
   --menu-h: 0px;
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="light"]) {
-    color-scheme: light;
-    --bg: #f6f6f4;
-    --panel: #ffffff;
-    --panel-2: #ececea;
-    --line: #d8d8d2;
-    --border: #8a8a84;
-    --fg: #131313;
-    --muted: #55554f;
-    --faint: #6b6b65;
-    --accent: #935600;
-    --accent-edge: #935600;
-    --info: #1f5fbf;
-    --lane-violet: #6b3fc0;
-    --lane-teal: #0f6d6d;
-    --ok: #1f7a43;
-    --warn: #935600;
-    --del: #b3262e;
-  }
 }
 
 * {
@@ -810,7 +759,7 @@ textarea.field {
 }
 
 @media (max-width: 760px) {
-  :root:not([data-theme="light"]) {
+  :root {
     --menu-h: 59px;
   }
   h1 {

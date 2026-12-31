@@ -4,7 +4,14 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { indexedFrames, planFrameTable, type RunRef, runDirOf } from "@yok/sdk";
-import { colorFile, DOC_STYLES, type RepoFiles, renderMarkdown, repoFiles } from "./markdown.ts";
+import {
+  colorFile,
+  DOC_STYLES,
+  type RepoFiles,
+  renderMarkdown,
+  repoFiles,
+  TOKENS,
+} from "./markdown.ts";
 import TEMPLATE_IMPORT from "./plan-page.html" with { type: "text" };
 import { isInsideDir } from "./workflow/done.ts";
 
@@ -342,7 +349,7 @@ const readDocs = async (artifactsDir: string): Promise<readonly [Doc, ...Doc[]]>
 };
 
 // The template's slots; the style and JSON ones sit in a comment and a string so the file parses.
-const SLOT = /\/\* \{\{DOC_STYLES\}\} \*\/|"\{\{[A-Z_]+\}\}"|\{\{[A-Z_]+\}\}/g;
+const SLOT = /\/\* \{\{[A-Z_]+\}\} \*\/|"\{\{[A-Z_]+\}\}"|\{\{[A-Z_]+\}\}/g;
 
 const toScriptJson = (value: unknown): string => JSON.stringify(value).replace(/</g, "\\u003c");
 
@@ -389,6 +396,7 @@ export const buildPlanPage = async (artifactsDir: string, repo: RepoFiles): Prom
   );
   const slots: Readonly<Record<string, string>> = {
     "{{TITLE}}": escapeHtml(titleOf(docs[0])),
+    "/* {{TOKENS}} */": TOKENS,
     "/* {{DOC_STYLES}} */": DOC_STYLES,
     "{{FILE_BUTTONS}}": docs.map(fileButton).join(""),
     "{{DOCUMENTS}}": documents,

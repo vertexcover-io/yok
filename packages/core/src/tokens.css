@@ -1,0 +1,38 @@
+/* The colours and fonts of every yok page, light first. A page follows the system's theme until its data-theme names one. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f6f4, #1a1a1a);
+  --panel: light-dark(#ffffff, #242424);
+  --panel-2: light-dark(#ececea, #2f2f2f);
+  --line: light-dark(#d8d8d2, #3f3f3f);
+  --border: light-dark(#8a8a84, #737373);
+  --fg: light-dark(#131313, #ededed);
+  --muted: light-dark(#55554f, #b4b4b4);
+  --faint: light-dark(#6b6b65, #939393);
+  /* accent is text and marks; accent-fill is the one filled button and the shape of what needs you */
+  --accent: light-dark(#935600, #f5a623);
+  --accent-fill: #f5a623;
+  --accent-fill-hover: #ffba47;
+  --accent-edge: light-dark(#935600, #f5a623);
+  --accent-fg: #131313;
+  --info: light-dark(#1f5fbf, #8fb8f2);
+  --lane-violet: light-dark(#6b3fc0, #c3a6f5);
+  --lane-teal: light-dark(#0f6d6d, #6fcfcf);
+  --ok: light-dark(#1f7a43, #7cc79a);
+  --warn: light-dark(#935600, #f5a623);
+  --del: light-dark(#b3262e, #f2757c);
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  --info-soft: color-mix(in srgb, var(--info) 16%, var(--bg));
+  --ok-soft: color-mix(in srgb, var(--ok) 16%, var(--bg));
+  --warn-soft: color-mix(in srgb, var(--warn) 16%, var(--bg));
+  --del-soft: color-mix(in srgb, var(--del) 16%, var(--bg));
+  --heading: Marcellus, Georgia, serif;
+  --ui: Jost, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
