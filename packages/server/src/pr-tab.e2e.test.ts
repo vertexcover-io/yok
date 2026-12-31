@@ -41,6 +41,7 @@ import {
   waitFor,
   wordsPlus,
 } from "./test-browser.ts";
+import { colours } from "./test-pages.ts";
 import { viewerRoutes } from "./viewer.ts";
 import { changesRoutes } from "./worktree-changes.ts";
 
@@ -1141,6 +1142,22 @@ describe("PR tab in a browser", () => {
     await page.locator(".pr-desc-body pre.mermaid svg", { hasText: "Server" }).waitFor();
     await openTeam();
     await teamCard("Look:").locator("pre.mermaid svg", { hasText: "Worker" }).waitFor();
+  }, 30000);
+
+  test("a press of Light mode recolours the code on screen, with no reload", async () => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await openTab("drawn");
+    const line = diffBox("src/a.ts").locator("[data-line]").first();
+    await bringIntoView(line);
+    const word = line.locator('span[style*="--diffs-token"]').first();
+    const brightness = (): Promise<number> =>
+      word.evaluate((node) => {
+        const parts = getComputedStyle(node).color.match(/[\d.]+/g) ?? [];
+        return parts.slice(0, 3).reduce((sum, part) => sum + Number(part), 0) / 3;
+      });
+    expect(await brightness()).toBeGreaterThan(127);
+    await colours.button("Light").click();
+    await becomes(async () => (await brightness()) < 127, true);
   }, 30000);
 
   test("the description links to the pull request on GitHub, in a new tab, and follows the repository picked", async () => {

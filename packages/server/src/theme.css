@@ -168,25 +168,27 @@ h2 {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.side-fold {
+.side-button {
   display: flex;
   align-items: center;
   gap: 12px;
   min-height: 42px;
-  margin-top: 6px;
   padding: 0 14px;
   border: 0;
   background: none;
   color: var(--muted);
   font-size: 15px;
 }
-.side-fold:hover {
+.side-links + .side-button {
+  margin-top: 6px;
+}
+.side-button:hover {
   color: var(--fg);
 }
-.side-fold:focus-visible {
+.side-button:focus-visible {
   outline-offset: -2px;
 }
-.side-fold svg {
+.side-button svg {
   width: 18px;
   height: 18px;
   fill: none;
@@ -251,7 +253,7 @@ h2 {
       .side-brand a span,
       .side-brand .version,
       .side-links a > span,
-      .side-fold span,
+      .side-button span,
       .side-person .who
     ) {
     display: none;
@@ -271,7 +273,7 @@ h2 {
   .menu-folded .side-person {
     padding: 14px 12px;
   }
-  .menu-folded .side-fold svg {
+  .menu-folded #foldMenu svg {
     transform: scaleX(-1);
   }
 }
@@ -777,7 +779,7 @@ textarea.field {
     display: contents;
   }
   .side-brand {
-    padding: 10px 16px;
+    padding: 10px 52px 10px 16px;
     border-bottom: 1px solid var(--line);
   }
   .side-links {
@@ -813,8 +815,20 @@ textarea.field {
     background: var(--bg);
   }
   .side-person,
-  .side-fold {
+  #foldMenu,
+  #switchTheme span {
     display: none;
+  }
+  /* at the right of the top bar, which leaves it the room */
+  #switchTheme {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    justify-content: center;
+    width: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
   }
   .button,
   .button.primary,

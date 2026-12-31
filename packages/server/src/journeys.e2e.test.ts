@@ -41,6 +41,7 @@ import {
   agentPanel,
   automationsPage,
   codeTab,
+  colours,
   conversation,
   filePage,
   homePage,
@@ -541,6 +542,113 @@ describe("Home", () => {
         asks: false,
       });
       await opensOn('{"project":"beta"}', first);
+    },
+    JOURNEY_MS,
+  );
+});
+
+describe("light and dark", () => {
+  const shows = (mode: "light" | "dark", tab = page): Promise<void> =>
+    becomes(() => colours.shown(tab), mode);
+
+  test(
+    "on a computer set to dark, Light mode turns every page and every open tab light, also after a reload, and Dark mode gives the pages back to the computer's setting",
+    async () => {
+      const app = await start();
+      const run = await addWaitingRun(app);
+      await page.emulateMedia({ colorScheme: "dark" });
+      await runsPage.open(app.origin);
+      await shows("dark");
+      const other = await page.context().newPage();
+      await other.emulateMedia({ colorScheme: "dark" });
+      await other.goto(`${app.origin}/integrations`);
+      await shows("dark", other);
+
+      await colours.button("Light").click();
+      await shows("light");
+      await shows("light", other);
+      await expectPage(colours.button("Dark")).toBeVisible();
+      await runsPage.reload();
+      await shows("light");
+      await homePage.open(app.origin);
+      await shows("light");
+      for (const path of ["/automations", "/integrations"]) {
+        await page.goto(`${app.origin}${path}`);
+        await shows("light");
+      }
+      await runPage.open(app.origin, run.id);
+      await shows("light");
+
+      await colours.button("Dark").click();
+      await shows("dark");
+      await shows("dark", other);
+      await page.emulateMedia({ colorScheme: "light" });
+      await shows("light");
+      await expectPage(colours.button("Dark")).toBeVisible();
+      await page.emulateMedia({ colorScheme: "dark" });
+      await shows("dark");
+      await runPage.reload();
+      await shows("dark");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "with light saved on a computer set to dark, every page is light from the moment its body starts, also sign-in and Settings",
+    async () => {
+      const app = await start({ gated: true });
+      const run = await addWaitingRun(app);
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.goto(`${app.origin}/login`);
+      await page.evaluate(() => localStorage.setItem("yok:theme", "light"));
+      await page.addInitScript(() => {
+        new MutationObserver((_, observer) => {
+          if (document.body === null) return;
+          observer.disconnect();
+          const first = getComputedStyle(document.body).backgroundColor;
+          Object.assign(window, { firstColour: first });
+        }).observe(document, { childList: true, subtree: true });
+      });
+      const firstColour = async (path: string): Promise<unknown> => {
+        await page.goto(`${app.origin}${path}`);
+        return page.evaluate("window.firstColour");
+      };
+      expect(await firstColour("/login")).toBe("rgb(246, 246, 244)");
+      await app.signIn(
+        await seedUser(app.storage, { name: "Asha Rao", github: { id: 1, login: "asha" } }),
+      );
+      const paths = ["/", "/runs", "/automations", "/integrations", "/settings", `/runs/${run.id}`];
+      for (const path of paths)
+        expect([path, await firstColour(path)]).toEqual([path, "rgb(246, 246, 244)"]);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "the button is an icon with a name in a folded menu and at the right of a phone's top bar, and works from the keyboard",
+    async () => {
+      const app = await start();
+      await page.emulateMedia({ colorScheme: "light" });
+      await runsPage.open(app.origin);
+      const words = colours.button("Dark").locator("span");
+      await expectPage(words).toBeVisible();
+      await page.getByRole("button", { name: "Collapse menu" }).click();
+      await expectPage(words).toBeHidden();
+      await colours.button("Dark").press("Enter");
+      await shows("dark");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expectPage(colours.button("Light").locator("span")).toBeHidden();
+      const [version, button] = await Promise.all([
+        page.locator(".side-brand .version").boundingBox(),
+        colours.button("Light").boundingBox(),
+      ]);
+      if (version === null || button === null) throw new Error("the top bar is not drawn");
+      expect(button.x).toBeGreaterThanOrEqual(version.x + version.width);
+      expect(button.x + button.width).toBeLessThanOrEqual(390);
+      expect(button.y + button.height).toBeLessThan(60);
+      await colours.button("Light").press("Enter");
+      await shows("light");
     },
     JOURNEY_MS,
   );

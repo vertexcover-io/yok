@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{TITLE}}</title>
+<script>/* {{THEME_SCRIPT}} */</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
@@ -340,12 +341,7 @@ const spy = () => {
 addEventListener("scroll", spy, { passive: true });
 </script>
 <script type="module">
-const prefersDark = matchMedia("(prefers-color-scheme: dark)");
-const root = document.documentElement;
-const themeNow = () => root.dataset.theme ?? (prefersDark.matches ? "dark" : "light");
-document.getElementById("switch-theme").addEventListener("click", () => {
-  root.dataset.theme = themeNow() === "dark" ? "light" : "dark";
-});
+document.getElementById("switch-theme").addEventListener("click", yokTheme.toggle);
 
 /* ---- mermaid: loaded only when a document has a diagram ---- */
 // Mermaid mixes colours of its own from these, so it needs each token's value and not its name.
@@ -379,7 +375,7 @@ const mermaidColours = () => {
   const [bg, panel, raised, line, border, fg, muted] =
     ["--bg", "--panel", "--panel-2", "--line", "--border", "--fg", "--muted"].map(colourOf);
   return {
-    darkMode: themeNow() === "dark",
+    darkMode: yokTheme.isDark(),
     fontFamily: getComputedStyle(document.body).fontFamily,
     background: bg,
     primaryColor: panel, primaryTextColor: fg, primaryBorderColor: border,
@@ -396,7 +392,7 @@ const sources = new Map([...document.querySelectorAll("pre.mermaid")].map((pre) 
 // A diagram in a hidden document has no size to lay out in, so each one is drawn when its document
 // is shown, and again when it was last drawn in the other theme.
 const drawShown = async () => {
-  const theme = themeNow();
+  const theme = yokTheme.isDark() ? "dark" : "light";
   const nodes = [...document.querySelectorAll(".doc:not([hidden]) pre.mermaid")].filter(
     (pre) => pre.dataset.drawnIn !== theme,
   );
@@ -421,8 +417,7 @@ if (sources.size > 0) {
     let last = Promise.resolve();
     const draw = () => { last = last.then(drawShown); };
     addEventListener("hashchange", draw);
-    prefersDark.addEventListener("change", draw);
-    new MutationObserver(draw).observe(root, { attributeFilter: ["data-theme"] });
+    document.addEventListener("yok:theme", draw);
     draw();
   };
   document.head.append(s);

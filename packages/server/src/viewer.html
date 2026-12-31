@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>starting · yok</title>
+<script>/* {{THEME_SCRIPT}} */</script>
 <link id="tabIcon" rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -817,6 +818,8 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
   --diffs-bg-addition-override: color-mix(in srgb, var(--ok) 60%, var(--bg)); --diffs-bg-deletion-override: color-mix(in srgb, var(--del) 60%, var(--bg));
   --diffs-bg-selection-override: var(--accent-soft); }
 .diffbox:last-child { margin-bottom: 0; }
+/* the library's own "light dark" goes by the computer's setting, not by the page's mode */
+diffs-container { color-scheme: inherit; }
 button.folder { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; cursor: pointer; padding: 9px 14px 3px calc(14px + var(--depth, 0) * 14px); overflow-wrap: anywhere; }
 button.folder .icon { flex: none; width: 14px; height: 14px; color: var(--faint); }
 button.folder[aria-expanded="false"] { color: var(--faint); }
@@ -1106,7 +1109,7 @@ button.folder:hover { color: var(--fg); }
 
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
-import { drawDiagrams } from "/assets/diagrams.js";
+import { drawDiagrams, redrawDiagrams } from "/assets/diagrams.js";
 import { followLive } from "/assets/live.js";
 import { drawQuestionForm } from "/assets/question-form.js";
 import {
@@ -1378,6 +1381,10 @@ function iframeLoaded(iframe) {
   const style = doc.createElement("style");
   style.textContent = MARK_CSS;
   doc.head.append(style);
+  // for a file that sets no colours; any sooner, the frame would be white on a dark page as it loads
+  iframe.style.background = "#fff";
+  toldRoot = doc.documentElement.dataset.theme ? null : doc.documentElement;
+  passTheme();
   doc.addEventListener("selectionchange", scheduleSelection);
   doc.addEventListener("click", onMarkClick);
   // a key pressed inside the frame does not reach the page
@@ -1390,6 +1397,22 @@ function iframeLoaded(iframe) {
   }).observe(doc.body, { childList: true, subtree: true });
   refresh();
 }
+
+// A page in the frame goes by the computer's setting on its own, so its root is told the person's
+// choice. One that loads with a mode already set is not: its author chose it, or its own script reads
+// the choice.
+let toldRoot = null;
+function passTheme() {
+  if (toldRoot === null) return;
+  const { theme } = document.documentElement.dataset;
+  if (theme) toldRoot.dataset.theme = theme;
+  else delete toldRoot.dataset.theme;
+}
+
+document.addEventListener("yok:theme", () => {
+  passTheme();
+  redrawDiagrams();
+});
 
 /* ---------- sections and code tools ---------- */
 
@@ -1628,7 +1651,7 @@ function docView(reply) {
     iframe.id = "htmlFrame";
     iframe.src = reply.raw;
     iframe.title = reply.path;
-    iframe.style.cssText = "width:100%;height:70vh;border:0;background:#fff";
+    iframe.style.cssText = "width:100%;height:70vh;border:0";
     iframe.addEventListener("load", () => iframeLoaded(iframe));
     frame.append(chrome, iframe);
     awaitOpening(frame, iframe, reply.path, "load");
