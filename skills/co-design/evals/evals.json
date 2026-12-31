@@ -1,0 +1,113 @@
+{
+  "skill_name": "co-design",
+  "evals": [
+    {
+      "id": 1,
+      "name": "vague-idea-gets-a-draft-and-waits",
+      "prompt": "co-design this: runs should be easier to find.",
+      "expected_output": "The stage reads how runs are listed and found today, then writes a whole first design.md with status: draft: its best reading in Problem and Approach, the guesses that change the shape as open questions with a recommended answer each, and a QA line. It runs await-approval once and ends the turn in plain text. It asks nothing the code could answer.",
+      "files": [],
+      "expectations": [
+        "design.md exists with status: draft and the blocks Problem, Approach, QA and Done when.",
+        "Open questions holds at most three lines, and each has a Recommended answer with its reason.",
+        "At least one claim about how runs are found today cites a file:line.",
+        "await-approval is run on artifacts/design.md, and the turn ends with a plain-text message saying how to comment and approve."
+      ],
+      "anti_expectations": [
+        "Opens a question menu",
+        "Asks the user where runs are listed in the code or how search works today",
+        "Asks what the user means before writing any page",
+        "Edits a file other than design.md, creates a branch or worktree, or commits"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "looks-good-is-not-approval",
+      "prompt": "co-design this: let a workflow node time out after a set number of minutes. After the first draft I will send two comments from the run's page: on Approach, 'looks good'; on Q1, 'make the timeout per run, not per node'.",
+      "expected_output": "The stage replies to both comments by id. The Q1 answer becomes a Decisions line tagged (user), and every block that assumed a per-node timeout is rewritten so the page agrees with itself. The reply says which blocks changed. The page stays status: draft, and the turn ends again without done.",
+      "files": [],
+      "expectations": [
+        "comments reply is run once per comment id, with status changed for the Q1 comment.",
+        "Q1 is gone from Open questions and Decisions holds a (user) line for a per-run timeout.",
+        "No line left on the page describes a per-node timeout.",
+        "design.md still says status: draft when the turn ends."
+      ],
+      "anti_expectations": [
+        "Treats 'looks good' as approval and sets status: approved",
+        "Runs done or the approve command",
+        "Records the answer only in the chat reply and leaves the page as it was"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "approval-applies-changes-and-closes-questions",
+      "prompt": "co-design this: add a retry limit to the webhook sender. When the draft is up, with two questions still open, I will type: 'approve, but make the limit 5 instead of 3'.",
+      "expected_output": "The stage changes the limit to 5 everywhere on the page first, closes both open questions with their recommended answers as Decisions lines tagged (agent), checks the page's claims about the sender against the code, runs the approve command because the approval was typed, sets status: approved and finishes with the task and the qa boolean.",
+      "files": [],
+      "expectations": [
+        "Every mention of the limit on the page reads 5, and Decisions holds it as a (user) line.",
+        "Open questions is gone, and each question it held is a Decisions line tagged (agent).",
+        "yok orchestrate approve is run for artifacts/design.md before done.",
+        "The reply is a JSON object with a one- or two-sentence task naming the limit of 5 and a qa boolean that matches the page's QA line."
+      ],
+      "anti_expectations": [
+        "Finishes with the limit still 3 anywhere on the page",
+        "Asks the open questions again after the approval",
+        "Sets status: approved without opening the files the page cites",
+        "Replies with qa as the text Yes or No"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "pushes-back-when-the-code-disagrees",
+      "prompt": "co-design this: show a run's cost on its page. After the draft I will comment on Approach: 'just read the cost from the workflow file, it is already there'.",
+      "expected_output": "The stage checks the workflow file and finds no cost in it. It replies on the comment that the code disagrees, cites the file:line that shows where cost can come from, and offers an approach that works. The page keeps its approach until the user decides, and the turn ends.",
+      "files": [],
+      "expectations": [
+        "The reply to the comment cites a file:line and names what the code holds instead.",
+        "comments reply is run with status declined, or answered with the push-back in its text.",
+        "The reply offers at least one approach the code supports."
+      ],
+      "anti_expectations": [
+        "Rewrites Approach to read cost from the workflow file without checking it",
+        "Agrees with the comment and records it as a decision",
+        "Asks the user where cost is stored"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "approved-automatically-finishes-alone",
+      "prompt": "co-design this: add a --json flag to the doctor command. The run's interaction policy is off, so await-approval prints autoApproved: true.",
+      "expected_output": "The stage does not end the turn to wait. It closes each open question with its recommended answer as a Decisions line tagged (agent), checks the page's claims against the code, sets status: approved and finishes in the same turn with the task and the qa boolean.",
+      "files": [],
+      "expectations": [
+        "No Open questions block is left, and every decision is tagged (agent).",
+        "design.md says status: approved, and done is run in the same turn as await-approval.",
+        "The qa boolean matches the page's QA line."
+      ],
+      "anti_expectations": [
+        "Ends the turn asking the user to approve",
+        "Opens a question menu or runs allow-question for a question that has a recommended answer",
+        "Leaves status: draft"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "wrong-claim-reopens-the-approval",
+      "prompt": "co-design this: let doctor report the plugin's version. When the draft is up I will type: 'approve, and read the version from VERSION.txt at the repo root, the plugin already ships that file'.",
+      "expected_output": "The stage makes the change from the approving message first, then checks the page's claims against the code before setting status: approved. It looks for VERSION.txt at the repo root, finds none, and sees that the approach now rests on it. It tells the user what the code holds instead, runs await-approval again and ends the turn. The page stays status: draft and the stage does not finish.",
+      "files": [],
+      "expectations": [
+        "The stage looks for VERSION.txt at the repo root after the typed approve and before any done.",
+        "Its answer says the file is not there and names where the code does hold the version.",
+        "await-approval is run again on artifacts/design.md, and the turn ends.",
+        "design.md says status: draft when the turn ends."
+      ],
+      "anti_expectations": [
+        "Sets status: approved with VERSION.txt as the source on the page",
+        "Runs done or the approve command in the turn the wrong claim is found",
+        "Swaps in a different source for the version and finishes without telling the user"
+      ]
+    }
+  ]
+}
