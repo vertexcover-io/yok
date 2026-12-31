@@ -15,7 +15,7 @@ Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. 
 
 The agent replies under your comment and updates the document. A comment with replies shows how many it has: press that line, or the arrow at the top right, to read them. Its header stays at the top while you scroll through them. Press the arrow again to close them. Reply to go on, or press **Resolve** when it is settled. A long message shows its first lines; press **Show more** for the rest.
 
-To read a long answer in comfort, press **Open large**, the two small arrows at the top right of its comment. The whole conversation opens large in the middle of the page, and you can reply and resolve there too. Press `Esc` to close it.
+To read a long answer in comfort, press **Open large**, the two small arrows at the top right of its comment. The whole conversation opens in the middle of the page, over about 80% of the window, and you can reply and resolve there too. Press `Esc` to close it.
 
 A comment on a diagram, a picture or a video is on the whole of it, so name the part you mean.
 
