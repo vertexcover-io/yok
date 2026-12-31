@@ -406,6 +406,25 @@ describe("finishedBySession", () => {
     expect(finishedBySession(events, "s1")).toBe(false);
   });
 
+  test("a session that compacts after workflow.completed is still the finishing session", () => {
+    const events = [
+      started(1, "s1", "startup"),
+      logged(2, "workflow.completed"),
+      started(3, "s1", "compact"),
+    ];
+    expect(finishedBySession(events, "s1")).toBe(true);
+  });
+
+  test("a session resumed after workflow.completed that then compacts is not the finishing session", () => {
+    const events = [
+      started(1, "s1", "startup"),
+      logged(2, "workflow.completed"),
+      started(3, "s1", "resume"),
+      started(4, "s1", "compact"),
+    ];
+    expect(finishedBySession(events, "s1")).toBe(false);
+  });
+
   test("SC803: a log with no workflow.completed or workflow.failed has no finishing session", () => {
     const events = [started(1, "s1", "startup"), logged(2, "workflow.node.started")];
     expect(finishedBySession(events, "s1")).toBe(false);

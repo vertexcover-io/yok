@@ -444,6 +444,22 @@ describe("runAutoResume", () => {
     expect(seen.relaunches.map((relaunch) => relaunch.sessionId)).toEqual(["s1"]);
   });
 
+  test("Claude compacting during the wait leaves the wait to restart Claude", async () => {
+    const { run } = await setUp();
+    const limitEventId = await limitReached(run, "limit");
+    onSleep = async () =>
+      void (await appendRunEvent(run.storage, run, {
+        type: "hooks.session-start.called",
+        source: "hooks",
+        payload: { agent: "claude", sessionId: "s1", source: "compact" },
+      }));
+    const { agent, seen } = fakeAgent({ ms: 2 * HOUR, from: "message" }, "sent", () =>
+      restarted(run),
+    );
+    await waitWith(run, limitEventId, agent);
+    expect(seen.relaunches.map((relaunch) => relaunch.sessionId)).toEqual(["s1"]);
+  });
+
   test.each<
     [
       string,

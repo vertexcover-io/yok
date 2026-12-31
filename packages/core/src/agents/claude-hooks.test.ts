@@ -90,6 +90,9 @@ describe("readClaudeTranscript", () => {
         origin: { kind: "task-notification" },
       }),
       user([{ type: "text", text: "why?" }]),
+      user("This session is being continued from a previous conversation.", {
+        isCompactSummary: true,
+      }),
     ];
     await writeFile(path, lines.join("\n"));
 
