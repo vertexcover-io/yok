@@ -19,6 +19,10 @@ if (!Bun.semver.satisfies(Bun.version, bunRange)) {
 // a bare `bun test` does not, so the suite finds them however it is started.
 process.env.PATH = `${join(import.meta.dir, "..", "node_modules", ".bin")}${delimiter}${process.env.PATH ?? ""}`;
 
+// Run inside Claude Code, the suite would link this session's own inbox to the runs its tests make, and
+// could send test comments there.
+delete process.env.CLAUDE_CODE_MESSAGING_SOCKET;
+
 // Tests leave their temp folders behind, and once the system temp folder holds hundreds of
 // thousands of them every bun the e2e tests start there loads several times slower. Each run
 // gets a fresh folder, inherited by the processes it spawns. Under --parallel each file loads this

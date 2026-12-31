@@ -36,6 +36,7 @@ import {
   recordGuard,
   recordResumed,
 } from "../hooks/pre-tool-use.ts";
+import { linkSession } from "../hooks/session-start.ts";
 import { continueWorkflow, stopHandlers } from "../hooks/stop.ts";
 import { recordAgentError } from "../hooks/stop-failure.ts";
 import { waitFor } from "../test-orchestrate.ts";
@@ -627,6 +628,32 @@ const linkedRun = async (stateIn?: (runDir: string) => State) => {
   const deps = { storage, log: noopLogger };
   return { cwd, deps, events: () => storage.runs.readEvents("r-1") };
 };
+
+describe("Claude's SessionStart in a run", () => {
+  test.each([
+    [
+      "a session Claude Code gave a socket is linked with its path",
+      "/tmp/cc-socks/1.sock",
+      { inbox: "/tmp/cc-socks/1.sock" },
+    ],
+    ["a session with no socket is linked without one", undefined, {}],
+  ])("SC9722: %s", async (_label, socket, inbox) => {
+    const { deps } = await linkedRun();
+    spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      YOK_RUN_ID: "r-1",
+      CLAUDE_CODE_MESSAGING_SOCKET: socket,
+    });
+    const stdin = line({ session_id: "s-2", hook_event_name: "SessionStart", source: "resume" });
+
+    expect(await claudeAdapter.sessionStart?.(stdin, deps, linkSession)).toBe("");
+
+    expect((await deps.storage.runs.findRun("r-1"))?.sessions).toStrictEqual([
+      { agent: "claude", sessionId: "s-1" },
+      { agent: "claude", sessionId: "s-2", ...inbox },
+    ]);
+  });
+});
 
 describe("Claude's question hooks in a run", () => {
   const QUESTION = {

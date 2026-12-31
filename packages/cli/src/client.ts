@@ -358,7 +358,8 @@ export const ensureServer = async (
     const pid = spawnDetached(command, args, {
       cwd: home,
       // The server's env reaches every run's agent session, so a remote login set in this shell
-      // stays out of it. So does the run whose session this is: the server serves every run.
+      // stays out of it. So does the run whose session this is, since the server serves every run, and
+      // the inbox of that session: a run whose Claude opened none would report it as its own.
       env: {
         YOK_HOME: home,
         YOK_RUN_ID: undefined,
@@ -366,6 +367,7 @@ export const ensureServer = async (
         YOK_SERVER_TOKEN: undefined,
         YOK_SERVER_USER: undefined,
         YOK_SERVER_PASSWORD: undefined,
+        CLAUDE_CODE_MESSAGING_SOCKET: undefined,
       },
       output: logPath(home),
     });

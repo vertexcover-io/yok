@@ -95,6 +95,8 @@ export type SessionStartInput = Readonly<{
   sessionId: string;
   // why the session started: startup, clear, compact or resume
   source: string;
+  // the socket the session takes messages on, for an agent that has one
+  inbox?: string;
 }>;
 
 // One rule for a session starting, shared by every agent: it sees only the parsed input.

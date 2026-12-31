@@ -60,6 +60,8 @@ export const devPluginDir = (home: string = yokHome()): string | undefined => {
 // the run had ended. No mode means workflow, as every session stored before modes reads.
 export const RunSessionSchema = SessionRefSchema.extend({
   mode: z.enum(["workflow", "chat"]).optional(),
+  // the socket the session's running process takes messages on; a resume starts a new one
+  inbox: AbsolutePathSchema.optional(),
 });
 export type RunSession = z.infer<typeof RunSessionSchema>;
 

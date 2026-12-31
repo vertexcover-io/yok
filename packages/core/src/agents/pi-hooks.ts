@@ -75,6 +75,7 @@ const piStop = async (stdin: string, deps: HookDeps, handler: StopHandler): Prom
 const PiSessionStartInputSchema = z.looseObject({
   session_id: NonEmptyStringSchema,
   source: NonEmptyStringSchema,
+  inbox: NonEmptyStringSchema.optional(),
 });
 
 const piSessionStart = (
@@ -88,10 +89,11 @@ const piSessionStart = (
     handler,
     event: "session-start",
     schema: PiSessionStartInputSchema,
-    toHandlerInput: ({ session_id: sessionId, source }) => ({
+    toHandlerInput: ({ session_id: sessionId, source, inbox }) => ({
       agent: "pi" as const,
       sessionId,
       source,
+      ...(inbox === undefined ? {} : { inbox }),
     }),
   });
 

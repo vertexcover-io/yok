@@ -1444,7 +1444,7 @@ describe("yok --remote beside a local server", () => {
   );
 
   test(
-    "a server yok starts holds neither the shell's remote login token, its URL, nor the old shared password in its own process environment",
+    "a server yok starts holds neither the shell's remote login token, its URL, the old shared password, nor the inbox of the Claude session it was started from (security-6) in its own process environment",
     () => {
       const repo = makeRepo();
       const { home, env } = makeEnv();
@@ -1454,6 +1454,7 @@ describe("yok --remote beside a local server", () => {
         YOK_SERVER_TOKEN: "yok_secret_in_shell",
         YOK_SERVER_USER: "team",
         YOK_SERVER_PASSWORD: "shared_password_in_shell",
+        CLAUDE_CODE_MESSAGING_SOCKET: "/tmp/cc-socks/1.sock",
       };
 
       expect(yok(repo, shell, "project", "add", "web", "--path", repo).code).toBe(0);
@@ -1465,6 +1466,7 @@ describe("yok --remote beside a local server", () => {
       expect(serverEnv).not.toContain("YOK_SERVER_URL");
       expect(serverEnv).not.toContain("shared_password_in_shell");
       expect(serverEnv).not.toContain("YOK_SERVER_USER");
+      expect(serverEnv).not.toContain("CLAUDE_CODE_MESSAGING_SOCKET");
 
       stopServer(repo, env);
     },

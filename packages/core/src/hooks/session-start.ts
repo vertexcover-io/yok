@@ -11,9 +11,14 @@ export const linkSession: SessionStartHandler = {
     if (!runId) return;
     const run = await deps.storage.runs.findRun(runId);
     if (run === undefined) return;
-    const { agent, sessionId, source } = input;
-    await deps.storage.runs.linkSession(run.id, { agent, sessionId });
-    if (run.name === null) return;
+    const { agent, sessionId, source, inbox } = input;
+    await deps.storage.runs.linkSession(run.id, {
+      agent,
+      sessionId,
+      ...(inbox === undefined ? {} : { inbox }),
+    });
+    // pi's /reload: the same session goes on, with a new inbox
+    if (run.name === null || source === "reload") return;
     const ref = { id: run.id, cwd: run.cwd, name: run.name };
     await appendRunEvent(deps.storage, ref, {
       type: "hooks.session-start.called",

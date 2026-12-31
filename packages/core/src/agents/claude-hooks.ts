@@ -16,6 +16,7 @@ import {
   type ToolUse,
   type TranscriptEntry,
 } from "@yok/sdk";
+import { processEnv } from "@yok/sdk/internal";
 import * as z from "zod";
 import { parseStdin, preToolUseReply, runNoReplyHook, stopReply } from "../hooks/common.ts";
 import { answerWait } from "../hooks/permission-request.ts";
@@ -189,8 +190,9 @@ const claudeSessionStart = (
   stdin: string,
   deps: HookDeps,
   handler: SessionStartHandler,
-): Promise<string> =>
-  runNoReplyHook({
+): Promise<string> => {
+  const inbox = processEnv().CLAUDE_CODE_MESSAGING_SOCKET;
+  return runNoReplyHook({
     stdin,
     deps,
     handler,
@@ -200,8 +202,10 @@ const claudeSessionStart = (
       agent: "claude" as const,
       sessionId,
       source,
+      ...(inbox === undefined ? {} : { inbox }),
     }),
   });
+};
 
 // last_assistant_message holds the error's text, e.g. "You've hit your limit · resets 3pm (UTC)".
 const ClaudeStopFailureInputSchema = z.looseObject({
