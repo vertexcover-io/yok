@@ -406,6 +406,24 @@ describe("readAnswering", () => {
     expect(summarizeRun(runRecord(), files, true, {}).answering).toBe("open");
     expect(summarizeRun(runRecord(), files, false, {}).answering).toBeNull();
   });
+
+  const waitingUpTo = (questionTimeout: number): SavedPolicies => ({
+    values: { interaction: true, learning: true, questionTimeout },
+    sources: {},
+  });
+  const since = "2026-10-02T23:50:00.000Z";
+  const alive = { waiting: { pid: process.pid, since: ago(1000) } };
+  test.each([
+    ["a hook waits, 30 minutes after 23:50", 30, alive, "2026-10-03T00:20:00.000Z"],
+    ["the timeout is 0", 0, alive, null],
+    ["no hook waits, so nobody would reply", 30, {}, null],
+    ["an answer was sent", 30, { ...alive, submitted: sent(ago(0)) }, null],
+  ])("the summary says when yok will reply: %s", (_label, minutes, details, autoReplyAt) => {
+    const blockers = [{ ...question(details), since }];
+    const state = stateOf({ status: "blocked", blockers, policies: waitingUpTo(minutes) });
+    const files = { state, workflow: null, hasRunDir: true };
+    expect(summarizeRun(runRecord(), files, true, {}).autoReplyAt).toBe(autoReplyAt);
+  });
 });
 
 describe("summarizeRun PR link", () => {
@@ -840,7 +858,7 @@ test("a run that is still starting knows its steps from the workflow it starts o
 
 describe("summarizeRun policies", () => {
   const unattended: SavedPolicies = {
-    values: { interaction: false, learning: true },
+    values: { interaction: false, learning: true, questionTimeout: 0 },
     sources: { interaction: "cli" },
   };
 
@@ -854,8 +872,8 @@ describe("summarizeRun policies", () => {
       given: "a state and a registry entry with no policies",
       state: stateOf(),
       policies: {
-        values: { interaction: true, learning: true },
-        sources: { interaction: "default", learning: "default" },
+        values: { interaction: true, learning: true, questionTimeout: 0 },
+        sources: { interaction: "default", learning: "default", questionTimeout: "default" },
       },
     },
   ])("SC529: $given gives those policies with their sources", ({ state, policies }) => {

@@ -168,7 +168,9 @@ export const listJustAnswered = (events: readonly Event[]): readonly AnsweredQue
   const answered = events[at];
   if (answered === undefined || isRunOver(events)) return [];
   if (events.slice(at + 1).some(({ type }) => ENDS_JUST_ANSWERED.has(type))) return [];
-  return read("agent.question.answered", answered)?.payload.answers ?? [];
+  const { answers = [], autoAfterMinutes } =
+    read("agent.question.answered", answered)?.payload ?? {};
+  return autoAfterMinutes === undefined ? answers : [];
 };
 
 const findLimitEnd = ({ raw, events }: Around): string | null =>
@@ -366,9 +368,12 @@ const WRITERS: Writers = {
     const asked = findQuestion(around, payload.toolUseId);
     const titleOf = (question: string): string | null =>
       asked?.payload?.questions.find((q) => q.question === question)?.header ?? null;
-    const { userId } = payload;
+    const { userId, autoAfterMinutes } = payload;
+    const told = userId === undefined ? "Answered" : "answered";
+    const isAuto = autoAfterMinutes !== undefined;
+    const text = isAuto ? `Auto-answered after ${autoAfterMinutes} min` : told;
     return {
-      line: say(around, "person", userId === undefined ? "Answered" : "answered", {
+      line: say(around, isAuto ? "note" : "person", text, {
         by: userId === undefined ? null : { userId },
         tookMs: asked === undefined ? null : msBetween(asked.at, around.raw.ts),
         details: payload.answers.map(({ question, answer }) => ({

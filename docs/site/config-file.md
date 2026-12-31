@@ -146,19 +146,21 @@ agents:
 
 ## Policies
 
-Rules for a whole run. There are two, both on by default.
+Rules for a whole run.
 
-| Policy | When you turn it off |
-|---|---|
-| `interaction` | the agent decides for itself. Designs and plans are approved automatically. A step that truly needs a person fails the run, except in review, QA and fix steps, which may ask one question and wait. On Codex and in scheduled runs they fail too. |
-| `learning` | yok suggests no learnings |
+| Policy | Default | What it does |
+|---|---|---|
+| `interaction` | `true` | When `false`, the agent decides for itself. Designs and plans are approved automatically. A step that truly needs a person fails the run, except in review, QA and fix steps, which may ask one question and wait. On Codex and in scheduled runs they fail too. |
+| `learning` | `true` | When `false`, yok suggests no learnings. |
+| `questionTimeout` | `0` | How many minutes a question waits for you, up to `1440` (a day). Then yok [answers it](./unattended-runs.md#don-t-let-a-question-hold-up-the-night), and the agent goes on. `0` waits for ever. Claude only. |
 
 ```yaml
 policies:
   interaction: false
+  questionTimeout: 30
 ```
 
-For one run: `yok run task --interaction false --prompt "…"`. The command wins over the workflow, and the workflow over this file.
+For one run: `yok run task --interaction false --question-timeout 30 --prompt "…"`. The command wins over the workflow, and the workflow over this file.
 
 ## Git host
 

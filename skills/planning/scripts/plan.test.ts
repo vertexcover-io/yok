@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { yokHome } from "@yok/sdk";
-import { createState, withStorage } from "@yok/sdk/internal";
+import { appendRunEvent, createState, withStorage } from "@yok/sdk/internal";
 import {
   checkDesignCoverage,
   checkFrameRoutes,
@@ -638,8 +638,12 @@ describe("checkIconCoverage", () => {
 type Project = Readonly<{ root: string; planPath: string }>;
 
 // A checkout with the artifacts/ of its run feat-x and its plan.md. With `interaction` given, the run is stored in the yok home with that policy, as init
-// leaves it; without it, no such run exists.
-const projectWith = async (files: { plan: string; interaction?: boolean }): Promise<Project> => {
+// leaves it; without it, no such run exists. autoAnswered: the step in which yok answered a question by itself.
+const projectWith = async (files: {
+  plan: string;
+  interaction?: boolean;
+  autoAnswered?: "design" | "planning";
+}): Promise<Project> => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plan-")));
   const runDir = join(root, ".yok", "feat-x");
   const planPath = join(runDir, "artifacts", "plan.md");
@@ -653,7 +657,10 @@ const projectWith = async (files: { plan: string; interaction?: boolean }): Prom
     runDir,
     version: "1.0.0",
     eventHandlers: {},
-    policies: { values: { interaction: files.interaction, learning: true }, sources: {} },
+    policies: {
+      values: { interaction: files.interaction, learning: true, questionTimeout: 0 },
+      sources: {},
+    },
   });
   // The checkout is no git repo, so the state is given the commit createState could not read.
   const git = { branch: "main", startSha: "0000000", baseBranch: "main" };
@@ -680,13 +687,32 @@ const projectWith = async (files: { plan: string; interaction?: boolean }): Prom
     });
     const named = await storage.runs.initRun(id, "feat-x", state);
     if (!named.ok) throw new Error(named.error);
+    const payload = {
+      agent: "claude",
+      sessionId: "s-1",
+      answers: [{ question: "Which side wins?", answer: "No one answered in 30 minutes." }],
+      autoAfterMinutes: 30,
+    };
+    for (const nodeId of ["design", "planning"]) {
+      const node = { source: "orchestrate", nodeId, nodeRunId: `nr-${nodeId}` };
+      const events = [
+        { ...node, type: "workflow.node.started", payload: { nodeType: "agent" } },
+        ...(files.autoAnswered === nodeId
+          ? [{ type: "agent.question.answered", source: "hooks", payload }]
+          : []),
+      ];
+      for (const event of events) {
+        const stored = await appendRunEvent(storage, { id, cwd: root, name: "feat-x" }, event);
+        if (!stored.ok) throw new Error(stored.error);
+      }
+    }
   });
   return { root, planPath };
 };
 
 const planInput = (planPath: string) => ({
   run: "feat-x",
-  nodeRunId: "nr-1",
+  nodeRunId: "nr-planning",
   output: null,
   artifacts: [{ type: "plan", name: "plan", path: planPath }],
   args: null,
@@ -793,6 +819,16 @@ ${BUILT_FRAMES}`;
     expect(await decisionMessages({ plan, interaction: false })).toEqual([]);
     expect(await decisionMessages({ plan })).toEqual([]);
   });
+
+  test("with interaction on, an assumed source passes once yok answered a question of this step, not of an earlier one", async () => {
+    const plan = `${HOME_DECISIONS.replace("user, 2026-12-28", "assumed: nobody answered")}${BUILT_FRAMES}`;
+
+    const answered = { plan, interaction: true };
+    expect(await decisionMessages({ ...answered, autoAnswered: "planning" })).toEqual([]);
+    expect(await decisionMessages({ ...answered, autoAnswered: "design" })).toEqual([
+      "S4's Source is assumed, but this run's interaction policy is on: ask the user in the question round, then write \"user, DATE\"",
+    ]);
+  });
 });
 
 const ACCESS_HEAD = "## QA Access\n\n| Name | Kind | Tried | Result |\n|---|---|---|---|\n";
@@ -852,10 +888,14 @@ describe("checkQaAccess", () => {
     expect(await accessMessages({ plan: answered, interaction: true })).toEqual([]);
   });
 
-  test("a row that fails passes with interaction off, and is not judged outside a run", async () => {
+  test("a row that fails passes with interaction off or once yok answered a question of this step, not of an earlier one, and is not judged outside a run", async () => {
     const plan = `${ACCESS_HEAD}${FREE_USER}${PAID_USER_FAILS}`;
 
     expect(await accessMessages({ plan, interaction: false })).toEqual([]);
+    expect(await accessMessages({ plan, interaction: true, autoAnswered: "planning" })).toEqual([]);
+    expect(await accessMessages({ plan, interaction: true, autoAnswered: "design" })).toEqual([
+      expect.stringMatching(/^Paid test user fails, and no answer/),
+    ]);
     expect(await accessMessages({ plan })).toEqual([]);
   });
 });

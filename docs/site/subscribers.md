@@ -56,7 +56,7 @@ These are lines of the run's [event log](./run-record.md).
 | `workflow.completed` | a run finishes |
 | `workflow.failed` | a run fails |
 | `agent.question.asked` | the agent asks a person something |
-| `agent.question.answered` | the agent has the answer: `payload.answers` |
+| `agent.question.answered` | the agent has the answer: `payload.answers`. `payload.autoAfterMinutes` is there only when nobody answered in time and yok replied. |
 | `artifact.approval.requested` | a design or a plan waits for approval |
 | `agent.stuck` | the agent stopped making progress |
 

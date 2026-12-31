@@ -307,23 +307,28 @@ export const QuestionWaitingEvent = z.object({
   }),
 });
 
-// A person sent answers to yok. The agent has them only once agent.question.answered says so.
+// A person sent answers to yok, or yok wrote them itself when nobody did in time. The agent has them
+// only once agent.question.answered says so.
 export const QuestionSubmittedEvent = z.object({
   payload: z.strictObject({
     toolUseId: NonEmptyStringSchema,
     answers: z.array(AnsweredQuestionSchema).min(1),
-    // absent on a server with no sign-in
+    // absent on a server with no sign-in, and on yok's own answer
     userId: NonEmptyStringSchema.optional(),
+    // set on yok's own answer: how long nobody had answered
+    autoAfterMinutes: z.int().positive().optional(),
   }),
 });
 
-// The agent has the person's answers, from its own menu or from yok.
+// The agent has the answers, from its own menu or from yok.
 export const QuestionAnsweredEvent = z.object({
   payload: z.strictObject({
     ...questionCall,
     answers: z.array(AnsweredQuestionSchema).min(1),
     // who sent them to yok, where the server knew the person
     userId: NonEmptyStringSchema.optional(),
+    // set on yok's own answer: how long nobody had answered
+    autoAfterMinutes: z.int().positive().optional(),
   }),
 });
 
@@ -365,6 +370,8 @@ export const AgentResumedEvent = z.object({
         .filter((reason) => reason !== "approval"),
     ),
     tool: NonEmptyStringSchema,
+    // The one question call that is over; without it every blocker of the reason is.
+    toolUseId: NonEmptyStringSchema.optional(),
   }),
 });
 
@@ -1256,9 +1263,13 @@ const blockerBase = (state: State, event: Event) => {
   return { since: event.ts, ...(leaf === undefined ? {} : { node: leaf.path }) };
 };
 
-// A run waits on one of each reason at most, except approvals: one per waiting step run.
-const blockerKey = (blocker: Blocker): string =>
-  blocker.reason === "approval" ? `approval ${blocker.details.nodeRunId}` : blocker.reason;
+// A run waits on one of each reason at most, except approvals, one per waiting step run, and
+// questions, one per call: Claude can send two question calls in one message.
+const blockerKey = (blocker: Blocker): string => {
+  if (blocker.reason === "approval") return `approval ${blocker.details.nodeRunId}`;
+  if (blocker.reason === "question") return `question ${blocker.details.toolUseId ?? ""}`;
+  return blocker.reason;
+};
 
 // An agent event after the run ended changes nothing. A blocker of the same key replaces the
 // older one and goes last, so the last blocker is the newest.
@@ -1304,7 +1315,7 @@ const onQuestionAsked: EventHandler = (state, event) => {
 
 type QuestionBlocker = Extract<Blocker, { reason: "question" }>;
 
-// The question the run waits on, when it is the one that call asked.
+// The question that call asked, while the run waits on it.
 export const findQuestion = (state: State, toolUseId: string): QuestionBlocker | undefined =>
   state.blockers
     .flatMap((b) => (b.reason === "question" ? [b] : []))
@@ -1351,6 +1362,27 @@ const onQuestionAnswered: EventHandler = (state, event) => {
   return withoutQuestionGate(answered);
 };
 
+// Whether yok answered a question itself, because nobody did in time, during the step this node run
+// belongs to. An attempt that did not complete is the same step; an earlier loop round is not.
+export const wasAutoAnswered = (events: readonly Event[], nodeRunId: string): boolean => {
+  const nodeId = events.find((event) => event.nodeRunId === nodeRunId)?.nodeId;
+  if (nodeId === undefined) return false;
+  const lastRound = events.findLastIndex(
+    (event) => event.type === "workflow.node.completed" && event.nodeId === nodeId,
+  );
+  const round = events.slice(lastRound + 1);
+  const start = round.findIndex(
+    (event) => event.type === "workflow.node.started" && event.nodeId === nodeId,
+  );
+  return round
+    .slice(start)
+    .some(
+      (event) =>
+        event.type === "agent.question.answered" &&
+        QuestionAnsweredEvent.safeParse(event).data?.payload.autoAfterMinutes !== undefined,
+    );
+};
+
 const onQuestionAllowed: EventHandler = (state, event) => {
   const parsed = QuestionAllowedEvent.safeParse(event);
   return parsed.success ? { ...state, questionAllowed: parsed.data.payload } : state;
@@ -1395,7 +1427,13 @@ const onAgentStopped: EventHandler = (state, event) => {
 
 const onAgentResumed: EventHandler = (state, event) => {
   const parsed = AgentResumedEvent.safeParse(event);
-  return parsed.success ? unblock(state, parsed.data.payload.reason) : state;
+  if (!parsed.success) return state;
+  const { reason, toolUseId } = parsed.data.payload;
+  if (toolUseId === undefined) return unblock(state, reason);
+  return dropBlockers(
+    state,
+    (b) => b.reason === reason && b.reason === "question" && b.details.toolUseId === toolUseId,
+  );
 };
 
 export const builtInHandlers: EventHandlers = {

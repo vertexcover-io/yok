@@ -35,9 +35,12 @@ picked, so the next change can be built test-first.
 
 **CONFIG** is the repository's `orchestrate.config.yaml`, `.yml` or `.json`, when it has one.
 
-**Unattended:** when the run's `interaction` policy is off, nobody can pick a framework. Do steps 1
-and 2, write step 3's plan to `.yok/RUN/test-setup-proposal.md`, change nothing else, and return
-that path.
+**Unattended:** when the run's `interaction` policy is off, or a question of step 3 timed out, nobody
+can pick a framework.
+
+1. Do steps 1 and 2, or keep them when they are done.
+2. Write step 3's plan to `.yok/RUN/test-setup-proposal.md`, with each answer a person gave.
+3. Change nothing else, install nothing, and return the proposal's path.
 
 **Resume:** inside a run, when `.yok/RUN/test-setup-approved.md` exists, the user approved that plan:
 go to step 4 and do the parts of it that are missing. The file also holds step 1's record, which

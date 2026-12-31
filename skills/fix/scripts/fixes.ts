@@ -7,9 +7,12 @@ import {
   NonEmptyStringSchema,
   parseJson,
   type Result,
+  readRunEvents,
   readText,
+  resolveRun,
   type VerifierInput,
   type VerifierResult,
+  wasAutoAnswered,
 } from "@yok/sdk";
 import * as z from "zod";
 
@@ -39,7 +42,14 @@ const LoopRoundSchema = z.looseObject({
 });
 type Requested = NonNullable<z.infer<typeof LoopRoundSchema>["fixes"]>;
 
-// The round's file answers each requested item once, in order, with the user's answer where asked.
+// An assumption stands in for the user's answer only once yok answered a question of this step
+// itself. Outside a run nothing records that, so it is taken as given.
+const canAssume = async ({ run, nodeRunId }: VerifierInput, cwd: string): Promise<boolean> => {
+  const ref = await resolveRun({ root: cwd, name: run });
+  return !ref.ok || wasAutoAnswered(await readRunEvents(ref.value), nodeRunId);
+};
+
+// The round's file answers each requested item once, in order.
 const findOrderFaults = (
   path: string,
   results: readonly FixResult[],
@@ -48,23 +58,29 @@ const findOrderFaults = (
   const want = requested.map((item) => item.id);
   const got = results.map((item) => item.id);
   const inOrder = want.length === got.length && want.every((id, index) => id === got[index]);
-  const order = inOrder
-    ? []
-    : [
-        {
-          message: `expected one entry per requested item, in order: ${want.join(", ")}; got ${got.join(", ") || "none"}`,
-          path,
-        },
-      ];
-  const unasked = requested
+  if (inOrder) return [];
+  const message = `expected one entry per requested item, in order: ${want.join(", ")}; got ${got.join(", ") || "none"}`;
+  return [{ message, path }];
+};
+
+// An askUser item is settled by the user's decision, or by an assumption where one may stand in.
+const findUnsettled = (
+  path: string,
+  results: readonly FixResult[],
+  requested: Requested,
+  mayAssume: boolean,
+): readonly Finding[] =>
+  requested
     .filter((item) => item.askUser)
-    .filter((item) => results.some((result) => result.id === item.id && !result.decision))
+    .filter((item) =>
+      results.some(
+        ({ id, decision, assumption }) => id === item.id && !decision && !(mayAssume && assumption),
+      ),
+    )
     .map((item) => ({
-      message: `${item.id} has askUser: ask the user and record the answer as its decision`,
+      message: `${item.id} has askUser: ask the user and record the answer as its decision, or its assumption when nobody answered in time`,
       path,
     }));
-  return [...order, ...unasked];
-};
 
 // A look item is a fix request whose id names a bug of qa's design check: qa's own verifier keeps
 // every such bug in the round's bugs under that id, and the bug names the frames that draw it.
@@ -173,7 +189,10 @@ const findUnheldChecks = async (
 
 // The fix stage's verifier: every fix-result artifact the stage names holds a valid result list,
 // and the round's own file answers each requested item and closes no look item unseen.
-export const checkFixResults = async (input: VerifierInput): Promise<VerifierResult> => {
+export const checkFixResults = async (
+  input: VerifierInput,
+  { cwd }: Readonly<{ cwd: string }>,
+): Promise<VerifierResult> => {
   const paths = input.artifacts.flatMap((artifact) =>
     artifact.type === "fix-result" && "path" in artifact ? [artifact.path] : [],
   );
@@ -184,12 +203,18 @@ export const checkFixResults = async (input: VerifierInput): Promise<VerifierRes
     return { pass: false, findings: [{ message }] };
   }
   const requested = round.success ? round.data.fixes : undefined;
+  const mayAssume = requested !== undefined && (await canAssume(input, cwd));
   const check = async (path: string): Promise<readonly Finding[]> => {
     const results = await readResults(path);
     if (!results.ok) return results.error;
     if (!file || !path.endsWith(`/${file}`)) return [];
-    const order = requested ? findOrderFaults(path, results.value, requested) : [];
-    return [...order, ...(await findUnheldChecks(path, results.value))];
+    const unheld = await findUnheldChecks(path, results.value);
+    if (requested === undefined) return unheld;
+    return [
+      ...findOrderFaults(path, results.value, requested),
+      ...findUnsettled(path, results.value, requested, mayAssume),
+      ...unheld,
+    ];
   };
   const findings = (await Promise.all(paths.map(check))).flat();
   return { pass: findings.length === 0, findings };

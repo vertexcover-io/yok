@@ -151,6 +151,7 @@ const RUN: RunSummary = {
   model: null,
   blocker: null,
   answering: null,
+  autoReplyAt: null,
   startedAt: since,
   completedAt: null,
   pr: null,

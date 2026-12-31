@@ -197,7 +197,7 @@ describe("SC26: orchestrate hook stop", () => {
 
     test("SC518: with interaction off, await-approval approves at once, records policy.applied, and done then completes the node", async () => {
       const policies: SavedPolicies = {
-        values: { interaction: false, learning: true },
+        values: { interaction: false, learning: true, questionTimeout: 0 },
         sources: { interaction: "cli" },
       };
       const run = await startedRun(ONE_AGENT, undefined, { policies });
@@ -328,7 +328,7 @@ describe("SC26: orchestrate hook stop", () => {
 
     test("SC714: with interaction off, await-approval still builds artifacts/plan.html before auto-approving it", async () => {
       const policies: SavedPolicies = {
-        values: { interaction: false, learning: true },
+        values: { interaction: false, learning: true, questionTimeout: 0 },
         sources: { interaction: "cli" },
       };
       const run = await startedRun(ONE_AGENT, undefined, { policies });
@@ -600,7 +600,7 @@ nodes:
     input: {}
 `;
   const policies: SavedPolicies = {
-    values: { interaction: false, learning: true },
+    values: { interaction: false, learning: true, questionTimeout: 0 },
     sources: { interaction: "cli" },
   };
   const allowQuestion = (run: Readonly<{ repo: string; home: string }>) =>

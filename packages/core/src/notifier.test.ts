@@ -108,6 +108,11 @@ const openDesign: State = {
   nodeRuns: { design: nodeRun("design-1", { status: "running", completedAt: null }) },
 };
 
+const withTimeout = (questionTimeout: number): State => ({
+  ...openDesign,
+  policies: { values: { interaction: true, learning: true, questionTimeout }, sources: {} },
+});
+
 const openQa: State = {
   ...state,
   nodeRuns: {
@@ -191,6 +196,49 @@ describe("describeEvent", () => {
         mention: true,
         body: "*Ship it?*\n• Yes\n• No\n\n_Answer in the session._",
       }),
+    ],
+    [
+      "a question Claude asked at 10:00 in a run with a 30 minute timeout says when yok will reply",
+      event("agent.question.asked", {
+        agent: "claude",
+        sessionId: "s-1",
+        toolUseId: "toolu_1",
+        questions: [{ question: "Ship it?", options: ["Yes", "No"] }],
+      }),
+      withTimeout(30),
+      notice("❓ Waiting for you at design", {
+        mention: true,
+        body: "*Ship it?*\n• Yes\n• No\n\n_Answer in the session. If nobody does, yok replies in 30 min, at 10:30 UTC._",
+      }),
+    ],
+    [
+      "a question pi asked promises no reply, since the timeout does not cover pi",
+      event("agent.question.asked", {
+        agent: "pi",
+        sessionId: "s-1",
+        toolUseId: "toolu_1",
+        questions: [{ question: "Ship it?", options: ["Yes"] }],
+      }),
+      withTimeout(30),
+      notice("❓ Waiting for you at design", {
+        mention: true,
+        body: "*Ship it?*\n• Yes\n\n_Answer in the session._",
+      }),
+    ],
+    [
+      "an answer yok gave itself says so, names the questions, and pings nobody",
+      event("agent.question.answered", {
+        agent: "claude",
+        sessionId: "s-1",
+        toolUseId: "toolu_1",
+        answers: [
+          { question: "Ship it?", answer: "No one answered in 30 minutes." },
+          { question: "Which table?", answer: "No one answered in 30 minutes." },
+        ],
+        autoAfterMinutes: 30,
+      }),
+      withTimeout(30),
+      notice("Auto-answered after 30 min at design", { body: "• Ship it?\n• Which table?" }),
     ],
     [
       "SC1, SC716: a design waiting for approval tags the user and says where to approve, and uploads design.md",
@@ -389,7 +437,7 @@ describe("describeEvent", () => {
       state,
     ],
     [
-      "an answer",
+      "a person's answer",
       event("agent.question.answered", {
         agent: "claude",
         sessionId: "s-1",

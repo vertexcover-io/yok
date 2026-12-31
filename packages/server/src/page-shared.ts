@@ -506,7 +506,8 @@ const countDays = (from: Date, to: Date): number => {
   return ((end ?? 0) - (start ?? 0)) / 86_400_000;
 };
 
-// The clock time today, with its weekday for the last six days, and the date alone before that.
+// The clock time today, with its weekday for the last six days and the days to come, and the date
+// alone before that.
 export const formatStart = (at: Date, now: Date): string => {
   const days = countDays(at, now);
   if (days === 0) return formatClock(at);

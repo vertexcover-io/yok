@@ -18,6 +18,7 @@ import {
   foldModelSwitch,
   runDirOf,
   WorkspaceCreatedEvent,
+  wasAutoAnswered,
 } from "./events.ts";
 import type { IStorage } from "./repositories.ts";
 import { appendRunEvent, emitRunEvent, projectEvents } from "./state.ts";
@@ -1261,8 +1262,8 @@ describe("blocker", () => {
       multiSelect: true,
     };
     const answers = [{ question: database.question, answer: "Postgres, SQLite" }];
-    const askedBy = (toolUseId: string) =>
-      runEvent(2, "agent.question.asked", { ...session, toolUseId, questions: [database] });
+    const askedBy = (toolUseId: string, seq = 2) =>
+      runEvent(seq, "agent.question.asked", { ...session, toolUseId, questions: [database] });
     const waitingFor = (toolUseId: string) =>
       runEvent(3, "agent.question.waiting", { ...session, toolUseId, pid: 4242 });
     const submittedFor = (toolUseId: string) =>
@@ -1296,6 +1297,81 @@ describe("blocker", () => {
         true,
         true,
       ]);
+    });
+
+    test("two calls asked beside each other both stay open, and an answer to the first leaves the second", () => {
+      const both = [designRunning, askedBy("tu1"), askedBy("tu2", 3)];
+      const open = (events: readonly Event[]) =>
+        project(events).blockers.map((b) => b.reason === "question" && b.details.toolUseId);
+
+      expect(open(both)).toEqual(["tu1", "tu2"]);
+      expect(open([...both, answeredFor({ toolUseId: "tu1" })])).toEqual(["tu2"]);
+    });
+
+    test.each([
+      ["call tu1 closes it and leaves tu2 open", { toolUseId: "tu1" }, ["tu2"]],
+      ["a call the run does not wait on closes neither", { toolUseId: "tu9" }, ["tu1", "tu2"]],
+      ["no call closes both", {}, []],
+    ])("with tu1 and tu2 open, agent.resumed naming %s", (_name, ids, left) => {
+      const event = runEvent(4, "agent.resumed", {
+        ...session,
+        reason: "question",
+        tool: "AskUserQuestion",
+        ...ids,
+      });
+      const state = project([designRunning, askedBy("tu1"), askedBy("tu2", 3), event]);
+
+      expect(
+        state.blockers.flatMap((b) => (b.reason === "question" ? [b.details.toolUseId] : [])),
+      ).toEqual(left);
+    });
+
+    test("an answer yok sent itself after 30 minutes is marked so on the blocker, and names nobody", () => {
+      const sent = { answers, autoAfterMinutes: 30 };
+      const auto = runEvent(4, "agent.question.submitted", { toolUseId: "tu1", ...sent });
+      const state = project([...opened, waitingFor("tu1"), auto]);
+
+      expect<unknown>(state.blockers).toEqual([
+        blocker({ waiting, submitted: { ...sent, at: at(4) } }),
+      ]);
+      expect(StateSchema.safeParse(state).success).toBe(true);
+    });
+
+    const auto = (seq: number) =>
+      runEvent(seq, "agent.question.answered", { ...session, answers, autoAfterMinutes: 30 });
+    const step = (seq: number, nodeRunId: string, status: string, nodeId = "design") =>
+      runEvent(
+        seq,
+        `workflow.node.${status}`,
+        { nodeType: "agent", ...(status === "started" ? {} : { attempts: 1 }) },
+        { nodeId, nodeRunId },
+      );
+    test.each<[string, boolean, readonly Event[]]>([
+      ["in this node run", true, [step(1, "d1", "started"), auto(2)]],
+      ["by a person", false, [step(1, "d1", "started"), answeredFor({})]],
+      [
+        "in an attempt that was interrupted before this one",
+        true,
+        [step(1, "d0", "started"), auto(2), step(3, "d0", "interrupted"), step(4, "d1", "started")],
+      ],
+      [
+        "in an earlier step",
+        false,
+        [
+          step(1, "t1", "started", "triage"),
+          auto(2),
+          step(3, "t1", "completed", "triage"),
+          step(4, "d1", "started"),
+        ],
+      ],
+      [
+        "in an earlier round of the same step",
+        false,
+        [step(1, "d0", "started"), auto(2), step(3, "d0", "completed"), step(4, "d1", "started")],
+      ],
+      ["in a run that never started this node run", false, [auto(1)]],
+    ])("a question answered %s: automatic is %p", (_label, isAuto, events) => {
+      expect(wasAutoAnswered(events, "d1")).toBe(isAuto);
     });
 
     test.each([

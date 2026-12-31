@@ -790,8 +790,12 @@ describe("POST /runs", () => {
       expect(res.status).toBe(201);
       const { run } = z.object({ run: WorkflowRunSchema }).parse(await res.json());
       const policies = {
-        values: { interaction: value, learning: true },
-        sources: { interaction: source, learning: "default" as const },
+        values: { interaction: value, learning: true, questionTimeout: 0 },
+        sources: {
+          interaction: source,
+          learning: "default" as const,
+          questionTimeout: "default" as const,
+        },
       };
       expect(run.policies).toEqual(policies);
       expect((await deps.storage.runs.findRun(run.id))?.policies).toEqual(policies);
@@ -3075,6 +3079,24 @@ describe("Slack commands", () => {
 
     const [run] = await deps.storage.runs.listRuns();
     expect(run?.inputs).toEqual({ prompt: "go", mode: "full", ticket: "T-1" });
+  });
+
+  test("--question-timeout 30 is saved on the run as 30 minutes from the command, and 2000 is refused under the same flag", async () => {
+    const { deps, launches } = await chatDeps();
+    const optional = { type: "string", required: false };
+    await tempWorkspace(deps.storage, okWorkflow({ inputs: { prompt: optional } }));
+    const run = (minutes: number) =>
+      chat(deps, `run ok.yaml --project demo --prompt "go" --question-timeout ${minutes}`);
+
+    await run(30);
+    expect((await deps.storage.runs.listRuns())[0]?.policies).toMatchObject({
+      values: { interaction: false, questionTimeout: 30 },
+      sources: { questionTimeout: "cli" },
+    });
+    expect(await run(2000)).toContain(
+      "--question-timeout 2000: must be a whole number of minutes from 0 to 1440",
+    );
+    expect(launches).toHaveLength(1);
   });
 
   test("an --input without = is refused with the usage, and nothing starts", async () => {

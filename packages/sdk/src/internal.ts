@@ -73,7 +73,10 @@ export {
 export {
   type PolicyLayers,
   parsePolicyFlags,
+  policyFlag,
+  readQuestionDeadline,
   resolvePolicies,
+  writeAutoReply,
 } from "./policies.ts";
 export {
   devCheckout,

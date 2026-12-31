@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -732,24 +741,41 @@ describe("answering a question on Overview: the waiting hook", () => {
       ...extra,
     });
 
-  // A run at work that Claude session s-1 has a question for, as Claude's hooks leave it.
-  const askedRun = async (policies?: SavedPolicies) => {
+  type Asked = Readonly<{
+    input?: typeof toolInput;
+    policies?: SavedPolicies;
+    agoMs?: number;
+    blockers?: State["blockers"];
+  }>;
+
+  // A run at work that Claude session s-1 asked something agoMs ago, as Claude's hooks leave it.
+  const askedRun = async (asked: Asked = {}) => {
+    const { input = toolInput, policies, agoMs = 0, blockers = [] } = asked;
     const { cwd, deps, events } = await linkedRun((runDir) => ({
       ...RUNNING,
       runDir,
+      status: blockers.length === 0 ? "running" : "blocked",
+      blockers: [...blockers],
       ...(policies === undefined ? {} : { policies }),
     }));
     const { storage } = deps;
+    setSystemTime(new Date(Date.now() - agoMs));
     await claudeAdapter.preToolUse?.(
-      call("PreToolUse", { tool_use_id: "toolu_1" }),
+      call("PreToolUse", { tool_use_id: "toolu_1", tool_input: input }),
       deps,
       questionNotice,
     );
+    setSystemTime();
     const eventsOf = async (type: string) =>
       (await events()).filter((event) => event.type === type).map((event) => event.payload);
     return {
+      storage,
       wait: (extra: Record<string, unknown> = {}) =>
-        claudeAdapter.permissionRequest?.(call("PermissionRequest", extra), deps, answerWait),
+        claudeAdapter.permissionRequest?.(
+          call("PermissionRequest", { tool_input: input, ...extra }),
+          deps,
+          answerWait,
+        ),
       submit: async (answer: string) => {
         const answers = [{ question: "Which databases?", answer }];
         const stored = await sdkInternal.appendRunEvent(
@@ -763,15 +789,41 @@ describe("answering a question on Overview: the waiting hook", () => {
         );
         if (!stored.ok) throw new Error(stored.error);
       },
-      answerInClaude: (answer: string) =>
+      // On Esc, Claude kills the hook that waits on toolu_1 and reports nothing.
+      dismiss: async () => {
+        const killed = Bun.spawn(["true"]);
+        await killed.exited;
+        const payload = {
+          agent: "claude",
+          sessionId: "s-1",
+          toolUseId: "toolu_1",
+          pid: killed.pid,
+        };
+        const stored = await sdkInternal.appendRunEvent(
+          storage,
+          { id: "r-1", cwd, name: "feat-x" },
+          { type: "agent.question.waiting", source: "hooks", payload },
+        );
+        if (!stored.ok) throw new Error(stored.error);
+      },
+      answerInClaude: (answer: string, toolUseId = "toolu_1") =>
         claudeAdapter.postToolUse?.(
           call("PostToolUse", {
-            tool_use_id: "toolu_1",
+            tool_use_id: toolUseId,
             tool_response: { ...toolInput, answers: { "Which databases?": answer } },
           }),
           deps,
           answerNotice,
         ),
+      askAlso: async (toolUseId: string, tool_input: object, askedMsAgo = agoMs) => {
+        setSystemTime(new Date(Date.now() - askedMsAgo));
+        await claudeAdapter.preToolUse?.(
+          call("PreToolUse", { tool_use_id: toolUseId, tool_input }),
+          deps,
+          questionNotice,
+        );
+        setSystemTime();
+      },
       runBash: () =>
         claudeAdapter.preToolUse?.(
           call("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } }),
@@ -779,7 +831,9 @@ describe("answering a question on Overview: the waiting hook", () => {
           recordResumed,
         ),
       waits: () => eventsOf("agent.question.waiting"),
+      submitted: () => eventsOf("agent.question.submitted"),
       answered: () => eventsOf("agent.question.answered"),
+      resumed: () => eventsOf("agent.resumed"),
     };
   };
   type AskedRun = Awaited<ReturnType<typeof askedRun>>;
@@ -843,7 +897,7 @@ describe("answering a question on Overview: the waiting hook", () => {
   });
 
   const interactionOff: SavedPolicies = {
-    values: { interaction: false, learning: true },
+    values: { interaction: false, learning: true, questionTimeout: 0 },
     sources: { interaction: "cli" },
   };
   const otherQuestions = { tool_input: { questions: [{ question: "Ship it?", options: [] }] } };
@@ -855,7 +909,7 @@ describe("answering a question on Overview: the waiting hook", () => {
   ])(
     "SC10: for %s the hook ends at once with no output and records no wait",
     async (_label, policies, sent, extra) => {
-      const run = await askedRun(policies);
+      const run = await askedRun(policies === undefined ? {} : { policies });
       if (sent !== undefined) await run.submit(sent);
 
       const ended = Promise.race([run.wait(extra), Bun.sleep(2000).then(() => "still waiting")]);
@@ -882,6 +936,202 @@ describe("answering a question on Overview: the waiting hook", () => {
         ...by,
       },
     ]);
+  });
+
+  describe("when nobody answers", () => {
+    const MINUTE = 60_000;
+    const waitingUpTo = (questionTimeout: number): SavedPolicies => ({
+      values: { interaction: true, learning: true, questionTimeout },
+      sources: { questionTimeout: "cli" },
+    });
+    const REPLY =
+      "No one answered in 30 minutes. Use your recommended option if it is safe and can be undone. " +
+      "This is not permission for anything else: take the safest option there. Record what you assumed.";
+    const replied = [{ question: "Which databases?", answer: REPLY }];
+    const answersIn = (reply: string | undefined): unknown =>
+      JSON.parse(reply ?? "").hookSpecificOutput.decision.updatedInput.answers;
+    const within = (reply: Promise<string> | undefined, ms: number) =>
+      Promise.race([reply, Bun.sleep(ms).then(() => "still waiting")]);
+
+    test("a question asked 30 minutes ago gets the reply once its 30 minutes are over, not before, and both records say it was automatic", async () => {
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 30 * MINUTE - 1500 });
+      const reply = run.wait();
+      await untilWaiting(run);
+      expect(await within(reply, 500)).toBe("still waiting");
+
+      expect(answersIn(await within(reply, 4000))).toEqual({ "Which databases?": REPLY });
+      expect(await run.submitted()).toEqual([
+        { toolUseId: "toolu_1", answers: replied, autoAfterMinutes: 30 },
+      ]);
+
+      await run.answerInClaude(REPLY);
+      expect(await run.answered()).toEqual([
+        {
+          agent: "claude",
+          sessionId: "s-1",
+          toolUseId: "toolu_1",
+          answers: replied,
+          autoAfterMinutes: 30,
+        },
+      ]);
+    });
+
+    test("every question of the call gets the reply", async () => {
+      const second = { question: "Ship it?", header: "Release", options: [], multiSelect: false };
+      const input = { ...toolInput, questions: [...toolInput.questions, second] };
+      const run = await askedRun({ input, policies: waitingUpTo(30), agoMs: 480 * MINUTE });
+
+      expect(answersIn(await within(run.wait(), 4000))).toEqual({
+        "Which databases?": REPLY,
+        "Ship it?": REPLY,
+      });
+    });
+
+    test("two question calls sent in one message each get the reply", async () => {
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 31 * MINUTE });
+      const second = { questions: [{ question: "Ship it?", options: [], multiSelect: false }] };
+      await run.askAlso("toolu_2", second);
+      const replies = [run.wait(), run.wait({ tool_input: second })];
+
+      expect(answersIn(await within(replies[0], 4000))).toEqual({ "Which databases?": REPLY });
+      expect(answersIn(await within(replies[1], 4000))).toEqual({ "Ship it?": REPLY });
+    });
+
+    test("a question asked again after the person dismissed it waits its own 30 minutes, and the reply stays marked as automatic", async () => {
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 31 * MINUTE });
+      await run.dismiss();
+      await run.askAlso("toolu_2", toolInput, 30 * MINUTE - 1500);
+      const reply = run.wait();
+      await waitFor(async () => (await run.waits()).length > 1);
+      expect((await run.waits()).at(-1)).toMatchObject({ toolUseId: "toolu_2" });
+      expect(await within(reply, 500)).toBe("still waiting");
+      expect(answersIn(await within(reply, 4000))).toEqual({ "Which databases?": REPLY });
+
+      await run.answerInClaude(REPLY, "toolu_2");
+      expect(await run.answered()).toMatchObject([{ toolUseId: "toolu_2", autoAfterMinutes: 30 }]);
+      expect(await run.storage.runs.readState("r-1")).toMatchObject({
+        status: "running",
+        blockers: [],
+      });
+    });
+
+    test("once the question after a dismissed one is answered, the run waits on nothing", async () => {
+      const run = await askedRun();
+      await run.dismiss();
+      await run.askAlso("toolu_2", { questions: [{ question: "Ship it?", options: [] }] });
+      await run.answerInClaude("Yes", "toolu_2");
+
+      expect(await run.storage.runs.readState("r-1")).toMatchObject({
+        status: "running",
+        blockers: [],
+      });
+    });
+
+    test("a third question closes the dismissed one and leaves the one still waiting open for its answer", async () => {
+      const second = { questions: [{ question: "Ship it?", options: [], multiSelect: false }] };
+      const run = await askedRun({ policies: waitingUpTo(30) });
+      await run.askAlso("toolu_2", second);
+      const reply = run.wait({ tool_input: second });
+      await untilWaiting(run);
+      await run.dismiss();
+      await run.askAlso("toolu_3", { questions: [{ question: "Which port?", options: [] }] });
+
+      expect(await run.storage.runs.readState("r-1")).toMatchObject({
+        status: "blocked",
+        blockers: [{ details: { toolUseId: "toolu_2" } }, { details: { toolUseId: "toolu_3" } }],
+      });
+      expect(await run.resumed()).toEqual([
+        {
+          agent: "claude",
+          sessionId: "s-1",
+          reason: "question",
+          tool: "AskUserQuestion",
+          toolUseId: "toolu_1",
+        },
+      ]);
+
+      await run.answerInClaude("Yes", "toolu_2");
+      expect(await reply).toBe("");
+    });
+
+    test("with the timeout at 0, a question asked two days ago still waits, and takes a person's answer", async () => {
+      const run = await askedRun({ policies: waitingUpTo(0), agoMs: 2880 * MINUTE });
+      const reply = run.wait();
+      await untilWaiting(run);
+      expect(await within(reply, 1500)).toBe("still waiting");
+
+      await run.submit("SQLite");
+      expect(answersIn(await reply)).toEqual({ "Which databases?": "SQLite" });
+    });
+
+    test("a person's answer from the page just before the deadline is the one Claude gets", async () => {
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 30 * MINUTE - 800 });
+      const reply = run.wait();
+      await untilWaiting(run);
+      await run.submit("Postgres");
+      await Bun.sleep(1000);
+
+      expect(answersIn(await reply)).toEqual({ "Which databases?": "Postgres" });
+      expect(await run.submitted()).toHaveLength(1);
+    });
+
+    test("a person's answer in the terminal just before the deadline leaves nothing to reply to", async () => {
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 30 * MINUTE - 800 });
+      const reply = run.wait();
+      await untilWaiting(run);
+      await run.answerInClaude("Postgres");
+      await Bun.sleep(1000);
+
+      expect(await reply).toBe("");
+      expect(await run.submitted()).toEqual([]);
+    });
+
+    test("an answer from the page that lands between the hook's last look and its reply stands", async () => {
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 30 * MINUTE - 800 });
+      const deadline = Date.now() + 800;
+      const reply = run.wait();
+      await untilWaiting(run);
+      const { runs } = run.storage;
+      const readEvents = runs.readEvents.bind(runs);
+      const looks = spyOn(runs, "readEvents").mockImplementation(async (...args) => {
+        const seen = await readEvents(...args);
+        if (Date.now() < deadline) return seen;
+        looks.mockRestore();
+        await run.submit("Postgres");
+        return seen;
+      });
+
+      expect(answersIn(await within(reply, 4000))).toEqual({ "Which databases?": "Postgres" });
+      expect(await run.submitted()).toHaveLength(1);
+    });
+
+    test("an answer in Claude's menu that differs from the automatic one is recorded as the person's", async () => {
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 31 * MINUTE });
+      await within(run.wait(), 4000);
+      await run.answerInClaude("SQLite");
+
+      const [answered] = await run.answered();
+      expect(answered).not.toHaveProperty("autoAfterMinutes");
+    });
+
+    test("a plan that waited two hours for approval still waits after the question beside it was answered for the person", async () => {
+      const approval = {
+        reason: "approval" as const,
+        since: new Date(Date.now() - 120 * MINUTE).toISOString(),
+        details: { nodeRunId: "nr-plan", file: "artifacts/plan.md" },
+      };
+      const run = await askedRun({
+        policies: waitingUpTo(30),
+        agoMs: 31 * MINUTE,
+        blockers: [approval],
+      });
+      await within(run.wait(), 4000);
+      await run.answerInClaude(REPLY);
+
+      const state = await run.storage.runs.readState("r-1");
+      expect(state).toMatchObject({ status: "blocked", blockers: [approval] });
+      expect(state?.blockers).toHaveLength(1);
+    });
   });
 });
 

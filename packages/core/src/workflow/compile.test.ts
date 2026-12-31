@@ -1408,11 +1408,9 @@ describe("the shipped task workflow", () => {
         { id: "code-review" },
       ],
     });
-    expect(plan.nodes.find((node) => node.id === "publish")).toMatchObject({
-      type: "group",
-      when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}",
-      nodes: [{ id: "commit" }, { id: "pr" }],
-    });
+    const publish = plan.nodes.find((node) => node.id === "publish");
+    expect(publish).toMatchObject({ type: "group", nodes: [{ id: "commit" }, { id: "pr" }] });
+    expect(publish).not.toHaveProperty("when");
   });
 
   test("checks bun, and the browser and video tools its qa stage requires, and no ticket key", async () => {

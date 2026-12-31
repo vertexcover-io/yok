@@ -19,6 +19,7 @@ import {
   type IStorage,
   type NodeRun,
   noopLogger,
+  type Policies,
   type RunRef,
   readState,
   runDirOf,
@@ -101,7 +102,7 @@ const nodeRun = (
 
 const planOpen = { plan: nodeRun("plan", "running") };
 const UNATTENDED = {
-  values: { interaction: false, learning: true },
+  values: { interaction: false, learning: true, questionTimeout: 0 },
   sources: { interaction: "cli" },
 } as const;
 
@@ -1097,19 +1098,27 @@ describe("offerLearn", () => {
     (await storage.runs.readEvents("r-1")).map((event) => event.type);
 
   // setUpPrDone's run, saved with these policies.
-  const setUpPrDoneWith = (values: { interaction: boolean; learning: boolean }) =>
+  const setUpPrDoneWith = (values: Policies) =>
     setUp({ pr: nodeRun("pr", "completed"), retro: nodeRun("retro", "running") }, "claude", {
       policies: { values, sources: { interaction: "cli", learning: "cli" } },
     });
 
   test("SC4: with learning off, a push after the PR gets no offer", async () => {
-    const { deps } = await setUpPrDoneWith({ interaction: true, learning: false });
+    const { deps } = await setUpPrDoneWith({
+      interaction: true,
+      learning: false,
+      questionTimeout: 0,
+    });
     expect(await offer(reviewPush, deps)).toEqual({ kind: "allow" });
     expect(await eventTypes(deps.storage)).toEqual([]);
   });
 
   test("SC5, SC12 (regression): with learning and interaction on, the same push still gets the offer, and its message names /yok:learn without plain-text instruction", async () => {
-    const { deps } = await setUpPrDoneWith({ interaction: true, learning: true });
+    const { deps } = await setUpPrDoneWith({
+      interaction: true,
+      learning: true,
+      questionTimeout: 0,
+    });
     const reply = await offer(reviewPush, deps);
     expect(reply).toMatchObject({ kind: "continue" });
     expect(await eventTypes(deps.storage)).toEqual(["learning.offered"]);
@@ -1125,7 +1134,7 @@ describe("offerLearn", () => {
     };
     const { deps } = await setUp({ publish, retro: nodeRun("retro", "running") }, "claude", {
       policies: {
-        values: { interaction: true, learning: true },
+        values: { interaction: true, learning: true, questionTimeout: 0 },
         sources: { interaction: "cli", learning: "cli" },
       },
     });
@@ -1137,7 +1146,11 @@ describe("offerLearn", () => {
     reply.kind === "continue" ? reply.message : "";
 
   test("SC11: with interaction off, the offer tells the agent to ask learn's questions in plain text", async () => {
-    const { deps } = await setUpPrDoneWith({ interaction: false, learning: true });
+    const { deps } = await setUpPrDoneWith({
+      interaction: false,
+      learning: true,
+      questionTimeout: 0,
+    });
     expect(messageOf(await offer(reviewPush, deps))).toContain(
       "Ask the learn skill's questions in plain text",
     );
@@ -1250,7 +1263,8 @@ describe("offerLearn", () => {
         questionGuard,
         deps,
       );
-    const setUpUnattended = () => setUpPrDoneWith({ interaction: false, learning: true });
+    const setUpUnattended = () =>
+      setUpPrDoneWith({ interaction: false, learning: true, questionTimeout: 0 });
     const applied = async (storage: IStorage) =>
       (await storage.runs.readEvents("r-1"))
         .filter((event) => event.type === "policy.applied")
