@@ -109,8 +109,8 @@ What this locks in that every caller will depend on.
   a small change has none. `flowchart LR` for what talks to what, `sequenceDiagram` for
   order, `stateDiagram-v2` for states, `erDiagram` for records. Name boxes as the code does.
   Show only new or changed parts plus what they touch, about 10 nodes, new parts marked
-  `classDef new fill:#e6f4ea,stroke:#1e8e3e` and `class NodeId new`. Quote labels holding
-  punctuation.
+  `classDef new fill:#e6f4ea,stroke:#1e8e3e,color:#131313` and `class NodeId new`. Quote labels
+  holding punctuation.
 - **Non-goals**: things that could reasonably be goals and are chosen not to be, so the plan
   cannot grow into them, and every fork the user chose to leave for a later build. Two or
   three lines.

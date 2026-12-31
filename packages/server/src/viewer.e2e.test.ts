@@ -690,6 +690,9 @@ describe("viewer in a browser", () => {
     const inPlan = page.frameLocator("#htmlFrame").locator("pre.mermaid");
     const dark = "rgb(31, 32, 32)";
     const light = "rgb(236, 236, 255)";
+    // the plan page draws its boxes in the page's own panel colour
+    const planDark = "rgb(36, 36, 36)";
+    const planLight = "rgb(255, 255, 255)";
 
     await page.goto(`${url}#artifacts/design.md`);
     await card("c1").locator(".fold-line").click();
@@ -699,10 +702,10 @@ describe("viewer in a browser", () => {
     await expectPage(inDocument).toHaveAttribute("data-source", /Browser/);
 
     await page.goto(`${url}#artifacts/mock.html`);
-    await becomes(() => nodeFill(inPlan), light);
+    await becomes(() => nodeFill(inPlan), planLight);
     expect(await colours.inFrame()).toBe("light");
     await colours.button("Dark").click();
-    await becomes(() => nodeFill(inPlan), dark);
+    await becomes(() => nodeFill(inPlan), planDark);
     await becomes(colours.inFrame, "dark");
 
     await page.goto(`${url}#artifacts/drawn.html`);
@@ -770,7 +773,7 @@ describe("viewer in a browser", () => {
     await colours.button("Light").click();
     await page.goto(`${url}#artifacts/mock.html`);
     const firstColour = "document.querySelector('#htmlFrame')?.contentWindow.firstColour";
-    await becomes(() => evaluate(firstColour), "rgb(244, 246, 248)");
+    await becomes(() => evaluate(firstColour), "rgb(246, 246, 244)");
     await filePage.frameReady();
     await colours.button("Dark").click();
     await becomes(colours.inFrame, "dark");

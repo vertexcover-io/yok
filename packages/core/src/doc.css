@@ -1,124 +1,15 @@
+/* the colours of code, light first */
 :root {
-  --bg: #f4f6f5;
-  --panel: #ffffff;
-  --panel-2: #edf1ef;
-  --line: #d9e0dc;
-  --fg: #18211d;
-  --muted: #5a6862;
-  --accent: #1d6b62;
-  --accent-fg: #ffffff;
-  --accent-soft: #d9eeea;
-  --mark: #fde7a4;
-  --mark-line: #c99400;
-  --del: #b2362d;
-  --del-soft: #fbe2df;
-  --rep: #6449b0;
-  --rep-soft: #ebe5fa;
-  --ok: #2d7a32;
-  --ok-soft: #e0f1e1;
-  --info: #2b5ca4;
-  --info-soft: #e0eaf8;
-  --warn: #915f00;
-  --warn-soft: #faeed3;
-  --term-bg: #141c19;
-  --term-fg: #d6e2dc;
-  --term-dim: #7b8b84;
-  --term-accent: #7ccfc2;
-  --term-warn: #e9bc62;
-  --term-rule: #33413b;
-  --shadow: 0 8px 28px rgba(16, 32, 26, 0.14);
-  --ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --read: "Source Serif 4", Georgia, "Times New Roman", serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --code-bg: #f3f5f4;
-  --syn-keyword: #cf222e;
-  --syn-string: #0a3069;
-  --syn-number: #0550ae;
-  --syn-comment: #6e7781;
-  --syn-title: #8250df;
-  --syn-type: #953800;
-  --syn-add: #116329;
-  --syn-add-bg: #dafbe1;
-  --syn-del: #82071e;
-  --syn-del-bg: #ffebe9;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0f1412;
-    --panel: #161d1a;
-    --panel-2: #1c2521;
-    --line: #29342f;
-    --fg: #e1eae6;
-    --muted: #92a29b;
-    --accent: #5cc0b2;
-    --accent-fg: #0c1714;
-    --accent-soft: #173330;
-    --mark: #5b4a12;
-    --mark-line: #d9b23a;
-    --del: #f07f75;
-    --del-soft: #3b1d1a;
-    --rep: #b6a0f2;
-    --rep-soft: #2a2341;
-    --ok: #79c97d;
-    --ok-soft: #1a321e;
-    --info: #8bb2f2;
-    --info-soft: #1a2740;
-    --warn: #e7b65c;
-    --warn-soft: #3a2d12;
-    --code-bg: #111815;
-    --syn-keyword: #ff7b72;
-    --syn-string: #a5d6ff;
-    --syn-number: #79c0ff;
-    --syn-comment: #8b949e;
-    --syn-title: #d2a8ff;
-    --syn-type: #ffa657;
-    --syn-add: #aff5b4;
-    --syn-add-bg: #0f3a1f;
-    --syn-del: #ffdcd7;
-    --syn-del-bg: #4d1418;
-    --term-bg: #0a0e0c;
-    --term-rule: #26302c;
-    --shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0f1412;
-  --panel: #161d1a;
-  --panel-2: #1c2521;
-  --line: #29342f;
-  --fg: #e1eae6;
-  --muted: #92a29b;
-  --accent: #5cc0b2;
-  --accent-fg: #0c1714;
-  --accent-soft: #173330;
-  --mark: #5b4a12;
-  --mark-line: #d9b23a;
-  --del: #f07f75;
-  --del-soft: #3b1d1a;
-  --rep: #b6a0f2;
-  --rep-soft: #2a2341;
-  --ok: #79c97d;
-  --ok-soft: #1a321e;
-  --info: #8bb2f2;
-  --info-soft: #1a2740;
-  --warn: #e7b65c;
-  --warn-soft: #3a2d12;
-  --code-bg: #111815;
-  --syn-keyword: #ff7b72;
-  --syn-string: #a5d6ff;
-  --syn-number: #79c0ff;
-  --syn-comment: #8b949e;
-  --syn-title: #d2a8ff;
-  --syn-type: #ffa657;
-  --syn-add: #aff5b4;
-  --syn-add-bg: #0f3a1f;
-  --syn-del: #ffdcd7;
-  --syn-del-bg: #4d1418;
-  --term-bg: #0a0e0c;
-  --term-rule: #26302c;
-  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
-  color-scheme: dark;
+  --syn-keyword: light-dark(#cf222e, #ff7b72);
+  --syn-string: light-dark(#0a3069, #a5d6ff);
+  --syn-number: light-dark(#0550ae, #79c0ff);
+  --syn-comment: light-dark(#6e7781, #8b949e);
+  --syn-title: light-dark(#8250df, #d2a8ff);
+  --syn-type: light-dark(#953800, #ffa657);
+  --syn-add: light-dark(#116329, #aff5b4);
+  --syn-add-bg: light-dark(#dafbe1, #0f3a1f);
+  --syn-del: light-dark(#82071e, #ffdcd7);
+  --syn-del-bg: light-dark(#ffebe9, #4d1418);
 }
 
 html,
@@ -128,7 +19,7 @@ body {
 body {
   background: var(--bg);
   color: var(--fg);
-  font: 14px / 1.5 var(--ui);
+  font: 15px / 1.45 var(--ui);
 }
 * {
   box-sizing: border-box;
@@ -147,7 +38,7 @@ button {
   cursor: pointer;
 }
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--fg);
   outline-offset: 2px;
 }
 
@@ -155,45 +46,41 @@ button {
   max-width: 920px;
   margin: 0 auto;
   padding: 28px 24px 80px;
+  color: var(--muted);
   font-family: var(--ui);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.6;
 }
-.doc h1,
-.doc h2,
-.doc h3,
-.doc h4,
-.doc h5,
-.doc h6 {
-  font-family: var(--ui);
+.doc :is(h1, h2, h3, h4, h5, h6, strong, code, th) {
+  color: var(--fg);
+}
+.doc :is(h1, h2, h3, h4, h5, h6) {
   font-weight: 600;
   line-height: 1.25;
   text-wrap: balance;
   margin: 28px 0 12px;
 }
+.doc :is(h1, h2, h3, h4) {
+  font-family: var(--heading);
+  font-weight: 400;
+}
 .doc > :first-child {
   margin-top: 0;
 }
 .doc h1 {
-  font-size: 1.85em;
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--line);
+  font-size: 32px;
 }
 .doc h2 {
-  font-size: 1.45em;
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--line);
+  font-size: 21px;
 }
 .doc h3 {
-  font-size: 1.2em;
+  font-size: 18px;
 }
 .doc h4 {
   font-size: 1em;
 }
-.doc h5,
-.doc h6 {
+.doc :is(h5, h6) {
   font-size: 0.9em;
-  color: var(--muted);
 }
 .doc p,
 .doc ul,
@@ -234,10 +121,12 @@ button {
   cursor: pointer;
 }
 .doc strong {
-  font-weight: 600;
+  font-weight: 500;
 }
 .doc a {
-  color: var(--accent);
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .doc img {
   max-width: 100%;
@@ -261,20 +150,15 @@ button {
 }
 .doc code {
   font-family: var(--mono);
-  font-size: 0.86em;
-  background: color-mix(in srgb, var(--fg) 7%, transparent);
-  padding: 0.1em 0.3em;
-  border-radius: 4px;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
+  font-size: 14px;
 }
 .doc pre {
   font-family: var(--mono);
   font-size: 13px;
   line-height: 1.55;
-  background: var(--code-bg);
+  background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 2px;
   padding: 12px 16px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -282,9 +166,6 @@ button {
 }
 .doc pre code {
   font-size: inherit;
-  background: none;
-  padding: 0;
-  border-radius: 0;
 }
 .doc pre.mermaid {
   background: none;
@@ -417,7 +298,7 @@ button {
   position: absolute;
   inset: auto 0 0;
   height: 72px;
-  background: linear-gradient(transparent, var(--code-bg));
+  background: linear-gradient(transparent, var(--panel));
   pointer-events: none;
 }
 .fold-btn {

@@ -37,6 +37,23 @@ const island = () => {
   return JSON.parse(m[1]);
 };
 
+// The report is one file that leaves the repo, so it cannot read the shared colours and fonts.
+test("the report's copy of the colours and fonts is packages/core/src/tokens.css, word for word", () => {
+  const tokens = readFileSync(join(REPO, "packages/core/src/tokens.css"), "utf8");
+  assert.ok(
+    TEMPLATE.includes(`<style>\n${tokens}`),
+    "tokens.css changed: paste it again at the top of the template's <style>",
+  );
+});
+
+// A stylesheet for the screen holds the page blank until its host answers, and behind some
+// firewalls it never does.
+test("the web fonts load without holding the report back", () => {
+  const sheets = TEMPLATE.match(/<link rel="stylesheet"[^>]*>/g);
+  assert.equal(sheets?.length, 1, "the fonts are the only stylesheet the report asks for");
+  assert.match(sheets[0], / media="print" onload="this\.media='all'"/);
+});
+
 test("every scaffold url is a bare path, never a host", () => {
   const d = island();
   const urls = [
@@ -141,12 +158,21 @@ test("a recording's motion block marks each transition and says why one was skip
   assert.equal(checked.open, true);
   assert.equal(checked.children[0].text, "Motion: 1 of 2 transitions not smooth");
   assert.deepEqual(items, [
-    "✔ Home → Mockup (at 4 s)",
-    "✘ Mockup → Result (at 10 s): the result appears at once",
+    "✓ Home → Mockup (at 4 s)",
+    "✕ Mockup → Result (at 10 s): the result appears at once",
   ]);
   assert.equal(motionBlock({ motion: { skipped: "recorded through screenshots" } }).text,
     "Motion not checked: recorded through screenshots");
   assert.equal(motionBlock({}), null);
+});
+
+// The design writes in sentence case. A verdict in capitals is a word of the data, and any other
+// words a run wrote stay as they are.
+test("a verdict in capitals reads in sentence case, and one that is not stays as written", () => {
+  const sentence = evaluate(/const sentence = (.*);\n/, "its sentence case");
+  assert.equal(sentence("PASS"), "Pass");
+  assert.equal(sentence("NOT VERIFIED"), "Not verified");
+  assert.equal(sentence("PASS on iOS"), "PASS on iOS");
 });
 
 // Only a proof that says it holds, and a check that says it passed, shows the pass mark; one the
@@ -162,8 +188,8 @@ const markRows = [
   {
     name: "a check gets the pass mark only when its result is pass",
     marks: checkMarks,
-    pass: ["pass", "✔"],
-    others: { fail: "✘", warn: "!" },
+    pass: ["pass", "✓"],
+    others: { fail: "✕", warn: "!" },
     fallback: /CHECK_MARKS\[c\.result\] \|\| CHECK_MARKS\.unset/,
   },
 ];

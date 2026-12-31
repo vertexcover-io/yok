@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import hljs from "highlight.js/lib/common";
 import MarkdownIt, { type Token } from "markdown-it";
 import DOC_CSS from "./doc.css" with { type: "text" };
+import TOKENS_CSS from "./tokens.css" with { type: "text" };
 import { isInsideDir } from "./workflow/done.ts";
 
 // The markdown renderer yok view and the plan page share, so a plan reads the same in both.
@@ -411,5 +412,8 @@ export const colorFile = (text: string, path: string): readonly string[] => {
   );
 };
 
-// The tokens, base rules and .doc rules the rendered markdown needs, in the viewer and the plan page.
+// The colours and fonts every page takes: the web pages and the plan page.
+export const TOKENS: string = TOKENS_CSS;
+
+// The base rules and .doc rules the rendered markdown needs, in the viewer and the plan page.
 export const DOC_STYLES: string = DOC_CSS;

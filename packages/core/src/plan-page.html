@@ -7,82 +7,94 @@
 <script>/* {{THEME_SCRIPT}} */</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
+/* {{TOKENS}} */
 /* {{DOC_STYLES}} */
 
 /* ---- page layout: a file list on the left, one document at a time on the right ---- */
 html, body { height: auto; min-height: 100%; margin: 0; }
-body { display: block; overflow: auto; background: var(--bg); }
-.page { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
-.side { position: sticky; top: 0; align-self: start; height: 100vh; overflow: auto; display: flex; flex-direction: column; padding: 14px 10px; background: var(--panel); border-right: 1px solid var(--line); }
+body { display: block; overflow: auto; }
+.page { display: grid; grid-template-columns: 260px minmax(0, 1fr); min-height: 100vh; }
+.side { position: sticky; top: 0; align-self: start; height: 100vh; overflow: auto; display: flex; flex-direction: column; padding: 0 0 16px; border-right: 1px solid var(--line); }
 .side ul { list-style: none; margin: 0; padding: 0; }
-.side-label { padding: 0 10px 6px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-.side .file-btn { cursor: pointer; width: 100%; border: 0; background: none; font: inherit; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 1px; padding: 7px 10px; border-radius: 6px; color: var(--fg); }
-.side .file-btn small { color: var(--muted); font-family: var(--mono); font-size: 11px; }
-.side .file-btn:hover { background: var(--panel-2); }
-.side .file-btn.on { background: var(--accent-soft); color: var(--accent); }
-.side .file-btn.on small { color: var(--accent); opacity: .8; }
-.side .outline-list { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
-.side .outline-btn { display: block; padding: 4px 10px; border-radius: 6px; color: var(--muted); font-size: 13px; text-decoration: none; }
-.side .outline-btn:hover { color: var(--fg); background: var(--panel-2); }
-.side .outline-btn.on { color: var(--accent); background: var(--accent-soft); }
+.side-label { padding: 20px 16px 6px; color: var(--muted); font-size: 14px; }
+.side .file-btn { cursor: pointer; width: 100%; border: 0; border-left: 2px solid transparent; background: none; font: inherit; font-size: 16px; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 1px; padding: 8px 14px; color: var(--muted); }
+.side .file-btn b { font-weight: 500; }
+.side .file-btn small { color: var(--muted); font-family: var(--mono); font-size: 13px; }
+.side .file-btn:hover { color: var(--fg); }
+.side .outline-btn { display: block; padding: 5px 14px; border-left: 2px solid transparent; color: var(--muted); font-size: 15px; text-decoration: none; }
+.side .outline-btn:hover { color: var(--fg); }
+.side :is(.file-btn, .outline-btn).on { border-left-color: var(--fg); background: var(--panel); color: var(--fg); }
+.side :is(.file-btn, .outline-btn):focus-visible { outline-offset: -2px; }
 .side .outline-parent { display: grid; grid-template-columns: minmax(0, 1fr) 24px; align-items: center; }
-.side .outline-toggle { width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: 12px/1 var(--ui); cursor: pointer; transition: transform .15s; }
+.side .outline-toggle { width: 24px; height: 24px; border: 0; border-radius: 2px; background: none; color: var(--muted); font: 12px/1 var(--ui); cursor: pointer; transition: transform .15s; }
 .side .outline-toggle:hover { color: var(--fg); background: var(--panel-2); }
 .side .outline-toggle[aria-expanded="false"] { transform: rotate(-90deg); }
-.side .outline-steps { grid-column: 1 / -1; margin: 2px 0 4px 10px; padding-left: 6px; border-left: 1px solid var(--line); }
-.side .outline-steps .outline-btn { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.side .side-note { margin: auto 10px 0; padding-top: 14px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.side .outline-steps { grid-column: 1 / -1; margin: 0 0 4px 16px; border-left: 1px solid var(--line); }
+.side .outline-steps .outline-btn { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side .side-note { margin: auto 16px 0; padding-top: 14px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.theme-btn { flex: none; margin: 14px 16px 0; min-height: 32px; border: 1px solid var(--border); border-radius: 2px; background: none; color: var(--fg); font: 500 14px var(--ui); }
+.theme-btn:hover { border-color: var(--fg); }
 .content { min-width: 0; }
 .content .doc[hidden] { display: none; }
-/* the viewer centres a 920px reading column; the plan page keeps it centred but wider */
-.content .doc { max-width: 1180px; margin: 0 auto; padding: 24px 32px 80px; }
-.content .doc table { width: 100%; }
-.doc .phase-label { display: inline-block; margin: 0 0 6px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+/* the viewer fills its pane; the plan page centres a wide column */
+.content .doc { max-width: 1180px; margin: 0 auto; padding: 28px 32px 80px; }
+.doc h4 { font-size: 18px; }
+.doc hr { height: 1px; }
+.content .doc table { width: 100%; font-size: 15px; }
+.doc :is(th, td) { padding: 9px 14px; }
+.doc th { background: var(--panel); font-weight: 500; }
+.doc tr:nth-child(2n) td { background: none; }
+.doc code[data-path]:hover { color: var(--fg); }
+.doc .phase-label { display: inline-block; margin: 0 0 6px; color: var(--muted); font-size: 14px; }
+:is(.copy-btn, .open-btn, .fold-btn) { border-radius: 2px; font: 500 14px/1.6 var(--ui); }
+.fold-btn { border-color: var(--border); background: var(--bg); }
+.expand-btn { font: 500 14px/1.7 var(--ui); }
 
 /* ---- frame cards: one size, as many to a row as fit; a tall board shows its top, any other image shows whole ---- */
 .doc .frames, .doc .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 320px)); gap: 12px; margin: 14px 0 20px; }
-.doc figure.frame { margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
-.doc figure.frame img { display: block; width: 100%; height: 200px; object-fit: contain; background: var(--panel-2); }
+.doc figure.frame { margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+.doc figure.frame img { display: block; width: 100%; height: 200px; object-fit: contain; background: var(--panel); }
 .doc figure.frame.tall img { object-fit: cover; object-position: top; }
-.doc figure.frame figcaption { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12.5px; line-height: 1.45; color: var(--muted); }
-.doc figure.frame .frame-name { color: var(--fg); font-weight: 600; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.doc figure.frame figcaption { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.45; color: var(--muted); }
+.doc figure.frame .frame-name { color: var(--fg); font-weight: 500; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
 .doc figure.frame .frame-truth { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.frame-missing { color: var(--del); font-size: 12.5px; }
+.frame-missing { color: var(--del); font-size: 14px; }
 
-/* ---- a step's UI mapping, under its frames: each element, a pill for its use, its component beneath ---- */
+/* ---- a step's UI mapping, under its frames: each element, the word for its use, its component beneath ---- */
 .doc .ui-map { margin: -6px 0 20px; max-width: 760px; }
-.doc .ui-map summary { cursor: pointer; width: fit-content; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 13px; font-weight: 600; }
-.doc .ui-map summary:hover { background: var(--panel-2); }
+.doc .ui-map summary { cursor: pointer; width: fit-content; padding: 4px 10px; border: 1px solid var(--border); border-radius: 2px; color: var(--fg); font-size: 14px; font-weight: 500; }
+.doc .ui-map summary:hover { border-color: var(--fg); }
 .doc .ui-map[open] summary { margin-bottom: 8px; }
 .doc .ui-map .ui-count { margin-left: 6px; color: var(--muted); font-weight: 400; }
-.doc .ui-map ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.doc .ui-map ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 2px; }
 .doc .ui-map li.el { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--line); }
 .doc .ui-map li.el:first-child { border-top: 0; }
-.doc .ui-map .el-name { font-weight: 600; font-size: 14px; }
-.doc .ui-map .el-comp { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
-.doc .ui-map .el-comp code { font-size: 11.5px; }
-.doc .ui-map .pill { align-self: start; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; background: var(--panel-2); color: var(--muted); }
-.doc .ui-map [data-use="new"] .pill { background: var(--ok-soft); color: var(--ok); }
-.doc .ui-map [data-use="extend"] .pill { background: var(--warn-soft); color: var(--warn); }
-
+.doc .ui-map .el-name { color: var(--fg); font-weight: 500; font-size: 15px; }
+.doc .ui-map .el-comp { grid-column: 1 / -1; color: var(--muted); font-size: 14px; }
+.doc .ui-map .el-comp code { font-size: 13px; }
+.doc .ui-map .pill { align-self: start; color: var(--muted); font-size: 14px; font-weight: 500; }
+.doc .ui-map .pill::first-letter { text-transform: uppercase; }
+.doc .ui-map [data-use="new"] .pill { color: var(--ok); }
+.doc .ui-map [data-use="extend"] .pill { color: var(--fg); }
 
 /* ---- lightbox: any frame at full size. Click, Enter or Space opens; ✕, backdrop or Esc closes ---- */
 img[data-img] { cursor: zoom-in; }
-img[data-img]:focus-visible, .lb-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.lightbox { position: fixed; inset: 0; z-index: 200; display: none; align-items: center; justify-content: center; padding: 40px; background: rgba(14, 12, 10, 0.86); }
+.lightbox { color-scheme: dark; position: fixed; inset: 0; z-index: 200; display: none; align-items: center; justify-content: center; padding: 40px; background: rgba(19, 19, 19, 0.88); }
 .lightbox.open { display: flex; }
-.lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5); cursor: default; }
-.lightbox .lb-close { position: absolute; top: 14px; right: 16px; width: 38px; height: 38px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 50%; background: rgba(30, 28, 25, 0.85); color: #f2efe9; font: 500 20px/1 var(--ui); cursor: pointer; display: flex; align-items: center; justify-content: center; }
-.lightbox .lb-close:hover { background: rgba(60, 56, 50, 0.95); }
-.lightbox .lb-cap { position: absolute; left: 0; right: 0; bottom: 12px; padding: 0 60px; text-align: center; color: #d8d3ca; font-size: 12.5px; pointer-events: none; }
+.lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 2px; box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5); cursor: default; }
+.lightbox .lb-close { position: absolute; top: 14px; right: 16px; width: 38px; height: 38px; border: 1px solid var(--border); border-radius: 2px; background: var(--panel); color: var(--fg); font: 500 20px/1 var(--ui); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.lightbox .lb-close:hover { border-color: var(--fg); }
+.lightbox .lb-cap { position: absolute; left: 0; right: 0; bottom: 12px; padding: 0 60px; text-align: center; color: var(--muted); font-size: 14px; pointer-events: none; }
 
 @media (max-width: 860px) {
-  .page { grid-template-columns: 1fr; }
+  .page { grid-template-columns: minmax(0, 1fr); }
   .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
-  .side .outline-list { display: none; }
-  .content .doc { padding: 16px; }
+  .side :is(.outline-label, .outline-list) { display: none; }
+  .side .side-note { margin-top: 0; }
+  .content .doc { padding: 20px 16px 48px; }
+  .doc h1 { font-size: 26px; }
 }
 </style>
 </head>
@@ -91,9 +103,10 @@ img[data-img]:focus-visible, .lb-close:focus-visible { outline: 2px solid var(--
   <nav class="side" aria-label="Plan files">
     <div class="side-label">Plan</div>
     <ul>{{FILE_BUTTONS}}</ul>
-    <div class="side-label" style="margin-top:14px">On this page</div>
+    <div class="side-label outline-label">On this page</div>
     <ul class="outline-list" id="outline"></ul>
     <p class="side-note">One file at a time. Each frame a step builds to is shown under that step.</p>
+    <button type="button" class="theme-btn" id="switch-theme">Switch theme</button>
   </nav>
   <main class="content">
 {{DOCUMENTS}}
@@ -328,31 +341,84 @@ const spy = () => {
 addEventListener("scroll", spy, { passive: true });
 </script>
 <script type="module">
+document.getElementById("switch-theme").addEventListener("click", yokTheme.toggle);
+
 /* ---- mermaid: loaded only when a document has a diagram ---- */
+// Mermaid mixes colours of its own from these, so it needs each token's value and not its name.
+const colourOf = (token) => {
+  const probe = document.createElement("i");
+  probe.style.color = `var(${token})`;
+  document.body.append(probe);
+  const { color } = getComputedStyle(probe);
+  probe.remove();
+  return color;
+};
+const mix = (one, other, share) => {
+  const [a, b] = [one, other].map((colour) => colour.match(/\d+/g).map(Number));
+  return `rgb(${a.map((part, i) => Math.round(part * share + b[i] * (1 - share))).join(", ")})`;
+};
+// Pie slices, git branches and tasks under way tell things apart by colour, which mermaid would
+// mix from the greys. The later slices take the same four again, nearer the text colour.
+const seriesColours = ({ bg, raised, border, fg }) => {
+  const four = ["--info", "--lane-violet", "--lane-teal", "--ok"].map(colourOf);
+  const series = [1, 0.6, 0.3].flatMap((share) => four.map((colour) => mix(colour, fg, share)));
+  return {
+    ...Object.fromEntries(series.map((colour, i) => [`pie${i + 1}`, colour])),
+    pieOpacity: "1", pieSectionTextColor: bg, pieStrokeColor: bg, pieOuterStrokeColor: bg,
+    ...Object.fromEntries(series.slice(0, 8).flatMap((colour, i) => [[`git${i}`, colour], [`gitInv${i}`, fg]])),
+    branchLabelColor: bg,
+    activeTaskBkgColor: mix(four[0], bg, 0.3), activeTaskBorderColor: four[0],
+    doneTaskBkgColor: raised, doneTaskBorderColor: border,
+  };
+};
+const mermaidColours = () => {
+  const [bg, panel, raised, line, border, fg, muted] =
+    ["--bg", "--panel", "--panel-2", "--line", "--border", "--fg", "--muted"].map(colourOf);
+  return {
+    darkMode: yokTheme.isDark(),
+    fontFamily: getComputedStyle(document.body).fontFamily,
+    background: bg,
+    primaryColor: panel, primaryTextColor: fg, primaryBorderColor: border,
+    secondaryColor: raised, secondaryTextColor: fg, secondaryBorderColor: border,
+    tertiaryColor: bg, tertiaryTextColor: fg, tertiaryBorderColor: line,
+    textColor: fg, lineColor: muted, edgeLabelBackground: bg,
+    noteBkgColor: raised, noteTextColor: fg, noteBorderColor: line,
+    ...seriesColours({ bg, raised, border, fg }),
+  };
+};
+
+// Kept here and not on the element: the run page quotes an element's data-source in a comment on it.
+const sources = new Map([...document.querySelectorAll("pre.mermaid")].map((pre) => [pre, pre.textContent]));
 // A diagram in a hidden document has no size to lay out in, so each one is drawn when its document
-// is first shown.
-const draw = async () => {
-  const nodes = [...document.querySelectorAll(".doc:not([hidden]) pre.mermaid:not([data-processed])")];
-  if (nodes.length > 0) await window.mermaid.run({ nodes }).catch(() => {});
-};
-// A drawing keeps the colours it was drawn in, so another mode draws each one again from its source.
-const sources = [...document.querySelectorAll("pre.mermaid")].map((node) => [node, node.textContent]);
-const drawAgain = async () => {
-  window.mermaid.initialize({ startOnLoad: false, theme: yokTheme.isDark() ? "dark" : "default" });
-  for (const [node, source] of sources) {
-    node.textContent = source;
-    node.removeAttribute("data-processed");
+// is shown, and again when it was last drawn in the other theme.
+const drawShown = async () => {
+  const theme = yokTheme.isDark() ? "dark" : "light";
+  const nodes = [...document.querySelectorAll(".doc:not([hidden]) pre.mermaid")].filter(
+    (pre) => pre.dataset.drawnIn !== theme,
+  );
+  if (nodes.length === 0) return;
+  for (const pre of nodes) {
+    pre.textContent = sources.get(pre);
+    pre.removeAttribute("data-processed");
+    pre.dataset.drawnIn = theme;
   }
-  await draw();
+  window.mermaid.initialize({ startOnLoad: false, theme: "base", themeVariables: mermaidColours() });
+  await window.mermaid.run({ nodes }).catch(() => {});
 };
-if (document.querySelector("pre.mermaid")) {
+if (sources.size > 0) {
   const s = document.createElement("script");
   s.src = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js";
-  s.onload = () => {
-    // one after the other: a drawing still under way would write over the next one's source
-    let last = drawAgain();
-    addEventListener("hashchange", () => { last = last.then(draw); });
-    document.addEventListener("yok:theme", () => { last = last.then(drawAgain); });
+  s.onload = async () => {
+    // before the wait below, or mermaid draws every diagram in its own colours as the page finishes loading
+    window.mermaid.initialize({ startOnLoad: false });
+    // mermaid sizes each box to its words, so the font comes first
+    await document.fonts.ready;
+    // one drawing at a time: a second run would clear what the first is still drawing
+    let last = Promise.resolve();
+    const draw = () => { last = last.then(drawShown); };
+    addEventListener("hashchange", draw);
+    document.addEventListener("yok:theme", draw);
+    draw();
   };
   document.head.append(s);
 }

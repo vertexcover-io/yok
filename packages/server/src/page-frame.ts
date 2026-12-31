@@ -1,7 +1,9 @@
-import { THEME_SCRIPT } from "@yok/core";
+import { THEME_SCRIPT, TOKENS } from "@yok/core";
 import { VERSION } from "@yok/sdk/internal";
 import { html, raw } from "hono/html";
-import THEME from "./theme.css" with { type: "text" };
+import THEME_CSS from "./theme.css" with { type: "text" };
+
+const THEME = `${TOKENS}${THEME_CSS}`;
 
 export type MenuItem = "home" | "runs" | "automations" | "integrations" | "settings";
 
@@ -96,7 +98,7 @@ ${FOLD_SCRIPT}</script>`;
 export const renderPage = (html: string, active: MenuItem, gated: boolean): string =>
   html
     .replace("/* {{THEME_SCRIPT}} */", () => THEME_SCRIPT)
-    .replace("/* {{THEME}} */", () => THEME as unknown as string)
+    .replace("/* {{THEME}} */", () => THEME)
     .replace("<!-- {{MENU}} -->", () => menu(active, gated));
 
 // The start of a page the server writes whole, up to its body; a page file has its own.
@@ -107,7 +109,7 @@ export const pageHead = (title: string, style = "") => html`<!doctype html>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
-<style>${raw(THEME as unknown as string)}
+<style>${raw(THEME)}
 ${raw(style)}</style></head>`;
 
 export type FramedPage = Readonly<{

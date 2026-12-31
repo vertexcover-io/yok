@@ -55,7 +55,7 @@ yok sends no usage data to its makers. What leaves is what you turn on:
 | The start of your prompt, each step's summary, questions, and the documents the steps wrote | Slack | only with [notifications](./team-chat.md) on |
 | Each step's documents | Samskara | only with `samskara: { enabled: true }` |
 | Whatever your code sends | where you send it | only with [subscribers](./subscribers.md) |
-| Requests for fonts, and for the code that draws diagrams and the terminal | Google Fonts and jsDelivr | when your browser opens the run's page |
+| Requests for fonts, and for the code that draws diagrams and the terminal | Google Fonts and jsDelivr | when your browser opens the run's page, or a plan page or proof report on its own |
 
 Only files inside the run's `artifacts/` folder are ever posted. A symlink that points out of that folder is left out.
 
