@@ -399,17 +399,26 @@ mark.hl.is-done { background: transparent; }
 .ask-box { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 16px; }
 .threads > :is(.ask-box, .saved-changes) { border-top: 1px solid var(--line); }
 .message-use { margin: 0; font-size: 14px; color: var(--muted); }
-/* the changes nobody has started yet, over the box they were asked for in */
-.saved-changes { flex: 0 1 auto; min-height: 118px; max-height: 45%; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; background: var(--accent-soft); }
+/* the changes nobody has started yet, over the box they were asked for in; short, so the comments
+   above keep their room */
+.saved-changes { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 9px 16px; border-left: 2px solid var(--accent); background: var(--panel); }
 .saved-changes[hidden] { display: none; }
-.saved-changes h2 { margin: 0; font-family: var(--ui); font-size: 15px; font-weight: 500; }
-.saved-changes ul { min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
-.saved-changes li { display: flex; align-items: center; gap: 10px; }
-.saved-changes .saved-words { flex: 1; min-width: 0; padding: 5px 0; border: 0; background: none; color: var(--fg); font-size: 14px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.saved-changes .saved-words:hover { text-decoration: underline; }
+.saved-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.saved-head h2 { min-width: 0; margin: 0; font-family: var(--ui); font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#startBtn { flex: none; min-height: 32px; padding: 4px 10px; font-size: 14px; white-space: nowrap; }
+.saved-changes ul { max-height: 84px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.saved-changes li { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.saved-changes li button { padding: 2px 0; border: 0; background: none; font-size: 14px; }
+.saved-changes li button:hover { text-decoration: underline; }
+.saved-words { flex: 1; min-width: 0; color: var(--fg); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-remove { flex: none; color: var(--muted); }
 .saved-changes > p { margin: 0; }
 .saved-changes > p:empty { display: none; }
-#startBtn { align-self: flex-end; }
+/* two rows and a half, so it shows that there is more */
+@media (max-height: 800px) {
+  .saved-changes ul { max-height: 70px; }
+  .saved-changes:not([hidden]) + .ask-box textarea { min-height: 40px; height: 40px; }
+}
 .ask-box label { font-weight: 500; }
 /* what the question is on stands in the box over the words, as it will on the card */
 .ask-field { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 2px; }
@@ -1110,11 +1119,10 @@ button.folder:hover { color: var(--fg); }
       <div id="threadsPanel"></div>
       <button class="panel-way" type="button" id="seeAll" aria-controls="threadsPanel" hidden></button>
       <section class="saved-changes" id="savedChanges" aria-labelledby="savedTitle" hidden>
-        <h2 id="savedTitle">Changes ready to start</h2>
+        <div class="saved-head"><h2 id="savedTitle">Changes ready to start</h2><button class="button primary" type="button" id="startBtn"></button></div>
         <ul id="savedList"></ul>
         <p class="hint" id="savedNote"></p>
         <p class="send-error" id="savedError" role="alert"></p>
-        <button class="button primary" type="button" id="startBtn"></button>
       </section>
       <form class="ask-box" id="askBox">
         <label class="visually-hidden" for="askText">Ask the agent</label>
@@ -2529,7 +2537,9 @@ const unread = new Map();
 const TOGETHER_MS = 800;
 
 function noteAnswers(isFirst) {
-  const all = comments.flatMap((c) => answersOf(c).map(({ at }) => ({ id: c.id, key: `${c.id} ${at}` })));
+  // that a change is on the list is no answer, and the list shows it
+  const isJustSaved = (c) => c.savedRequest !== null && answersOf(c).length === 1;
+  const all = comments.filter((c) => !isJustSaved(c)).flatMap((c) => answersOf(c).map(({ at }) => ({ id: c.id, key: `${c.id} ${at}` })));
   const arrived = isFirst ? [] : all.filter(({ id, key }) => !hadAnswers.has(key) && !isAnswerInView(id));
   hadAnswers = new Set(all.map(({ key }) => key));
   for (const { id } of arrived) answered.add(id);
@@ -2996,7 +3006,7 @@ function savedRow(c) {
   words.type = "button";
   words.title = said;
   words.addEventListener("click", () => void step(() => openComment(c.id)));
-  const remove = el("button", "button quiet", "Remove");
+  const remove = el("button", "saved-remove", "Remove");
   remove.type = "button";
   remove.setAttribute("aria-label", `Remove: ${short(asked, 80)}`);
   remove.addEventListener("click", () => void removeSaved(c.id));

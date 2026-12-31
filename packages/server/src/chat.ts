@@ -86,13 +86,16 @@ const readAnswers = (
   statuses: readonly AnswerStatus[],
 ): ReadonlyMap<string, AgentReply> => {
   const answersSchema = z.object({
-    answers: z.array(z.object({ id: z.string(), status: z.enum(statuses), text: z.string() })),
+    answers: z.array(
+      z.object({ id: z.string(), status: z.enum(statuses), text: z.string().nullish() }),
+    ),
   });
   const json = parseJson(output.slice(output.indexOf("{"), output.lastIndexOf("}") + 1));
   const parsed = answersSchema.safeParse(json.ok ? json.value : undefined);
   const answers = parsed.success ? parsed.data.answers : [];
   return new Map(
     answers
+      .map((a) => ({ ...a, text: a.text ?? "" }))
       .filter((a) => a.text.trim() !== "" || a.status === "requested")
       .map(({ id, status, text }) => [
         id,
@@ -252,16 +255,21 @@ const keepSaved = (
   asked: readonly Comment[],
   events: readonly Event[],
 ): ReadonlyMap<string, AgentReply> => {
-  const statuses = new Map(
-    events
-      .filter((event) => event.type === "artifact.comment.replied")
-      .map((event) => RepliedStatus.parse(event.payload))
-      .filter(({ by }) => by === "agent")
-      .map(({ id, status }) => [id, status]),
+  const latest = new Map(
+    events.flatMap((event): readonly (readonly [string, string | undefined])[] => {
+      if (event.type === "artifact.comment.replied") {
+        const { id, by, status } = RepliedStatus.parse(event.payload);
+        return by === "agent" ? [[id, status]] : [];
+      }
+      if (event.type !== "workflow.trigger.fired") return [];
+      // the run has it, so it is saved no more
+      const { items } = TriggerFiredEvent.parse(event).payload;
+      return items.flatMap((item) => (item.type === "request" ? [[item.comment, "sent"]] : []));
+    }),
   );
   return new Map(
     asked
-      .filter(({ id }) => statuses.get(id) === "requested")
+      .filter(({ id }) => latest.get(id) === "requested")
       .map(({ id }) => [id, { status: "requested", text: NO_ANSWER }]),
   );
 };
@@ -289,16 +297,10 @@ const askQuestions = async (
   const result = await askAgent(run, state, agent, asked, chat, deps).catch(
     (error: unknown): AgentResult => ({ ok: false, error: new Error(String(error)) }),
   );
-  if (!result.ok) {
-    deps.log.error({ runId: run.id, err: result.error }, "a run's questions not answered");
-    const kept = { answers: keepSaved(asked, events), otherwise: NO_ANSWER, sessions: [] };
-    await postReplies(run, asked, kept, deps);
-    return { kind: "failed", reason: `the ${agent} call gave no answer` };
-  }
-  const session = { agent, sessionId: result.sessionId };
+  const session = result.ok ? { agent, sessionId: result.sessionId } : null;
   // The headless call loads no yok hooks, so no SessionStart hook links its session.
-  await deps.storage.runs.linkSession(run.id, { ...session, mode: "chat" });
-  const read = readAnswers(result.output, listStatuses(hasRunEnded(state)));
+  if (session !== null) await deps.storage.runs.linkSession(run.id, { ...session, mode: "chat" });
+  const read = result.ok ? readAnswers(result.output, listStatuses(hasRunEnded(state))) : [];
   const missed = await findMissedReason(run.id, events.length, deps);
   const answers = new Map(
     [...keepSaved(asked, events), ...read].map(([id, reply]): [string, AgentReply] =>
@@ -307,8 +309,11 @@ const askQuestions = async (
         : [id, reply],
     ),
   );
-  await postReplies(run, asked, { answers, otherwise: NO_ANSWER, sessions: [session] }, deps);
-  return { kind: "delivered", ids };
+  const repliedBy = session === null ? [] : [session];
+  await postReplies(run, asked, { answers, otherwise: NO_ANSWER, sessions: repliedBy }, deps);
+  if (result.ok) return { kind: "delivered", ids };
+  deps.log.error({ runId: run.id, err: result.error }, "a run's questions not answered");
+  return { kind: "failed", reason: `the ${agent} call gave no answer` };
 };
 
 // For a run whose own agent is not there to type into: one that has ended, or waits on its trigger.

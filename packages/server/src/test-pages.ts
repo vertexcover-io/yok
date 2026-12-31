@@ -403,6 +403,7 @@ export const agentPanel = {
     await card.locator(".reply-box button").first().click();
     await card.locator(".msg", { hasText: text }).waitFor();
   },
+  list: () => page.locator("#threadsPanel"),
   scrollTo: (top: number) =>
     page.locator("#threadsPanel").evaluate((panel, y) => panel.scrollTo(0, y), top),
   scrollTop: () => page.locator("#threadsPanel").evaluate((panel) => panel.scrollTop),
@@ -413,6 +414,15 @@ export const savedChanges = {
   self: () => page.locator("#savedChanges"),
   title: () => page.locator("#savedTitle"),
   words: () => page.locator("#savedList .saved-words"),
+  // how many rows show whole
+  rowsInView: () =>
+    page.locator("#savedList").evaluate((list) => {
+      const { top, bottom } = list.getBoundingClientRect();
+      return [...list.children].filter((row) => {
+        const at = row.getBoundingClientRect();
+        return at.top >= top - 1 && at.bottom <= bottom + 1;
+      }).length;
+    }),
   note: () => page.locator("#savedNote"),
   error: () => page.locator("#savedError"),
   remove: (words: string) => page.getByRole("button", { name: `Remove: ${words}` }).click(),

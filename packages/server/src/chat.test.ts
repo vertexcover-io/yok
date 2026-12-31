@@ -740,6 +740,48 @@ describe("comments on a run that waits for its merge", () => {
     expect((await storage.comments.list(run.id))[0]?.status).toBe("requested");
   });
 
+  test("a change the call gives no text is saved, and the question beside it keeps its answer", async () => {
+    const { run, home, storage } = await askWaiting("r-wait-no-text", ["Why?", "Rename it."], {});
+    const answers = [
+      { id: "c1", status: "answered", text: "It retries." },
+      { id: "c2", status: "requested" },
+    ];
+    const reply = async () => ({
+      ok: true as const,
+      sessionId: "s-q",
+      output: JSON.stringify({ answers }),
+    });
+    const { deps } = askingDeps(storage, fakeHost(EMPTY_BOX, false).host, home, [reply]);
+
+    await attemptOnce(run.id, deps);
+
+    expect(await threadOf(storage, run.id)).toEqual([
+      ["c1", "answered", "It retries."],
+      ["c2", "requested", SAVED],
+    ]);
+  });
+
+  test("a saved change whose follow-up fails while the pull request is merged says so", async () => {
+    const { run, home, storage, deps } = await askWaiting("r-wait-fail", ["Rename it."], {
+      c1: ["requested", ""],
+    });
+    await attemptOnce(run.id, deps);
+    await storage.comments.addUserReply(run.id, "c1", "Why total?", { runState: "running" });
+    const url = "https://github.com/o/r/pull/1";
+    const merged = { state: "merged", prs: [{ url, state: "merged" }], items: [] };
+    const failing = askingDeps(storage, fakeHost(EMPTY_BOX, false).host, home, [
+      async () => {
+        await logAsked(storage, run, "workflow.trigger.fired", merged);
+        return { ok: false, error: new Error("usage limit") };
+      },
+    ]);
+
+    await attemptOnce(run.id, failing.deps);
+
+    const said = "Not done: the pull request was merged first.";
+    expect(await threadOf(storage, run.id)).toEqual([["c1", "declined", said]]);
+  });
+
   test("a change that was removed gets no reply when the run ends, and the run is not looked at for it", async () => {
     const { run, storage, deps } = await askWaiting("r-wait-removed", ["Rename it."], {
       c1: ["requested", ""],

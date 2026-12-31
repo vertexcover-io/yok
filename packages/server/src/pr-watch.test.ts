@@ -1157,6 +1157,23 @@ describe("what a person writes on a waiting run's page", () => {
     expect(await listSaved(world, run)).toEqual(["request c1 2"]);
   });
 
+  test("a follow-up the call fails to answer, on a change the run took and never replied to, puts nothing on the list", async () => {
+    const world = startWorld();
+    world.states.set(PR_URL, "open");
+    const run = await waitingRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
+    world.page.answer = answering("requested", "");
+    await write(world, run, "Rename total to sum.");
+    await start(world, run);
+    await checkWaitingRuns(world.deps(15));
+    await waitAgain(world, run);
+    world.page.answer = async () => ({ ok: false, error: new Error("usage limit") });
+
+    await followUp(world, run, "c1", "Did you rename it?");
+
+    expect(await listThreads(world, run)).toEqual([["declined", "no answer was given"]]);
+    expect(await listSaved(world, run)).toEqual([]);
+  });
+
   test("pressing Start stores who pressed it", async () => {
     const world = startWorld();
     world.states.set(PR_URL, "open");

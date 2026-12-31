@@ -1568,6 +1568,14 @@ describe("a run's page", () => {
       await expectPage(savedChanges.title()).toHaveText("3 changes ready to start");
       await expectPage(savedChanges.words()).toHaveText(asked);
 
+      // on this 720-pixel-high window the list neither hides its rows nor the comments over it
+      expect(await savedChanges.rowsInView()).toBeGreaterThanOrEqual(2);
+      expect((await agentPanel.list().boundingBox())?.height ?? 0).toBeGreaterThan(130);
+      await agentPanel.scrollTo(0);
+      await agentPanel.ask("Rename the folder");
+      await expectPage(savedChanges.title()).toHaveText("4 changes ready to start");
+      await expectPage(notices.notice("Rename")).toHaveCount(0);
+      await savedChanges.remove("Rename the folder");
       await savedChanges.remove("Rename the test");
       await expectPage(savedChanges.words()).toHaveText(["Rename total to sum", "Rename the file"]);
       await savedChanges.start().click();
