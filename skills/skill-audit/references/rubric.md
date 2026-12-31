@@ -17,7 +17,7 @@
 
 Severity: **blocker** stops a merge · **major** should be fixed before sharing · **minor** is polish.
 
-`[script]` means `scripts/check.py` already reported it — read its output, do not redo the work.
+`[script]` means `scripts/check.ts` already reported it — read its output, do not redo the work.
 `[judgment]` means only a reading of the skill can decide it. Those are the ones worth your tokens.
 
 Everything here reduces to one idea: **a skill exists to wrangle determinism out of a stochastic

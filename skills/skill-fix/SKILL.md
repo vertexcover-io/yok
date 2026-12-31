@@ -57,7 +57,7 @@ The step is done when every finding is `fixed` or `left`.
 ## 2. Check the mechanical findings again
 
 ```bash
-python3 "$(yok orchestrate skill ref --path skill-audit.check)" "PATH" --json
+yok orchestrate skill run skill-audit.check "PATH" --json
 ```
 
 A finding you marked `fixed` that the script still reports at the same location is not fixed:
