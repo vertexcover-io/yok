@@ -152,10 +152,10 @@ correctly in a different one.
 
 ## 5. Ask the user
 
-Prepare every candidate first (steps 2 to 4), then ask about them together: one `AskUserQuestion`
+Prepare every candidate first (steps 2 to 4), then ask about them together: one question call
 holding up to 4 questions, one per candidate, so the user answers them on one screen. With more than
-4, ask the rest in a second call. Each question has the fix options, plus `Reject` (the tool adds
-"Other" itself). Where `AskUserQuestion` isn't available, ask in plain text, numbered, with the same
+4, ask the rest in a second call. Each question has the fix options, plus `Reject`, and lets the
+user write their own answer. With no question tool, ask in plain text, numbered, with the same
 choices.
 
 The question may come a while after the correction, so open each one with one line of context:
