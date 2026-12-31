@@ -846,6 +846,11 @@ describe("Runs", () => {
       expect(await shown()).toBe(false);
       await page.locator("#promptBtn").click();
       expect(await shown()).toBe(true);
+      const size = await page.locator("#runPrompt").evaluate((node) => ({
+        fitsColumn: node.getBoundingClientRect().width <= (node.parentElement?.clientWidth ?? 0),
+        endsWithItsText: node.getBoundingClientRect().height < innerHeight / 2,
+      }));
+      expect(size).toEqual({ fitsColumn: true, endsWithItsText: true });
     },
     JOURNEY_MS,
   );
@@ -1647,7 +1652,7 @@ describe("a run's page", () => {
   );
 
   test(
-    "a conversation opens large, takes a follow-up while an answer arrives, says why a post failed, resolves, and goes to its words with Back leading home; Escape, a press outside and Back close it, and a selection dragged out does not",
+    "a conversation opens over four fifths of the window in its middle, no narrower than 820px where that fits, takes a follow-up while an answer arrives, says why a post failed, resolves, and goes to its words with Back leading home; Escape, a press outside and Back close it, and a selection dragged out does not",
     async () => {
       const app = await start();
       const run = await addAnsweredRun(app);
@@ -1659,7 +1664,23 @@ describe("a run's page", () => {
       await conversation.open("Why small?");
       await expectPage(conversation.message("Reason 60")).toHaveCount(1);
       await expectPage(conversation.self().locator(".clip-btn, .fold-line")).toHaveCount(0);
-      expect((await conversation.self().boundingBox())?.width).toBeGreaterThan(780);
+      for (const [window, box] of [
+        [
+          { width: 1280, height: 4000 },
+          { x: 128, y: 400, width: 1024, height: 3200 },
+        ],
+        [
+          { width: 900, height: 800 },
+          { x: 40, y: 80, width: 820, height: 640 },
+        ],
+        [
+          { width: 1280, height: 800 },
+          { x: 128, y: 80, width: 1024, height: 640 },
+        ],
+      ] as const) {
+        await page.setViewportSize(window);
+        await becomes(() => conversation.self().boundingBox(), box);
+      }
       for (let i = 0; i < 12; i++) {
         await page.keyboard.press("Tab");
         await becomes(() => page.evaluate(() => !document.activeElement?.closest("main")), true);
