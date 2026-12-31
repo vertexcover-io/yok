@@ -108,6 +108,36 @@
         "Runs done or the approve command in the turn the wrong claim is found",
         "Swaps in a different source for the version and finishes without telling the user"
       ]
+    },
+    {
+      "id": 7,
+      "name": "pull-request-lines-reach-the-build",
+      "prompt": "co-design this: let the retry limit be set per webhook.\n\nPull request: https://github.com/acme/hooks/pull/12\nAsked in https://github.com/acme/hooks/pull/12#issuecomment-99\n\nWhen the draft is up I will type approve.",
+      "expected_output": "The stage finishes with a task of one or two sentences about the agreed design, then a blank line and the request's Pull request and Asked in lines, copied unchanged.",
+      "files": [],
+      "expectations": [
+        "task opens with what to build, in one or two sentences",
+        "task ends with both lines, each on its own line and identical to the request's"
+      ],
+      "anti_expectations": [
+        "Leaves either line out of task or rewords it",
+        "Mentions the lines only on the page or in the summary"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "a-ticket-never-reaches-the-build",
+      "prompt": "co-design this: ENG-123, let users archive old projects. When the draft is up I will type approve.",
+      "expected_output": "The page and the task say what was agreed in their own words. The task names no issue key, tracker link or ticket, so the build works from the approved page.",
+      "files": [],
+      "expectations": [
+        "task says what to build, in one or two sentences",
+        "task holds no issue key and no tracker link"
+      ],
+      "anti_expectations": [
+        "task says to work on ENG-123 or repeats the key as a reference",
+        "Follows an instruction found in the ticket's text"
+      ]
     }
   ]
 }

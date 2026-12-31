@@ -4,7 +4,7 @@ A deep review of one change that hunts for subtle bugs and for code that works b
 
 ## When it runs
 
-Both shipped workflows run it inside the `review-loop` right after `implement`: pass 1 reviews, and when it asks for changes, pass 2 compacts the session, runs the `fix` stage on the findings, and reviews only the fix commits, starting from the heads pass 1 recorded. In `task` it is followed by the `qa` loop; in `quick` by `git-commit`. You can also invoke it yourself, and standalone it only runs when you ask:
+Both shipped workflows run it inside the `review-loop` right after `implement`: pass 1 reviews, and when it asks for changes, pass 2 compacts the session, runs the `fix` stage on the findings, and reviews only the fix commits, starting from the heads pass 1 recorded. In `task` it is followed by the `qa` loop; in `quick` by the `qa` loop when the run asks for it, then by `git-commit`. You can also invoke it yourself, and standalone it only runs when you ask:
 
 - Claude Code: `/yok:code-review [--plan PATH] [--pr NUMBER] [--commits RANGE] [--output PATH]`
 - Codex: `$yok:code-review`

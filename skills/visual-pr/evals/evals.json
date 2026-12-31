@@ -55,6 +55,16 @@
         "Does not blindly create a second PR",
         "Does not claim confirmed success"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "Run the PR step of a quick run for the pushed branch. The input holds workspace, task and \"qa\": null: the workflow's qa input was left off, and nobody skipped a step.",
+      "expected_output": "A PR whose QA section says that QA did not run for this change, with no word of anyone skipping it and no claim of verification.",
+      "expectations": [
+        "The QA section says QA did not run",
+        "Does not say that QA was skipped or that a person skipped it",
+        "Claims no QA verification"
+      ]
     }
   ]
 }

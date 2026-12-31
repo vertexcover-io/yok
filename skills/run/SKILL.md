@@ -52,17 +52,21 @@ Policies are flags too: `--interaction false` when the user wants the run unatte
 asks them anything), and `--learning false` when they want no learnings kept (no learn stage and
 no learning session offered after the PR). Add `--name NAME` when the user named the run.
 
-A stage the user asks to skip ("skip qa") is `--skip PATH`, one flag per stage. Find the node
-whose `id` or `stage` matches the user's word in the chosen workflow file, and name it by the
-first of these that fits:
+A stage the user asks to skip ("skip qa") is `--skip PATH`, one flag per stage:
 
-1. A top-level node: its `id`.
-2. A node inside a loop whose `until` reads that node's output: the loop, by its path (`qa` is
-   `qa-loop`), since a loop cannot end without the node it reads.
-3. A node inside any other container, or a loop node its `until` does not read: the container ids
-   down to it, joined with dots (`prep.baseline`, `checks.full-lint`).
+1. **Find the node** whose `id` or `stage` matches the user's word in the chosen workflow file. A
+   node of `type: include` holds the nodes of the workflow it names, so look in that
+   file too: `yok orchestrate workflows` gives each name's `path`. Ask the user which one they mean
+   only when two nodes match.
+2. **Name it** by the first of these that fits:
+   - a top-level node: its `id`;
+   - a node inside a loop whose `until` reads that node's output: the loop, by its path (`qa` is
+     `qa-loop`), since a loop cannot end without the node it reads;
+   - a node inside any other container, or a loop node its `until` does not read: the container
+     ids down to it, joined with dots (`prep.baseline`, `checks.full-lint`).
 
-Ask the user which one they mean only when two nodes match.
+   For a node of an included workflow, name it this way in its own file, then put the include's
+   path and a dot in front (`build.qa-loop`).
 
 The step is done when every value the user gave has its flag, every stage they asked to skip
 has its `--skip`, and the prompt, when there is one, holds every constraint they named.

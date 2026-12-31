@@ -1381,6 +1381,7 @@ describe("the shipped quick workflow", () => {
     expect(ids.slice(ids.indexOf("implement"))).toEqual([
       "implement",
       "review-loop",
+      "qa-loop",
       "commit",
       "pr",
     ]);
@@ -1534,6 +1535,19 @@ describe("the shipped pr-fix workflow", () => {
     const stages = JSON.stringify(plan.nodes);
     expect(stages).not.toContain('"ref":"git-commit"');
     expect(stages).not.toContain('"ref":"visual-pr"');
+  });
+
+  test("the review loop tells fix that qa follows, so the e2e tests run once, in qa", async () => {
+    const plan = await compileWorkflow(
+      join(import.meta.dir, "..", "..", "..", "..", "workflows", "pr-fix.yaml"),
+    );
+
+    expect(plan.nodes.find((node) => node.id === "review-loop")).toMatchObject({
+      nodes: [
+        { nodes: [{ id: "compact-before-fix" }, { id: "fix", input: { qa: true } }] },
+        { id: "code-review" },
+      ],
+    });
   });
 
   test("SC42: pr-reply compiles as an always, allowFailure node after qa-loop that reads only the workflow's inputs", async () => {
@@ -1707,6 +1721,18 @@ describe("checkSkips", () => {
     [["prep"]],
   ])("the shipped task workflow accepts skipping %j", async (paths) => {
     expect(checkSkips(await compileWorkflow(shipped("task")), paths)).toBeUndefined();
+  });
+
+  test("quick can skip pr or its qa loop, co-design can skip both inside its build, and cannot skip its co-design step", async () => {
+    const quick = await compileWorkflow(shipped("quick"));
+    expect(checkSkips(quick, ["pr"])).toBeUndefined();
+    expect(checkSkips(quick, ["qa-loop"])).toBeUndefined();
+    const coDesign = await compileWorkflow(shipped("co-design"));
+    expect(checkSkips(coDesign, ["build.pr"])).toBeUndefined();
+    expect(checkSkips(coDesign, ["build.qa-loop"])).toBeUndefined();
+    expect(checkSkips(coDesign, ["co-design"])).toBe(
+      "co-design is skippable: false, so co-design cannot be skipped",
+    );
   });
 
   test("a skippable: false step is refused, and so is the block around it, while its sibling can be skipped", async () => {

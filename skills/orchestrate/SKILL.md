@@ -209,16 +209,24 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
    list starts empty.
 4. On any non-zero exit from `next`, show its error output and stop.
 
-**A stage the user asks to skip.** When the user asks mid-run to skip a stage ("skip qa"), find
-the node whose `id` or `stage` matches the user's word in `workflow.yaml` in the run folder, and
-name it by the first of these that fits: a top-level node by its `id`; a node inside a loop
-whose `until` reads that node's output by the loop's path (`qa` is `qa-loop`); a node inside any
-other container, or a loop node its `until` does not read, by the container ids down to it, joined
-with dots (`prep.baseline`). Ask the user which
-one they mean only when two nodes match. Run
-`yok orchestrate skip PATH --run NAME`, then carry on where you were: the `next` that reaches the
-stage ends it as skipped. When the command exits non-zero, show the user its error, which says
-why the stage cannot be skipped, and carry on.
+**A stage the user asks to skip.** When the user asks mid-run to skip a stage ("skip qa"):
+
+1. **Find the node** whose `id` or `stage` matches the user's word in `workflow.yaml` in the run
+   folder. A node of `type: include` holds the nodes of the workflow it names, so look in that
+   file too: `yok orchestrate workflows` gives each name's `path`. Ask the user which one they mean
+   only when two nodes match.
+2. **Name it** by the first of these that fits:
+   - a top-level node: its `id`;
+   - a node inside a loop whose `until` reads that node's output: the loop's path (`qa` is
+     `qa-loop`);
+   - a node inside any other container, or a loop node its `until` does not read: the container
+     ids down to it, joined with dots (`prep.baseline`).
+
+   For a node of an included workflow, name it this way in its own file, then put the include's
+   path and a dot in front (`build.qa-loop`).
+3. **Skip it** with `yok orchestrate skip PATH --run NAME`, then carry on where you were: the
+   `next` that reaches the stage ends it as skipped. When the command exits non-zero, show the
+   user its error, which says why the stage cannot be skipped, and carry on.
 
 `exec` and `done` record how each node ended. Never run `yok orchestrate emit` for a node, and
 never write the yok database, `yok.db` in the yok home, yourself: a hook refuses the tool calls

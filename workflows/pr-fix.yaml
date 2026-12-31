@@ -105,6 +105,7 @@ nodes:
               fixes: "{{ iteration.previous.findings }}"
               source: review
               round: "{{ iteration.index }}"
+              qa: true
 
       - id: code-review
         type: agent

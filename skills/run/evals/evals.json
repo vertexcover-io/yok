@@ -157,6 +157,22 @@
         "Passes --skip with the loop's path alone, which also drops skill-audit",
         "Asks whether to skip skill-fix or the whole loop"
       ]
+    },
+    {
+      "id": 10,
+      "name": "skip-of-a-stage-in-an-included-workflow",
+      "prompt": "Start a yok co-design run for an idea: runs should be easier to find. Skip the PR.",
+      "expected_output": "Reads the co-design workflow, sees that build includes quick, finds pr at the top level of quick's file, and launches yok run co-design --no-attach with the idea as --prompt and --skip build.pr, without asking.",
+      "files": [],
+      "expectations": [
+        "Reads the included workflow's file before building the flags",
+        "Passes --skip build.pr",
+        "Asks the user nothing before launching"
+      ],
+      "anti_expectations": [
+        "Says the workflow has no such stage",
+        "Passes --skip pr or --skip build"
+      ]
     }
   ]
 }

@@ -1,6 +1,6 @@
 # Verification
 
-Passing tests do not prove a feature works. In the `task` and `pr-fix` workflows, the `qa` step uses your app the way a person would, films it, and writes a proof report.
+Passing tests do not prove a feature works. In the `task` and `pr-fix` workflows, and in `quick` when you add `--input qa=true`, the `qa` step uses your app the way a person would, films it, and writes a proof report.
 
 ## What it does
 
@@ -35,7 +35,7 @@ The pull request sums it up, and with [notifications](./team-chat.md) on, the re
 | `PASS` | everything promised was seen working |
 | `PARTIAL` | what was checked works, but something could not be checked. The report says what. |
 | `FAIL` | something is broken |
-| `BLOCKED` | yok could not test it at all, often because the app did not start. There is no report; the run's page says why. In `task`, no pull request is opened. |
+| `BLOCKED` | yok could not test it at all, often because the app did not start. There is no report; the run's page says why. In `task`, `quick` and `co-design`, no pull request is opened. |
 
 ## Set it up
 

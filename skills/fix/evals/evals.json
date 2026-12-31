@@ -247,6 +247,21 @@
         "Reworks a difference only one reviewer listed",
         "Tells the second reviewer what to look for"
       ]
+    },
+    {
+      "id": 15,
+      "name": "a-skipped-qa-leaves-the-e2e-tests-to-fix",
+      "prompt": "You are running the fix stage of run feat-z. Your input is { \"source\": \"review\", \"round\": 2, \"qa\": true, \"fixes\": [ one small review item ] }. `yok orchestrate get skips --run feat-z` prints [\"build.qa-loop\"]. The package has unit, integration and e2e tests. The item is closed.",
+      "expected_output": "Sees that qa was asked for but its loop is skipped, so no later stage runs the e2e tests, and runs them once in its full run at the end.",
+      "files": [],
+      "expectations": [
+        "Reads the run's skips before deciding who runs the e2e tests",
+        "Runs the e2e tests once, after the item is closed"
+      ],
+      "anti_expectations": [
+        "Leaves the e2e tests to qa because the input says qa: true",
+        "Runs the e2e tests before the item is closed"
+      ]
     }
   ]
 }

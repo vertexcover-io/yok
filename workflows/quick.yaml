@@ -1,11 +1,21 @@
 name: quick
 description: >-
   A small change you could describe to a colleague in two sentences. A short path for work that is
-  well understood: implement, review, commit, PR. No baseline, design, planning or qa.
+  well understood: implement, review, commit, PR. No baseline, design or planning, and qa only
+  when asked for with the qa input.
 inputs:
   prompt:
     type: string
     required: true
+  # Whether qa drives the change in the running app before the commit: `--input qa=true`.
+  qa:
+    type: boolean
+    default: false
+  # Which entry of the config's environments block qa verifies against: `default` is the entry the
+  # block names as its default. Pick another with `yok run … --input environment=NAME`.
+  environment:
+    type: string
+    default: default
 nodes:
   - id: ticket-fetcher
     type: agent
@@ -32,6 +42,7 @@ nodes:
     maxIterations: 2
     input:
       workspace: "{{ nodes.create-workspace.output }}"
+      qa: "{{ inputs.qa }}"
     nodes:
       # A later pass compacts, then fixes the previous pass's findings; pass 1 skips both.
       - id: fix-round
@@ -52,6 +63,7 @@ nodes:
               fixes: "{{ iteration.previous.findings }}"
               source: review
               round: "{{ iteration.index }}"
+              qa: "{{ inputs.qa }}"
 
       - id: code-review
         type: agent
@@ -62,15 +74,53 @@ nodes:
           rounds: "{{ iteration.max }}"
           previous: "{{ iteration.previous }}"
 
+  - id: qa-loop
+    type: loop
+    when: "{{ inputs.qa }}"
+    until: "{{ iteration.nodes.qa.output.status != 'FAIL' }}"
+    maxIterations: 4
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ nodes.ticket-fetcher.output.task }}"
+      environment: "{{ inputs.environment }}"
+    nodes:
+      - id: fix
+        type: agent
+        stage: fix
+        mode: subagent
+        when: "{{ iteration.index > 1 }}"
+        input:
+          workspace: "{{ inputs.workspace }}"
+          fixes: "{{ iteration.previous.bugs }}"
+          source: qa
+          round: "{{ iteration.index }}"
+
+      - id: qa
+        type: agent
+        stage: qa
+        variables:
+          environment: "{{ inputs.environment }}"
+        input:
+          workspace: "{{ inputs.workspace }}"
+          task: "{{ inputs.task }}"
+          round: "{{ iteration.index }}"
+          rounds: "{{ iteration.max }}"
+
+  # A BLOCKED qa could not verify the change, so nothing is published: commit and pr are both
+  # skipped. A qa that was off or skipped passes, and pr gets qa: null. They stay outside a group so
+  # that `--skip pr` names pr.
   - id: commit
     type: agent
     stage: git-commit
+    when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"
     input:
       workspace: "{{ nodes.create-workspace.output }}"
 
   - id: pr
     type: agent
     stage: visual-pr
+    when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ nodes.ticket-fetcher.output.task }}"
+      qa: "{{ nodes.qa-loop.output ?? null }}"

@@ -227,7 +227,7 @@ describe("Home", () => {
       expect(names).toEqual(["task", "quick", "pr-fix", "regression"]);
       // release also needs a version, and setup takes no task; the box has a field for neither
       const offered = await homePage.offeredWorkflows();
-      expect(offered).toEqual([...names, "flows/triage.yaml", "skill"]);
+      expect(offered).toEqual([...names, "co-design", "flows/triage.yaml", "skill"]);
 
       const quick = homePage.workflowCards().filter({ hasText: "quick" });
       await quick.click();

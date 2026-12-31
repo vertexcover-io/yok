@@ -31,7 +31,7 @@ It writes no code, creates no branch or worktree and commits nothing. It never o
 
 - Reads: `request`, the idea in the user's words.
 - Produces: the `design` artifact at `.yok/RUN_NAME/artifacts/design.md` with `status: approved`.
-- Replies with a `co-design.output.v1` object: `task`, what to build as finally agreed, in one or two sentences; and `qa`, true when the page's QA line says Yes.
+- Replies with a `co-design.output.v1` object: `task`, what to build as finally agreed, in one or two sentences, ending with the request's `Pull request:` and `Asked in` lines when it has them; and `qa`, true when the page's QA line says Yes.
 - `done` runs the `approved-page` verifier, which refuses a page that is not `status: approved` and a `qa` that disagrees with the page's QA line.
 
 ## Files
