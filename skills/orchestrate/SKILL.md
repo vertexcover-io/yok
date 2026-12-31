@@ -71,6 +71,10 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
        `command` again as a background task (see the reference), then go back to 1.
      - `mode: background`: run it as a background task (see the reference) and go on with the
        next entry. When the task ends, log `✓` or `✗` the same way.
+     - In either mode, when the printed JSON's `status` is `waiting`, the step waits on something
+       outside this session: tell the user `⏸ NODE_ID: waiting for its pull request`, then end
+       the turn at once, without going back to 1. yok closes this session and opens it again
+       when there is work.
    - `stage` with `mode: inline`: tell the user `▶ NODE_ID (stage STAGE)`. Read the file at `skill`,
      then the file at `extension` when it is not null; where the extension conflicts with the skill,
      the extension wins. Follow the skill with the reply's `input` as its input, `variables` as the
@@ -235,5 +239,6 @@ run with `yok orchestrate get [KEY]`, `yok orchestrate sessions` and `yok orches
 
 When you need the user's input, ask the way the reference says. A Stop hook checks the run when
 your turn ends, and a turn that ends with a node still open, or before `next`, is sent back to
-you with the command you still owe. A node marked with `yok orchestrate await-approval` is the
-exception: the turn ends, and the user's approval or comments start the next one.
+you with the command you still owe. Two nodes may stay open when the turn ends: one marked with
+`yok orchestrate await-approval`, where the user's approval or comments start the next turn, and one
+whose `exec` printed the status `waiting`, where yok opens the session again.

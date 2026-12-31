@@ -17,6 +17,7 @@ Nobody types it. `yok run WORKFLOW --prompt "…"` starts a Claude Code, Codex o
   - `stage` or `agent` with `mode: subagent`: hands the node to a background subagent with a fixed brief, relays its questions and approval requests to the user, and closes the node with `done` from the subagent's report. The subagent runs on the reply's `tier`.
   - `context` and `model`: ends the turn so yok can compact, replace or restart the session; the session comes back with `--resume`.
   - `blocked`, `waiting`, `finished`: reports and waits or stops.
+- Ends the turn when an `exec` card prints the status `waiting`, such as a run that waits for its pull request to be merged; yok closes the session and opens it again when there is work.
 - May report what a running node is doing with `yok orchestrate progress NODE_RUN_ID "TEXT"`, a few lines per node. A failed report never stops the work.
 - Retries `done` when the engine rejects the output as fixable (a schema or verifier issue); the third rejection fails the node for good. `yok orchestrate check` takes the same flags and names every such issue at once without counting as a try.
 - Reads references and scripts through `yok orchestrate skill ref STAGE.REF` and `yok orchestrate skill run STAGE.REF ARGS`, so a project's overrides apply.
@@ -27,3 +28,4 @@ Nobody types it. `yok run WORKFLOW --prompt "…"` starts a Claude Code, Codex o
 - `SKILL.md`: the full loop and every card kind.
 - `references/claude-code.md`: which Claude Code tools to use for asking, background commands, the task list and resume.
 - `references/codex.md`: the same for Codex, with the parts that differ (no context or model steps, plain-text questions).
+- `evals/evals.json`: an eval suite.
