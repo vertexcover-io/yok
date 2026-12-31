@@ -1,6 +1,6 @@
 import type * as z from "zod";
 import type { AgentReply, Comment, ImportedComment, RunState } from "./comments.ts";
-import type { Event, EventSchema, Result, State } from "./contracts.ts";
+import type { Blocker, Event, EventSchema, Result, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
 import type { Project, RunDraft, RunSession, WorkflowRun } from "./registry.ts";
 import type { Fire, Trigger, TriggerDraft } from "./triggers.ts";
@@ -62,6 +62,8 @@ export interface IRunRepository {
   // every project's runs with that name, newest first
   findRunsByName(name: string): Promise<readonly WorkflowRun[]>;
   listRuns(): Promise<readonly WorkflowRun[]>;
+  // the runs whose state holds a blocker of this reason
+  listBlockedRuns(reason: Blocker["reason"]): Promise<readonly WorkflowRun[]>;
   // rejects when run.project has no row: a project removed meanwhile keeps no new run
   addRun(run: RunDraft): Promise<void>;
   // its events and artifact rows go with it
@@ -141,7 +143,7 @@ export interface ICommentRepository {
   // marks the comments still open as typed now, and returns them; one whose thread grew since stays
   // as it was
   markDelivered(runId: string, delivered: readonly Comment[]): Promise<readonly Comment[]>;
-  // the runs holding an agent comment still sent or delivered
+  // the runs holding an agent comment still sent, delivered or requested
   listRunsWithOpenAgentComments(): Promise<readonly string[]>;
   // Only for `yok import-files`: keeps the old comment ids, skipping one already stored; each goes
   // on its file's newest artifacts row, made when there is none.

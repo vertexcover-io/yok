@@ -168,6 +168,14 @@ export const runRepository = (db: Db): IRunRepository => ({
       .all()
       .map(toRun),
   listRuns: async () => selectRuns(db).orderBy(asc(tables.runs.createdAt)).all().map(toRun),
+  listBlockedRuns: async (reason) =>
+    selectRuns(db)
+      .where(
+        sql`exists (select 1 from json_each(${tables.runs.state}, '$.blockers') where json_extract(value, '$.reason') = ${reason})`,
+      )
+      .orderBy(asc(tables.runs.createdAt))
+      .all()
+      .map(toRun),
   addRun: async (run) => {
     db.insert(tables.runs).values(toRunRow(run)).run();
   },

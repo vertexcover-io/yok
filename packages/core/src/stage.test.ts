@@ -587,6 +587,7 @@ describe("the shipped skills", () => {
     );
     expect(names).toContain("ticket-fetcher");
     expect(names).toContain("pr-triage");
+    expect(names).toContain("pr-update-triage");
     expect(names).toContain("resolve-merge-conflict");
     expect(failures).toEqual([]);
   });

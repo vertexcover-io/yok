@@ -21,7 +21,7 @@ import {
   type TiersConfig,
   TiersConfigSchema,
 } from "@yok/sdk";
-import { AgentModeSchema } from "@yok/sdk/internal";
+import { AgentModeSchema, PullRequestSettingsSchema, TriggerKindSchema } from "@yok/sdk/internal";
 import { Cron } from "croner";
 import { parse } from "yaml";
 import { z } from "zod";
@@ -99,11 +99,35 @@ export const ExecNodeSchema = z
     }
   });
 
-export const WaitNodeSchema = z.strictObject({
-  ...guardedFields,
-  type: NodeTypeSchema.extract(["wait"]),
-  durationMs: z.number().int().positive(),
-});
+// A setting checked as the config checks it but kept as written, since a saved plan is compiled
+// again.
+const keepAsWritten = (setting: z.ZodType) =>
+  z.string().superRefine((text, ctx) => {
+    for (const { message } of setting.safeParse(text).error?.issues ?? []) {
+      ctx.addIssue({ code: "custom", message });
+    }
+  });
+
+export const WaitNodeSchema = z
+  .strictObject({
+    ...guardedFields,
+    input: z.json().default(null),
+    type: NodeTypeSchema.extract(["wait"]),
+    durationMs: z.number().int().positive().optional(),
+    // what ends the wait from outside the session, in place of a set time
+    trigger: TriggerKindSchema.optional(),
+    checkEvery: keepAsWritten(PullRequestSettingsSchema.shape.checkEvery).optional(),
+    waitAfterComment: keepAsWritten(PullRequestSettingsSchema.shape.waitAfterComment).optional(),
+  })
+  .refine((node) => (node.durationMs === undefined) !== (node.trigger === undefined), {
+    message: "wait needs durationMs or trigger, not both",
+  })
+  .refine(
+    (node) =>
+      node.trigger !== undefined ||
+      (node.checkEvery === undefined && node.waitAfterComment === undefined),
+    { message: "checkEvery and waitAfterComment need trigger" },
+  );
 
 // A step that gives the agent a fresh context: `new` replaces its session with a new one in the
 // same pane, `compact` compacts the session it has, steered by `prompt` when given. It takes no

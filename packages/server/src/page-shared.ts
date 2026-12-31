@@ -187,6 +187,20 @@ export const deleteQuestion = (name: string, status: string): string =>
 export const stopRunRequest = (id: string): Promise<Response> =>
   fetchSignedIn(`/api/runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
 
+export type PullRequestEnd = "merged" | "closed";
+
+export const pullRequestEndQuestion = (name: string, end: PullRequestEnd): string =>
+  end === "merged"
+    ? `Mark the pull request of ${name} as merged? The run finishes. Nothing changes on GitHub.`
+    : `Mark the pull request of ${name} as closed? The run is marked cancelled. Nothing changes on GitHub.`;
+
+export const setPullRequestEnd = (id: string, state: PullRequestEnd): Promise<Response> =>
+  fetchSignedIn(`/api/runs/${encodeURIComponent(id)}/pull-request`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ state }),
+  });
+
 // Stop refuses a run that finished since the page loaded, and a starting run whose agent session
 // has not opened yet; there is nothing to stop in either, so the delete goes ahead. A running run
 // with no session recorded may still have an agent working, so that refusal stands for it.
@@ -350,6 +364,7 @@ const NEED_ORDER: readonly (Blocker["reason"] | undefined)[] = [
   "question",
   "stuck",
   "agent-error",
+  "trigger",
 ];
 const WORK_ORDER: readonly RunState[] = ["running", "paused", "starting"];
 
@@ -610,10 +625,9 @@ export const humanizeStep = (path: string): string => {
   return capitalize(words);
 };
 
-// The step a person knows a run by: the loop while it is in one, else the step itself. round is
-// null outside a loop; yok's workflows keep each loop at the top level, so it is the first part.
-export const nameStep = (path: string, round: number | null): string =>
-  humanizeStep(round === null ? path : path.replace(/\..*/, ""));
+// The step a person knows a run by: the loop while it is in one, else the step itself.
+export const nameStep = (path: string, loop: string | null): string =>
+  humanizeStep(loop !== null && `${path}.`.startsWith(`${loop}.`) ? loop : path);
 
 // The steps still to come, in order. A loop that has not started is one of them, and one under way
 // gives those left in its round.
@@ -701,12 +715,12 @@ const describeStopReason = (steps: readonly Step[], path: string): string | null
 
 // Why a run stopped, with the step inside a loop it stopped at: the run's own line names the loop.
 export const describeStop = (
-  { current, round, result }: Pick<RunSummary, "current" | "round" | "result">,
+  { current, loop, round, result }: Pick<RunSummary, "current" | "loop" | "round" | "result">,
   steps: readonly Step[],
 ): Readonly<{ at: string | null; reason: string }> | null => {
   const reason = (current === null ? null : describeStopReason(steps, current)) ?? result;
   if (reason === null) return null;
-  const isInside = current !== null && humanizeStep(current) !== nameStep(current, round);
+  const isInside = current !== null && humanizeStep(current) !== nameStep(current, loop);
   return { at: isInside ? `${humanizeStep(current)}, round ${round}` : null, reason };
 };
 
@@ -725,21 +739,21 @@ const listEnds = (steps: readonly Step[]): readonly StepEnd[] =>
   });
 
 const describeFailure = (
-  { current, round }: Readonly<{ current: string; round: number | null }>,
+  { current, loop, round }: Readonly<{ current: string }> & Pick<RunSummary, "loop" | "round">,
   stopped: Step | undefined,
 ): string => {
   const rounds = stopped?.maxRounds ? `${round} of ${stopped.maxRounds} rounds` : `round ${round}`;
   const after = round === null ? "" : ` after ${rounds}`;
-  return `${nameStep(current, round)} ended with status FAIL${after}. The run failed.`;
+  return `${nameStep(current, loop)} ended with status FAIL${after}. The run failed.`;
 };
 
 // What yok would say of a run as it went: each step as it ended, and, for a run that stopped, where.
 export const listStepEnds = (
   steps: readonly Step[],
-  run: Pick<RunSummary, "status" | "current" | "round" | "completedAt"> | null,
+  run: Pick<RunSummary, "status" | "current" | "loop" | "round" | "completedAt"> | null,
 ): readonly StepEnd[] => {
   const isStopped = run?.status === "failed" || run?.status === "cancelled";
-  const { current = null, completedAt = null, round = null } = run ?? {};
+  const { current = null, completedAt = null, loop = null, round = null } = run ?? {};
   if (!isStopped || completedAt === null || current === null) {
     return listEnds(steps).toSorted((a, b) => a.at.localeCompare(b.at));
   }
@@ -747,8 +761,8 @@ export const listStepEnds = (
   const ends = listEnds(place === -1 ? steps : steps.slice(0, place + 1));
   const failed = run?.status === "failed";
   const text = failed
-    ? describeFailure({ current, round }, steps[place])
-    : `The run was cancelled at ${nameStep(current, round)}.`;
+    ? describeFailure({ current, loop, round }, steps[place])
+    : `The run was cancelled at ${nameStep(current, loop)}.`;
   return [...ends.toSorted((a, b) => a.at.localeCompare(b.at)), { at: completedAt, text, failed }];
 };
 
@@ -762,6 +776,8 @@ export const describeBlocker = (blocker: Blocker): string => {
       return "The agent stopped making progress";
     case "agent-error":
       return "The agent hit an error and stopped";
+    case "trigger":
+      return "Waiting for you to merge its pull request";
     case "usage-limit":
     case "api-error":
       return `Paused, resumes ${formatClock(new Date(blocker.details.resumeAt))}`;
@@ -782,18 +798,53 @@ export const readBlockerError = (blocker: Blocker | null): string | null => {
   }
 };
 
-export const describeStatus = (run: Pick<RunSummary, "status" | "blocker">): string =>
-  classifyRun(run) === "paused" && run.blocker !== null
+export const waitsForMerge = ({ blocker }: Pick<RunSummary, "blocker">): boolean =>
+  blocker?.reason === "trigger";
+
+export const describeStatus = (run: Pick<RunSummary, "status" | "blocker">): string => {
+  if (waitsForMerge(run)) return "Waiting for merge";
+  return classifyRun(run) === "paused" && run.blocker !== null
     ? describeBlocker(run.blocker)
     : capitalize(RUN_STATUS_WORDS[run.status]);
+};
+
+// What happens to a message for the agent now, said beside the box it is written in.
+export const describeMessageUse = ({
+  status,
+  blocker,
+}: Pick<RunSummary, "status" | "blocker">): string => {
+  if (status === "gone") {
+    return "The agent isn't running. It sees your message once the run is resumed.";
+  }
+  if (status === "starting") return "The agent is starting. It will see your message soon.";
+  if (status === "running") return "The agent is working. It will see your message right away.";
+  if (status === "missing" || status === "unreadable") return "";
+  if (status !== "blocked") {
+    return "This run is finished. You can ask questions, but not request changes.";
+  }
+  switch (blocker?.reason) {
+    case "trigger":
+      return "Ask a question or request a change. Changes wait until you press Start.";
+    case "approval":
+      return "The agent needs your approval. Approve, or say what to change.";
+    case "question":
+      return "The agent asked you a question. It sees your message after you answer.";
+    case "usage-limit":
+    case "api-error":
+      return "The agent is paused and goes on by itself. It sees your message then.";
+    default:
+      return "The agent stopped. Your message goes to its session.";
+  }
+};
 
 // The step a run is on, with the round of its loop.
 export const describePosition = ({
   current,
+  loop,
   round,
-}: Pick<RunSummary, "current" | "round">): string => {
+}: Pick<RunSummary, "current" | "loop" | "round">): string => {
   if (current === null) return "Between steps";
-  const step = nameStep(current, round);
+  const step = nameStep(current, loop);
   return round === null ? step : `${step}, round ${round}`;
 };
 
@@ -896,11 +947,12 @@ export const describeNeed = (blocker: Blocker): string =>
 // The run's one status on its own page. pulls: where each of its pull requests stands, or null
 // until every one is known.
 export const describeHeadline = (
-  run: Pick<RunSummary, "status" | "blocker" | "current" | "round">,
+  run: Pick<RunSummary, "status" | "blocker" | "current" | "loop" | "round" | "isMarkedMerged">,
   pulls: readonly PRStatus[] | null,
 ): Said => {
   const state = classifyRun(run);
-  const { blocker, current, round, status } = run;
+  const { blocker, current, loop, status } = run;
+  if (waitsForMerge(run)) return { state, text: describeStatus(run) };
   if (state === "needs" && blocker !== null) {
     return { state, text: `Blocked: ${describeNeed(blocker)}` };
   }
@@ -908,8 +960,9 @@ export const describeHeadline = (
     return { state, text: `Running: ${describePosition(run)}` };
   }
   if ((status === "failed" || status === "cancelled") && current !== null) {
-    return { state, text: `${describeStatus(run)} at ${nameStep(current, round)}` };
+    return { state, text: `${describeStatus(run)} at ${nameStep(current, loop)}` };
   }
+  if (status === "completed" && run.isMarkedMerged) return { state, text: "Merged" };
   if (status !== "completed" || pulls === null) return { state, text: describeStatus(run) };
   if (pulls.some((pull) => pull.state === "open"))
     return { state: "needs", text: "Pending review" };
@@ -924,6 +977,7 @@ export const BLOCKER_WORDS: Readonly<Record<Blocker["reason"], string>> = {
   "agent-error": "Agent error",
   "usage-limit": "Usage limit",
   "api-error": "API error",
+  trigger: "Merge",
 };
 
 // What a blocked run waits for, after "Blocked: ".
@@ -933,6 +987,7 @@ const NEED_WORDS: Readonly<Record<Exclude<Blocker["reason"], "approval">, string
   "agent-error": "agent error",
   "usage-limit": "usage limit",
   "api-error": "API error",
+  trigger: "merge",
 };
 
 // A list has room for a few words; a longer reason stands on the run's page.
@@ -945,12 +1000,13 @@ const LIST_REASONS: Readonly<Record<Blocker["reason"], string>> = {
   "agent-error": "Error",
   "usage-limit": "Usage limit",
   "api-error": "API error",
+  trigger: "Merge",
 };
 
 // A run's state in the list, with the reason one that stands still does.
 export const labelRun = (run: Pick<RunSummary, "status" | "blocker">): string => {
   const state = classifyRun(run);
-  if (state !== "needs" && state !== "paused") return describeStatus(run);
+  if ((state !== "needs" && state !== "paused") || waitsForMerge(run)) return describeStatus(run);
   const word = state === "needs" ? "Blocked" : "Paused";
   return run.blocker === null ? word : `${word}: ${LIST_REASONS[run.blocker.reason]}`;
 };
@@ -977,7 +1033,7 @@ export const describeActivity = (run: RunSummary, now: number): string => {
   if (state === "done") return "";
   const at = run.blocker?.node ?? run.current;
   if (state === "running" && at === null) return "Between steps";
-  const stage = at === null ? "" : nameStep(at, run.round);
+  const stage = at === null ? "" : nameStep(at, run.loop);
   return [stage, describeDetail(run, now)].filter((part) => part !== "").join(" · ");
 };
 

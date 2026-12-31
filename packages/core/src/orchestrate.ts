@@ -6,6 +6,7 @@ import {
   type AgentType,
   AgentTypeSchema,
   type ArtifactRef,
+  answerComment,
   checkoutPullRequest,
   createGit,
   diffPullRequest,
@@ -40,6 +41,7 @@ import {
   callMode,
   commentRepliedEvent,
   devPluginDir,
+  findSavedComments,
   type ISessionStore,
   isOpen,
   messageText,
@@ -48,6 +50,7 @@ import {
   processEnv,
   runMode,
   runScriptFile,
+  STILL_SAVED_REPLY,
   type StepOutcome,
   workflowSessions,
 } from "@yok/sdk/internal";
@@ -324,7 +327,7 @@ const execCommand = () =>
         if (!run.ok) return fail(run.error);
         const report = await execStep(storage(), run.value, nodeRunId);
         printResult(report);
-        if (report.ok && report.value.status !== "completed") process.exitCode = 1;
+        if (report.ok && report.value.status === "failed") process.exitCode = 1;
       }),
     );
 
@@ -961,7 +964,7 @@ const commentsCommand = () => {
     .description("Print the run's open comments (sent or delivered) as JSON")
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)
-    .option("--all", "include answered, changed and declined comments")
+    .option("--all", "include requested, answered, changed and declined comments")
     .action(async (opts) => {
       const run = await requireRun(runInputFromFlags(opts));
       if (!run.ok) return fail(run.error);
@@ -987,9 +990,15 @@ const commentsCommand = () => {
       if (!picked.ok) return fail(picked.error);
       const run = picked.value;
       const text = await readValue(opts.text);
+      // a question answered on a saved change leaves the change to be started
+      const isStillSaved =
+        opts.status === "answered" &&
+        findSavedComments(await storage().runs.readEvents(run.id)).has(opts.id);
+      const asked = (await storage().comments.list(run.id)).find(({ id }) => id === opts.id);
+      const isListed = isStillSaved && asked?.resolvedAt === undefined && text.trim() !== "";
       const replied = await storage().comments.reply(run.id, opts.id, {
-        status: opts.status,
-        text,
+        status: isStillSaved ? "requested" : opts.status,
+        text: isListed ? `${text.trim()}\n\n${STILL_SAVED_REPLY}` : text,
       });
       if (!replied.ok) return fail(replied.error);
       const sessions = (await storage().runs.findRun(run.id))?.sessions ?? [];
@@ -1199,16 +1208,29 @@ const prCommand = () => {
       if (!diff.ok) return fail(diff.error);
       process.stdout.write(diff.value);
     });
+  pr.command("check")
+    .description(
+      "Print one check of a pull request: its state, its state on the base branch, and the failed job's log",
+    )
+    .argument("<pr>", PR_HELP)
+    .argument("<name>", "the check's name, as the run's list gives it")
+    .action((number, name) => withHost((host) => host.readCheck(number, name)));
   pr.command("comment")
     .description("Post a comment marked as yok's on a pull request; print { url }")
     .argument("<pr>", PR_HELP)
     .requiredOption("--body <text>", "the comment; - reads stdin")
     .option("--reply-to <url>", "a review-thread comment's link: the reply goes inside that thread")
+    .option("--answer <id>", "the id of the comment or review it answers; yok finds the place")
     .action(async (number, opts) => {
+      if (opts.answer !== undefined && opts.replyTo !== undefined) {
+        return fail("pr comment takes --answer or --reply-to, not both");
+      }
       const body = await readValue(opts.body);
       if (body.trim() === "") return fail("pr comment needs a non-empty --body");
       await withHost(async (host) => {
-        const posted = await host.comment(number, body, opts.replyTo);
+        const posted = await (opts.answer === undefined
+          ? host.comment(number, body, opts.replyTo)
+          : answerComment(host, number, opts.answer, body));
         return posted.ok ? { ok: true, value: { url: posted.value } } : posted;
       });
     });

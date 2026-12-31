@@ -5,6 +5,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { claudeProvider } from "@yok/core";
 import type {
   AgentResult,
+  Blocker,
   Event,
   IAgentProvider,
   IPullRequests,
@@ -14,6 +15,7 @@ import type {
   LaunchOptions,
   NodeRun,
   PRDiscussion,
+  PRSnapshot,
   PullRequest,
   Result,
   RunRequest,
@@ -26,11 +28,13 @@ import type { Hono } from "hono";
 import { websocket } from "hono/bun";
 
 // A git host that knows only these pull requests, found by their link, and writes nothing. Its
-// discussion, for any pull request, is what readDiscussion returns when it is given.
+// discussion, for any pull request, is what readDiscussion returns when it is given, and watching
+// one gives its snapshot.
 export const fakePullRequests = (
   prs: readonly PullRequest[],
   name: IPullRequests["name"] = "github",
   readDiscussion?: () => PRDiscussion,
+  snapshots: readonly PRSnapshot[] = [],
 ): IPullRequests => {
   const refuse = async () => ({ ok: false as const, error: "the fake host writes nothing" });
   const view = async (pr: string): Promise<Result<PullRequest>> => {
@@ -51,6 +55,14 @@ export const fakePullRequests = (
     post: refuse,
     setResolved: refuse,
     checks: async () => ({ ok: true, value: [] }),
+    readCheck: refuse,
+    watch: async (pr) => {
+      const found = snapshots.find((item) => item.url === pr);
+      return found === undefined
+        ? { ok: false, error: `no pull request ${pr}` }
+        : { ok: true, value: found };
+    },
+    hasPermission: refuse,
     status: async (pr) => {
       const found = await view(pr);
       if (!found.ok) return found;
@@ -183,6 +195,14 @@ export const seedState = (runDir: string, nodeRuns: Readonly<Record<string, Node
   eventHandlers: {},
   subscribers: {},
 });
+
+// What blocks a run whose step pr-update waits on its pull request.
+export const MERGE_WAIT = {
+  reason: "trigger",
+  node: "pr-update",
+  since: "2026-01-01T00:05:00.000Z",
+  details: { trigger: "pull-request", nodeRunId: "nr-wait" },
+} as const satisfies Blocker;
 
 type SeededUser = Readonly<{
   name: string;

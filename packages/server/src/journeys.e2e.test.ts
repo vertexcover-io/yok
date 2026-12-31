@@ -17,7 +17,15 @@ import { runDirOf } from "@yok/sdk";
 import { appendRunEvent } from "@yok/sdk/internal";
 import type { Locator, Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
-import { fakePullRequests, git, gitOrigin, seedUser, writeTree } from "./fake-host.ts";
+import {
+  fakePullRequests,
+  git,
+  gitOrigin,
+  type HeadlessCall,
+  MERGE_WAIT,
+  seedUser,
+  writeTree,
+} from "./fake-host.ts";
 import {
   addTestProject,
   addTestRun,
@@ -50,6 +58,7 @@ import {
   reconnecting,
   runPage,
   runsPage,
+  savedChanges,
   sessionsTab,
   settingsPage,
 } from "./test-pages.ts";
@@ -1572,10 +1581,19 @@ describe("a run's page", () => {
     JOURNEY_MS,
   );
 
+  // The headless call, which takes a comment that says Rename for a change request.
+  const sortComments: HeadlessCall = async ({ prompt }) => {
+    const said = prompt.includes("Rename")
+      ? { status: "requested", text: "" }
+      : { status: "answered", text: "Yes." };
+    const answers = (prompt.match(/^c\d+/gm) ?? []).map((id) => ({ id, ...said }));
+    return { ok: true, sessionId: "s-question", output: JSON.stringify({ answers }) };
+  };
+
   test(
-    "SC23: the agent panel keeps its words and place on every tab, answers during and after the run, and says why it is off",
+    "SC23: the agent panel keeps its words and place on every tab, answers during and after the run, takes a change on a run that waits for its merge, and takes questions on a run that asks none",
     async () => {
-      const app = await start();
+      const app = await start({ answer: sortComments });
       const cwd = await addTestProject(app, "shop");
       // the terminal's own script comes from a CDN, which this journey does not need
       await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
@@ -1644,6 +1662,27 @@ describe("a run's page", () => {
       await agentPanel.card("Did it ship?").filter({ hasText: "Yes." }).waitFor();
       expect((await asked("Did it ship?"))?.artifactId).toBeNull();
 
+      const review = await addTestRun(app, {
+        name: "in-review",
+        project: "shop",
+        cwd,
+        live: false,
+        state: { status: "blocked", blockers: [MERGE_WAIT] },
+      });
+      await runPage.open(app.origin, review.id);
+      await runPage.status().filter({ hasText: "Waiting for merge" }).waitFor();
+      await agentPanel.ask("Is it safe to merge?");
+      await agentPanel.card("Is it safe to merge?").filter({ hasText: "Yes." }).waitFor();
+      await agentPanel.ask("Rename total to sum");
+      const change = agentPanel.card("Rename total to sum");
+      await change.filter({ hasText: "Not started" }).waitFor();
+      await change.filter({ hasText: "Press Start when you're ready." }).waitFor();
+      await expectPage(runPage.status()).toHaveText("Waiting for merge");
+      const done = { status: "changed", text: "Renamed in abc1234." } as const;
+      await app.storage.comments.reply(review.id, "c2", done);
+      await change.filter({ hasText: "Renamed in abc1234." }).waitFor();
+      await expectPage(agentPanel.header("Rename total to sum")).toContainText("Changed");
+
       await addTestRun(app, {
         name: "nightly",
         project: "shop",
@@ -1659,10 +1698,183 @@ describe("a run's page", () => {
       await runPage.open(app.origin, "r-nightly");
       // this run has no session whose cost is known
       await runPage.fact("Cost").filter({ hasText: "Not available" }).waitFor();
-      await agentPanel.note().filter({ hasText: "interaction policy is off" }).waitFor();
-      await expectPage(agentPanel.box()).toBeDisabled();
-      await expectPage(agentPanel.send()).toBeDisabled();
       await expectPage(runPage.fact("Asks questions")).toHaveText("No");
+      await expectPage(agentPanel.note()).toHaveText("");
+      await agentPanel.ask("Is it nearly done?");
+    },
+    JOURNEY_MS,
+  );
+
+  const addRunWaitingForMerge = async (app: TestApp): Promise<WorkflowRun> =>
+    addTestRun(app, {
+      name: "in-review",
+      project: "shop",
+      cwd: await addTestProject(app, "shop"),
+      live: false,
+      state: { status: "blocked", blockers: [MERGE_WAIT] },
+      files: { "artifacts/design.md": DESIGN },
+    });
+
+  test(
+    "a question written under an earlier approval, on a run that waits for its merge, is answered",
+    async () => {
+      const app = await start({ answer: sortComments });
+      const run = await addRunWaitingForMerge(app);
+      const { id: artifactId } = await app.storage.artifacts.ensureForPath(
+        run.id,
+        "artifacts/design.md",
+      );
+      const approval = {
+        artifactId,
+        audience: "agent",
+        kind: "approve",
+        text: "Approved",
+      } as const;
+      await app.storage.comments.add(run.id, [approval], { runState: "running" });
+      const thanks = { status: "answered", text: "Going on." } as const;
+      await app.storage.comments.reply(run.id, "c1", thanks);
+
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      await agentPanel.replies("Approved").click();
+      await agentPanel.reply("Approved", "Are prices rounded?");
+      await agentPanel.card("Approved").filter({ hasText: "Yes." }).waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a second comment on a run that waits for its merge is on its way while the first is answered, and its card does not say the agent is away",
+    async () => {
+      const first = Promise.withResolvers<void>();
+      const app = await start({
+        answer: async (request) => {
+          await first.promise;
+          return sortComments(request);
+        },
+      });
+      const run = await addRunWaitingForMerge(app);
+      await runPage.open(app.origin, run.id);
+      await agentPanel.ask("Is it safe to merge?");
+      await agentPanel
+        .card("Is it safe to merge?")
+        .filter({ hasText: "Waiting for a reply" })
+        .waitFor();
+      await agentPanel.ask("And tomorrow?");
+      await expectPage(agentPanel.card("And tomorrow?")).toContainText("Sending");
+      await expectPage(agentPanel.card("And tomorrow?")).not.toContainText("the agent is away");
+      first.resolve();
+      await agentPanel.card("And tomorrow?").filter({ hasText: "Yes." }).waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "changes asked for on a run that waits for its merge collect in a list, one can be removed, and Start starts the rest; one asked for before the agent came back by itself waits until it is done",
+    async () => {
+      const app = await start({ answer: sortComments });
+      const run = await addRunWaitingForMerge(app);
+      await runPage.open(app.origin, run.id);
+      await expectPage(agentPanel.use()).toHaveText(
+        "Ask a question or request a change. Changes wait until you press Start.",
+      );
+      await expectPage(savedChanges.self()).toBeHidden();
+
+      const asked = ["Rename total to sum", "Rename the test", "Rename the file"];
+      for (const words of asked) {
+        await agentPanel.ask(words);
+        await agentPanel.card(words).filter({ hasText: "Not started" }).waitFor();
+      }
+      await agentPanel.ask("Is it safe to merge?");
+      await agentPanel.card("Is it safe to merge?").filter({ hasText: "Yes." }).waitFor();
+      await expectPage(savedChanges.title()).toHaveText("3 changes ready to start");
+      await expectPage(savedChanges.words()).toHaveText(asked);
+
+      // on this 720-pixel-high window the list neither hides its rows nor the comments over it
+      expect(await savedChanges.rowsInView()).toBeGreaterThanOrEqual(2);
+      expect((await agentPanel.list().boundingBox())?.height ?? 0).toBeGreaterThan(130);
+      await agentPanel.scrollTo(0);
+      await agentPanel.ask("Rename the folder");
+      await expectPage(savedChanges.title()).toHaveText("4 changes ready to start");
+      await expectPage(notices.notice("Rename")).toHaveCount(0);
+      await savedChanges.remove("Rename the folder");
+      await savedChanges.remove("Rename the test");
+      await expectPage(savedChanges.words()).toHaveText(["Rename total to sum", "Rename the file"]);
+      await savedChanges.start().click();
+      await notices.notice("2 changes started. The agent is coming back.").waitFor();
+      await expectPage(savedChanges.self()).toBeHidden();
+      await expectPage(agentPanel.card("Rename the file")).toContainText("Change requested");
+      // nothing was answered: past the time in which the page gathers answers, no notice says so
+      await page.waitForTimeout(1500);
+      await expectPage(notices.notice("Rename")).toHaveCount(0);
+      await expectPage(notices.notice("questions")).toHaveCount(0);
+      const started = (await app.storage.runs.readEvents(run.id)).filter(
+        ({ type }) => type === "artifact.comment.started",
+      );
+      expect(started.map(({ payload }) => payload)).toEqual([
+        { requests: ["request c1 0", "request c3 0"] },
+      ]);
+
+      const woken = await addTestRun(app, {
+        name: "woken",
+        project: "shop",
+        cwd: run.cwd,
+        live: true,
+      });
+      const folder = { artifactId: null, audience: "agent", kind: "global" } as const;
+      await app.storage.comments.add(woken.id, [{ ...folder, text: "Rename the folder" }], {
+        runState: "running",
+      });
+      const saved = { status: "requested", text: "Added to the list." } as const;
+      await app.storage.comments.reply(woken.id, "c1", saved);
+      await runPage.open(app.origin, woken.id);
+      await expectPage(agentPanel.use()).toHaveText(
+        "The agent is working. It will see your message right away.",
+      );
+      await expectPage(savedChanges.words()).toHaveText(["Rename the folder"]);
+      await expectPage(savedChanges.note()).toHaveText(
+        "You can start these when the agent is done.",
+      );
+      await expectPage(savedChanges.start()).toBeDisabled();
+
+      await askQuestion(app, woken, {
+        toolUseId: "tu1",
+        questions: [{ question: "Keep the name?", options: ["Yes", "No"] }],
+      });
+      await expectPage(agentPanel.use()).toHaveText(
+        "The agent asked you a question. It sees your message after you answer.",
+      );
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a saved change is listed by what its last message asks, opens the document it is on, and an error of Start goes once the list changes",
+    async () => {
+      const app = await start({ answer: sortComments });
+      const run = await addRunWaitingForMerge(app);
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      await agentPanel.ask("Is total the right name?");
+      const card = agentPanel.card("Is total the right name?");
+      await card.filter({ hasText: "Yes." }).waitFor();
+      await agentPanel.reply("Is total the right name?", "Rename it to sum");
+      const row = "Rename it to sum (after: Is total the right name?)";
+      await expectPage(savedChanges.words()).toHaveText([row]);
+
+      await runPage.openTab("Overview");
+      await expectPage(card).toBeHidden();
+      await savedChanges.words().click();
+      await card.waitFor();
+      expect(new URL(page.url()).hash).toBe("#artifacts/design.md");
+
+      const refusal = "The list changed. Check it, then press Start again.";
+      await page.route("**/changes/start", (route) =>
+        route.fulfill({ status: 409, body: refusal }),
+      );
+      await savedChanges.start().click();
+      await expectPage(savedChanges.error()).toHaveText(refusal);
+      await agentPanel.ask("Rename the file");
+      await expectPage(savedChanges.title()).toHaveText("2 changes ready to start");
+      await expectPage(savedChanges.error()).toBeHidden();
     },
     JOURNEY_MS,
   );

@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, inArray, type SQL } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { type Comment, CommentSchema, isOpen } from "../comments.ts";
 import type { Result } from "../contracts.ts";
 import type { CommentAuthor, ICommentRepository, StoredDraft } from "../repositories.ts";
@@ -188,7 +188,11 @@ export const commentRepository = (db: Db): ICommentRepository => ({
       .where(
         and(
           eq(tables.comments.audience, "agent"),
-          inArray(tables.comments.status, ["sent", "delivered"]),
+          or(
+            inArray(tables.comments.status, ["sent", "delivered"]),
+            // resolving a change request takes it back
+            and(eq(tables.comments.status, "requested"), isNull(tables.comments.resolvedAt)),
+          ),
         ),
       )
       .all()

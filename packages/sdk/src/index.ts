@@ -175,6 +175,7 @@ export {
   PreToolUseCalledEvent,
   type ProcessRecord,
   ProcessRecordSchema,
+  PullRequestItemSchema,
   QuestionAnsweredEvent,
   QuestionAskedEvent,
   QuestionSubmittedEvent,
@@ -274,6 +275,7 @@ export {
   stopRunningOnSignal,
 } from "./process.ts";
 export {
+  answerComment,
   type BitbucketRepo,
   bitbucketAccount,
   bitbucketStatusError,
@@ -290,10 +292,12 @@ export {
   openGitHost,
   openGitHostForUrl,
   type PRCheck,
+  type PRCheckReport,
   type PRComment,
   PRCommentSchema,
   type PRDiscussion,
   PRDiscussionSchema,
+  type PRSnapshot,
   type PRStatus,
   type PrEdit,
   type PullRequest,

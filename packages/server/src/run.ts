@@ -12,6 +12,7 @@ import {
   locateWorkflow,
   orchestrateArgv,
   pickNotifier,
+  type ResumeReport,
   reopenCancelledRun,
   resolveWorkflowInputs,
   retryFailedSteps,
@@ -27,6 +28,7 @@ import {
   type IAgentProvider,
   type IGit,
   type ILogger,
+  type IPullRequests,
   type IStorage,
   type ITerminalHost,
   type JsonObject,
@@ -100,7 +102,11 @@ export type RunDeps = Readonly<{
   checkCheckout: CheckCheckout;
 }>;
 
-export type GitDeps = Readonly<{ git: IGit }>;
+export type GitDeps = Readonly<{
+  git: IGit;
+  // env is laid over the server's own env for the gh commands this host runs
+  gitHost: (cwd: string, env?: Record<string, string>) => Promise<Result<IPullRequests>>;
+}>;
 
 // The run routes read session logs; the trigger and chat code that share RunDeps never do.
 export type SessionDeps = Readonly<{ sessions: ISessionStore }>;
@@ -182,18 +188,18 @@ const threadEnv = (
         ...(thread.user === undefined ? {} : { SLACK_MEMBER_ID: thread.user }),
       };
 
-type LaunchReply = Readonly<{
-  run: WorkflowRun;
-  attach: readonly string[];
-  view: string;
-  // the doctor rows that warned; the run started anyway
-  warnings: readonly DoctorRow[];
-  // set only for a start from a chat thread: whether the run's updates reply in it
-  threaded?: boolean;
-}>;
+type RelaunchReply = Readonly<{ run: WorkflowRun; attach: readonly string[]; view: string }>;
+
+type LaunchReply = RelaunchReply &
+  Readonly<{
+    // the doctor rows that warned; the run started anyway
+    warnings: readonly DoctorRow[];
+    // set only for a start from a chat thread: whether the run's updates reply in it
+    threaded?: boolean;
+  }>;
 export type LaunchError = Readonly<{
-  status: 400 | 409 | 422 | 502;
-  code: "bad-request" | "conflict" | "not-found" | "agent-failed" | "git-failed";
+  status: 400 | 403 | 404 | 409 | 422 | 502;
+  code: "bad-request" | "forbidden" | "not-found" | "conflict" | "agent-failed" | "git-failed";
   message: string;
   details?: JsonValue;
 }>;
@@ -443,6 +449,11 @@ export const startProjectRun = async (
   );
 };
 
+export const refusalResponse = (
+  c: Context<{ Variables: Vars }>,
+  { status, code, message, details }: LaunchError,
+) => errorResponse(c, status, code, message, details);
+
 // Only a project on GitHub pushes with its starter's GitHub login.
 const isOnGitHub = async (deps: RunDeps, body: StartRunBody): Promise<boolean> => {
   const project = await pickProject(deps.storage, deps.home, body.project);
@@ -465,12 +476,15 @@ const startConflictFix = async (
   start: () => ReturnType<typeof startCheckedRun>,
 ) => {
   const key = pullRequestKey(pr);
-  if (startingFixes.has(key)) return conflict(c, "a run on this pull request is already starting");
+  if (startingFixes.has(key)) {
+    return errorResponse(c, 409, "conflict", "a run on this pull request is already starting");
+  }
   startingFixes.add(key);
   try {
     const going = findGoingFix(await listRunSummaries(deps.storage, deps.host), pr);
     if (going === undefined) return await start();
-    return conflict(c, `run ${going.name ?? going.id} already works on this pull request`);
+    const message = `run ${going.name ?? going.id} already works on this pull request`;
+    return errorResponse(c, 409, "conflict", message);
   } finally {
     startingFixes.delete(key);
   }
@@ -510,10 +524,7 @@ const startCheckedRun = async (
     source,
     ...(user === undefined ? {} : { user }),
   });
-  if (!launched.ok) {
-    const { status, code, message, details } = launched.error;
-    return errorResponse(c, status, code, message, details);
-  }
+  if (!launched.ok) return refusalResponse(c, launched.error);
   return c.json({ ...launched.value, ...(note === null ? {} : { note }) }, 201);
 };
 
@@ -537,21 +548,22 @@ const runProjectDoctor = async (
   return c.json({ report }, 200);
 };
 
-const conflict = (c: Context<{ Variables: Vars }>, message: string) =>
-  errorResponse(c, 409, "conflict", message);
+export const conflict = (message: string): Result<never, LaunchError> =>
+  refused(409, "conflict", message);
+
+export const noSuchRun = (id: string): Result<never, LaunchError> =>
+  refused(404, "not-found", `no run with id ${id}`);
 
 // A resume marks a stopped run running before its pane exists, so for that moment the pane
 // cannot tell a delete, a stop or another resume to keep out; holding the run's lock does.
 const lockedRuns = new Set<string>();
 
-const withRunLock = async <R>(
-  c: Context<{ Variables: Vars }>,
+export const withRunLock = async <T>(
   id: string,
-  work: () => Promise<R>,
-) => {
+  work: () => Promise<Result<T, LaunchError>>,
+): Promise<Result<T, LaunchError>> => {
   if (lockedRuns.has(id)) {
     return conflict(
-      c,
       `run ${id} is busy with another resume, retry, stop or delete; try again in a moment`,
     );
   }
@@ -620,10 +632,19 @@ const checkRelaunch = async (
   return env.ok ? env : refused(400, "bad-request", env.error);
 };
 
-// Brings back a run whose agent session is gone, finished or not: the last linked session
-// continues on the model the run was on, in a tmux session under the run's old name. A finished
-// run's resumed session stays open as a chat. The doctor runs after the guards; a retry then
-// reopens a failed run's failed steps, before the launch.
+// A relaunch launches with the owner's GitHub token, so only the owner may ask for one.
+export const refuseOtherOwner = async (
+  deps: RunDeps,
+  id: string,
+  callerId: string | undefined,
+): Promise<Result<never, LaunchError> | undefined> => {
+  const run = await deps.storage.runs.findRun(id);
+  if (callerId === undefined || run?.user === undefined || run.user === callerId) return undefined;
+  const owner = (await deps.storage.users.find(run.user))?.name ?? "another person";
+  const message = `run ${run.name ?? id} belongs to ${owner}; only ${owner} can resume, retry or finish it`;
+  return refused(403, "forbidden", message);
+};
+
 const relaunchRun = async (
   c: Context<{ Variables: Vars }>,
   deps: RunDeps,
@@ -632,39 +653,45 @@ const relaunchRun = async (
 ) => {
   const found = await findRunId(deps, body.run);
   if (!found.ok) return errorResponse(c, 404, "not-found", found.error);
-  return withRunLock(c, found.value, () => relaunchFoundRun(c, deps, found.value, retry));
+  const id = found.value;
+  const relaunched = await withRunLock(
+    id,
+    async () =>
+      (await refuseOtherOwner(deps, id, c.get("caller")?.userId)) ??
+      relaunchFoundRun(deps, c.get("log"), id, retry),
+  );
+  return relaunched.ok ? c.json(relaunched.value, 200) : refusalResponse(c, relaunched.error);
 };
 
-const relaunchFoundRun = async (
-  c: Context<{ Variables: Vars }>,
+// Brings back a run whose agent session is gone, finished or not: the last linked session
+// continues on the model the run was on, in a tmux session under the run's old name. A finished
+// run's resumed session stays open as a chat. The doctor runs after the guards; a retry then
+// reopens a failed run's failed steps, before the launch. The caller holds the run's lock. A
+// person's resume or retry is checked against the run's owner first; waking a waiting run is not:
+// any signed-in person may ask it for a change (ADR 0064).
+export const relaunchFoundRun = async (
   deps: RunDeps,
+  serverLog: ILogger,
   id: string,
   retry?: Readonly<{ answered: boolean }>,
-) => {
-  const log = c.get("log").child({ component: "runs", runId: id });
+): Promise<Result<RelaunchReply, LaunchError>> => {
+  const log = serverLog.child({ component: "runs", runId: id });
   const run = await deps.storage.runs.findRun(id);
-  if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
-  // A relaunch launches with the owner's GitHub token, so only the owner may ask for one.
-  const caller = c.get("caller");
-  if (caller !== undefined && run.user !== undefined && run.user !== caller.userId) {
-    const owner = (await deps.storage.users.find(run.user))?.name ?? "another person";
-    const message = `run ${run.name ?? id} belongs to ${owner}; only ${owner} can resume or retry it`;
-    return errorResponse(c, 403, "forbidden", message);
-  }
+  if (run === undefined) return noSuchRun(id);
   const linked = workflowSessions(run.sessions).at(-1);
   if (run.name === null || run.terminal === null || linked === undefined) {
-    return conflict(c, `run ${id} never started its agent session; start it again with yok run`);
+    return conflict(`run ${id} never started its agent session; start it again with yok run`);
   }
   const runDir = runDirOf(run.cwd, run.name);
   const state = await readStateOrNull(deps.storage, id);
-  if (state === null) return conflict(c, `run ${run.name} has no readable state`);
+  if (state === null) return conflict(`run ${run.name} has no readable state`);
   const stillAlive = `run ${run.name} still has its agent session; use yok attach ${run.name}`;
-  if (await isAgentAlive(run, deps.host)) return conflict(c, stillAlive);
+  if (await isAgentAlive(run, deps.host)) return conflict(stillAlive);
   const events = await deps.storage.runs.readEvents(id);
   const session = lastStartedSession(events) ?? linked;
   const agent = WorkflowAgentSchema.safeParse(session.agent);
   if (!agent.success) {
-    return conflict(c, `run ${run.name} ran on ${session.agent}, which yok cannot resume`);
+    return conflict(`run ${run.name} ran on ${session.agent}, which yok cannot resume`);
   }
 
   const { removed, held } = await clearDeadSwitchLocks(runDir, state, events);
@@ -672,7 +699,6 @@ const relaunchFoundRun = async (
   // A live helper would take the resumed session's SessionStart as its own switch's.
   if (held.length > 0) {
     return conflict(
-      c,
       `run ${run.name} is still switching its model or context; try again in a minute`,
     );
   }
@@ -688,12 +714,11 @@ const relaunchFoundRun = async (
     agent.data,
   );
   if (!checked.ok) {
-    const { status, code, message, details } = checked.error;
-    log.info({ err: message }, "run not relaunched: its checks failed");
-    return errorResponse(c, status, code, message, details);
+    log.info({ err: checked.error.message }, "run not relaunched: its checks failed");
+    return checked;
   }
   // The doctor takes seconds, in which another resume or retry of this run may have launched.
-  if (await isAgentAlive(run, deps.host)) return conflict(c, stillAlive);
+  if (await isAgentAlive(run, deps.host)) return conflict(stillAlive);
 
   if (retry !== undefined) {
     const reopened = await retryFailedSteps(
@@ -701,12 +726,12 @@ const relaunchFoundRun = async (
       { id, cwd: run.cwd, name: run.name },
       retry.answered,
     );
-    if (!reopened.ok) return conflict(c, reopened.error);
+    if (!reopened.ok) return conflict(reopened.error);
     forgetFinishedRun(runDir);
   }
   if (retry === undefined && state.status === "cancelled") {
     const reopened = await reopenCancelledRun(deps.storage, { id, cwd: run.cwd, name: run.name });
-    if (!reopened.ok) return conflict(c, reopened.error);
+    if (!reopened.ok) return conflict(reopened.error);
     forgetFinishedRun(runDir);
   }
 
@@ -744,7 +769,7 @@ const relaunchFoundRun = async (
       retry === undefined
         ? ""
         : `; its failed steps are reopened, so yok resume ${run.name} starts it`;
-    return errorResponse(c, 502, "agent-failed", `${String(launched.error)}${reopened}`);
+    return refused(502, "agent-failed", `${String(launched.error)}${reopened}`);
   }
   log.info(
     {
@@ -757,10 +782,10 @@ const relaunchFoundRun = async (
   );
   // Comments posted while the session was down; delivery waits until the agent is ready for them.
   void scheduleDelivery(id, { ...deps, log });
-  return c.json(
-    { run, attach: [...launched.value.terminal.attachCommand()], view: viewUrl(deps, id) },
-    200,
-  );
+  return {
+    ok: true,
+    value: { run, attach: [...launched.value.terminal.attachCommand()], view: viewUrl(deps, id) },
+  };
 };
 
 const RUNS_A_PAGE = 20;
@@ -785,48 +810,51 @@ const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: R
 
 // yok rm: a run still going keeps everything, so its agent never loses its folder mid-step.
 const removeRun = async (
-  c: Context<{ Variables: Vars }>,
   deps: RunDeps & SessionDeps,
+  log: ILogger,
   id: string,
-) => {
+): Promise<Result<Readonly<{ removed: string }>, LaunchError>> => {
   const run = await deps.storage.runs.findRun(id);
-  if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
+  if (run === undefined) return noSuchRun(id);
   if (await holdsCheckout(deps.storage, run, deps.host)) {
     const named = run.name ?? id;
-    return conflict(c, `run ${named} is still going; stop it first with yok stop ${named}`);
+    return conflict(`run ${named} is still going; stop it first with yok stop ${named}`);
   }
   await deleteRun(deps.storage, run, deps.host, deps.sessions);
-  c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run removed");
-  return c.json({ removed: id }, 200);
+  log.child({ component: "runs", runId: id }).info({ name: run.name }, "run removed");
+  return { ok: true, value: { removed: id } };
 };
 
 // yok stop: the pane goes first, so the agent writes nothing once the run is cancelled.
-const stopRun = async (c: Context<{ Variables: Vars }>, deps: RunDeps, id: string) => {
+const stopRun = async (
+  deps: RunDeps,
+  log: ILogger,
+  id: string,
+): Promise<Result<Readonly<{ stopped: string }> & ResumeReport, LaunchError>> => {
   const run = await deps.storage.runs.findRun(id);
-  if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
+  if (run === undefined) return noSuchRun(id);
   if (run.terminal === null) {
     const named = run.name ?? id;
     return conflict(
-      c,
       `run ${named} has not started its agent session yet; nothing to stop, delete it with yok rm ${named}`,
     );
   }
   // A run with no name never reached yok orchestrate init, so it has no state.
   const state = run.name === null ? null : await readStateOrNull(deps.storage, id);
   if (state !== null && !isRunLive(state.status)) {
-    return conflict(c, `run ${run.name} is ${state.status}; only a run still going can be stopped`);
+    return conflict(`run ${run.name} is ${state.status}; only a run still going can be stopped`);
   }
   const pane = deps.host.find(run.terminal);
   if (await pane.isAlive()) await pane.kill();
   // Nothing to cancel without a state: the pane is ended, so the run can now be deleted.
   if (state === null || run.name === null) {
-    c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
-    return c.json({ stopped: id, interrupted: [] }, 200);
+    log.child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
+    return { ok: true, value: { stopped: id, interrupted: [] } };
   }
   const stopped = await cancelRun(deps.storage, { id, cwd: run.cwd, name: run.name });
-  if (!stopped.ok) return conflict(c, stopped.error);
-  c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
-  return c.json({ stopped: id, interrupted: stopped.value.interrupted }, 200);
+  if (!stopped.ok) return conflict(stopped.error);
+  log.child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
+  return { ok: true, value: { stopped: id, interrupted: stopped.value.interrupted } };
 };
 
 // Mounted at /runs by app.ts. Chained, so each route's input and output types reach ApiType.
@@ -874,12 +902,16 @@ export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps & GitHubCalls) =
       }
       return c.json(detail, 200);
     })
-    .post("/:id/stop", (c) =>
-      withRunLock(c, c.req.param("id"), () => stopRun(c, deps, c.req.param("id"))),
-    )
-    .delete("/:id", (c) =>
-      withRunLock(c, c.req.param("id"), () => removeRun(c, deps, c.req.param("id"))),
-    );
+    .post("/:id/stop", async (c) => {
+      const id = c.req.param("id");
+      const stopped = await withRunLock(id, () => stopRun(deps, c.get("log"), id));
+      return stopped.ok ? c.json(stopped.value, 200) : refusalResponse(c, stopped.error);
+    })
+    .delete("/:id", async (c) => {
+      const id = c.req.param("id");
+      const removed = await withRunLock(id, () => removeRun(deps, c.get("log"), id));
+      return removed.ok ? c.json(removed.value, 200) : refusalResponse(c, removed.error);
+    });
 
 // Mounted at /doctor by app.ts.
 export const doctorRoutes = (deps: RunDeps) =>

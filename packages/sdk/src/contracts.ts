@@ -110,6 +110,10 @@ export const AskedQuestionSchema = z.strictObject({
 });
 export type AskedQuestion = z.infer<typeof AskedQuestionSchema>;
 
+// What can end a wait from outside the run's session.
+export const TriggerKindSchema = z.enum(["pull-request"]);
+export type TriggerKind = z.infer<typeof TriggerKindSchema>;
+
 export const AnsweredQuestionSchema = z.strictObject({
   question: NonEmptyStringSchema,
   answer: z.string(),
@@ -159,6 +163,11 @@ export const BlockerSchema = z.discriminatedUnion("reason", [
     ...blockerFields,
     reason: z.literal("api-error"),
     details: z.strictObject({ error: NonEmptyStringSchema, resumeAt: z.iso.datetime() }),
+  }),
+  z.strictObject({
+    ...blockerFields,
+    reason: z.literal("trigger"),
+    details: z.strictObject({ trigger: TriggerKindSchema, nodeRunId: NonEmptyStringSchema }),
   }),
   z.strictObject({
     ...blockerFields,

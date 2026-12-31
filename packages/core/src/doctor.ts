@@ -269,7 +269,12 @@ export const checkSqlite = (found: string): Outcome => {
   return checked.ok ? ok(`SQLite ${found}`) : fail(checked.error);
 };
 
-const PR_STAGES: ReadonlySet<string> = new Set(["visual-pr", "pr-triage", "pr-reply"]);
+const PR_STAGES: ReadonlySet<string> = new Set([
+  "visual-pr",
+  "pr-triage",
+  "pr-update-triage",
+  "pr-reply",
+]);
 
 // Whether any node, inside every container and included workflow too, runs a PR stage.
 const hasPrStep = (nodes: readonly PlanNode[]): boolean =>

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type EmitInput,
   type Event,
   type IStorage,
   type JsonValue,
@@ -519,6 +520,55 @@ describe("on a blocked run", () => {
     expect(state?.blockers).toMatchObject([
       { reason: "approval", details: { nodeRunId: "design-1", file: "artifacts/design.md" } },
     ]);
+  });
+
+  test("SC9004: a run waiting on its pull request stays blocked through the agent's Bash call, and runs again once the wait step is interrupted", async () => {
+    const { cwd, run, deps, events } = await runBlockedBy();
+    const wait = { nodeId: "pr-update", nodeRunId: "wait-1", source: "workflow" };
+    const parents = ["merge-loop"];
+    const append = async (input: EmitInput) => {
+      const appended = await appendRunEvent(deps.storage, run, input);
+      if (!appended.ok) throw new Error(appended.error);
+      return appended.value.state;
+    };
+    await append({
+      type: "workflow.node.started",
+      source: "workflow",
+      nodeId: "merge-loop",
+      nodeRunId: "loop-1",
+      payload: { nodeType: "loop" },
+    });
+    await append({
+      ...wait,
+      type: "workflow.node.started",
+      payload: { nodeType: "wait", parents },
+    });
+    await append({
+      ...wait,
+      type: "workflow.trigger.waiting",
+      payload: { trigger: "pull-request", checkEveryMs: 1, waitAfterCommentMs: 0, parents },
+    });
+
+    await runPreToolUse(use(cwd, shell("bun test"), { toolName: "Bash" }), recordResumed, deps);
+
+    expect(await resumedEvents(events)).toEqual([]);
+    const waiting = await readState(run, deps.storage);
+    expect(waiting?.status).toBe("blocked");
+    expect(waiting?.blockers).toMatchObject([
+      {
+        reason: "trigger",
+        node: "merge-loop.pr-update",
+        details: { trigger: "pull-request", nodeRunId: "wait-1" },
+      },
+    ]);
+
+    const ended = await append({
+      ...wait,
+      type: "workflow.node.interrupted",
+      payload: { nodeType: "wait", attempts: 1, parents },
+    });
+    expect(ended?.status).toBe("running");
+    expect(ended?.blockers).toEqual([]);
   });
 
   test("SC143: recordResumed allows a Write on a running run and appends nothing", async () => {

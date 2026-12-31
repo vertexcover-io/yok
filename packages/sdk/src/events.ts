@@ -37,6 +37,7 @@ import {
   type State,
   type TierModel,
   TierModelSchema,
+  TriggerKindSchema,
 } from "./contracts.ts";
 import { PoliciesSchema } from "./policies.ts";
 import type { EventHandler, EventHandlers } from "./state.ts";
@@ -149,6 +150,7 @@ export const StopReasonSchema = z.enum([
   "context-node",
   "model-switch",
   "awaiting-approval",
+  "trigger-wait",
   "background-task",
 ]);
 export type StopReason = z.infer<typeof StopReasonSchema>;
@@ -357,17 +359,19 @@ export const AgentInputUnreachableEvent = z.object({
   }),
 });
 
+// A step waits on someone outside the session, so its end clears these and the agent's work does not.
+const STEP_BLOCKERS: ReadonlySet<Blocker["reason"]> = new Set(["approval", "trigger"]);
+export const isStepBlocker = (reason: Blocker["reason"]): boolean => STEP_BLOCKERS.has(reason);
+
 // The agent is working again after a block of this reason; tool is the call that showed it.
 export const AgentResumedEvent = z.object({
   payload: z.strictObject({
     agent: AgentTypeSchema,
     sessionId: NonEmptyStringSchema,
-    // An approval waits on the person while the agent works on their comments, so the agent's
-    // work never closes it.
     reason: z.enum(
       BlockerSchema.options
         .map((option) => option.shape.reason.value)
-        .filter((reason) => reason !== "approval"),
+        .filter((reason) => !isStepBlocker(reason)),
     ),
     tool: NonEmptyStringSchema,
     // The one question call that is over; without it every blocker of the reason is.
@@ -382,6 +386,80 @@ export const WorkflowBlockedEvent = z.object({
     stage: NonEmptyStringSchema,
     missing: z.array(NonEmptyStringSchema).min(1),
   }),
+});
+
+// A wait step waits on its trigger with the session closed; the settings say how the server checks it.
+export const TriggerWaitingEvent = nodeEvent(
+  z.strictObject({
+    ...placement,
+    trigger: TriggerKindSchema,
+    checkEveryMs: z.int().positive(),
+    waitAfterCommentMs: z.int().nonnegative(),
+  }),
+);
+
+// What a waiting run is woken for, one item each. The id is built from what the host or the run's page
+// shows, so the same failure, comment, conflict or request is never sent twice, and a new push,
+// re-run or follow-up is new.
+const pullRequestItemFields = {
+  id: NonEmptyStringSchema,
+  pr: z.url(),
+  url: z.url().nullable(),
+};
+export const PullRequestItemSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    ...pullRequestItemFields,
+    type: z.literal("check"),
+    name: NonEmptyStringSchema,
+    commit: NonEmptyStringSchema,
+    // failures in a row, this one included
+    failures: z.int().positive(),
+    // at every third failure in a row
+    stuck: z.boolean(),
+  }),
+  z.strictObject({
+    ...pullRequestItemFields,
+    type: z.literal("conflict"),
+    base: NonEmptyStringSchema,
+  }),
+  z.strictObject({
+    ...pullRequestItemFields,
+    type: z.literal("comment"),
+    author: NonEmptyStringSchema,
+    bot: z.boolean(),
+    body: z.string(),
+    path: z.string().nullable(),
+    line: z.int().nullable(),
+  }),
+  // a change a person asked for on the run's page, which is on none of the pull requests
+  z.strictObject({
+    id: NonEmptyStringSchema,
+    type: z.literal("request"),
+    // the page comment's id, which the run's reply names
+    comment: NonEmptyStringSchema,
+    // where the comment is, and its thread up to the request
+    body: NonEmptyStringSchema,
+  }),
+]);
+export type PullRequestItem = z.infer<typeof PullRequestItemSchema>;
+
+const PullRequestStateSchema = z.enum(["open", "merged", "closed", "none"]);
+export const PullRequestUpdateSchema = z.strictObject({
+  // open while any is open; merged when none is and at least one merged; else closed
+  state: PullRequestStateSchema,
+  prs: z.array(z.strictObject({ url: z.url(), state: PullRequestStateSchema.exclude(["none"]) })),
+  items: z.array(PullRequestItemSchema),
+  // set when a person said how it ended, instead of GitHub; user is their yok user, if any
+  setBy: z.strictObject({ user: z.string().nullable() }).exactOptional(),
+});
+export type PullRequestUpdate = z.infer<typeof PullRequestUpdateSchema>;
+
+// What ended the wait; its payload becomes the wait step's output.
+export const TriggerFiredEvent = nodeEvent(PullRequestUpdateSchema);
+
+// A check that had failed passes now, so its failures are counted afresh. It wakes nothing.
+export const TriggerCheckPassedEvent = z.object({
+  payload: z.strictObject({ pr: z.url(), name: NonEmptyStringSchema }),
 });
 
 // The notifier opened the run's conversation; its later posts reply in this thread. A run started
@@ -491,6 +569,10 @@ const StepReportSchema = z.strictObject({
   error: z.strictObject({ kind: z.string(), message: z.string() }).optional(),
 });
 export type StepReport = z.infer<typeof StepReportSchema>;
+// exec may also leave its step open, waiting on a trigger.
+export const ExecReportSchema = StepReportSchema.extend({
+  status: z.enum([...StepReportSchema.shape.status.options, "waiting"]),
+});
 
 // A call of orchestrate next, exec or done: what it was called with, and the reply it printed, or
 // the error it failed with. The run's state takes nothing from them.
@@ -503,7 +585,7 @@ const OrchestrateResumeEvent = callEvent(z.strictObject({}), z.json());
 const OrchestrateRetryEvent = callEvent(z.strictObject({ answered: z.boolean() }), z.json());
 const OrchestrateExecEvent = callEvent(
   z.strictObject({ nodeRunId: NonEmptyStringSchema }),
-  reportOrError,
+  z.union([ExecReportSchema, reportOrError]),
 );
 const OutputOutcomeSchema = z.strictObject({
   output: z.string(),
@@ -560,7 +642,16 @@ const RepoAnchorSchema = CodeLinesAnchorSchema.pick({ repo: true }).extend({
 });
 export const CommentAnchorSchema = z.union([...DraftAnchorSchema.options, RepoAnchorSchema]);
 
-export const CommentStatusSchema = z.enum(["sent", "delivered", "answered", "changed", "declined"]);
+// requested: it asks a waiting run for a change, which the run has still to answer.
+export const CommentStatusSchema = z.enum([
+  "sent",
+  "delivered",
+  "requested",
+  "answered",
+  "changed",
+  "declined",
+]);
+// what the run's own agent may give one
 export const AgentStatusSchema = CommentStatusSchema.extract(["answered", "changed", "declined"]);
 
 export const CommentFieldsSchema = z.strictObject({
@@ -652,10 +743,19 @@ const CommentRepliedEvent = z.object({
     ...commentEventFields,
   }),
 });
-const CommentResolvedEvent = z.object({
+export const CommentResolvedEvent = z.object({
   payload: z.strictObject({
     id: NonEmptyStringSchema,
     resolved: z.boolean(),
+    userId: NonEmptyStringSchema.optional(),
+  }),
+});
+
+// A person pressed Start on these requests: "request c1 0" is the change comment c1's first message
+// asks for. Until then a waiting run does nothing about one.
+export const RequestsStartedEvent = z.object({
+  payload: z.strictObject({
+    requests: z.array(NonEmptyStringSchema).min(1),
     userId: NonEmptyStringSchema.optional(),
   }),
 });
@@ -716,6 +816,9 @@ const QuestionAllowedEvent = z.object({ payload: QuestionGateSchema });
 const ArtifactUpdatedEvent = z.object({ payload: ArtifactUpdateSchema });
 
 export const EVENT_SCHEMAS = {
+  "workflow.trigger.waiting": TriggerWaitingEvent,
+  "workflow.trigger.fired": TriggerFiredEvent,
+  "workflow.trigger.check-passed": TriggerCheckPassedEvent,
   "workflow.started": WorkflowStartedEvent,
   "workflow.completed": WorkflowEndedEvent,
   "workflow.failed": WorkflowEndedEvent,
@@ -775,6 +878,7 @@ export const EVENT_SCHEMAS = {
   "artifact.comment.delivered": CommentDeliveredEvent,
   "artifact.comment.replied": CommentRepliedEvent,
   "artifact.comment.resolved": CommentResolvedEvent,
+  "artifact.comment.started": RequestsStartedEvent,
   "artifact.approval.requested": ApprovalEvent,
   "artifact.approval.granted": ApprovalEvent,
   "policy.applied": PolicyAppliedEvent,
@@ -1190,23 +1294,42 @@ const onPolicyApplied: EventHandler = (state, event) => {
   return { ...state, autoApproved: [...approved, path] };
 };
 
-const onApprovalRequested: EventHandler = (state, event) => {
-  const parsed = ApprovalEvent.safeParse(event);
-  if (!parsed.success) return state;
-  const { nodeId, nodeRunId, payload } = parsed.data;
-  const parents = payload.parents ?? [];
+type StepRef = Readonly<{ parents: readonly string[]; nodeId: string; nodeRunId: string }>;
+
+// Only the node's current run can wait, so an event of a run it replaced is refused.
+const checkCurrentRun = (state: State, { parents, nodeId, nodeRunId }: StepRef): State => {
   const confirm = (current: NodeRun | undefined): NodeRun => {
     if (current?.nodeRunId !== nodeRunId) {
       throw new Error(`${nodeId}: ${nodeRunId} is not its current run`);
     }
     return current;
   };
-  const checked = { ...state, nodeRuns: updateNode(state.nodeRuns, parents, nodeId, confirm) };
-  return block(checked, {
+  return { ...state, nodeRuns: updateNode(state.nodeRuns, parents, nodeId, confirm) };
+};
+
+const onApprovalRequested: EventHandler = (state, event) => {
+  const parsed = ApprovalEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { nodeId, nodeRunId, payload } = parsed.data;
+  const parents = payload.parents ?? [];
+  return block(checkCurrentRun(state, { parents, nodeId, nodeRunId }), {
     reason: "approval",
     node: nodePath(parents, nodeId),
     since: event.ts,
     details: { nodeRunId, file: payload.path },
+  });
+};
+
+const onTriggerWaiting: EventHandler = (state, event) => {
+  const parsed = TriggerWaitingEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { nodeId, nodeRunId, payload } = parsed.data;
+  const parents = payload.parents ?? [];
+  return block(checkCurrentRun(state, { parents, nodeId, nodeRunId }), {
+    reason: "trigger",
+    node: nodePath(parents, nodeId),
+    since: event.ts,
+    details: { trigger: payload.trigger, nodeRunId },
   });
 };
 
@@ -1293,7 +1416,7 @@ const endWaitsAt = (state: State, path: string): State =>
   dropBlockers(
     state,
     (b) =>
-      b.reason === "approval" && (b.node === path || (b.node?.startsWith(`${path}.`) ?? false)),
+      isStepBlocker(b.reason) && (b.node === path || (b.node?.startsWith(`${path}.`) ?? false)),
   );
 
 type ApprovalBlocker = Extract<Blocker, { reason: "approval" }>;
@@ -1304,6 +1427,11 @@ export const listApprovals = (state: State): readonly ApprovalBlocker[] =>
 
 export const findApproval = (state: State, nodeRunId: string): ApprovalBlocker | undefined =>
   listApprovals(state).find((b) => b.details.nodeRunId === nodeRunId);
+
+type TriggerBlocker = Extract<Blocker, { reason: "trigger" }>;
+
+export const findTriggerWait = (state: State): TriggerBlocker | undefined =>
+  state.blockers.find((b): b is TriggerBlocker => b.reason === "trigger");
 
 const onQuestionAsked: EventHandler = (state, event) => {
   const parsed = QuestionAskedEvent.safeParse(event);
@@ -1471,6 +1599,7 @@ export const builtInHandlers: EventHandlers = {
   "notification.thread.started": onThreadStarted,
   "custom.state.updated": onCustomStateUpdated,
   "artifact.comment.added": onCommentAdded,
+  "workflow.trigger.waiting": onTriggerWaiting,
   "artifact.approval.requested": onApprovalRequested,
   "artifact.approval.granted": onApprovalGranted,
   "policy.applied": onPolicyApplied,

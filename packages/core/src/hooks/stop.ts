@@ -21,6 +21,7 @@ import {
   appendRunEvent,
   findApproval,
   findRunningLeaf,
+  findTriggerWait,
   foldModelSwitch,
   isRunLive,
   type ModelSwitch,
@@ -59,7 +60,12 @@ export const finishedBySession = (events: readonly Event[], sessionId: string): 
   return started === undefined || started.seq < finish.seq;
 };
 
-// The last step of the stop that ends the run's finishing turn: it kills the run's terminal, and
+// The session ends with this turn: it finished the run, or the run now waits on a trigger.
+const isLastTurn = (state: State, events: readonly Event[], sessionId: string): boolean =>
+  findTriggerWait(state) !== undefined ||
+  (!isRunLive(state.status) && finishedBySession(events, sessionId));
+
+// The last step of the stop that ends the session's last turn: it kills the run's terminal, and
 // with it the agent and this hook, so nothing may come after it. Nothing waits for the agent: the
 // turn is over, and whatever is on screen after it, a dialog included, goes with the terminal. The
 // kill is the one every agent provider's stop does.
@@ -111,7 +117,7 @@ export type StopDecision =
   | Readonly<{
       reason: Extract<
         StopReason,
-        "run-finished" | "user-chat" | "max-blocks-reached" | "background-task"
+        "run-finished" | "trigger-wait" | "user-chat" | "max-blocks-reached" | "background-task"
       >;
       blockStreak: number;
     }>
@@ -128,7 +134,7 @@ export type StopDecision =
     }>;
 
 type Position =
-  | Readonly<{ kind: "finished" }>
+  | Readonly<{ kind: "session-over"; reason: "run-finished" | "trigger-wait" }>
   | Readonly<{ kind: "open-node"; leaf: ActiveLeaf }>
   | Readonly<{ kind: "between-nodes" }>;
 
@@ -227,7 +233,8 @@ const unansweredStopMessage = (
 };
 
 const positionOf = (state: State): Position => {
-  if (!isRunLive(state.status)) return { kind: "finished" };
+  if (!isRunLive(state.status)) return { kind: "session-over", reason: "run-finished" };
+  if (findTriggerWait(state) !== undefined) return { kind: "session-over", reason: "trigger-wait" };
   const leaf = findActiveLeaf(state.nodeRuns);
   return leaf === undefined ? { kind: "between-nodes" } : { kind: "open-node", leaf };
 };
@@ -245,7 +252,7 @@ export const decideStop = ({
 }: StopCheck): StopDecision => {
   const prior = priorBlocks(state, progressSinceCheck);
   const position = positionOf(state);
-  if (position.kind === "finished") return { reason: "run-finished", blockStreak: prior };
+  if (position.kind === "session-over") return { reason: position.reason, blockStreak: prior };
   // A context node's work starts once the turn is over, so the stop is the cue, not a lapse.
   if (position.kind === "open-node" && position.leaf.nodeType === "context") {
     return { reason: "context-node", blockStreak: prior, nodeRunId: position.leaf.nodeRunId };
@@ -462,7 +469,7 @@ export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<Hoo
       const payload = { agent: input.agent, sessionId: input.sessionId };
       await recordRunEvent(run, { type: "agent.stuck", payload }, deps);
     }
-    if (decision.reason === "run-finished" && finishedBySession(events, input.sessionId)) {
+    if (isLastTurn(state, events, input.sessionId)) {
       await closeRunTerminal(run, input.agent, deps);
     }
     return replyOf(decision);
@@ -540,11 +547,8 @@ const runLearnOffer = async (input: StopInput, deps: HookDeps): Promise<HookRepl
       const payload = { policy: "interaction", effect: "learn-offer-closed" };
       await recordRunEvent(run, { type: "policy.applied", payload }, deps);
     }
-    // The stop that ends the run's finishing turn closes its session, so an offer there would be
-    // cut off.
-    if (!isRunLive(state.status) && finishedBySession(events, input.sessionId)) {
-      return ALLOW;
-    }
+    // The stop that ends the last turn closes the session, so an offer there would be cut off.
+    if (isLastTurn(state, events, input.sessionId)) return ALLOW;
     const offer = decideLearnOffer(events, entries);
     if (offer.kind === "allow") return ALLOW;
     const stored = await appendRunEvent(deps.storage, run, {

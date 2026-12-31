@@ -1,12 +1,12 @@
 import * as z from "zod";
-import { type JsonValue, NonEmptyStringSchema } from "./contracts.ts";
+import { type Event, type JsonValue, NonEmptyStringSchema } from "./contracts.ts";
 import {
-  type AgentStatusSchema,
   type Anchor,
   CommentAnchorSchema,
   CommentDraftSchema,
   CommentStatusSchema,
   type EmitInput,
+  TriggerFiredEvent,
 } from "./events.ts";
 import type { SessionRef } from "./registry.ts";
 
@@ -47,7 +47,10 @@ export const ImportedCommentSchema = CommentSchema.omit({
 }).extend({ file: NonEmptyStringSchema });
 export type ImportedComment = z.infer<typeof ImportedCommentSchema>;
 
-export type AgentReply = Readonly<{ status: z.infer<typeof AgentStatusSchema>; text: string }>;
+export type AgentReply = Readonly<{
+  status: Exclude<Comment["status"], "sent" | "delivered">;
+  text: string;
+}>;
 
 export const isOpen = (comment: Comment): boolean =>
   comment.status === "sent" || comment.status === "delivered";
@@ -141,15 +144,22 @@ export const deliveryMessage = (comments: readonly Comment[], runName: string): 
     `Reply to each: yok orchestrate comments reply --run ${runName} --id ID --status answered|changed|declined --text -`,
   ].join("\n");
 
-// What the question agent is sent: each question with every later message on its thread, so a new
-// session still has the whole conversation. Its rules are in its system prompt.
-const threadBlock = (c: Comment): string =>
-  [firstBlock(c), ...c.thread.slice(1).map((entry) => `  ${entry.by}: ${entry.text}`)].join("\n");
-
-export const questionMessage = (comments: readonly Comment[]): string =>
+// A comment with every later message on its thread, for a reader that has not seen the conversation.
+export const describeThread = (c: Comment): string =>
   [
-    `[question] ${comments.length} question${comments.length === 1 ? "" : "s"} from the run's page; reply to each by its id:`,
-    ...[...comments].sort(byPlace).map(threadBlock),
+    firstBlock(c),
+    ...c.thread.slice(1).map((entry) => `  ${entry.by}: ${entry.text.replaceAll("\n", "\n    ")}`),
+  ].join("\n");
+
+// What the headless call is sent. Its rules are in its system prompt; the statuses it may give are
+// here too, since a chat it resumes may have begun when others were allowed.
+export const questionMessage = (
+  comments: readonly Comment[],
+  statuses: readonly AgentReply["status"][],
+): string =>
+  [
+    `[question] ${comments.length} comment${comments.length === 1 ? "" : "s"} from the run's page; reply to each by its id, with the status ${statuses.join(" or ")}:`,
+    ...[...comments].sort(byPlace).map(describeThread),
   ].join("\n");
 
 // JSON.stringify drops the optional fields a comment leaves undefined, which a payload may not hold.
@@ -201,6 +211,34 @@ export const commentRepliedEvent = (
       ...toYokFields(comment, sessions),
     }),
   };
+};
+
+// What yok adds to the reply under a change that is saved: when it becomes one, and when the run's
+// own agent only answered a question on it.
+export const SAVED_REPLY = "Added to the list. Press Start when you're ready.";
+export const STILL_SAVED_REPLY = "The change is still on the list.";
+
+const RepliedStatus = z.object({
+  id: z.string(),
+  by: z.string(),
+  status: z.string().optional(),
+});
+
+// The comments that ask for a change the run was not sent: the agent's last word on them, by the
+// log, is that they do. A question on one since says nothing against it.
+export const findSavedComments = (events: readonly Event[]): ReadonlySet<string> => {
+  const latest = new Map(
+    events.flatMap((event): readonly (readonly [string, string | undefined])[] => {
+      if (event.type === "artifact.comment.replied") {
+        const { id, by, status } = RepliedStatus.parse(event.payload);
+        return by === "agent" ? [[id, status]] : [];
+      }
+      if (event.type !== "workflow.trigger.fired") return [];
+      const { items } = TriggerFiredEvent.parse(event).payload;
+      return items.flatMap((item) => (item.type === "request" ? [[item.comment, "sent"]] : []));
+    }),
+  );
+  return new Set([...latest].flatMap(([id, status]) => (status === "requested" ? [id] : [])));
 };
 
 export const commentResolvedEvent = (comment: Comment, userId: string | undefined): EmitInput => ({

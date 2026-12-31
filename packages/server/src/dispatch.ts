@@ -10,6 +10,7 @@ import {
   doctorReply,
   fireLine,
   fireTable,
+  nameRunStatus,
   projectTable,
   type Reply,
   runsReply,
@@ -319,7 +320,7 @@ const showRun = async (args: Args, _thread: ChatThread, deps: DispatchDeps) => {
   return {
     text: [
       `*\`${run.id}\`* · ${run.name ?? "unnamed"} · \`${run.workflow}\``,
-      `*Status* ${run.status} · *Step* ${step}`,
+      `*Status* ${nameRunStatus(run)} · *Step* ${step}`,
       `*Blocked* ${blocked} · *PR* ${run.pr ?? "-"}`,
       `${deps.publicOrigin}/runs/${run.id}`,
     ].join("\n"),
@@ -487,10 +488,12 @@ const helpText = (): string =>
 
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-// Slack sends a link as <url> or <url|label>, and &, < and > as entities.
+// Slack sends a link as <url> or <url|label>, also inside a word or a quoted text, and &, < and >
+// as entities.
 const plainWord = (token: string): string =>
   token
     .replace(/^<([^|>]+)(?:\|[^>]*)?>$/, "$1")
+    .replace(/<(https?:[^|>]+)(?:\|[^>]*)?>/g, "$1")
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");

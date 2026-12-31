@@ -138,7 +138,7 @@ export const runStepLeaf = async (
 ): Promise<NodeRecord> => {
   const { cwd, path, scriptDir } = options;
   if (node.type === "wait") {
-    await Bun.sleep(node.durationMs);
+    if (node.durationMs !== undefined) await Bun.sleep(node.durationMs);
     return { path, type: node.type, status: "completed", output: input, attempts: 1 };
   }
   try {

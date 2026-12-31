@@ -8,7 +8,6 @@ import type {
   PRComment,
   PRDiscussion,
   PullRequest,
-  Result,
 } from "@yok/sdk";
 import { emitRunEvent, MergeMethodSchema, NewThreadSchema, pullRequestRepo } from "@yok/sdk";
 import { appendRunEvent, type PullRequestCommits, personEnv } from "@yok/sdk/internal";
@@ -28,12 +27,12 @@ import {
   runGit,
   type StoredPullRequest,
 } from "./pull-request-rows.ts";
+import type { GitDeps } from "./run.ts";
 import { logEvent, type ViewerDeps } from "./viewer.ts";
 
 export type PullRequestDeps = ViewerDeps &
+  Pick<GitDeps, "gitHost"> &
   Readonly<{
-    // env is laid over the server's own env for the gh commands this host runs
-    gitHost: (cwd: string, env?: Record<string, string>) => Promise<Result<IPullRequests>>;
     // SERVER_DOMAIN was set when the server started: posts go out only as the signed-in person
     gated: boolean;
   }>;

@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { errorResponse, type Vars } from "./api.ts";
 import type { GitHubCalls } from "./identity.ts";
+import { pullRequestStateRoutes } from "./pr-watch.ts";
 import { type ProjectDeps, projectRoutes } from "./projects.ts";
 import { doctorRoutes, runRoutes } from "./run.ts";
 import { terminalRoutes } from "./terminal.ts";
@@ -81,6 +82,7 @@ export const createApi = (deps: ApiDeps) =>
       return c.json({ revoked: true }, 200);
     })
     .route("/runs", runRoutes(deps))
+    .route("/runs", pullRequestStateRoutes(deps))
     .route("/runs", terminalRoutes(deps))
     .route("/projects", projectRoutes(deps))
     .route("/triggers", triggerRoutes(deps))
