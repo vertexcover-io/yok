@@ -432,6 +432,8 @@ export const PullRequestUpdateSchema = z.strictObject({
   state: PullRequestStateSchema,
   prs: z.array(z.strictObject({ url: z.url(), state: PullRequestStateSchema.exclude(["none"]) })),
   items: z.array(PullRequestItemSchema),
+  // set when a person said how it ended, instead of GitHub; user is their yok user, if any
+  setBy: z.strictObject({ user: z.string().nullable() }).exactOptional(),
 });
 export type PullRequestUpdate = z.infer<typeof PullRequestUpdateSchema>;
 

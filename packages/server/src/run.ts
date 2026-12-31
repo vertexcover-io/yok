@@ -449,7 +449,7 @@ export const startProjectRun = async (
   );
 };
 
-const refusalResponse = (
+export const refusalResponse = (
   c: Context<{ Variables: Vars }>,
   { status, code, message, details }: LaunchError,
 ) => errorResponse(c, status, code, message, details);
@@ -548,9 +548,10 @@ const runProjectDoctor = async (
   return c.json({ report }, 200);
 };
 
-const conflict = (message: string): Result<never, LaunchError> => refused(409, "conflict", message);
+export const conflict = (message: string): Result<never, LaunchError> =>
+  refused(409, "conflict", message);
 
-const noSuchRun = (id: string): Result<never, LaunchError> =>
+export const noSuchRun = (id: string): Result<never, LaunchError> =>
   refused(404, "not-found", `no run with id ${id}`);
 
 // A resume marks a stopped run running before its pane exists, so for that moment the pane
@@ -632,7 +633,7 @@ const checkRelaunch = async (
 };
 
 // A relaunch launches with the owner's GitHub token, so only the owner may ask for one.
-const refuseOtherOwner = async (
+export const refuseOtherOwner = async (
   deps: RunDeps,
   id: string,
   callerId: string | undefined,
@@ -640,7 +641,7 @@ const refuseOtherOwner = async (
   const run = await deps.storage.runs.findRun(id);
   if (callerId === undefined || run?.user === undefined || run.user === callerId) return undefined;
   const owner = (await deps.storage.users.find(run.user))?.name ?? "another person";
-  const message = `run ${run.name ?? id} belongs to ${owner}; only ${owner} can resume or retry it`;
+  const message = `run ${run.name ?? id} belongs to ${owner}; only ${owner} can resume, retry or finish it`;
   return refused(403, "forbidden", message);
 };
 

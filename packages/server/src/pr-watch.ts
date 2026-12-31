@@ -1,3 +1,4 @@
+import { zValidator } from "@hono/zod-validator";
 import {
   cancelRun,
   finishTriggerWait,
@@ -12,6 +13,7 @@ import type {
   ILogger,
   IPullRequests,
   PRSnapshot,
+  Result,
   RunRef,
   State,
   WorkflowRun,
@@ -26,8 +28,22 @@ import {
   TriggerFiredEvent,
   TriggerWaitingEvent,
 } from "@yok/sdk/internal";
+import { Hono } from "hono";
+import * as z from "zod";
+import type { Vars } from "./api.ts";
 import { isAgentAlive } from "./delivery.ts";
-import { type GitDeps, type RunDeps, relaunchFoundRun, withRunLock } from "./run.ts";
+import { refuseBody } from "./projects.ts";
+import {
+  conflict,
+  type GitDeps,
+  type LaunchError,
+  noSuchRun,
+  type RunDeps,
+  refusalResponse,
+  refuseOtherOwner,
+  relaunchFoundRun,
+  withRunLock,
+} from "./run.ts";
 
 export type WatchDeps = RunDeps & GitDeps & Readonly<{ log: ILogger; now: () => Date }>;
 
@@ -312,23 +328,33 @@ const isStillWaiting = async (
 };
 
 // Ends the step before the session opens: a session opened first would interrupt the wait and
-// start it again.
+// start it again. The caller holds the run's lock and has seen that it still waits.
 const endWait = async (
   run: WorkflowRun & RunRef,
   nodeRunId: string,
   update: PullRequestUpdate,
   deps: WatchDeps,
+): Promise<Result<unknown, LaunchError>> => {
+  if (update.state === "closed") {
+    unwrap(await storeFiredUpdate(deps.storage, run, nodeRunId, update));
+    unwrap(await cancelRun(deps.storage, run));
+    return { ok: true, value: null };
+  }
+  unwrap(await finishTriggerWait(deps.storage, run, nodeRunId, update));
+  return relaunchFoundRun(deps, deps.log, run.id);
+};
+
+const wakeRun = async (
+  run: WorkflowRun & RunRef,
+  nodeRunId: string,
+  update: PullRequestUpdate,
+  deps: WatchDeps,
 ): Promise<void> => {
-  const ended = await withRunLock<unknown>(run.id, async () => {
-    if (!(await isStillWaiting(run, nodeRunId, deps))) return { ok: true, value: null };
-    if (update.state === "closed") {
-      unwrap(await storeFiredUpdate(deps.storage, run, nodeRunId, update));
-      unwrap(await cancelRun(deps.storage, run));
-      return { ok: true, value: null };
-    }
-    unwrap(await finishTriggerWait(deps.storage, run, nodeRunId, update));
-    return relaunchFoundRun(deps, deps.log, run.id);
-  });
+  const ended = await withRunLock<unknown>(run.id, async () =>
+    (await isStillWaiting(run, nodeRunId, deps))
+      ? endWait(run, nodeRunId, update, deps)
+      : { ok: true, value: null },
+  );
   if (!ended.ok) {
     deps.log.error({ runId: run.id, err: ended.error.message }, "waiting run not woken");
   }
@@ -347,14 +373,14 @@ const checkWaitingRun = async (run: WorkflowRun, deps: WatchDeps): Promise<void>
   nextChecks.set(run.id, deps.now().getTime() + settings.checkEveryMs);
   // A server that stopped after deciding and before finishing left its answer stored.
   const stored = await readFiredUpdate(deps.storage, run.id, nodeRunId);
-  if (stored !== undefined) return endWait(waiting, nodeRunId, stored, deps);
+  if (stored !== undefined) return wakeRun(waiting, nodeRunId, stored, deps);
 
   const { update, passed } = await readDecision(run, state, events, settings, deps);
   for (const payload of passed) {
     const event = { type: CHECK_PASSED, source: "workflow", payload };
     unwrap(await appendRunEvent(deps.storage, waiting, event));
   }
-  if (update !== null) await endWait(waiting, nodeRunId, update, deps);
+  if (update !== null) await wakeRun(waiting, nodeRunId, update, deps);
 };
 
 // The runs whose check has not ended yet, by id. A slow one is left to finish.
@@ -379,3 +405,60 @@ export const checkWaitingRuns = async (deps: WatchDeps): Promise<void> => {
     }),
   );
 };
+
+const PullRequestStateBodySchema = z.strictObject({ state: z.enum(["merged", "closed"]) });
+type EndState = z.infer<typeof PullRequestStateBodySchema>["state"];
+
+// A person's word for how the pull requests of a waiting run ended, for work merged by hand, which
+// GitHub shows as closed, or a pull request yok cannot read. The caller holds the run's lock.
+const setPullRequestState = async (
+  id: string,
+  end: EndState,
+  user: string | null,
+  deps: WatchDeps,
+): Promise<Result<unknown, LaunchError>> => {
+  const run = await deps.storage.runs.findRun(id);
+  if (run === undefined) return noSuchRun(id);
+  const state = run.name === null ? null : await deps.storage.runs.readState(id);
+  const wait = state === null ? undefined : findTriggerWait(state);
+  if (state === null || wait === undefined || run.name === null) {
+    return conflict(`run ${run.name ?? id} does not wait for its pull request`);
+  }
+  if (await isAgentAlive(run, deps.host)) {
+    return conflict(`the agent of run ${run.name} is still closing; try again in a moment`);
+  }
+  const { nodeRunId } = wait.details;
+  const said: PullRequestUpdate = {
+    state: end,
+    prs: listRunPullRequests(state).map((url) => ({ url, state: end })),
+    items: [],
+    setBy: { user },
+  };
+  // what a server that stopped halfway had already stored stands
+  const update = (await readFiredUpdate(deps.storage, id, nodeRunId)) ?? said;
+  return endWait({ ...run, name: run.name }, nodeRunId, update, deps);
+};
+
+// Mounted at /runs by app.ts.
+export const pullRequestStateRoutes = (deps: Omit<WatchDeps, "log">) =>
+  new Hono<{ Variables: Vars }>().post(
+    "/:id/pull-request",
+    zValidator("json", PullRequestStateBodySchema, (result, c) =>
+      result.success ? undefined : refuseBody(c, result.error),
+    ),
+    async (c) => {
+      const id = c.req.param("id");
+      const caller = c.get("caller")?.userId;
+      const log = c.get("log");
+      const { state } = c.req.valid("json");
+      const set = await withRunLock<unknown>(
+        id,
+        async () =>
+          (await refuseOtherOwner(deps, id, caller)) ??
+          setPullRequestState(id, state, caller ?? null, { ...deps, log }),
+      );
+      if (!set.ok) return refusalResponse(c, set.error);
+      log.child({ component: "runs", runId: id }).info({ state }, "pull request state set by hand");
+      return c.json({ run: id, state }, 200);
+    },
+  );

@@ -876,6 +876,12 @@ describe("stop and delete in a browser", () => {
     }),
   });
 
+  const STUCK = {
+    reason: "stuck",
+    node: "one",
+    since: MERGE_WAIT.since,
+    details: { message: null },
+  } as const;
   const waitingRun: Seeded = { id: "r1", name: "demo", status: "blocked", blockers: [MERGE_WAIT] };
 
   test("SC9008: a run waiting on its pull request with no session reads Waiting for merge on the runs page and its own page, and the Blocked tab counts it", async () => {
@@ -889,6 +895,51 @@ describe("stop and delete in a browser", () => {
     await openRun(env, "r1");
     await expectPage(page.locator("#runStatus")).toHaveText("Waiting for merge");
     await expectPage(page.locator("#nowText")).toContainText("merge its pull request");
+  }, 30000);
+
+  test("a run waiting on its pull request offers to mark it merged or closed: a refusal shows its reason, a yes sends the choice, and any other blocked run has no such buttons", async () => {
+    const asked: string[] = [];
+    const sent: unknown[] = [];
+    const answers = [
+      {
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: { code: "conflict", message: "run demo does not wait for its pull request" },
+        }),
+      },
+      {
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ run: "r1", state: "closed" }),
+      },
+    ];
+    page.on("dialog", (dialog) => {
+      asked.push(dialog.message());
+      void dialog.accept();
+    });
+    await page.route("**/api/runs/r1/pull-request", (route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill(answers[sent.length - 1]);
+    });
+    const env = await start(
+      [waitingRun, { ...waitingRun, id: "r2", name: "asks", blockers: [STUCK] }],
+      ["r2"],
+    );
+
+    await openRun(env, "r1");
+    await page.getByRole("button", { name: "Mark as merged" }).click();
+    await page
+      .locator("#relaunchErrorText", { hasText: "does not wait for its pull request" })
+      .waitFor();
+    await page.getByRole("button", { name: "Mark as closed" }).click();
+    await page.locator(".notice", { hasText: "Marked as closed" }).waitFor();
+    expect(sent).toEqual([{ state: "merged" }, { state: "closed" }]);
+    expect(asked).toHaveLength(2);
+
+    await openRun(env, "r2");
+    await page.locator("#nowBox").waitFor();
+    await page.getByRole("button", { name: "Mark as merged" }).waitFor({ state: "hidden" });
   }, 30000);
 
   test("SC9047: the page of a run waiting on its pull request offers Stop and no Resume", async () => {
