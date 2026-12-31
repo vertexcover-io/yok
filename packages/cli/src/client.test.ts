@@ -2,12 +2,14 @@ import { afterAll, afterEach, describe, expect, mock, spyOn, test } from "bun:te
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as sdk from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { VERSION } from "@yok/sdk/internal";
 import {
   checkRemoteFlag,
   checkServerUrl,
   connect,
+  ensureServer,
   isCurrentServer,
   runBlocked,
   shouldOpenBrowser,
@@ -183,6 +185,19 @@ const refusingServer = () =>
             { status: 401 },
           ),
   });
+
+test("a server started from inside a run's session does not take over that run's id", async () => {
+  const home = mkdtempSync(join(tmpdir(), "yok-client-"));
+  homes.push(home);
+  const spawn = spyOn(sdk, "spawnDetached").mockImplementation(() => {
+    throw new Error("not started");
+  });
+
+  await expect(ensureServer(home)).rejects.toThrow("not started");
+
+  const env = spawn.mock.calls[0]?.[2].env ?? {};
+  expect(Object.entries(env)).toContainEqual(["YOK_RUN_ID", undefined]);
+});
 
 describe("a 401 from a gated server", () => {
   test("SC28 (CLI): a plain local command is told to run yok login and use --remote", async () => {
