@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { type Browser, chromium, type Page, type Route } from "playwright";
 import {
   arrangePanel,
@@ -334,11 +334,14 @@ describe("a card drawn in a browser", () => {
   // answers every post the card makes.
   const openCardPage = async (post: (route: Route) => Promise<void>): Promise<Page> => {
     const page = await chrome.newPage();
-    const bundle = await Bun.file(join(import.meta.dir, "generated", "comment-card.js")).text();
     await page.route("http://card.test/**", (route) => {
       if (route.request().method() === "POST") return post(route);
-      return route.request().url().endsWith(".js")
-        ? route.fulfill({ contentType: "text/javascript", body: bundle })
+      const file = basename(route.request().url());
+      return file.endsWith(".js")
+        ? route.fulfill({
+            contentType: "text/javascript",
+            path: join(import.meta.dir, "generated", file),
+          })
         : route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" });
     });
     await page.goto("http://card.test/");

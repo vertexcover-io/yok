@@ -265,4 +265,13 @@ describe("renderHostMarkdown", () => {
     expect(html).not.toMatch(/<[a-z][^>]*\son\w+=/i);
     expect(html).not.toMatch(/srcset|yok:pr-reply|<script|<iframe/);
   });
+
+  test("a mermaid block in a git host's comment is marked as a diagram, as in any other comment, and a host's own <pre class> is not", () => {
+    const fence = "```mermaid\ngraph TD; A-->B\n```\n";
+    expect(renderHostMarkdown(fence)).toBe('<pre class="mermaid">graph TD; A--&gt;B\n</pre>\n');
+    expect(renderHostMarkdown('<pre class="mermaid">graph TD</pre>')).toBe("<pre>graph TD</pre>");
+    expect(renderHostMarkdown("```ts\nconst a = 1;\n```\n")).toContain(
+      '<code class="language-ts">',
+    );
+  });
 });

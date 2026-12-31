@@ -73,6 +73,17 @@ export const openPhone = async (): Promise<void> => {
   page = await openPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
 };
 
+// Answers the page's request for the diagram library with the repo's own copy.
+export const serveMermaid = async (): Promise<void> => {
+  await page.route("https://cdn.jsdelivr.net/**", (route) =>
+    route.fulfill({
+      path: join(import.meta.dir, "../../../node_modules/mermaid/dist/mermaid.min.js"),
+      contentType: "text/javascript",
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  );
+};
+
 // Called once at the top of a test file: one browser for the file, and every test gets its own
 // context, so no tab, storage or viewport leaks from one test into the next.
 export const openBrowser = (): void => {

@@ -207,15 +207,20 @@ markdown.renderer.rules.code_inline = (tokens, index, _options, env) => {
   return `<code data-path="${html(target.path)}"${at}>${html(content)}</code>`;
 };
 
+// The run page draws the diagram from this source.
+const markDiagram = (source: string, attributes = ""): string =>
+  `<pre class="mermaid"${attributes}>${markdown.utils.escapeHtml(source)}</pre>\n`;
+
+// A fence's first word names its language.
+const nameFence = (info: string): string | undefined => info.trim().split(/\s+/)[0];
+
 const defaultFence = markdown.renderer.rules.fence;
 markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
   const token = tokens[index];
   if (token === undefined || defaultFence === undefined) return "";
   const lines = token.map ? ` data-lines="${lineRange(token.map)}"` : "";
-  const lang = token.info.trim().split(/\s+/)[0];
-  if (lang === "mermaid") {
-    return `<pre class="mermaid"${lines}>${markdown.utils.escapeHtml(token.content)}</pre>\n`;
-  }
+  const lang = nameFence(token.info);
+  if (lang === "mermaid") return markDiagram(token.content, lines);
   if (lang === "diff") {
     const file = fileOf(tokens, index);
     const repo: RepoFiles = env.repo ?? NO_REPO;
@@ -345,6 +350,13 @@ hostMarkdown.renderer.rules.html_inline = (tokens, index) =>
   cleanHostHtml(tokens[index]?.content ?? "");
 hostMarkdown.renderer.rules.html_block = (tokens, index) =>
   cleanHostHtml(tokens[index]?.content ?? "");
+const defaultHostFence = hostMarkdown.renderer.rules.fence;
+hostMarkdown.renderer.rules.fence = (tokens, index, options, env, self) => {
+  const token = tokens[index];
+  if (token === undefined || defaultHostFence === undefined) return "";
+  if (nameFence(token.info) === "mermaid") return markDiagram(token.content);
+  return defaultHostFence(tokens, index, options, env, self);
+};
 
 export const renderHostMarkdown = (source: string): string => hostMarkdown.render(source);
 
