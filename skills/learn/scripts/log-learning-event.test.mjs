@@ -337,6 +337,8 @@ const logInRun = async (sessions, env = {}) => {
       CLAUDE_CONFIG_DIR: "/nowhere",
       YOK_HOME: home,
       YOK_RUN_ID: "r-1",
+      CLAUDE_CODE_SESSION_ID: "",
+      CODEX_THREAD_ID: "",
       ...env,
     },
   });
@@ -353,13 +355,30 @@ test("SC415: without a session id, the event goes under after-compact, the sessi
   assert.equal(existsSync(eventsFile(cwd, "first")), false);
 });
 
-test("SC416: without a session id, a run with no linked session and no run at all are both refused", async () => {
+test("SC416: without a session id, a run with no linked session is refused, and so is no run and no agent session", async () => {
   const none = await logInRun([]);
   assert.equal(none.ran.status, 1);
   assert.match(none.ran.stderr, /no agent session linked/);
   const outside = await logInRun([{ agent: "claude", sessionId: "s1" }], { YOK_RUN_ID: "" });
   assert.equal(outside.ran.status, 1);
-  assert.match(outside.ran.stderr, /learn works only in a yok run/);
+  assert.match(outside.ran.stderr, /no yok run and no agent session/);
+});
+
+for (const variable of ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]) {
+  test(`without a session id or a run, the event goes under the session in ${variable}`, async () => {
+    const { cwd, ran } = await logInRun([], { YOK_RUN_ID: "", [variable]: "current" });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(readEvents(eventsFile(cwd, "current")).length, 1);
+  });
+}
+
+test("a run id that names no run is refused, even in an agent session", async () => {
+  const { cwd, ran } = await logInRun([], {
+    YOK_RUN_ID: "gone",
+    CLAUDE_CODE_SESSION_ID: "current",
+  });
+  assert.equal(ran.status, 1);
+  assert.equal(existsSync(eventsFile(cwd, "current")), false);
 });
 
 test("buildEvent: generated fields win over the input's, snippets become message ids and eventId is a UUID", () => {

@@ -52,7 +52,7 @@ Inside a run's session (`yok attach RUN_NAME`, or `yok resume RUN_NAME` once it 
 /yok:learn use pnpm here, never npm
 ```
 
-In Codex it is `$learn`. With no rule after it, yok looks through what you said since the last time and proposes rules from that. It works only inside a yok run.
+In Codex it is `$learn`. With no rule after it, yok looks through what you said since the last time and proposes rules from that. Outside a yok run, it looks through the current session.
 
 ### Write one by hand
 

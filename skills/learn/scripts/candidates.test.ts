@@ -223,7 +223,11 @@ describe("listing a run", () => {
 });
 
 describe("choosing what to list", () => {
-  const saved = { YOK_HOME: process.env.YOK_HOME, YOK_RUN_ID: process.env.YOK_RUN_ID };
+  const saved = {
+    YOK_HOME: process.env.YOK_HOME,
+    YOK_RUN_ID: process.env.YOK_RUN_ID,
+    CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID,
+  };
   afterEach(() => {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
@@ -245,13 +249,36 @@ describe("choosing what to list", () => {
     expect(printed).not.toContain("before the pass");
   });
 
-  test("outside a run, says learn needs one and fails", async () => {
+  test("outside a run, lists everything said in the current Claude Code session and no other", async () => {
+    const { projectsDir } = fixture([], {
+      A: [agent(at(5), "Added the helper to src/utils."), user(at(6), "helpers go in src/lib")],
+      B: [user(at(7), "said in another session")],
+    });
     delete process.env.YOK_RUN_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = "A";
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const code = await main(["--projects", projectsDir]);
+    const printed = log.mock.calls.flat().join("\n");
+    log.mockRestore();
+    expect(code).toBe(0);
+    expect(printed).toContain("since the start");
+    expect(printed).toContain("session A");
+    expect(printed).toContain("Added the helper to src/utils.");
+    expect(printed).toContain("helpers go in src/lib");
+    expect(printed).not.toContain("said in another session");
+  });
+
+  test.each([
+    { given: "neither a run nor a Claude Code session", runId: "", sessionId: "" },
+    { given: "a run id that names no run, even in a session", runId: "gone", sessionId: "A" },
+  ])("fails with $given", async ({ runId, sessionId }) => {
+    process.env.YOK_HOME = mkdtempSync(join(tmpdir(), "learn-home-"));
+    process.env.YOK_RUN_ID = runId;
+    process.env.CLAUDE_CODE_SESSION_ID = sessionId;
+    const { projectsDir } = fixture([], { A: [user(at(6), "helpers go in src/lib")] });
     const error = spyOn(console, "error").mockImplementation(() => {});
-    const code = await main([]);
-    const printed = error.mock.calls.flat().join("\n");
+    const code = await main(["--projects", projectsDir]);
     error.mockRestore();
     expect(code).toBe(1);
-    expect(printed).toContain("learn works only in a yok run");
   });
 });

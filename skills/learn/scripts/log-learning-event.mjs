@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { readRunSessions, requireRun } from "@yok/sdk";
+import { pickRun, processEnv, readRunSessions } from "@yok/sdk";
 import { PLUGIN, readPlugin } from "./plugin.mjs";
 import { parseRecords } from "./transcript.mjs";
 
@@ -63,13 +63,17 @@ export const skillVersion = (manifestPath) => {
 };
 
 // The run's current session is the last one linked to it: yok links each session the run starts
-// and each one a context step replaces, for every agent.
-const currentRunSessionId = async () => {
-  const run = await requireRun({
-    env: process.env,
-    cwd: process.cwd(),
-  });
-  if (!run.ok) throw new Error(`learn works only in a yok run: ${run.error}`);
+// and each one a context step replaces, for every agent. Outside a run it is the one the agent
+// names in its environment.
+const currentSessionId = async () => {
+  const run = await pickRun({ cwd: process.cwd() });
+  if (!run.ok) throw new Error(run.error);
+  if (run.value === undefined) {
+    const { CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID } = processEnv();
+    const current = CLAUDE_CODE_SESSION_ID || CODEX_THREAD_ID;
+    if (!current) throw new Error("no yok run and no agent session: pass SESSION_ID");
+    return current;
+  }
   const sessionId = (await readRunSessions(run.value)).at(-1)?.sessionId;
   if (sessionId === undefined) throw new Error("the run has no agent session linked");
   return sessionId;
@@ -246,7 +250,7 @@ export const logEvent = (raw, sessionId, { env = process.env, cwd = process.cwd(
 // Node before 24.2 has no import.meta.main, so the file's own path decides there.
 export const main = async (argv) => {
   try {
-    const sessionId = argv[0] || (await currentRunSessionId());
+    const sessionId = argv[0] || (await currentSessionId());
     console.log(`logged to ${logEvent(readFileSync(0, "utf8"), sessionId)}`);
     return 0;
   } catch (error) {
