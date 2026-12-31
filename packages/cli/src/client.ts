@@ -358,9 +358,10 @@ export const ensureServer = async (
     const pid = spawnDetached(command, args, {
       cwd: home,
       // The server's env reaches every run's agent session, so a remote login set in this shell
-      // stays out of it.
+      // stays out of it. So does the run whose session this is: the server serves every run.
       env: {
         YOK_HOME: home,
+        YOK_RUN_ID: undefined,
         YOK_SERVER_URL: undefined,
         YOK_SERVER_TOKEN: undefined,
         YOK_SERVER_USER: undefined,
