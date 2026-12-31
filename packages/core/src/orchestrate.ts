@@ -57,6 +57,7 @@ import { currentTerminal, yokTerminalHost } from "./agents/tmux.ts";
 import { runAutoResume } from "./auto-resume.ts";
 import { runContextStep, runModelStep } from "./context-step.ts";
 import { findEnvRun } from "./hooks/common.ts";
+import { permissionRequestHandlers } from "./hooks/permission-request.ts";
 import { postToolUseHandlers } from "./hooks/post-tool-use.ts";
 import { preToolUseHandlers } from "./hooks/pre-tool-use.ts";
 import { sessionStartHandlers } from "./hooks/session-start.ts";
@@ -783,6 +784,12 @@ const hookCommand = () => {
     description: "Record what a tool call returned, such as the person's answers",
     handlers: postToolUseHandlers,
     answer: (adapter) => adapter.postToolUse,
+  });
+  addHookCommand(hook, {
+    name: "permission-request",
+    description: "Wait beside the agent's question for an answer sent to yok",
+    handlers: permissionRequestHandlers,
+    answer: (adapter) => adapter.permissionRequest,
   });
   return hook;
 };

@@ -181,7 +181,6 @@ const linkErrors = (): void => {
     refresh: nothing,
     step: (jump) => jump(),
     placeChanged: () => {},
-    pick: () => false,
   });
 };
 

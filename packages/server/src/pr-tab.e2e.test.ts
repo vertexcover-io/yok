@@ -24,7 +24,6 @@ import type { Caller } from "./identity.ts";
 import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.ts";
 import { openPullRequestHost } from "./server.ts";
 import {
-  barShown,
   becomes,
   bringIntoView,
   DESIGN,
@@ -32,12 +31,14 @@ import {
   expectPage,
   ORCHESTRATE,
   openBrowser,
+  openPhone,
   page,
   QUESTION_HOME,
   selectText,
   tempDir,
   until,
   waitFor,
+  wordsPlus,
 } from "./test-browser.ts";
 import { viewerRoutes } from "./viewer.ts";
 import { changesRoutes } from "./worktree-changes.ts";
@@ -1203,8 +1204,8 @@ describe("PR tab in a browser", () => {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.up();
-    await page.locator("#askQuote").waitFor();
-    await page.locator("#askText").fill("Why 5?");
+    await diffBox("src/new.ts").locator("[data-utility-button]").click();
+    await page.locator("#composerText").fill("Why 5?");
     await page.keyboard.press("ControlOrMeta+Enter");
 
     for (let i = 0; i < 50 && (await storage.comments.list("renamed")).length === 0; i++) {
@@ -1544,6 +1545,10 @@ if (args[0] === "pr" && args[1] === "merge") {
   save();
   process.exit(0);
 }
+if (args.some((arg) => arg.includes("mergeStateStatus"))) {
+  const { state: open, isDraft } = state.pr;
+  say({ state: open, isDraft, mergeStateStatus: isDraft ? "DRAFT" : "CLEAN", reviewDecision: "", statusCheckRollup: state.checks });
+}
 if (args.includes("statusCheckRollup")) say({ statusCheckRollup: state.checks });
 if (args[0] === "pr") {
   if (!args.includes("comments,reviews")) say(state.pr);
@@ -1811,17 +1816,23 @@ describe("posting on the PR tab in a browser", () => {
     return stop();
   });
 
+  // The threads read redraws every diff, which would drop a line selection made before it lands.
+  const threadsDrawnAfter = async (act: () => Promise<void>): Promise<void> => {
+    const threads = page.waitForResponse((res) => res.url().endsWith("/threads"));
+    await act();
+    await threads;
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  };
+
   const openTab = async (
     runId = "posting",
     tab: "description" | "code" = "code",
   ): Promise<void> => {
     await page.goto(`${origin}/runs/${runId}`);
-    // the threads read redraws every diff, which would drop a line selection made before it lands
-    const threads = page.waitForResponse((res) => res.url().endsWith("/threads"));
-    await page.locator("#tabPr").click();
-    await page.locator(`.pr-tab[data-tab="${tab}"]`).click();
-    await threads;
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    await threadsDrawnAfter(async () => {
+      await page.locator("#tabPr").click();
+      await page.locator(`.pr-tab[data-tab="${tab}"]`).click();
+    });
   };
 
   const aTs = () =>
@@ -1844,27 +1855,49 @@ describe("posting on the PR tab in a browser", () => {
   const composer = () => page.locator("#composer");
   const quote = () => page.locator("#composerQuote");
 
-  test("SC9311: a line's + opens the comment box for it, or for the lines picked by their numbers, and for the team it posts the words as typed against the head shown, marks the lines and lists the thread on the panel's Team side", async () => {
+  const pressPlus = () => aTs().locator("[data-utility-button]").click();
+  const pressPlusOf = async (line: number): Promise<void> => {
+    await bringIntoView(lineNumber(line));
+    await lineNumber(line).hover();
+    await pressPlus();
+  };
+  const pickedLines = () => aTs().locator("code[data-additions] [data-line][data-selected-line]");
+
+  test("SC3, SC9311: a line's + opens the comment box for it, or for all the lines picked by their numbers, which open nothing by themselves and carry over to no later comment, and for the team it posts the words as typed against the head shown, marks the lines and lists the thread on the panel's Team side", async () => {
     seedGitHub();
+    // room for the box under the line it is opened on
+    await page.setViewportSize({ width: 1280, height: 1100 });
     await openTab();
     await lineNumber(20).waitFor();
 
     // with nothing picked yet, a line's + offers that one line
-    await bringIntoView(lineNumber(19));
-    const one = await lineNumber(19).boundingBox();
-    if (one === null) throw new Error("line 19 is not on screen");
-    await page.mouse.move(one.x + one.width / 2, one.y + one.height / 2);
-    await aTs().locator("[data-utility-button]").click();
+    await pressPlusOf(19);
     await expectPage(quote()).toHaveText("src/a.ts, line 19");
     await page.keyboard.press("Escape");
     await expectPage(composer()).toHaveCount(0);
 
-    // picked lines are what the panel's box asks the agent about, and the + beside them takes them all
+    // picked lines open nothing by themselves, and the + beside them takes them all
+    const asksAbout = await page.locator("#askAnchor").textContent();
+    expect(asksAbout).toStartWith("alpha:");
     await dragLines(18, 20);
-    await page.locator("#askPlace", { hasText: "a.ts:18-20" }).waitFor();
+    await expectPage(pickedLines()).toHaveCount(3);
     await expectPage(composer()).toHaveCount(0);
-    await aTs().locator("[data-utility-button]").click();
+    await expectPage(page.locator("#askAnchor")).toHaveText(asksAbout ?? "");
+    await pressPlus();
     await expectPage(quote()).toHaveText("src/a.ts, lines 18–20");
+    await expectPage(pickedLines()).toHaveCount(3);
+
+    // once the box is closed, the + of another line takes that line alone
+    await page.locator("#composerCancel").click();
+    await expectPage(pickedLines()).toHaveCount(0);
+    await pressPlusOf(22);
+    await expectPage(quote()).toHaveText("src/a.ts, line 22");
+
+    // a pick made while the box is open stays marked as the box moves to it
+    await dragLines(18, 20);
+    await pressPlus();
+    await expectPage(quote()).toHaveText("src/a.ts, lines 18–20");
+    await expectPage(pickedLines()).toHaveCount(3);
     await toTeam();
     await expectPage(page.locator("#sendNowBtn")).toHaveText("Post on GitHub ⌘↵");
     await composer().locator("textarea").fill("Rename this");
@@ -1875,6 +1908,9 @@ describe("posting on the PR tab in a browser", () => {
     const listed = page.locator("#threadsPanel .card.team.focus", { hasText: "Rename this" });
     await listed.waitFor();
     await expectPage(listed.locator(".card-place")).toHaveText("src/a.ts:18-20");
+    await expectPage(pickedLines()).toHaveCount(0);
+    await pressPlusOf(22);
+    await expectPage(quote()).toHaveText("src/a.ts, line 22");
     const threadPosts = posts().filter((call) => call.args[1] === "repos/o/alpha/pulls/7/comments");
     expect(threadPosts).toHaveLength(1);
     expect(threadPosts[0]?.fields).toMatchObject({
@@ -1891,7 +1927,7 @@ describe("posting on the PR tab in a browser", () => {
     expect(new Set(reads.flatMap((call) => call.tokens))).toEqual(new Set([SERVER_GH]));
   }, 30000);
 
-  test("a drag over the code itself picks every line it passes, up or down, shows them in the ask box, and leaves the words selected to copy", async () => {
+  test("SC3: a drag over the code itself picks every line it passes, up or down, for the + to take, and leaves the words selected to copy, until a press with no drag", async () => {
     seedGitHub();
     await openTab();
     await lineNumber(20).waitFor();
@@ -1907,25 +1943,99 @@ describe("posting on the PR tab in a browser", () => {
       await page.mouse.move(end.x + 90, end.y + 10, { steps: 5 });
       await page.mouse.up();
     };
-    const asked = page.locator("#askQuote");
 
     await dragCode(18, 20);
-    await page.locator("#askPlace", { hasText: "a.ts:18-20" }).waitFor();
-    for (const name of ["line18", "line19", "line20"])
-      await asked.filter({ hasText: name }).waitFor();
-    await aTs().locator('[data-line="19"][data-selected-line]').first().waitFor();
+    await expectPage(pickedLines()).toHaveCount(3);
     await becomes(() => page.evaluate(() => String(getSelection()).includes("line19")), true);
+    await expectPage(composer()).toHaveCount(0);
 
-    await page.locator("#askDrop").click();
+    // a press with no drag takes the mark off, even on words still selected
+    await code(19).click({ position: { x: 60, y: 10 } });
+    await expectPage(pickedLines()).toHaveCount(0);
+
+    await dragCode(20, 19);
+    await expectPage(pickedLines()).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await expectPage(pickedLines()).toHaveCount(0);
+
     // a press on words still selected would drag those
     await evaluate("getSelection().removeAllRanges()");
     await dragCode(20, 19);
-    await page.locator("#askPlace", { hasText: "a.ts:19-20" }).waitFor();
+    await pressPlus();
+    await expectPage(quote()).toHaveText("src/a.ts, lines 19–20");
+  }, 30000);
 
-    // a press with no drag picks nothing new
-    await code(18).click();
-    await page.waitForTimeout(300);
-    await page.locator("#askPlace", { hasText: "a.ts:19-20" }).waitFor();
+  test("SC3: lines picked after the page is drawn anew under an open box are cleared as that box closes", async () => {
+    seedGitHub();
+    await page.setViewportSize({ width: 1280, height: 1100 });
+    await openTab();
+    await lineNumber(20).waitFor();
+    await pressPlusOf(22);
+    await expectPage(quote()).toHaveText("src/a.ts, line 22");
+
+    await threadsDrawnAfter(() => refresh().click());
+    await expectPage(composer()).toBeVisible();
+    await dragLines(18, 20);
+    await expectPage(pickedLines()).toHaveCount(3);
+    await page.locator("#composerCancel").click();
+    await expectPage(pickedLines()).toHaveCount(0);
+    await pressPlusOf(22);
+    await expectPage(quote()).toHaveText("src/a.ts, line 22");
+  }, 30000);
+
+  test("SC3: lines picked on Code are cleared once a comment box for the whole pull request closes", async () => {
+    seedGitHub();
+    await openTab();
+    await lineNumber(20).waitFor();
+    await dragLines(18, 20);
+    await expectPage(pickedLines()).toHaveCount(3);
+    await page.locator('.pr-tab[data-tab="description"]').click();
+    await page.locator("#prCommentBtn").click();
+    await expectPage(composer()).toBeVisible();
+    await page.locator("#composerCancel").click();
+    await page.locator('.pr-tab[data-tab="code"]').click();
+    await lineNumber(20).waitFor();
+    await expectPage(pickedLines()).toHaveCount(0);
+    await pressPlusOf(22);
+    await expectPage(quote()).toHaveText("src/a.ts, line 22");
+  }, 30000);
+
+  test("SC3: lines picked on Code are cleared once a comment box opened on Artifacts closes, so the next line's + takes that line alone", async () => {
+    seedGitHub();
+    await openTab("quiet");
+    await lineNumber(20).waitFor();
+    await dragLines(18, 20);
+    await expectPage(pickedLines()).toHaveCount(3);
+    await page.locator("#tabArtifacts").click();
+    await until("!!document.querySelector('#docRoot')");
+    await selectText(false, "Start small");
+    await wordsPlus().click();
+    await expectPage(quote()).toHaveText("Start small");
+    await page.locator("#composerCancel").click();
+    await page.locator("#tabPr").click();
+    await pressPlusOf(22);
+    await expectPage(quote()).toHaveText("src/a.ts, line 22");
+  }, 30000);
+
+  test("SC4: on a touch screen, picking lines opens the comment box on them", async () => {
+    seedGitHub();
+    await openPhone();
+    // a tablet, whose ask box stands beside the code
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await openTab();
+    const number = (line: number) =>
+      aTs().locator(`[data-column-number="${line}"]:not([data-line-type="change-deletion"])`);
+    await number(20).waitFor();
+    await bringIntoView(number(19));
+    const from = await number(18).boundingBox();
+    const to = await number(20).boundingBox();
+    if (from === null || to === null) throw new Error("the line numbers are not on screen");
+    const finger = await page.context().newCDPSession(page);
+    const at = (box: typeof from) => [{ x: box.x + box.width / 2, y: box.y + 10 }];
+    await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(from) });
+    await finger.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(to) });
+    await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expectPage(quote()).toHaveText("src/a.ts, lines 18–20");
   }, 30000);
 
   test("SC9312: a refused post stays in the composer with GitHub's error, and sending again posts the file thread and marks its file", async () => {
@@ -2070,9 +2180,8 @@ describe("posting on the PR tab in a browser", () => {
     await lineNumber(20).waitFor();
 
     await dragLines(18, 20);
-    await expectPage(composer()).toHaveCount(0);
-    await page.locator("#askPlace", { hasText: "a.ts:18-20" }).waitFor();
-    await page.locator("#askText").fill("Why a loop?");
+    await pressPlus();
+    await composer().locator("textarea").fill("Why a loop?");
     await page.keyboard.press("ControlOrMeta+Enter");
 
     await aTs().locator('[slot="annotation-additions-20"] .code-mark.agent').waitFor();
@@ -2229,6 +2338,7 @@ describe("posting on the PR tab in a browser", () => {
     await openTab("quiet");
     await lineNumber(20).waitFor();
     await dragLines(18, 20);
+    await pressPlus();
     const option = (name: string) => page.locator("#composerAudience").getByRole("radio", { name });
     await expectPage(option("Agent")).toBeDisabled();
     await expectPage(option("Team")).toBeChecked();
@@ -2239,8 +2349,7 @@ describe("posting on the PR tab in a browser", () => {
     await page.locator("#tabArtifacts").click();
     await until("!!document.querySelector('#docRoot')");
     await selectText(false, "Start small");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
+    await wordsPlus().click();
     await expectPage(option("Agent")).toBeDisabled();
     const struck = page.locator("#composerAudience label", { hasText: "Agent" });
     await expectPage(struck).toHaveAttribute("title", AGENT_OFF);
@@ -2627,14 +2736,16 @@ describe("posting on the PR tab in a browser", () => {
 
   test("CI checks that cannot be fetched say so instead of reading for good", async () => {
     seedGitHub();
-    await page.route("**/pull-requests/alpha/checks", (route) => route.abort());
+    for (const read of ["status", "checks"]) {
+      await page.route(`**/pull-requests/alpha/${read}`, (route) => route.abort());
+    }
     try {
       await openTab();
       const sum = page.locator(".pr-checks-sum");
       await sum.filter({ hasText: "could not be read" }).waitFor();
       await expectPage(sum).toHaveText(/^CI checks could not be read: /);
     } finally {
-      await page.unroute("**/pull-requests/alpha/checks");
+      await page.unrouteAll();
     }
   }, 30000);
 
@@ -2644,7 +2755,7 @@ describe("posting on the PR tab in a browser", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await page.route("**/pull-requests/alpha/checks", async (route) => {
+    await page.route("**/pull-requests/alpha/status", async (route) => {
       await held;
       await route.continue();
     });
@@ -2658,7 +2769,7 @@ describe("posting on the PR tab in a browser", () => {
       await expectPage(mergeMain()).toHaveAttribute("class", /primary/);
     } finally {
       release();
-      await page.unroute("**/pull-requests/alpha/checks");
+      await page.unroute("**/pull-requests/alpha/status");
     }
   }, 30000);
 

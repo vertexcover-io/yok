@@ -3,6 +3,7 @@ import {
   type AgentAdapter,
   type HookDeps,
   NonEmptyStringSchema,
+  type PermissionRequestHandler,
   type PostToolUseHandler,
   type PreToolUseHandler,
   parseJson,
@@ -17,6 +18,7 @@ import {
 } from "@yok/sdk";
 import * as z from "zod";
 import { parseStdin, preToolUseReply, runNoReplyHook, stopReply } from "../hooks/common.ts";
+import { answerWait } from "../hooks/permission-request.ts";
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import {
   bashAntipatterns,
@@ -38,6 +40,9 @@ import {
 } from "./common.ts";
 
 const HOOK_TIMEOUT_S = 30;
+// The answer-wait hook runs for as long as the question is open; Claude stops a hook with no timeout
+// of its own after 10 minutes.
+const ANSWER_WAIT_TIMEOUT_S = 7 * 24 * 60 * 60;
 // Claude's tools that write a file, and the input field that names it; Bash is parsed separately.
 const PATH_FIELDS: ReadonlyMap<string, string> = new Map([
   ["Write", "file_path"],
@@ -329,6 +334,39 @@ const claudePostToolUse = (
     }),
   });
 
+const ClaudePermissionRequestInputSchema = z.looseObject({
+  session_id: NonEmptyStringSchema,
+  tool_name: NonEmptyStringSchema,
+  tool_input: z.looseObject({}).default({}),
+});
+
+// Empty output leaves the question to Claude's own menu.
+const claudePermissionRequest = async (
+  stdin: string,
+  deps: HookDeps,
+  handler: PermissionRequestHandler,
+): Promise<string> => {
+  const parsed = parseStdin(stdin, ClaudePermissionRequestInputSchema);
+  if (!parsed.ok) {
+    deps.log.warn({ error: parsed.error }, "permission-request ignored: input not understood");
+    return "";
+  }
+  const { session_id: sessionId, tool_name: toolName, tool_input: toolInput } = parsed.value;
+  const call = toToolCall(toolName, toolInput);
+  if (call.kind !== "question") return "";
+  const { questions } = call;
+  const answered = await handler.run({ agent: "claude", sessionId, questions }, deps);
+  if (answered === undefined) return "";
+  const answers = Object.fromEntries(answered.map(({ question, answer }) => [question, answer]));
+  const updatedInput = { ...toolInput, answers };
+  return `${JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PermissionRequest",
+      decision: { behavior: "allow", updatedInput },
+    },
+  })}\n`;
+};
+
 // What Claude answers; every event is supported.
 export const claudeAdapter: AgentAdapter = {
   contextSteps: true,
@@ -339,6 +377,7 @@ export const claudeAdapter: AgentAdapter = {
   postToolUse: claudePostToolUse,
   sessionStart: claudeSessionStart,
   stopFailure: claudeStopFailure,
+  permissionRequest: claudePermissionRequest,
 };
 
 // The handlers Claude registers. Each handler gets its own command in its entry, and Claude runs
@@ -363,14 +402,20 @@ const claudeHooks = () =>
       { matcher: "AskUserQuestion", handlers: [questionGuard, questionNotice] },
     ],
     PostToolUse: [{ matcher: "AskUserQuestion", handlers: [answerNotice] }],
+    PermissionRequest: [{ matcher: "AskUserQuestion", handlers: [answerWait] }],
   }) as const;
 
-const hookEntry = (orchestrateArgv: readonly string[], event: string, handler: string) => ({
+const hookEntry = (
+  orchestrateArgv: readonly string[],
+  event: string,
+  handler: string,
+  timeout = HOOK_TIMEOUT_S,
+) => ({
   type: "command",
   command: [...orchestrateArgv, "hook", event, "--agent", "claude", "--handler", handler]
     .map(shellQuote)
     .join(" "),
-  timeout: HOOK_TIMEOUT_S,
+  timeout,
 });
 
 const STATUSLINE_REFRESH_S = 5;
@@ -405,6 +450,12 @@ export const claudeSettings = (orchestrateArgv: readonly string[]) => {
       PostToolUse: registered.PostToolUse.map(({ matcher, handlers }) => ({
         matcher,
         hooks: handlers.map((handler) => hookEntry(orchestrateArgv, "post-tool-use", handler.name)),
+      })),
+      PermissionRequest: registered.PermissionRequest.map(({ matcher, handlers }) => ({
+        matcher,
+        hooks: handlers.map((handler) =>
+          hookEntry(orchestrateArgv, "permission-request", handler.name, ANSWER_WAIT_TIMEOUT_S),
+        ),
       })),
     },
   };

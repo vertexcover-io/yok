@@ -49,14 +49,12 @@ nodes:
           - id: design
             type: agent
             stage: design
-            skippable: false
             input:
               task: "{{ inputs.task }}"
 
           - id: planning
             type: agent
             stage: planning
-            skippable: false
             input:
               task: "{{ inputs.task }}"
               workspace: "{{ inputs.workspace }}"
@@ -75,7 +73,7 @@ nodes:
           - id: compact-after-planning
             type: context
             action: compact
-            prompt: "Keep the approved plan, the workspace path, and the run name."
+            prompt: "Keep the approved plan, if there is one, the workspace path, and the run name."
 
   - id: implement
     type: agent
@@ -83,6 +81,7 @@ nodes:
     mode: subagent
     input:
       workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ nodes.ticket-fetcher.output.task }}"
 
   - id: compact-after-implement
     type: context

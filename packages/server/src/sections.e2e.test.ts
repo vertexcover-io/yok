@@ -6,6 +6,7 @@ import type {
   ArtifactRef,
   Blocker,
   IPullRequests,
+  JsonValue,
   NodeRun,
   PRCheck,
   State,
@@ -20,6 +21,9 @@ import {
   addTestProject,
   addTestRun,
   addTestSession,
+  answerQuestion,
+  askQuestion,
+  emitOn,
   startTestApp,
   type TestApp,
 } from "./test-app.ts";
@@ -30,6 +34,7 @@ import {
   codeTab,
   filePage,
   homePage,
+  questionForm,
   runPage,
   runsPage,
 } from "./test-pages.ts";
@@ -1260,4 +1265,123 @@ describe.each([
       await page.getByRole("heading", { level: 1 }).waitFor();
     });
   }
+});
+
+describe("the design frames of a question from the agent", () => {
+  const RELOAD = {
+    question: "What should a reload do after a comment's link has opened?",
+    header: "Reload",
+    options: ["Open the comment again (Recommended)", "Open the tab or file only"],
+    descriptions: [
+      "The address keeps naming the comment until you move to another place.",
+      "The address changes to the file as soon as the comment is open.",
+    ],
+  };
+  const KINDS = {
+    question: "Which kinds of comment should have a link?",
+    header: "Comments",
+    options: ["Yok comments", "GitHub review threads", "Whole pull request comments"],
+    descriptions: [
+      "Written in the panel, for the agent or the team.",
+      "On lines of a pull request.",
+      "They have no line to go to.",
+    ],
+    multiSelect: true,
+  };
+  const ICON = {
+    question: "Where should the link button stand?",
+    header: "Icon",
+    options: ["Before Open large (Recommended)", "In a menu"],
+    descriptions: [
+      "The arrow stays at the edge, like the bar under the list.",
+      "One more press, and room for later actions.",
+    ],
+  };
+  const DESKTOP = { width: 900, height: 760 };
+
+  // Runs SHOOT on the page of a run whose agent asked QUESTIONS 4 minutes ago.
+  const withQuestion = async (
+    questions: JsonValue,
+    hash: string,
+    shoot: (app: TestApp, run: WorkflowRun) => Promise<void>,
+  ): Promise<void> => {
+    const app = await startTestApp();
+    try {
+      const cwd = await addTestProject(app, "yok");
+      // storage stamps what it stores with the clock
+      setSystemTime(new Date(Date.now() - 4 * MINUTE));
+      const name = "sticky-thread-header";
+      const run = await addTestRun(app, { name, project: "yok", cwd, live: true });
+      await emitOn(app, run, "workflow.node.started", { nodeType: "agent" }, "implement");
+      await askQuestion(app, run, { toolUseId: "t1", questions });
+      setSystemTime();
+      await page.setViewportSize(DESKTOP);
+      await runPage.open(app.origin, run.id, hash);
+      await shoot(app, run);
+    } finally {
+      setSystemTime();
+      stopDeliveries();
+      await app.stop();
+    }
+  };
+
+  const pickTwo = async (): Promise<void> => {
+    await questionForm.choice("Open the comment again").check();
+    await questionForm.main().click();
+    await questionForm.choice("Yok comments").check();
+    await questionForm.choice("Something else").check();
+    await questionForm.ownWords().fill("Links in Slack");
+  };
+
+  test.skipIf(!["several", "several-phone-dark"].some(isFrameWanted))(
+    "section overview-question",
+    () =>
+      withQuestion([RELOAD, KINDS, ICON], "", async () => {
+        await pickTwo();
+        if (isFrameWanted("several")) await capture("several");
+        if (!isFrameWanted("several-phone-dark")) return;
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.emulateMedia({ colorScheme: "dark" });
+        // a picture leaves the page's panes at the height they had in it
+        await runPage.reload();
+        await pickTwo();
+        await questionForm.main().click();
+        await questionForm.choice("Before Open large").check();
+        await capture("several-phone-dark");
+      }),
+    60_000,
+  );
+
+  test.skipIf(!isFrameWanted("one"))(
+    "section overview-one-question",
+    () =>
+      withQuestion([RELOAD], "", async () => {
+        await questionForm.self().waitFor();
+        await capture("one");
+      }),
+    60_000,
+  );
+
+  test.skipIf(!isFrameWanted("other-tab"))(
+    "section activity-question",
+    () =>
+      withQuestion([RELOAD, KINDS, ICON], "#activity", async () => {
+        await runPage.needs().waitFor();
+        await capture("other-tab");
+      }),
+    60_000,
+  );
+
+  test.skipIf(!isFrameWanted("just-answered"))(
+    "section overview-answered",
+    () =>
+      withQuestion([RELOAD], "", async (app, run) => {
+        const answers = [{ question: RELOAD.question, answer: "Open the tab or file only" }];
+        await questionForm.self().waitFor();
+        await answerQuestion(app, run, { toolUseId: "t1", answers });
+        await runPage.justAnswered().waitFor();
+        await capture("just-answered");
+      }),
+    60_000,
+  );
 });

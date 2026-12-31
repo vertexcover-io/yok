@@ -180,9 +180,10 @@ run, the input may hold:
 Everything else comes from the run's artifacts, whatever exists:
 
 - **The feature's docs**: `.yok/RUN/artifacts/design.md`, `plan.md` and the phase files `phases/phase-N.md`.
-  Scenarios come from what those docs say the feature must do. Every phase file's `## Test Scenarios` row at
-  level `qa-agent` is yours to prove: the row needs surroundings no test has, such as the real server,
-  and a row whose `Expected` is only how a screen looks is proved by the design check (Step 2b).
+  Scenarios come from what those docs say the feature must do, or from `task` in a run that has none of
+  them. Every phase file's `## Test Scenarios` row at level `qa-agent` is yours to prove: the row needs
+  surroundings no test has, such as the real server, and a row whose `Expected` is only how a screen
+  looks is proved by the design check (Step 2b).
 - **What the screens are held to**: plan.md's `## Screen Decisions`, with each screen's `Reused:` line, and its
   `## Screen Reuse` and `## Design Clashes` sections. Step 2b holds the parts the task built or changed to the
   frames and leaves the reused parts as the app has them. A run without a plan is judged by its frames alone.

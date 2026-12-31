@@ -49,6 +49,7 @@ export {
   findApproval,
   findNewestArtifacts,
   findNodeRuns,
+  findQuestion,
   findRunningLeaf,
   foldModelSwitch,
   listApprovals,
@@ -62,7 +63,7 @@ export {
 } from "./events.ts";
 export {
   importModule,
-  isProcessAlive,
+  isStillRunning,
   loadFunction,
   type ModuleError,
   runLockPath,

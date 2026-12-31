@@ -14,13 +14,13 @@ import { sessionSecret, signValue } from "./identity.ts";
 import { readPort } from "./protocol.ts";
 import { startServer } from "./server.ts";
 import {
-  barShown,
   becomes,
   DESIGN,
   evaluate,
   expectPage,
   ORCHESTRATE,
   openBrowser,
+  openPhone,
   page,
   QUESTION_HOME,
   selectText,
@@ -28,7 +28,9 @@ import {
   tempDir,
   until,
   waitFor,
+  wordsPlus,
 } from "./test-browser.ts";
+import { agentPanel, filePage, shownButtons } from "./test-pages.ts";
 import { viewerRoutes } from "./viewer.ts";
 
 openBrowser();
@@ -287,15 +289,13 @@ describe("viewer in a browser", () => {
     await storage.close();
   });
 
-  test("SC33, SC14: selecting words offers Comment alone, and each sent comment stands in the panel in the order it was sent, with its quote and number, and reaches the agent's status", async () => {
+  test("SC33, SC14: selecting words offers the + alone, and each sent comment stands in the panel in the order it was sent, with its quote and number, and reaches the agent's status", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
 
     const comment = async (words: string, text: string): Promise<void> => {
       await selectText(false, words);
-      await until(barShown);
-      await expectPage(page.locator("#selbar button")).toHaveText(["Comment"]);
-      await page.click("#selbar button[data-kind=comment]");
+      await wordsPlus().click();
       await page.fill("#composerText", text);
       await page.click("#sendNowBtn");
       await page.locator("#threadsPanel .card.focus", { hasText: text }).waitFor();
@@ -335,8 +335,7 @@ describe("viewer in a browser", () => {
     await until("!!document.querySelector('#docRoot')");
     const compose = async (words: string): Promise<void> => {
       await selectText(false, words);
-      await until(barShown);
-      await page.click("#selbar button[data-kind=comment]");
+      await wordsPlus().click();
     };
     const option = (name: string) => page.locator("#composerAudience").getByRole("radio", { name });
     const checked = async () => [
@@ -708,8 +707,7 @@ describe("viewer in a browser", () => {
 
     // O20
     await selectText(false, "Echo five");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
+    await wordsPlus().click();
     await page.fill("#composerText", "Close stronger.");
     await page.click("#sendNowBtn");
     await until(`!!${cardWith("Close stronger.")}`);
@@ -1013,12 +1011,150 @@ describe("viewer in a browser", () => {
     await page.mouse.up();
   };
 
-  test("the + beside a block opens the box on that block's own words, a nested item's among them", async () => {
+  test("SC1: words selected in markdown show one + and no other button, which stays beside them while the pointer moves and the file scrolls, and opens the box quoting them while the ask box names the whole file", async () => {
+    const words = "pushes the next heading";
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${url}#artifacts/outline.md`);
+    await filePage.reads("Three detail");
+    const heading = page.locator("#docRoot h2", { hasText: "One" });
+    await heading.hover();
+    const column = (await filePage.plus().boundingBox())?.x;
+    await page.mouse.move(0, 0);
+    await expectPage(filePage.plus()).toBeHidden();
+    const before = await shownButtons().count();
+
+    await filePage.select(words);
+    await expectPage(shownButtons()).toHaveCount(before + 1);
+    const besideWords = async () => [
+      Math.abs(await filePage.plusBelowWords()) <= 4,
+      (await filePage.plus().boundingBox())?.x,
+    ];
+    await becomes(besideWords, [true, column]);
+    await heading.hover();
+    await page.mouse.move(700, 500, { steps: 5 });
+    expect(await besideWords()).toEqual([true, column]);
+    await page.locator("#askAnchor").hover();
+    await expectPage(filePage.plus()).toBeVisible();
+    expect(await besideWords()).toEqual([true, column]);
+
+    // with the words let go, the + is for the block under the pointer again
+    await filePage.clearSelection();
+    await expectPage(filePage.plus()).toBeHidden();
+    await heading.hover();
+    await expectPage(filePage.plus()).toHaveAccessibleName("Comment on this block");
+    await filePage.select(words);
+
+    const top = await filePage.scrollTop();
+    await filePage.scrollTo(top - 40);
+    await becomes(besideWords, [true, column]);
+    // out of sight with its words, and back with them
+    await filePage.scrollTo(100_000);
+    await expectPage(filePage.plus()).toBeHidden();
+    await filePage.scrollTo(top);
+    await becomes(besideWords, [true, column]);
+    // the text wraps anew when its column changes
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await becomes(async () => (await besideWords())[0], true);
+
+    await expectPage(agentPanel.askPlace()).toHaveText("outline.md");
+    await filePage.plus().click();
+    await expectPage(filePage.quote()).toHaveText(words);
+    await expectPage(filePage.plus()).toBeHidden();
+    await expectPage(agentPanel.askPlace()).toHaveText("outline.md");
+  }, 30000);
+
+  test("SC1: a + pressed right after words are selected, while it still stands by a hovered block or by older words, opens the box on the new words", async () => {
+    await page.goto(`${url}#artifacts/outline.md`);
+    await filePage.reads("Three detail");
+    const pressAsSelected = async (words: string): Promise<void> => {
+      await page.evaluate(() =>
+        document.addEventListener(
+          "selectionchange",
+          () => document.querySelector<HTMLElement>("#plusBtn")?.click(),
+          { once: true },
+        ),
+      );
+      await selectText(false, words);
+    };
+
+    await page.locator("#docRoot h2", { hasText: "One" }).hover();
+    await expectPage(filePage.plus()).toBeVisible();
+    await pressAsSelected("pushes the next heading");
+    await expectPage(filePage.quote()).toHaveText("pushes the next heading");
+    await filePage.closeComposer();
+
+    await filePage.select("pushes the next heading");
+    await pressAsSelected("Three detail");
+    await expectPage(filePage.quote()).toHaveText("Three detail");
+  }, 30000);
+
+  test("SC1: on a phone the + leaves with its words as they scroll under the run's tabs or the menu at the bottom, never standing over those, and comes back with them", async () => {
+    await openPhone();
+    await page.goto(`${url}#artifacts/outline.md`);
+    await filePage.reads("Three detail");
+    await filePage.select("pushes the next heading");
+    const wordsTop = await page.evaluate(() => {
+      const words = getSelection()?.getRangeAt(0).getBoundingClientRect();
+      return (words?.top ?? 0) + scrollY;
+    });
+    for (const height of [40, 820]) {
+      await page.evaluate((top) => scrollTo(0, top), wordsTop - height);
+      await expectPage(filePage.plus()).toBeHidden();
+      await page.evaluate((top) => scrollTo(0, top), wordsTop - 300);
+      await becomes(async () => Math.abs(await filePage.plusBelowWords()) <= 4, true);
+    }
+    await wordsPlus().tap();
+    await expectPage(filePage.quote()).toHaveText("pushes the next heading");
+  }, 30000);
+
+  test("SC2: words selected in an HTML artifact's frame show one + beside them, through a scroll of the frame, which opens the box quoting them, and Escape in the frame puts it away", async () => {
+    await page.goto(`${url}#artifacts/mock.html`);
+    const frame = page.frameLocator("#htmlFrame");
+    await frame.getByText("Continue").waitFor();
+    // room to scroll the frame's own page
+    await frame.locator("body").evaluate((body) => {
+      body.style.padding = "300px 40px 3000px";
+    });
+    const before = await shownButtons().count();
+    await filePage.select("Sign in", { inFrame: true });
+    await expectPage(shownButtons()).toHaveCount(before + 1);
+    const isBeside = async () => Math.abs(await filePage.plusBelowWords()) <= 4;
+    expect(await isBeside()).toBe(true);
+    await frame.locator("body").evaluate(() => scrollBy(0, 50));
+    await becomes(isBeside, true);
+
+    await frame.locator("body").press("Escape");
+    await expectPage(filePage.plus()).toBeHidden();
+
+    await filePage.clearSelection();
+    await filePage.select("Sign in", { inFrame: true });
+    await expectPage(agentPanel.askPlace()).toHaveText("mock.html");
+    await filePage.plus().click();
+    await expectPage(filePage.quote()).toHaveText("Sign in");
+  }, 30000);
+
+  test("SC5: in an HTML artifact the + put away with Escape stays away when the person then clicks outside the file", async () => {
+    await page.goto(`${url}#artifacts/mock.html`);
+    await page.frameLocator("#htmlFrame").getByText("Continue").waitFor();
+    await filePage.select("Sign in", { inFrame: true });
+    await page.keyboard.press("Escape");
+    await expectPage(filePage.plus()).toBeHidden();
+    await agentPanel.box().click();
+    // longer than the page waits before it follows a changed selection
+    await page.waitForTimeout(500);
+    await expectPage(filePage.plus()).toBeHidden();
+  }, 30000);
+
+  test("SC6: the + beside a block opens the box on that block's own words, a nested item's among them", async () => {
     // a diagram drawn meanwhile would move the blocks under it away from the pointer
     await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
     await page.goto(`${url}#artifacts/diagram.md`);
     const root = page.locator("#docRoot");
-    await pressPlus(root.getByText("After the diagram."));
+    const block = root.getByText("After the diagram.");
+    await block.hover();
+    const [plus, hovered] = await Promise.all([filePage.plus().boundingBox(), block.boundingBox()]);
+    expect(Math.abs((plus?.y ?? 0) - (hovered?.y ?? 99))).toBeLessThanOrEqual(4);
+    await pressPlus(block);
     await expectPage(page.locator("#composerQuote")).toHaveText("After the diagram.");
     await page.keyboard.press("Escape");
 
@@ -1085,7 +1221,7 @@ describe("viewer in a browser", () => {
     await page.locator("#threadsPanel .card.focus", { hasText: "Where is" }).waitFor();
     // the words beside the diagram still take a comment
     await selectText(false, "After the diagram");
-    await until(barShown);
+    await wordsPlus().waitFor();
   }, 30000);
 
   test("a diagram an HTML artifact draws after it loads takes a comment as a whole, which finds it after a reload", async () => {
@@ -1113,8 +1249,7 @@ describe("viewer in a browser", () => {
       "document.querySelector('#htmlFrame')?.contentDocument?.getElementById('go')?.textContent === 'Continue'",
     );
     await selectText(true, "Sign in");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
+    await wordsPlus().click();
     await page.fill("#composerText", "Make the title bolder");
     await page.click("#sendNowBtn");
     await page.locator("#threadsPanel .card", { hasText: "Make the title" }).waitFor();
@@ -1128,8 +1263,7 @@ describe("viewer in a browser", () => {
       `document.querySelector('#htmlFrame')?.contentDocument?.getElementById('${id}')?.textContent`;
     await until(`${text("mod")} === 'module ran' && ${text("data")} === 'fetched'`);
     await selectText(true, "fetched");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
+    await wordsPlus().click();
     await page.fill("#composerText", "Say where this came from");
     await page.click("#sendNowBtn");
     await page.locator("#threadsPanel .card", { hasText: "Say where this came from" }).waitFor();
@@ -1553,8 +1687,7 @@ describe("viewer in a browser", () => {
       await until("!!document.querySelector('#docRoot')");
       await until("document.querySelector('#askText').disabled");
       await selectText(false, "Start small");
-      await until(barShown);
-      await page.click("#selbar button[data-kind=comment]");
+      await wordsPlus().click();
       const option = (name: string) =>
         page.locator("#composerAudience").getByRole("radio", { name });
       await expectPage(option("Agent")).toBeDisabled();
@@ -1576,14 +1709,12 @@ describe("viewer in a browser", () => {
     })()`);
 
     await selectText(false, "Start small");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
+    await wordsPlus().click();
     await page.fill("#composerText", "Say how small.");
     await page.click("#sendNowBtn");
 
     await selectText(false, "second sentence");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
+    await wordsPlus().click();
     await page.fill("#composerText", "Cut the second sentence.");
     await page.keyboard.press("Control+Enter");
 
@@ -1659,8 +1790,7 @@ describe("viewer in a browser", () => {
         return true;
       })()`);
       await selectText(false, "Start small");
-      await until(barShown);
-      await page.click("#selbar button[data-kind=comment]");
+      await wordsPlus().click();
       await page.fill("#composerText", "Never sent.");
       await page.click("#sendNowBtn");
 
@@ -2012,8 +2142,7 @@ describe("asking after the run in a browser", () => {
     await page.goto(`${origin}/runs/${runId}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
     await selectText(false, "one file per run");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
+    await wordsPlus().click();
   };
 
   test("SC9516: after a Claude run ends, a person asks on an artifact, a headless call takes the question with no terminal opened, and its answer appears under the question", async () => {

@@ -1,5 +1,5 @@
 import type { Locator } from "playwright";
-import { barShown, page, selectText, until } from "./test-browser.ts";
+import { page, selectText, until, wordsPlus } from "./test-browser.ts";
 
 // The web pages as a person sees them: how to find what is on each, and what a person does there.
 // An action that leads to another page waits until that page is open.
@@ -239,6 +239,8 @@ export const runPage = {
   toLatest: () => page.getByRole("button", { name: "Jump to latest" }),
   // what the run needs, with the button that goes there
   now: () => page.locator("#nowBox"),
+  // what was just answered, on the Overview
+  justAnswered: () => page.locator("#answeredRows .answered-row > :last-child"),
   // the Overview's box on the step at hand, its line on how the agent moves, and the step before it
   atWork: () => page.locator("#atNow"),
   active: () => page.locator("#atNow .active"),
@@ -310,6 +312,23 @@ export const runPage = {
   sessionReads: (words: string) => page.locator("#sesPanel", { hasText: words }).waitFor(),
 };
 
+// The form on a run's Overview that answers the agent's question. What it reads and picks is of the
+// question that is open.
+export const questionForm = {
+  self: () => page.locator("#askPart form"),
+  tabs: () => questionForm.self().getByRole("tab"),
+  tab: (name: string) => questionForm.self().getByRole("tab", { name }),
+  choice: (label: string) =>
+    page
+      .locator("#askPart fieldset:not([hidden]) .ask-option", { hasText: label })
+      .locator("input"),
+  picked: () => questionForm.self().locator("input:checked"),
+  ownWords: () => page.locator("#askPart fieldset:not([hidden]) textarea"),
+  // goes to the next open question, and sends once there is none
+  main: () => questionForm.self().locator("button[type=submit]"),
+  waited: () => questionForm.self().locator(".ask-waited"),
+};
+
 // The Sessions tab: each session's log, and its subagents' logs.
 export const sessionsTab = {
   log: (name: string) => page.locator("#sessionsPane .ses-agent", { hasText: name }),
@@ -343,10 +362,8 @@ export const agentPanel = {
   // shows the run's other comments under those on what the tab shows, and hides them again
   seeAll: () => page.locator("#seeAll"),
   groups: () => page.locator("#threadsPanel .panel-group").allTextContents(),
-  // what the next question is on, and the words or code of it
-  askPlace: () => page.locator("#askPlace"),
-  askQuote: () => page.locator("#askQuote"),
-  askOfWhole: () => page.locator("#askDrop"),
+  // all that the box says the next question is on
+  askPlace: () => page.locator("#askAnchor"),
   // the arrow that opens and closes a comment's replies
   thread: (words: string) => agentPanel.card(words).locator(".card-fold"),
   // the line of a closed one that says how many it has, and opens it
@@ -446,10 +463,10 @@ export const filePage = {
           heading.getBoundingClientRect().top -
           (document.querySelector("#docPane")?.getBoundingClientRect().top ?? 0),
       ),
-  // Selects words; the menu over them shows by itself.
+  // Selects words; the + beside them shows by itself.
   select: async (words: string, { inFrame = false } = {}): Promise<void> => {
     await selectText(inFrame, words);
-    await until(barShown);
+    await wordsPlus().waitFor();
   },
   clearSelection: () =>
     page.evaluate(() => {
@@ -465,14 +482,29 @@ export const filePage = {
     await page.locator("#composerCancel").click();
     await filePage.composer().waitFor({ state: "hidden" });
   },
-  // Comments on the selected words, from the menu over them.
+  // the +, beside the selected words or the block under the pointer
+  plus: () => page.locator("#plusBtn"),
+  // how far the + stands under the top of the selected words, both as they are on screen
+  plusBelowWords: () =>
+    page.evaluate(() => {
+      const frame = document.querySelector<HTMLIFrameElement>("#htmlFrame");
+      const words = (frame?.contentDocument ?? document).getSelection()?.getRangeAt(0);
+      const plus = document.querySelector("#plusBtn")?.getBoundingClientRect();
+      if (words === undefined || plus === undefined) throw new Error("no words are selected");
+      const top = words.getBoundingClientRect().top + (frame?.getBoundingClientRect().top ?? 0);
+      return Math.round(plus.top - top);
+    }),
+  // Comments on the selected words, from the + beside them.
   comment: async (words: string): Promise<void> => {
-    await page.locator("#selbar button[data-kind=comment]").click();
+    await wordsPlus().click();
     await filePage.words().fill(words);
     await page.locator("#sendNowBtn").click();
     await agentPanel.card(words).waitFor();
   },
 };
+
+// every button on screen, for what a selection may add to them
+export const shownButtons = () => page.locator("button:visible");
 
 export const codeTab = {
   self: () => page.locator("#prPane"),
@@ -580,6 +612,12 @@ export const codeTab = {
   // the mark of a comment under its line
   mark: (author: string) => page.locator(".diffbox .code-mark", { hasText: author }),
   mergeButton: () => page.locator(".pr-merge-main"),
+  // what stands where the merge button does, and the box that asks before a merge or a run
+  mergePlace: () => page.locator(".pr-merge > :not(.pr-pop)"),
+  confirmBox: () => page.locator(".pr-confirm"),
+  confirmButton: () => page.locator(".pr-confirm .primary"),
+  resolveConflicts: () => codeTab.mergePlace().getByRole("button", { name: "Resolve conflicts" }),
+  refusal: () => page.locator('.pr-detail > [role="alert"]'),
   // On the whole pull request, for the team.
   comment: async (words: string): Promise<void> => {
     await page.locator('.pr-tab[data-tab="description"]').click();
@@ -592,6 +630,6 @@ export const codeTab = {
   merge: async (): Promise<void> => {
     await codeTab.mergeButton().click();
     await page.locator(".pr-confirm .primary").click();
-    await page.locator(".pr-merge.pr-outcome").waitFor();
+    await page.locator(".pr-merge .pr-outcome").waitFor();
   },
 };

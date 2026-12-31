@@ -142,8 +142,9 @@ The release binary and the dev build never share a home, so they never share a s
 | change a web page | `packages/server/src/`: `home.html`, `runs.html` and `automations.html` are pages, and `viewer.html` is a run's page. `integrations.ts` and `identity.ts` draw Integrations and Settings. `viewer.ts` serves the HTML files. |
 | change what every web page shares | `packages/server/src/page-frame.ts` (the menu), `theme.css` (colours, type and parts), `page-shared.ts` (wording, marks and requests), `live.ts` (the live connection, built by `scripts/build-bundles.ts` into `/assets/live.js`) |
 | change what a run's **Overview** says | `packages/server/src/overview.ts` |
+| change the form that answers the agent's question | `packages/server/src/question-form.ts` (built by `scripts/build-bundles.ts` into `/assets/question-form.js`), its styles in `viewer.html` |
 | change what **Activity** says of a step | `packages/server/src/activity.ts` |
-| change the Code tab | `packages/server/src/pr-page.ts` and `pr-threads.ts` (built by `scripts/build-bundles.ts` into `/assets/pr-page.js`; `highlight-worker.ts` colours its code in a worker), its styles in `viewer.html` |
+| change the Code tab | `packages/server/src/pr-page.ts` and `pr-threads.ts` (built by `scripts/build-bundles.ts` into `/assets/pr-page.js`; `highlight-worker.ts` colours its code in a worker), its styles in `viewer.html`; `conflict-fix.ts` is the run **Resolve conflicts** starts |
 | test a web page in a browser | `packages/server/src/journeys.e2e.test.ts`, on the pages in `test-pages.ts` and the server in `test-app.ts` |
 | change how a comment card or the agent panel looks, on any tab | `packages/server/src/comment-card.ts` (built by `scripts/build-bundles.ts` into `/assets/comment-card.js`), its styles in `viewer.html` |
 | change how markdown renders, in the viewer and in plan.html | `packages/core/src/markdown.ts`, `doc.css`, `plan-page.ts`, `plan-page.html` |

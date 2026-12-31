@@ -9,10 +9,11 @@ import {
   type SavedPolicies,
   type WorkflowRun,
 } from "@yok/sdk";
-import { appendRunEvent, withStorage } from "@yok/sdk/internal";
+import { appendRunEvent, isStillRunning, processEnv, withStorage } from "@yok/sdk/internal";
 import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 import { unwrap } from "./agents/common.ts";
 import {
+  CLI,
   type Env,
   eventsOf,
   orchestrate,
@@ -503,6 +504,62 @@ describe("SC26: a question blocks the run", () => {
     expect(state.status).toBe("running");
     expect(state.blockers).toEqual([]);
   });
+});
+
+describe("answering a question on Overview: the hook's own process", () => {
+  test("SC11: the waiting hook is gone within 3 seconds of a SIGKILL of the process that started it", async () => {
+    const run = await startedRun(ONE_AGENT);
+    const link = ["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "s1"];
+    expect(orchestrate(run.repo, run.home, link).code).toBe(0);
+    const input = JSON.stringify({
+      session_id: "s1",
+      tool_name: "AskUserQuestion",
+      tool_use_id: "tu-1",
+      tool_input: { questions: [{ question: "Ship it?", options: [{ label: "Yes" }] }] },
+      cwd: run.repo,
+    });
+    const hook = (event: string, handler: string) =>
+      ["hook", event, "--agent", "claude", "--handler", handler] as const;
+    const env = { YOK_RUN_ID: "r-1" };
+    const notice = hook("pre-tool-use", "question-notice");
+    expect(orchestrate(run.repo, run.home, notice, env, input).code).toBe(0);
+
+    const asked = join(tempDir(), "asked.json");
+    writeFileSync(asked, input);
+    // a shell in the agent's place, with the hook as its direct child
+    const agent = Bun.spawn(
+      [
+        "sh",
+        "-c",
+        '"$@" < "$ASKED" & wait',
+        "sh",
+        ...["bun", "--no-env-file", CLI, "orchestrate"],
+        ...hook("permission-request", "answer-wait"),
+      ],
+      {
+        cwd: run.repo,
+        env: { ...processEnv(), YOK_HOME: run.home, ...env, ASKED: asked },
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    );
+    const readPid = async (): Promise<number | undefined> => {
+      const [blocker] = (await stateIn(run.home)).blockers;
+      return blocker?.reason === "question" ? blocker.details.waiting?.pid : undefined;
+    };
+    await waitFor(async () => (await readPid()) !== undefined);
+    const pid = (await readPid()) ?? 0;
+    const isHookAlive = () => isStillRunning(pid, Date.now());
+    try {
+      expect(isHookAlive()).toBe(true);
+      agent.kill("SIGKILL");
+      await agent.exited;
+
+      await waitFor(() => !isHookAlive(), 3000);
+    } finally {
+      if (isHookAlive()) process.kill(pid, "SIGKILL");
+    }
+  }, 30_000);
 });
 
 describe("orchestrate progress", () => {

@@ -257,6 +257,8 @@ export type ComposerParts = Readonly<{
   post: (audience: Audience, text: string) => Promise<Posted>;
   // the comment is stored and the box is gone
   sent: (audience: Audience, id: string) => unknown;
+  // the box is gone, its comment sent or not
+  closed?: () => void;
 }>;
 
 let closeOpenComposer: (() => void) | null = null;
@@ -336,6 +338,7 @@ export const openComposer = (parts: ComposerParts): void => {
     if (send.disabled) return;
     closeOpenComposer = null;
     form.remove();
+    parts.closed?.();
   };
   closeOpenComposer = close;
   cancel.onclick = close;

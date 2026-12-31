@@ -47,6 +47,29 @@ html { scroll-padding-top: var(--bar-h); }
 .now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .now-box small { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
 .now-box .options { margin: 4px 0 0; padding-left: 22px; color: var(--muted); font-size: 16px; }
+/* the question alone on one line: the Overview holds the form that answers it */
+.now-box.brief #nowText { flex: 1 1 0; min-width: 0; }
+.now-box .one-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the form that answers the agent's question */
+.ask-form { padding: 16px 20px; border: 1px solid var(--line); border-left: 3px solid var(--accent-fill); border-radius: 2px; background: var(--panel); }
+.ask-form .tabs { margin: -8px 0 16px; }
+.ask-form .tab[aria-selected="true"] { border-bottom-color: var(--fg); color: var(--fg); font-weight: 500; }
+.ask-done { display: inline-flex; color: var(--ok); }
+.ask-done[hidden] { display: none; }
+.ask-form fieldset { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ask-form fieldset[hidden] { display: none; }
+.ask-form legend { margin-bottom: 12px; padding: 0; font-size: 17px; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ask-option { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 11px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 2px; cursor: pointer; overflow-wrap: anywhere; }
+.ask-option:hover { border-color: var(--border); }
+.ask-option:has(input:checked) { border-color: var(--fg); }
+.ask-option input { width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(--fg); }
+.ask-label { font-weight: 500; }
+.ask-option small { grid-column: 2; font-size: 14px; color: var(--muted); }
+.ask-option textarea { grid-column: 2; margin: 8px 0 2px; padding: 8px 11px; }
+.ask-end { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 18px; }
+.ask-waited { margin-left: auto; font-size: 14px; color: var(--muted); }
+.answered-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 24px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.answered-row > :last-child { color: var(--muted); white-space: pre-wrap; }
 /* when it started, how long it took, and each pull request with where it stands */
 .run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
 .run-line .k, .mini .k { color: var(--muted); }
@@ -307,12 +330,9 @@ mark.hl.is-done { background: transparent; }
 [data-hl-picture] { outline: 2px solid var(--mark-line); outline-offset: 3px; cursor: pointer; }
 :is(mark.hl, [data-hl-picture]).pulse { animation: pulseMark 1.2s ease-out; }
 @keyframes pulseMark { 0%, 40% { box-shadow: 0 0 0 4px var(--mark-line); } 100% { box-shadow: 0 0 0 0 transparent; } }
-/* beside the block under the pointer, as the code's own + stands beside a line */
+/* beside the selected words or the block under the pointer, as the code's own + stands beside a line */
 .plus { position: fixed; z-index: 19; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: var(--info); color: var(--bg); font-size: 17px; line-height: 1; }
 .plus[hidden] { display: none; }
-.selbar { position: fixed; z-index: 20; display: flex; gap: 2px; padding: 3px; border-radius: 2px; background: var(--fg); box-shadow: var(--shadow); transform: translate(-50%, -100%); }
-.selbar button { padding: 6px 12px; border: 0; border-radius: 2px; background: transparent; color: var(--bg); font-size: 14px; font-weight: 500; }
-.selbar button:hover:enabled { background: rgba(127, 127, 127, .3); }
 .composer { position: fixed; z-index: 21; width: min(360px, calc(100vw - 32px)); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); box-shadow: var(--shadow); }
 .composer h3 { margin: 0; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
 .composer textarea { width: 100%; min-height: 84px; resize: vertical; padding: 9px 12px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); line-height: 1.45; }
@@ -378,10 +398,7 @@ mark.hl.is-done { background: transparent; }
 /* what the question is on stands in the box over the words, as it will on the card */
 .ask-field { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 2px; }
 .ask-field:focus-within { border-color: var(--fg); }
-.ask-anchor { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; padding: 7px 11px; border-bottom: 1px solid var(--line); border-left: 2px solid var(--accent); background: var(--panel); }
-.ask-anchor .quote { grid-column: 1 / -1; }
-.ask-anchor button { padding: 0 4px; border: 0; background: none; color: var(--muted); font-size: 17px; line-height: 1; }
-.ask-anchor button:hover { color: var(--fg); }
+.ask-anchor { padding: 7px 11px; border-bottom: 1px solid var(--line); border-left: 2px solid var(--accent); background: var(--panel); }
 .ask-box textarea { width: 100%; min-height: 78px; padding: 9px 12px; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; font-size: 15px; line-height: 1.45; resize: vertical; }
 .ask-box textarea:disabled { opacity: .5; }
 .ask-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding: 0 10px 10px; }
@@ -489,8 +506,7 @@ mark.hl.is-done { background: transparent; }
 .card-context { width: 100%; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 5px 10px; border: 0; border-left: 2px solid var(--accent); background: var(--panel); color: var(--fg); text-align: left; }
 button.card-context:hover .card-place { text-decoration: underline; text-underline-offset: 3px; }
 :is(.card-context, .ask-anchor) .card-place { overflow-wrap: anywhere; }
-:is(.card-context, .ask-anchor) .quote { padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ask-anchor .quote.code { font: 12.5px/1.5 var(--mono); white-space: pre; }
+.card-context .quote { padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* where a comment is in the code; its card is in the panel */
 .code-mark { max-width: calc(100% - 32px); display: inline-flex; align-items: center; gap: 7px; margin: 4px 14px 6px 18px; padding: 2px 9px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--info); font-family: var(--ui); font-size: 14px; overflow-wrap: anywhere; }
 .code-mark svg { flex: none; }
@@ -722,6 +738,8 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
 .pr-outcome[data-tone="pending"] { color: var(--info); }
 .pr-outcome[data-tone="muted"] { color: var(--muted); }
 .pr-outcome[data-tone="merged"] { color: var(--ok); }
+.pr-outcome[data-tone="failed"] { color: var(--del); }
+.pr-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .pr-split { display: flex; }
 .pr-split .button { min-height: 42px; font-weight: 600; }
 .pr-split .pr-merge-main { border-radius: 2px 0 0 2px; }
@@ -977,6 +995,11 @@ button.folder:hover { color: var(--fg); }
       </div>
 
       <section class="overview-pane" id="overviewPane" aria-label="Overview">
+        <div id="askPart" hidden></div>
+        <section id="answeredPart" hidden>
+          <h2>Just answered</h2>
+          <div id="answeredRows"></div>
+        </section>
         <section id="atPart" hidden>
           <h2 id="atTitle">Now</h2>
           <div class="at-box" id="atBox"><div class="at-now" id="atNow"></div><div class="at-last" id="atLast"></div></div>
@@ -1065,8 +1088,8 @@ button.folder:hover { color: var(--fg); }
       <form class="ask-box" id="askBox">
         <label class="visually-hidden" for="askText">Ask the agent</label>
         <div class="ask-field">
-          <div class="ask-anchor" id="askAnchor"><span class="card-place" id="askPlace"></span><button type="button" id="askDrop" aria-label="Ask about the whole of it instead" hidden>×</button><span class="quote" id="askQuote" hidden></span></div>
-          <textarea id="askText" rows="3" placeholder="Ask a question, or ask for a change" aria-describedby="askPlace askQuote askNote"></textarea>
+          <div class="ask-anchor" id="askAnchor"><span class="card-place" id="askPlace"></span></div>
+          <textarea id="askText" rows="3" placeholder="Ask a question, or ask for a change" aria-describedby="askPlace askNote"></textarea>
           <div class="ask-row">
             <span id="askNote" role="status"></span>
             <button class="button" type="submit" id="askSend" title="⌘↵"><span id="askLabel">Send</span></button>
@@ -1080,17 +1103,15 @@ button.folder:hover { color: var(--fg); }
 </div>
 
 <button class="plus" type="button" id="plusBtn" hidden>+</button>
-<div class="selbar" id="selbar" hidden>
-  <button type="button" data-kind="comment">Comment</button>
-</div>
 
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import { followLive } from "/assets/live.js";
+import { drawQuestionForm } from "/assets/question-form.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
   countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, isUndecided, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, nextPullRead, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   SAVED, STOPPABLE_STATUSES, save, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
@@ -1159,8 +1180,6 @@ const panelTops = new Map();
 let drawnList = null;
 // the list shows its end, where the newest thread is, until the reader scrolls away from it
 let isAtEnd = true;
-// the words or lines the box asks about, picked at the place of its key; null for the whole of it
-let pickedAsk = null;
 
 
 const base = (path) => path.split("/").pop();
@@ -1384,9 +1403,9 @@ function iframeLoaded(iframe) {
   doc.addEventListener("selectionchange", scheduleSelection);
   doc.addEventListener("click", onMarkClick);
   // a key pressed inside the frame does not reach the page
-  doc.addEventListener("keydown", onCommentKey);
+  doc.addEventListener("keydown", onKey);
   doc.addEventListener("mousemove", showPlus);
-  doc.addEventListener("scroll", hidePlus, true);
+  doc.addEventListener("scroll", followScroll, true);
   // the page's own script may draw a diagram after it has loaded, and its comments wait for it
   new MutationObserver((records) => {
     if (records.some(({ addedNodes }) => [...addedNodes].some((node) => node.nodeName === "svg"))) refresh();
@@ -1803,7 +1822,7 @@ async function select(path) {
   currentReply = null;
   blockKeys = new Set();
   syncAddress();
-  hideSelbar();
+  hidePlus();
   renderFiles();
   scrollListTo($("#fileList .file-btn[aria-current='true']"));
   renderHead();
@@ -2326,7 +2345,7 @@ for (const event of ["scroll", "click"]) {
 }
 
 function renderThreads() {
-  renderAskAnchor();
+  $("#askPlace").textContent = readPlace().label;
   if (!cards) return;
   const panel = $("#threadsPanel");
   // with no comment for the team there is one list, and no tab to pick it by
@@ -2645,11 +2664,7 @@ function captureSelection() {
   const range = sel.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return null;
   const anchor = anchorOf(root, range);
-  if (!anchor) return null;
-  const box = range.getBoundingClientRect();
-  const off = frameOffset();
-  const rect = { left: box.left + off.x, top: box.top + off.y, width: box.width, bottom: box.bottom + off.y };
-  return { rect, anchor };
+  return anchor && { range, anchor };
 }
 
 // A block's own words: a list item's nested list has blocks of its own.
@@ -2661,7 +2676,6 @@ function ownRange(block) {
   return range;
 }
 
-let pending = null;
 /* ---------- checklists ---------- */
 
 // A checkbox item's comment quotes the item's own text: its first block, after the box.
@@ -2703,48 +2717,19 @@ $("#docHost").addEventListener("change", (e) => {
   refresh();
 });
 
-const hideSelbar = () => { $("#selbar").hidden = true; };
-
-function showSelbar() {
-  const captured = captureSelection();
-  if (!captured) {
-    hideSelbar();
-    // a press in the box takes the selection with it, and the box keeps what it asks about
-    if (pickedAsk?.isWords && !$("#askBox").contains(document.activeElement)) setPicked(null);
-    return;
-  }
-  pending = captured;
-  pickWords(captured.anchor);
-  const bar = $("#selbar");
-  const r = captured.rect;
-  bar.style.left = `${Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120)}px`;
-  bar.style.top = `${Math.max(r.top - 8, 52)}px`;
-  bar.hidden = false;
-}
-
-let selTimer = null;
-function scheduleSelection() {
-  clearTimeout(selTimer);
-  selTimer = setTimeout(showSelbar, 220);
-}
-document.addEventListener("selectionchange", scheduleSelection);
-
-$("#selbar").addEventListener("mousedown", (e) => e.preventDefault());
-$("#selbar").addEventListener("click", (e) => {
-  const btn = e.target.closest("button");
-  if (!btn || !pending) return;
-  commentOnFile(pending.anchor, pending.rect);
-});
-
-/* ---------- the + beside a block ---------- */
+/* ---------- the + beside the selected words or a block ---------- */
 
 const BLOCKS = "h1, h2, h3, h4, h5, h6, p, li, tr, pre, blockquote, dt, dd";
 // smaller ones are icons, part of the text they stand in
 const PICTURE_MIN = 60;
+// the block under the pointer, or null
 let plusBlock = null;
+// the words the + stands beside until they are cleared, or null
+let selected = null;
 
 function hidePlus() {
   plusBlock = null;
+  selected = null;
   $("#plusBtn").hidden = true;
 }
 
@@ -2756,8 +2741,80 @@ function blockAt(node) {
   return block?.textContent.trim() ? block : null;
 }
 
+// Where the page shows BOX, which a file's frame counts from its own corner.
+function boxOnPage(box) {
+  const off = frameOffset();
+  return { left: box.left + off.x, top: box.top + off.y, bottom: box.bottom + off.y };
+}
+
+// The part of the page the file shows through: under its header and the run's tabs, and on a phone
+// over the menu at the bottom.
+function fileWindow() {
+  const pane = $("#docPane").getBoundingClientRect();
+  const frame = $("#htmlFrame")?.getBoundingClientRect() ?? pane;
+  const end = isPhone() ? $(".side-links").getBoundingClientRect().top : innerHeight;
+  return {
+    top: Math.max(0, pane.top, frame.top, $("#docHead").getBoundingClientRect().bottom, $("#runBar").getBoundingClientRect().bottom),
+    bottom: Math.min(end, pane.bottom, frame.bottom),
+  };
+}
+
+// AT: the block whose column the + stands in. TOP: where the words or the block begin.
+function placePlus(at, top, label) {
+  const root = docRoot();
+  const button = $("#plusBtn");
+  const left = root.id === "docRoot" ? root.getBoundingClientRect().left + 3 : Math.max(frameOffset().x + 2, boxOnPage(at.getBoundingClientRect()).left - 28);
+  button.style.left = `${left}px`;
+  // what is tall and scrolled past its start keeps the button in sight
+  button.style.top = `${Math.max(top + 1, fileWindow().top + 4)}px`;
+  button.setAttribute("aria-label", label);
+  button.hidden = false;
+}
+
+// Beside the selected words, and out of sight while they are.
+function placeByWords() {
+  const { range } = selected;
+  const words = boxOnPage(range.getBoundingClientRect());
+  const { top, bottom } = fileWindow();
+  if (words.bottom <= top || words.top >= bottom) {
+    $("#plusBtn").hidden = true;
+    return;
+  }
+  placePlus(blockAt(range.startContainer) ?? elementOf(range.startContainer), words.top, "Comment on the selected words");
+}
+
+// set while a changed selection has not moved the + yet
+let selTimer = null;
+function followSelection() {
+  clearTimeout(selTimer);
+  selTimer = null;
+  const captured = captureSelection();
+  if (!captured) {
+    if (selected) hidePlus();
+    return;
+  }
+  plusBlock = null;
+  selected = captured;
+  placeByWords();
+}
+
+function scheduleSelection() {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(followSelection, 220);
+}
+// An HTML file's frame keeps its words selected through a press outside it, which would bring back
+// a + that Escape put away. The frame tells of its own selection.
+document.addEventListener("selectionchange", () => {
+  if (!$("#htmlFrame")) scheduleSelection();
+});
+
+const followScroll = () => (selected ? placeByWords() : hidePlus());
+const leaveBlock = () => { if (!selected) hidePlus(); };
+
 // With the pointer over no block, such as on its way to the button, the button stays where it is.
 function showPlus(e) {
+  // while words are being selected it stays, and once they are it stands beside them
+  if (selected || e.buttons !== 0) return;
   const file = currentFile();
   const root = docRoot();
   if (!file || !canComment(file.type) || !root?.contains(e.target) || cards?.isComposerOpen()) return;
@@ -2766,29 +2823,27 @@ function showPlus(e) {
   const last = plusBlock?.getBoundingClientRect();
   // left of a nested item lies the item around it
   if (last && block.contains(plusBlock) && e.clientY >= last.top && e.clientY <= last.bottom) return;
-  const button = $("#plusBtn");
-  const off = frameOffset();
-  const box = block.getBoundingClientRect();
-  const left = root.id === "docRoot" ? root.getBoundingClientRect().left + 3 : Math.max(off.x + 2, box.left + off.x - 28);
-  // a tall block scrolled past its start keeps the button in sight
-  const top = Math.max(box.top + off.y + 1, off.y + 4, $("#docHead").getBoundingClientRect().bottom + 4);
   plusBlock = block;
-  button.style.left = `${left}px`;
-  button.style.top = `${top}px`;
-  button.setAttribute("aria-label", pictureAt(block) === block ? "Comment on this picture" : "Comment on this block");
-  button.hidden = false;
+  placePlus(block, boxOnPage(block.getBoundingClientRect()).top, pictureAt(block) === block ? "Comment on this picture" : "Comment on this block");
 }
 
 $("#docHost").addEventListener("mousemove", showPlus);
-$("#docPane").addEventListener("scroll", hidePlus);
-addEventListener("scroll", hidePlus);
+$("#docPane").addEventListener("scroll", followScroll);
+addEventListener("scroll", followScroll);
+// the words move as the file is drawn anew, a panel opens or another tab shows
+const fileSizes = new ResizeObserver(() => { if (selected) placeByWords(); });
+for (const selector of ["#docPane", "#docHost"]) fileSizes.observe($(selector));
 $("#docPane").addEventListener("mouseleave", (e) => {
-  if (e.relatedTarget !== $("#plusBtn")) hidePlus();
+  if (e.relatedTarget !== $("#plusBtn")) leaveBlock();
 });
 $("#plusBtn").addEventListener("mouseleave", (e) => {
-  if (!$("#docPane").contains(e.relatedTarget)) hidePlus();
+  if (!$("#docPane").contains(e.relatedTarget)) leaveBlock();
 });
+// or the press would clear the selected words
+$("#plusBtn").addEventListener("mousedown", (e) => e.preventDefault());
 $("#plusBtn").addEventListener("click", (e) => {
+  if (selTimer !== null) followSelection();
+  if (selected) return commentOnWords(selected);
   const block = plusBlock;
   const root = docRoot();
   if (!root?.contains(block)) return hidePlus();
@@ -2805,9 +2860,12 @@ $("#plusBtn").addEventListener("click", (e) => {
     ...(heading ? { heading } : {}),
   };
   // under the picture, so that it stays in sight while the person writes about it
-  const bottom = block.getBoundingClientRect().bottom + frameOffset().y;
+  const { bottom } = boxOnPage(block.getBoundingClientRect());
   commentOnFile(anchor, { left: rect.left, bottom }, pictureLabel(block));
 });
+
+// The box opens under the words, so that they stay in sight.
+const commentOnWords = ({ anchor, range }) => commentOnFile(anchor, boxOnPage(range.getBoundingClientRect()));
 
 // ANCHOR: the words commented on, or null for the whole file. SHOWN: what the box calls them, when
 // they are not words a person reads, as a diagram's source is.
@@ -2815,9 +2873,8 @@ async function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote,
   const file = current;
   if (!cards) await cardsLoad;
   if (!cards) return say("The comments could not load. Reload the page to retry.");
-  hideSelbar();
   hidePlus();
-  // the box quotes the words; left selected in an HTML file's frame, they would bring the menu back
+  // the box quotes the words; left selected in an HTML file's frame, they would bring the + back
   window.getSelection()?.removeAllRanges();
   $("#htmlFrame")?.contentDocument?.getSelection()?.removeAllRanges();
   cards.openComposer({
@@ -2835,6 +2892,7 @@ async function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote,
         ...(anchor ? { anchor } : {}),
       }),
     sent: showSent,
+    closed: () => prModule?.clearPicked(),
   });
 }
 
@@ -2844,17 +2902,18 @@ const isInTextField = (doc) => {
   return a !== null && (["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName) || a.isContentEditable);
 };
 const isConversationOpen = () => document.querySelector("dialog.whole") !== null;
-document.addEventListener("keydown", (e) => {
+function onKey(e) {
   // its own Escape closes it alone
   if (isConversationOpen()) return;
   if (e.key === "Escape") {
     if (isSheetOpen()) showPanel(false);
     cards?.closeComposer();
-    hideSelbar();
+    hidePlus();
     return;
   }
   onCommentKey(e);
-});
+}
+document.addEventListener("keydown", onKey);
 
 // Whether words of the file are selected, a comment card's among them or not.
 function hasSelectedWords() {
@@ -2873,7 +2932,7 @@ function onCommentKey(e) {
   // or the letter lands in the box that takes the focus
   e.preventDefault();
   const captured = captureSelection();
-  if (captured) return commentOnFile(captured.anchor, captured.rect);
+  if (captured) return commentOnWords(captured);
   if (hasSelectedWords()) return say("A comment quotes words of the file alone. Select them without the words around the file.");
   commentOnFile(null, $("#globalBtn").getBoundingClientRect());
 }
@@ -2911,64 +2970,13 @@ function renderAskBox() {
   $("#askNote").textContent = askRefusal ?? "";
 }
 
-// What the box asks about: the words or lines picked here, else the whole of what the tab shows.
-function readAsk() {
-  const place = readPlace();
-  if (pickedAsk?.key !== place.key) pickedAsk = null;
-  if (pickedAsk !== null) return pickedAsk;
-  const at = { run: { run: true }, file: { artifact: place.key }, repo: { repo: place.repo } }[place.kind];
-  return { label: place.label, quote: null, post: (text) => cards.postYokComment(runId, { place: at, audience: "agent", kind: "global", text }) };
-}
-
-function renderAskAnchor() {
-  const { label, quote } = readAsk();
-  $("#askPlace").textContent = label;
-  $("#askQuote").textContent = quote ?? "";
-  $("#askQuote").hidden = quote === null;
-  $("#askQuote").classList.toggle("code", pickedAsk?.path !== undefined);
-  $("#askDrop").hidden = pickedAsk === null;
-}
-
-function setPicked(picked) {
-  // the lines picked last in one file replace the ones before them by themselves
-  if (pickedAsk?.path !== picked?.path) pickedAsk?.drop?.();
-  pickedAsk = picked === null ? null : { ...picked, key: readPlace().key };
-  renderAskAnchor();
-}
-$("#askDrop").addEventListener("click", () => {
-  setPicked(null);
-  $("#askText").focus();
-});
-
-function pickWords(anchor) {
-  const file = current;
-  if (askRefusal !== null || !cards) return;
-  setPicked({
-    isWords: true,
-    label: joinWords([base(file), anchor.selector ?? anchor.heading]),
-    quote: short(anchor.quote, 160),
-    post: (text) => cards.postYokComment(runId, { place: { artifact: file }, audience: "agent", kind: "comment", text, anchor }),
-  });
-}
-
-// The panel stands beside the code only on a wide window; under it, the box would be out of sight.
-const isAskBeside = () => askRefusal === null && $("#askBox").offsetParent !== null && matchMedia("(min-width: 861px)").matches;
-
-function pickCode(picked) {
-  if (picked === null) {
-    setPicked(null);
-    return true;
-  }
-  if (!isAskBeside()) return false;
-  setPicked({ ...picked, isWords: false });
-  if (!picked.isWords) $("#askText").focus({ preventScroll: true });
-  return true;
-}
-
-async function sendAsk({ post }, text) {
+// The question is on the whole of what the tab shows.
+async function sendAsk(text) {
+  const { kind, key, repo } = readPlace();
+  const place = { run: { run: true }, file: { artifact: key }, repo: { repo } }[kind];
   if (!cards) await cardsLoad;
   if (!cards) return { ok: false, error: "the comments could not load. Reload the page to retry." };
-  return post(text);
+  return cards.postYokComment(runId, { place, audience: "agent", kind: "global", text });
 }
 
 $("#askBox").addEventListener("submit", async (e) => {
@@ -2978,14 +2986,12 @@ $("#askBox").addEventListener("submit", async (e) => {
   if (asking || askRefusal !== null || !text) return;
   asking = true;
   renderAskBox();
-  const ask = readAsk();
-  const posted = await sendAsk(ask, text);
+  const posted = await sendAsk(text);
   asking = false;
   renderAskBox();
   $("#askError").textContent = posted.ok ? "" : `Could not send: ${posted.error}`;
   if (!posted.ok) return;
   $("#askText").value = "";
-  if (pickedAsk === ask) setPicked(null);
   threadsTab = "agent";
   cards.openCard(posted.id);
   await refreshComments();
@@ -3520,7 +3526,6 @@ keepScroll(readScroll);
 
 function showView(name) {
   $(".app").dataset.view = name;
-  hideSelbar();
   syncAddress();
   for (const [tab, view] of [["#tabOverview", "overview"], ["#tabArtifacts", "artifacts"], ["#tabActivity", "activity"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
     if (view === name) $(tab).setAttribute("aria-current", "page");
@@ -3532,6 +3537,8 @@ function showView(name) {
   $("#terminalPane").hidden = name !== "terminal";
   $("#sessionsPane").hidden = name !== "sessions";
   $("#prPane").hidden = name !== "pr";
+  renderNow();
+  renderMini();
   if (name === "artifacts") void drawMermaid($("#docHost"));
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
@@ -3818,7 +3825,8 @@ const linkPull = ({ repo, number, url }) => {
   return link;
 };
 
-// Where each pull request stands on GitHub, by its url. A run on Bitbucket has none.
+// Where each pull request stands on GitHub, by its url, for the top of the page and the Code tab's
+// merge button. A run on Bitbucket has none.
 const pullStates = new Map();
 const isSettled = (url) => ["merged", "closed"].includes(pullStates.get(url)?.state);
 
@@ -3869,26 +3877,61 @@ $("#miniBtn").addEventListener("click", () => mainButton()?.click());
   addEventListener("resize", markStuck);
 }
 
-const PULLS_EVERY_MS = 60_000;
+const askPulls = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
 
-// One read at a time, or a slow answer from GitHub would land over a newer one.
+// counts the reads, so a slow answer from GitHub never lands over one that was asked for later
+let pullReads = 0;
+const landedReads = new Map();
+async function readPullState({ repo, url }) {
+  const read = ++pullReads;
+  const status = await askPulls(`/${encodeURIComponent(repo)}/status`);
+  if (status === null) return null;
+  if (read < (landedReads.get(url) ?? 0)) return pullStates.get(url);
+  landedReads.set(url, read);
+  pullStates.set(url, status);
+  renderHeadline();
+  renderRepos();
+  prModule?.showPullState(url);
+  return status;
+}
+
+let pullsTimer;
+// how many reads in a row found GitHub still working one out
+let undecidedReads = 0;
+// the reads the Code tab waits for; the page's own waits until they are in
+let tabReads = 0;
+function planPullRead() {
+  clearTimeout(pullsTimer);
+  if (tabReads > 0) return;
+  pullsTimer = setTimeout(() => {
+    if (document.visibilityState === "visible") void readPullStates();
+  }, nextPullRead(undecidedReads));
+}
+
 let readingPulls = false;
 async function readPullStates() {
   if (run === null || readingPulls || run.pullRequests.every(({ url }) => isSettled(url))) return;
   readingPulls = true;
-  const read = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
-  const { pullRequests = [] } = (await read("")) ?? {};
-  await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(async ({ repo, url }) => {
-    const status = await read(`/${encodeURIComponent(repo)}/status`);
-    if (status !== null) pullStates.set(url, status);
-  }));
+  const { pullRequests = [] } = (await askPulls("")) ?? {};
+  await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(readPullState));
   readingPulls = false;
-  renderHeadline();
-  renderRepos();
+  undecidedReads = [...pullStates.values()].some(isUndecided) ? undecidedReads + 1 : 0;
+  planPullRead();
 }
-setInterval(() => {
+document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") void readPullStates();
-}, PULLS_EVERY_MS);
+});
+
+// For the Code tab. One it leaves undecided is read again soon.
+async function readPullStateNow(pull) {
+  tabReads += 1;
+  clearTimeout(pullsTimer);
+  const status = await readPullState(pull);
+  tabReads -= 1;
+  if (status !== null && isUndecided(status)) undecidedReads = 1;
+  planPullRead();
+  return status;
+}
 // the Code tab says so after a merge
 document.addEventListener("yok:merged", () => void readPullStates());
 
@@ -3959,20 +4002,41 @@ setInterval(() => {
   renderNow();
 }, 15000);
 
-// What a waiting run needs, on every tab, with the way there.
+const hasForm = () => run.answering === "open" || run.answering === "sent";
+
+function renderForm() {
+  const { since, details } = run.blocker ?? {};
+  const asked = hasForm() ? { ...details, runId, since, isSent: run.answering === "sent" } : null;
+  drawQuestionForm($("#askPart"), asked, { say, openTerminal: () => step(() => openTerminal()) });
+}
+
+function openForm() {
+  showView("overview");
+  $("#askPart fieldset:not([hidden]) input")?.focus();
+}
+
+// What a waiting run needs, on every tab, with the way there; the Overview shows a form instead for
+// a question that can be answered on it.
 function renderNow() {
   if (run === null) return;
   const { blocker } = run;
-  const isNeed = classifyRun(run) === "needs" && blocker !== null;
+  renderForm();
+  const isNeed = classifyRun(run) === "needs" && blocker !== null && !(hasForm() && viewName() === "overview");
   $("#nowBox").hidden = !isNeed;
+  $("#nowBox").classList.toggle("brief", hasForm());
   const isApproval = isNeed && blocker.reason === "approval";
   $("#nowBtn").hidden = !(isApproval || (isNeed && agentLive));
   if (!isNeed) return;
-  const error = readBlockerError(blocker);
+  if (hasForm()) {
+    replaceIfChanged($("#nowText"), [el("p", "one-line", describeBlocker(blocker))]);
+    $("#nowBtn").textContent = "Answer";
+    return;
+  }
+  const error = run.answering === "lost" ? "The answer did not reach the agent" : readBlockerError(blocker);
   const { questions = [] } = blocker.details;
   const options = el("ol", "options");
   options.append(...(questions[0]?.options ?? []).map((option) => el("li", "", option)));
-  const more = questions.length > 1 ? ` · and ${plural(questions.length - 1, "more question")}` : "";
+  const more = questions.length > 1 ? `, and ${plural(questions.length - 1, "more question")}` : "";
   replaceIfChanged($("#nowText"), [
     el("p", "", describeBlocker(blocker)),
     ...(options.childElementCount === 0 ? [] : [options]),
@@ -3984,6 +4048,7 @@ function renderNow() {
 
 $("#nowBtn").addEventListener("click", () => {
   const { reason, details } = run?.blocker ?? {};
+  if (hasForm()) return step(openForm);
   step(() => (reason === "approval" ? openArtifact(details.file) : openTerminal()));
 });
 
@@ -4119,6 +4184,11 @@ $("#repoRows").addEventListener("click", (event) => {
   });
 });
 
+function applyAnswered({ answers }) {
+  $("#answeredPart").hidden = answers.length === 0;
+  replaceIfChanged($("#answeredRows"), answers.map(({ question, answer }) => box("answered-row", el("span", "", question), el("span", "", answer))));
+}
+
 function renderOverview() {
   if (run === null) return;
   renderAt();
@@ -4158,7 +4228,7 @@ function renderAbout() {
 function applySummary(body) {
   run = body;
   runStatus = run.status;
-  prModule?.setPullRequestLinks(run.pullRequests);
+  prModule?.followRun(run);
   renderTab();
   renderAbout();
   renderNow();
@@ -5145,11 +5215,11 @@ function loadPrModule() {
         refresh: refreshComments,
         step,
         placeChanged: renderThreads,
-        pick: pickCode,
       });
       loaded.setAgentRefusal(askRefusal);
       loaded.showAgentComments({ comments, you, people });
-      loaded.setPullRequestLinks(run?.pullRequests ?? []);
+      loaded.linkPullStates({ find: (url) => pullStates.get(url), read: readPullStateNow });
+      if (run !== null) loaded.followRun(run);
       void loaded.followChanges(changes?.etag);
       return loaded;
     })
@@ -5319,6 +5389,7 @@ function connect() {
         void prModule?.checkPullRequests();
       },
       activity: applyActivity,
+      answered: applyAnswered,
       changes: (body) => {
         applyChanges(body);
         void findCode();

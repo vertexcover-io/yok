@@ -3,7 +3,13 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type IStorage, processEnv, type State, type WorkflowRun } from "@yok/sdk";
-import { type Browser, chromium, type Locator, type Page } from "playwright";
+import {
+  type Browser,
+  type BrowserContextOptions,
+  chromium,
+  type Locator,
+  type Page,
+} from "playwright";
 import { expect as playwrightExpect } from "playwright/test";
 import { seedRun } from "./fake-host.ts";
 
@@ -41,6 +47,32 @@ let chrome: Browser;
 export let page: Page;
 let filmed = 0;
 
+const openPage = async (options: BrowserContextOptions = {}): Promise<Page> => {
+  // Bun runs tests in UTC, and the browser would take the machine's zone.
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  const recordVideo = videosOut === undefined ? {} : { recordVideo: { dir: videosOut } };
+  const context = await chrome.newContext({ timezoneId: timeZone, ...recordVideo, ...options });
+  const opened = await context.newPage();
+  // Below a test's own limit: Bun closes the browser on a test that passes it, failing the rest.
+  opened.setDefaultTimeout(15_000);
+  return opened;
+};
+
+const closePage = async (): Promise<void> => {
+  await page.context().close();
+  if (videosOut === undefined) return;
+  filmed += 1;
+  await page.video()?.saveAs(join(videosOut, `${String(filmed).padStart(3, "0")}.webm`));
+  await page.video()?.delete();
+};
+
+// Goes on with the test on a phone, which a person touches: a browser of its own, in place of the
+// one before.
+export const openPhone = async (): Promise<void> => {
+  await closePage();
+  page = await openPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+};
+
 // Called once at the top of a test file: one browser for the file, and every test gets its own
 // context, so no tab, storage or viewport leaks from one test into the next.
 export const openBrowser = (): void => {
@@ -49,20 +81,9 @@ export const openBrowser = (): void => {
   }, 30000);
   afterAll(() => chrome.close());
   beforeEach(async () => {
-    // Bun runs tests in UTC, and the browser would take the machine's zone.
-    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
-    const recordVideo = videosOut === undefined ? {} : { recordVideo: { dir: videosOut } };
-    page = await (await chrome.newContext({ timezoneId: timeZone, ...recordVideo })).newPage();
-    // Below a test's own limit: Bun closes the browser on a test that passes it, failing the rest.
-    page.setDefaultTimeout(15_000);
+    page = await openPage();
   });
-  afterEach(async () => {
-    await page.context().close();
-    if (videosOut === undefined) return;
-    filmed += 1;
-    await page.video()?.saveAs(join(videosOut, `${String(filmed).padStart(3, "0")}.webm`));
-    await page.video()?.delete();
-  });
+  afterEach(closePage);
 };
 
 // The expect for what the page shows: it looks again until it holds. bun:test's looks once, and so
@@ -215,7 +236,8 @@ export const capture = async (frame: string, keepsWindow = false): Promise<void>
   writeFileSync(join(folder, "width.txt"), String(width));
 };
 
-export const barShown = "!document.querySelector('#selbar').hidden";
+// The + beside the words selected in the open file, once it shows.
+export const wordsPlus = () => page.getByRole("button", { name: "Comment on the selected words" });
 
 // Stores the run afresh, with STATE or none: a seeded state starts at event 0, so events left
 // from another test would replay onto it.

@@ -30,4 +30,5 @@ Standalone, it uses a short kebab-case topic name where a run would use the run 
 - `SKILL.md`: the eight steps and the "would the plan look different" test.
 - `references/coverage.md`: the coverage map and the lenses that find the questions worth asking.
 - `references/design-doc.md`: the `design.md` blocks, their caps, the decision tags, and the one diagram it may draw.
+- `references/clean-frames.md`: how the list of design frames and their written rules are corrected. `planning` and `implement` follow it too when the run skipped the stages before them.
 - `evals/evals.json`: eval cases for the skill.

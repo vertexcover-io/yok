@@ -14,6 +14,7 @@ yok does not write code itself. It runs Claude Code, Codex or Pi, with your own 
 | Frees its memory between steps | yes | no | yes |
 | Uses helper agents for steps | yes | no | yes |
 | Runs steps side by side | yes | no | no |
+| Takes [answers on the run's page](./follow-your-runs.md#answer-the-agent-s-question) | yes | no | no |
 | Runs on a [schedule](./schedules.md) | yes | no | no |
 | Checks risky commands first | yes, by your settings | no | no |
 
