@@ -11,7 +11,7 @@ Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#s
 ## What changes
 
 - **Designs and plans are approved automatically.** You first see the work in the pull request.
-- **Comments on the pull request are, too.** While the run [waits for its merge](./life-of-a-run.md#while-it-waits-for-the-merge), the agent makes the changes people ask for, there or on the run's page, and answers them, with no draft for you to approve.
+- **Comments on the pull request are, too.** While the run [waits for its merge](./life-of-a-run.md#while-it-waits-for-the-merge), the agent makes the changes people ask for there, or start on the run's page, and answers them, with no draft for you to approve.
 - **You can still talk to it.** Only the agent stops asking. It takes your questions and comments on [the run's page](./comment-and-approve.md) at any time.
 - **The agent decides small things itself,** and writes down what it assumed.
 - **It does not guess at big things.** If only a person can decide, such as a security trade-off, the run stops.

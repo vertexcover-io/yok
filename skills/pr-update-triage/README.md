@@ -4,7 +4,7 @@ Decides what to do about each new thing on the pull request a run opened, and ea
 
 ## When it runs
 
-First step of a round in a workflow's merge loop, each time the run is woken by a failed check, a conflict or a comment on its pull request, or by a change asked for on the run's page. `pr-triage` is the other one: it reads any open pull request for `pr-fix`, from a person's prompt.
+First step of a round in a workflow's merge loop, each time the run is woken by a failed check, a conflict or a comment on its pull request, or by changes asked for on the run's page and started there. `pr-triage` is the other one: it reads any open pull request for `pr-fix`, from a person's prompt.
 
 ## What it does
 

@@ -184,7 +184,7 @@ pullRequest:
 | Key | What it sets |
 |---|---|
 | `checkEvery` | how often yok looks at the pull request. Default `2m`, at least `1m`. |
-| `waitAfterComment` | how long people must be quiet before their comments wake the run. Default `5m`, at most `30m`. A bot's comment waits for one `checkEvery` only. A change asked for on the run's page waits for neither. |
+| `waitAfterComment` | how long people must be quiet before their comments wake the run. Default `5m`, at most `30m`. A bot's comment waits for one `checkEvery` only. A change started on the run's page waits for neither. |
 
 Write a whole number, then `s` or `m`. A workflow's [`wait`](./workflow-file.md#wait) step can set its own, which win over these.
 

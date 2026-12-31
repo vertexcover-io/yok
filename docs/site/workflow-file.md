@@ -214,13 +214,13 @@ Pauses the run: for a set time, or until something happens on the pull request i
 | Key | What it does |
 |---|---|
 | `durationMs` | how long to pause. Give this or `trigger`, not both. |
-| `trigger` | `pull-request`: pause until the pull request is merged or closed, something on it needs work, or someone asks for a change on the run's page. The agent's session closes meanwhile, and [the server opens it again](./life-of-a-run.md#while-it-waits-for-the-merge). |
+| `trigger` | `pull-request`: pause until the pull request is merged or closed, something on it needs work, or someone starts the changes asked for on the run's page. The agent's session closes meanwhile, and [the server opens it again](./life-of-a-run.md#while-it-waits-for-the-merge). |
 | `checkEvery`, `waitAfterComment` | with `trigger`, this step's own value for a [`pullRequest` setting](./config-file.md#pull-requests) |
 
 The result of a `trigger` wait has two fields to use:
 
 - `state`: `open`, `merged` or `closed`. It is `none`, at once, when there is nothing to watch: the run opened no pull request, or it is on Bitbucket.
-- `items`: what is new while it is `open`. Each has a `type`: `check` for a failed check, `conflict`, `comment`, or `request` for a change someone asked for on the run's page.
+- `items`: what is new while it is `open`. Each has a `type`: `check` for a failed check, `conflict`, `comment`, or `request` for a change someone asked for, and started, on the run's page.
 
 Put the step in a `loop` that ends when `state` is not `open`, as [`quick.yaml`](https://github.com/vertexcover-io/yok/blob/main/workflows/quick.yaml) does. Do not put it in a `parallel` beside another step: the session closes on that step too.
 

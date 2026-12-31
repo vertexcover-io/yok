@@ -267,7 +267,7 @@ A note a person leaves on a run's page: on an artifact, on code or on the whole 
 _Avoid_: Review comment (for PR review comments)
 
 **Change request**:
-A **Comment** that asks a waiting run for a change. The call that reads the comment marks it `requested`, and the server wakes the run for it at once.
+A **Comment** that asks a waiting run for a change. The call that reads the comment marks it `requested`. It is saved, and does nothing, until a person presses **Start** on the run's page; then the server wakes the run at once.
 
 **Question**:
 Something the agent asks the person and waits on. The person answers in the agent's own menu or, for Claude, in the form on the run's Overview; the first answer counts.

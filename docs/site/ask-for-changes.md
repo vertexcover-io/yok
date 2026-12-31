@@ -40,7 +40,7 @@ Failed checks and conflicts need no comment: the agent [works on them by itself]
 
 Only people who can write to the repository, and bots such as a review app, can ask for changes this way.
 
-You can also ask on the run's page, in the box beside it or in a comment on a document or a line of code. There is no wait: the comment says **Change requested**, and the agent comes back within seconds. It shows you a draft first here too, and answers under your comment, not on the pull request. If the agent cannot tell whether you want a change, it asks. If the pull request is merged or closed first, your comment says so.
+You can also ask on the run's page, in the box beside it or in a comment on a document or a line of code. The change is saved, not begun: the comment says **Not started**, and it joins a list over the box. Ask for as many as you like, and press **Remove** on one you no longer want. **Start** then brings the agent back within seconds, with all of them at once. It shows you a draft first here too, and answers under your comment, not on the pull request. If the agent cannot tell whether you want a change, it asks. If the pull request is merged or closed first, your comment says so.
 
 **Do not start the comment with `/yok` here.** That starts a separate [`pr-fix`](#any-other-pull-request) run, and this run reads the comment too, so both would do the work. Yok does not check for this.
 

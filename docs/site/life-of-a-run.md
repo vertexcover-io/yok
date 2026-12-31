@@ -88,7 +88,7 @@ A `task` or `quick` run does not end when it opens its pull request. It stays on
 4. **The agent does one round.** It fixes what it can, pushes once and answers on the pull request. Before it does anything about a person's comment, it asks for [your approval](./comment-and-approve.md#approve). Then the run waits again.
 5. **You end it.** When you merge the pull request, the run finishes as `completed`; `task` runs its last step, `retro`, first. When you close it, the run is `cancelled`. If you merged the work by hand, or yok cannot see the pull request, press **Mark as merged** or **Mark as closed** on the run's page: the run ends the same way, and nothing changes on GitHub.
 
-- **Ask on the run's page too.** A question there is answered without waking the run. When you [ask for a change](./ask-for-changes.md#on-the-pull-request), the agent comes back at once, without the wait of step 3.
+- **Ask on the run's page too.** A question there is answered without waking the run. The [changes you ask for](./ask-for-changes.md#on-the-pull-request) are saved until you press **Start**. The agent then comes back at once with all of them, without the wait of step 3. When it comes back for something else first, your list stays until it is done.
 - **What stays yours:** yok never merges or approves a pull request, never resolves a person's thread, and never runs a CI job again.
 - **A check that keeps failing:** at the third failure in a row, the agent asks you whether to try again or leave it. A check that fails on the base branch too is left alone, and named on the pull request.
 - **The server must be running.** One that was off, or a laptop that slept, looks at every waiting run as soon as it is back.

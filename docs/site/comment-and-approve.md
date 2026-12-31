@@ -21,7 +21,7 @@ A comment on a diagram, a picture or a video is on the whole of it, so name the 
 
 To comment on the whole document, press **Comment on file**, or `C` with nothing selected.
 
-You can comment at any time, not only when the run waits for you. If the agent is busy, it reads your comment when it is free. While the run waits for its merge, you can [ask a question](#ask-a-question) or [ask for a change](./ask-for-changes.md#on-the-pull-request) the same way.
+You can comment at any time, not only when the run waits for you. A line over the box says what will happen to your message. If the agent is busy, it reads your comment when it is free. While the run waits for its merge, you can [ask a question](#ask-a-question) or [ask for a change](./ask-for-changes.md#on-the-pull-request) the same way.
 
 ## Approve
 
@@ -48,7 +48,7 @@ Press **×** to ask about the whole file or repository again. The answer comes b
 
 If the answer comes where you cannot see it, a notice in the corner says **Agent answered**. Press **Open** to go to it. The notice stays until you do, reach the answer another way, or close it with **×**.
 
-You can ask while a run waits for its merge, which does not wake it, unless you [ask for a change](./ask-for-changes.md#on-the-pull-request). You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
+You can ask while a run waits for its merge, which does not wake it. A [change you ask for](./ask-for-changes.md#on-the-pull-request) there is saved until you press **Start**. You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
 
 ## Talk to your team
 
