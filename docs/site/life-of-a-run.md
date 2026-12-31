@@ -72,6 +72,7 @@ An agent does not always keep to the loop. These are the ways it leaves it, and 
 |---|---|
 | Claude's usage limit | Waits until the limit resets, then restarts Claude in the same conversation. If Claude gives no reset time, yok waits 15 minutes and tries again, up to 20 times in a row. |
 | A temporary error from Claude's servers | Waits 30 seconds and tells Claude to continue. If the error comes back, it waits 1, then 2, then 4 minutes. |
+| Claude's context is full | Nothing, because Claude [compacts the conversation](./models-and-memory.md#when-the-context-is-full) and carries on. If compacting fails, the run becomes `blocked` at once and yok tells you. |
 
 While yok waits, the run is `blocked`. In your browser it reads **Paused**, with the time it goes on. If the tries run out, the run stays `blocked` and yok tells you, in [your team chat](./team-chat.md) if you have connected it. Then see [Get a run going again](./get-a-run-going-again.md#it-is-blocked).
 

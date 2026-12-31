@@ -62,14 +62,14 @@ const isActivity = (event: Event): boolean =>
 const sessionActivity = (events: readonly Event[], sessionId: string): readonly Event[] =>
   events.filter((event) => isActivity(event) && sessionOf(event) === sessionId);
 
-// The session restarted on itself, as auto-resume does after a limit: no sign of progress.
-const isResumeStart = (event: Event): boolean =>
+const isStartFrom = (source: "resume" | "compact", event: Event): boolean =>
   event.type === "hooks.session-start.called" &&
-  SessionStartCalledEvent.safeParse(event).data?.payload.source === "resume";
+  SessionStartCalledEvent.safeParse(event).data?.payload.source === source;
 
-// An API error after the agent called a tool is a new problem, not the last one coming back.
+// An API error after the agent called a tool is a new problem, not the last one coming back. The
+// session restarted on itself, as auto-resume does after a limit, is no sign of progress.
 const startsTheCountAgain = (event: Event): boolean =>
-  (event.type.startsWith("hooks.") && !isResumeStart(event)) ||
+  (event.type.startsWith("hooks.") && !isStartFrom("resume", event)) ||
   ApiErrorReachedEvent.safeParse(event).data?.payload.progressed === true;
 
 // The trailing run of this type in the session's activity; the other kind of stop neither breaks
@@ -84,13 +84,16 @@ const countInARow = (activity: readonly Event[], type: string): number => {
 
 // After this wait's event: the session's own activity, its agent back at work after a person typed
 // to it, or any session starting, since the terminal may then hold another session (after /clear).
+// A compaction also logs a start, but the session is still waiting after it.
 const movedOn = (events: readonly Event[], sessionId: string, eventId: string): boolean =>
   events
     .slice(events.findIndex((event) => event.id === eventId) + 1)
     .some(
       (event) =>
-        event.type === "hooks.session-start.called" ||
-        ((isActivity(event) || event.type === "agent.resumed") && sessionOf(event) === sessionId),
+        !isStartFrom("compact", event) &&
+        (event.type === "hooks.session-start.called" ||
+          ((isActivity(event) || event.type === "agent.resumed") &&
+            sessionOf(event) === sessionId)),
     );
 
 // False once the session has moved on.

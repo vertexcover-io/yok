@@ -42,10 +42,12 @@ import { isLearnOfferOpen, isPrCompleted } from "./pre-tool-use.ts";
 
 const RUN_ENDED: ReadonlySet<string> = new Set(["workflow.completed", "workflow.failed"]);
 
-const startedSession = (event: Event): string | undefined =>
-  event.type === "hooks.session-start.called"
-    ? SessionStartCalledEvent.safeParse(event).data?.payload.sessionId
-    : undefined;
+// Claude also logs a start after each compaction, when the same session carries on.
+const startedSession = (event: Event): string | undefined => {
+  if (event.type !== "hooks.session-start.called") return undefined;
+  const payload = SessionStartCalledEvent.safeParse(event).data?.payload;
+  return payload?.source === "compact" ? undefined : payload?.sessionId;
+};
 
 // Whether this session finished the run: it started before the finish, or before init and so
 // logged no start. A session resumed after the finish logs its start later. Compared by seq, since

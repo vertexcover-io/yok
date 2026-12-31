@@ -20,7 +20,11 @@ import {
 } from "./claude.ts";
 import { claudeSettings } from "./claude-hooks.ts";
 
-const SESSION_KEYS = { skipAutoPermissionPrompt: true, enableAllProjectMcpServers: true };
+const SESSION_KEYS = {
+  skipAutoPermissionPrompt: true,
+  enableAllProjectMcpServers: true,
+  autoCompactEnabled: true,
+};
 
 describe("claudeArgs", () => {
   test("SC1: every option present puts the flags in order with prompt last", () => {
@@ -97,11 +101,10 @@ describe("claudeArgs", () => {
     expect(claudeArgs({ unattended: true })).toEqual(["--settings", JSON.stringify(SESSION_KEYS)]);
   });
 
-  test("SC709: without unattended, --settings never carries the two session keys, so a human-run claude does not auto-approve a repo's .mcp.json", () => {
+  test("SC709: without unattended, --settings never carries the session keys, so a human-run claude does not auto-approve a repo's .mcp.json and keeps the person's auto-compact setting", () => {
     const args = claudeArgs({ pluginDir: "/repo", orchestrateArgv: ["/b", "o"], prompt: "go" });
     const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "");
-    expect(settings).not.toHaveProperty("skipAutoPermissionPrompt");
-    expect(settings).not.toHaveProperty("enableAllProjectMcpServers");
+    for (const key of Object.keys(SESSION_KEYS)) expect(settings).not.toHaveProperty(key);
   });
 
   test("SC24 — a hook command adds Claude settings with the Stop hook before the prompt", () => {

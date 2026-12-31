@@ -79,6 +79,7 @@ const ClaudeSessionStartInputSchema = z.looseObject({
 const ClaudeLineSchema = z.looseObject({
   type: z.string(),
   isMeta: z.boolean().optional(),
+  isCompactSummary: z.boolean().optional(),
   origin: z.looseObject({ kind: z.string() }).optional(),
   message: z.looseObject({ content: z.unknown() }).optional(),
 });
@@ -111,6 +112,8 @@ const textOf = (content: unknown): string =>
 const userEntries = (line: ClaudeLine): TranscriptEntry[] => {
   const content = line.message?.content;
   if (line.isMeta === true) return [];
+  // What Claude carries on from after it compacts, not something the person typed.
+  if (line.isCompactSummary === true) return [];
   // A finished background task is written as a user line, but nobody typed it.
   if (line.origin?.kind === "task-notification") return [];
   if (blocksOf(content).some((block) => block.type === "tool_result")) return [];

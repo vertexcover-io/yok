@@ -163,11 +163,16 @@ export type ClaudeArgOptions = Readonly<{
 
 // A plugin folder loads as yok@inline, and Claude keeps an installed yok@yok on beside
 // it, so the installed one is turned off. Claude reads only the last --settings, hence one object.
-// The first two keys answer the auto-mode warning and the project .mcp.json prompt, since no one
-// watches the pane; only an unattended launch carries them.
+// Only an unattended launch carries the first three keys, since no one watches the pane: two answer
+// the auto-mode warning and the project .mcp.json prompt. The third is there because, with
+// auto-compact off, Claude stops at a full context without calling any hook.
 const sessionSettings = (options: ClaudeArgOptions): Record<string, unknown> => ({
   ...(options.unattended === true
-    ? { skipAutoPermissionPrompt: true, enableAllProjectMcpServers: true }
+    ? {
+        skipAutoPermissionPrompt: true,
+        enableAllProjectMcpServers: true,
+        autoCompactEnabled: true,
+      }
     : {}),
   ...(options.orchestrateArgv !== undefined ? claudeSettings(options.orchestrateArgv) : {}),
   ...(options.pluginDir !== undefined ? { enabledPlugins: { "yok@yok": false } } : {}),

@@ -183,4 +183,14 @@ describe("recordAgentError", () => {
     expect(events[0]?.payload).toMatchObject({ error: "authentication_failed" });
     expect(spawn).not.toHaveBeenCalled();
   });
+
+  test("a prompt still too long after a failed compaction records agent.stopped with Claude's message and no wait", async () => {
+    const { deps, readEvents } = await setUp();
+    const message = "Prompt is too long";
+    await recordAgentError.run({ ...failure("invalid_request"), message }, deps);
+    const events = await readEvents();
+    expect(events.map((event) => event.type)).toEqual(["agent.stopped"]);
+    expect(events[0]?.payload).toMatchObject({ error: "invalid_request", message });
+    expect(spawn).not.toHaveBeenCalled();
+  });
 });
