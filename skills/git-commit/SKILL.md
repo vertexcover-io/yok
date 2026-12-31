@@ -112,7 +112,7 @@ GIT_DIR_ABS=$(git rev-parse --absolute-git-dir)
 LOG="$GIT_DIR_ABS/yok-working-commits.txt"
 DIRTY="$GIT_DIR_ABS/yok-dirty-paths.txt"
 git log --reverse --format='%h %s%n%b' "$BASE..$PRE_SQUASH" > "$LOG"
-git status --porcelain --no-renames | cut -c4- | sort > "$DIRTY"
+git status --porcelain --no-renames -uall | cut -c4- | sort > "$DIRTY"
 git reset --mixed "$BASE"
 git diff -z --name-only --no-renames --diff-filter=A "$BASE" "$PRE_SQUASH" | xargs -0 git add -N -f --
 ```
