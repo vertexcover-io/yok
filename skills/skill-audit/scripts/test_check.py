@@ -192,6 +192,33 @@ def test_reference_nothing_mentions_is_still_an_orphan():
     assert got["S2"][0].finding_type == "orphan_reference"
 
 
+DECLARES_TOTALS = CLEAN.replace(
+    "line items.\n---",
+    "line items.\nreferences:\n  totals-rules:\n    path: references/totals.md\n"
+    "    description: How to add up totals.\n---",
+)
+
+
+def test_reference_cited_by_its_frontmatter_name_is_not_an_orphan():
+    """yok stages load a reference by name, so the body never spells its file name."""
+    for cite in ("Read the `totals-rules` reference", "Run `yok orchestrate skill ref reviewing-invoices.totals-rules`"):
+        got = findings_for({
+            "SKILL.md": DECLARES_TOTALS.replace("Read the invoice", f"{cite}. Read the invoice"),
+            "references/totals.md": "# Totals\n",
+        })
+        assert "S2" not in got, f"{cite}: {[f.evidence for f in got['S2']]}"
+
+
+def test_reference_declared_but_never_cited_is_still_an_orphan():
+    got = findings_for({"SKILL.md": DECLARES_TOTALS, "references/totals.md": "# Totals\n"})
+    assert [f.location for f in got.get("S2", [])] == ["references/totals.md"]
+
+
+def test_readme_is_for_people_so_it_is_not_an_orphan():
+    got = findings_for({"SKILL.md": CLEAN, "README.md": "# Invoices\n\nSee [notes](docs/notes.md).\n"})
+    assert "S2" not in got, f"README flagged: {[f.evidence for f in got['S2']]}"
+
+
 def test_prose_word_containing_a_secret_word_is_not_a_credential():
     """`PAT` lives inside "path" and "pattern". Regression: both fired X1 as blockers."""
     for line in (
