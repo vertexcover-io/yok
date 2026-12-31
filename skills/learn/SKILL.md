@@ -175,7 +175,8 @@ fix first") or moved on without answering, nothing is approved: ask again when t
 
 ## 6. Write it
 
-Read [references/learning-format.md](references/learning-format.md) and copy its template exactly:
+Read the `learning-format` reference (`yok orchestrate skill ref learn.learning-format`) and copy its
+template exactly:
 frontmatter with `signal`, `paths` (inline list), `tags` and `strength`, then `# <title>`, a body of a
 few sentences, `**Occurrences:**` and `**Stale when:**` with a concrete condition a later cleanup can
 check. Save it as `docs/learnings/<kebab-title>.md` and add its line to `docs/learnings/index.md`.
