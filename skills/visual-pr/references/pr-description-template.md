@@ -16,8 +16,8 @@ deliberate omissions, or surprising decisions. Use `- None.` when none apply.
 
 ## QA
 
-Include only when the input holds `qa`. When `qa` is null, QA was skipped for this run: write
-the one sentence `QA was skipped for this run.` and claim no verification. Otherwise open with
+Include only when the input holds `qa`. When `qa` is null, QA did not run: write
+the one sentence `QA did not run for this change.` and claim no verification. Otherwise open with
 one sentence naming the verdict and what it means: PASS, QA verified every requirement it
 drove; PARTIAL, QA could not verify some requirements and nothing failed; FAIL, QA found bugs
 the fix rounds did not close. On PARTIAL, follow it with one bullet per `gaps[]` entry,

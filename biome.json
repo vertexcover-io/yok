@@ -11,6 +11,8 @@
       "skills/retro/**",
       "skills/fix/**",
       "!skills/fix/evals",
+      "skills/co-design/**",
+      "!skills/co-design/evals",
       "skills/code-review/**",
       "!skills/code-review/references",
       "!skills/code-review/evals",
