@@ -914,11 +914,11 @@ describe("terminal naming", () => {
       ["/rename fix-login", ["Enter"]],
     ],
     [
-      "a Claude pane whose box holds the user's text gets nothing typed",
+      "a Claude pane whose box holds the user's text has it cleared for the /rename",
       "claude",
       claudeBox("half a th"),
       false,
-      [],
+      [["C-k", "C-u"], "/rename fix-login", ["Enter"]],
     ],
     [
       "a Codex pane whose box shows only its hint gets /rename fix-login typed and submitted",
@@ -928,11 +928,11 @@ describe("terminal naming", () => {
       ["/rename fix-login", ["Enter"]],
     ],
     [
-      "a Codex pane whose box holds the user's text gets nothing typed",
+      "a Codex pane whose text does not go when cleared gets no /rename typed after it",
       "codex",
-      codexBox("half a th"),
+      `${codexBox("half a th")}\n  GPT-6.1 Sol · ~/repo`,
       false,
-      [],
+      [["C-k", "C-u"]],
     ],
     [
       "a pi pane gets nothing typed: pi has no /rename and was named by --name at launch",

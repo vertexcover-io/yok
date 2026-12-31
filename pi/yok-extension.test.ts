@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import yokExtension, { lastAssistantText } from "./yok-extension.ts";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { writeToInbox } from "../packages/core/src/agents/common.ts";
+import yokExtension, { lastAssistantText, openInbox } from "./yok-extension.ts";
 
 describe("lastAssistantText", () => {
   const user = (text: string) => ({ type: "message", message: { role: "user", content: text } });
@@ -96,5 +101,133 @@ describe("the run's MCP servers", () => {
     expect(load()).toEqual([]);
     process.env.YOK_MCP_SERVERS = "{not json";
     expect(load()).toEqual([]);
+  });
+});
+
+describe("openInbox", () => {
+  const open = (idle: boolean) => {
+    const submitted: unknown[][] = [];
+    const pi = { sendUserMessage: (...args: unknown[]) => void submitted.push(args) };
+    return { inbox: openInbox(pi, () => idle), submitted };
+  };
+
+  const writeRaw = (path: string, line: string) =>
+    new Promise<void>((resolve, reject) => {
+      const socket = connect(path, () => socket.end(line));
+      socket.on("error", reject);
+      socket.on("close", () => resolve());
+      socket.resume();
+    });
+
+  test.each([
+    {
+      name: "a message of two lines reaches an idle pi once, whole",
+      idle: true,
+      write: (path: string) => writeToInbox(path, "Rename this\nto Save"),
+      expected: [["Rename this\nto Save", undefined]],
+    },
+    {
+      name: "a message that comes while pi works is steered in after the running tool call",
+      idle: false,
+      write: (path: string) => writeToInbox(path, "Stop"),
+      expected: [["Stop", { deliverAs: "steer" }]],
+    },
+    {
+      name: "a line that is not JSON gives pi nothing",
+      idle: true,
+      write: (path: string) => writeRaw(path, "rm -rf\n"),
+      expected: [],
+    },
+  ])("SC9741: $name, on a socket whose folder is its owner's alone", async ({ idle, write, expected }) => {
+    const { inbox, submitted } = open(idle);
+    try {
+      expect(statSync(dirname(inbox.path)).mode & 0o777).toBe(0o700);
+      await write(inbox.path);
+      for (let i = 0; i < 50 && submitted.length < expected.length; i++) await Bun.sleep(10);
+      expect(submitted).toEqual(expected);
+    } finally {
+      inbox.close();
+    }
+  });
+
+  test("SC9741: once closed, the inbox takes nothing and its folder is gone", async () => {
+    const { inbox, submitted } = open(true);
+    inbox.close();
+
+    expect((await writeToInbox(inbox.path, "too late")).ok).toBe(false);
+    expect(submitted).toEqual([]);
+    expect(existsSync(dirname(inbox.path))).toBe(false);
+  });
+});
+
+describe("the extension in a yok run", () => {
+  type Handler = (event: object, ctx: object) => unknown;
+
+  // The extension as `yok run` loads it, with a stand-in `yok` that keeps each hook call it gets.
+  const load = async () => {
+    const log = join(mkdtempSync(join(tmpdir(), "yok-hooks-")), "calls");
+    process.env.YOK_ORCHESTRATE_ARGV = JSON.stringify(["/bin/sh", "-c", 'cat >> "$0"; echo >> "$0"', log]);
+    process.env.YOK_RUN_ID = "r-1";
+    const { default: extension } = await import(`./yok-extension.ts?${log}`);
+    const handlers = new Map<string, Handler>();
+    const submitted: string[] = [];
+    extension({
+      on: (event: string, handler: Handler) => handlers.set(event, handler),
+      sendUserMessage: (text: string) => submitted.push(text),
+    });
+    const ctx = { isIdle: () => true, sessionManager: { getSessionId: () => "s1" } };
+    const emit = (type: string, event: object) => handlers.get(type)?.({ type, ...event }, ctx);
+    const readHooks = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    return { emit, submitted, readHooks };
+  };
+
+  const ENV = ["YOK_ORCHESTRATE_ARGV", "YOK_RUN_ID"] as const;
+  const outside = ENV.map((name) => [name, process.env[name]] as const);
+  afterEach(() => {
+    for (const [name, value] of outside) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  test.each(["session_compact", "session_compact_failed"])(
+    "defects-3: comments that come during a /compact are held, and reach pi once %s has been handled",
+    async (ended) => {
+      const { emit, submitted, readHooks } = await load();
+      emit("session_start", { reason: "startup" });
+      const { inbox } = readHooks()[0];
+
+      emit("session_before_compact", { reason: "manual" });
+      await writeToInbox(inbox, "Stop");
+      await writeToInbox(inbox, "Use green");
+      await Bun.sleep(50);
+      expect(submitted).toEqual([]);
+
+      emit(ended, { reason: "manual" });
+      // pi refuses a message until its handlers for the event have returned
+      expect(submitted).toEqual([]);
+      await Bun.sleep(20);
+      expect(submitted).toEqual(["Stop\n\nUse green"]);
+
+      await writeToInbox(inbox, "Thanks");
+      await Bun.sleep(50);
+      expect(submitted).toEqual(["Stop\n\nUse green", "Thanks"]);
+      emit("session_shutdown", {});
+    },
+  );
+
+  test("defects-5: after /reload, pi reports a new inbox for its session, and comments reach it", async () => {
+    const { emit, submitted, readHooks } = await load();
+    emit("session_start", { reason: "startup" });
+    emit("session_shutdown", { reason: "reload" });
+    emit("session_start", { reason: "reload" });
+
+    const [started, reloaded] = readHooks();
+    expect(reloaded).toEqual({ session_id: "s1", source: "reload", inbox: expect.any(String) });
+    expect(reloaded.inbox).not.toBe(started.inbox);
+    expect((await writeToInbox(reloaded.inbox, "Stop")).ok).toBe(true);
+    await Bun.sleep(50);
+    expect(submitted).toEqual(["Stop"]);
+    emit("session_shutdown", {});
   });
 });

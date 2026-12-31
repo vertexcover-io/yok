@@ -163,7 +163,8 @@ const fakeAgent = (
       seen.waits.push({ terminal, message });
       return reset;
     },
-    promptWhenReady: async (_terminal, text) => {
+    readScreen: unused,
+    sendMessage: async (_terminal, text) => {
       seen.prompts.push(text);
       return answer === "failed"
         ? { ok: false, error: "tmux capture failed" }

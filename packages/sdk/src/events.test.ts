@@ -1469,6 +1469,22 @@ describe("blocker", () => {
     },
   );
 
+  test("SC9728: a closed menu ends the run's open question, and leaves an approval it also waits on", () => {
+    const menuCancelled = (seq: number) =>
+      runEvent(seq, "agent.menu.cancelled", {
+        ids: ["c1"],
+        menu: "Ship the plan as is?",
+        reason: "The comment drops the plan.",
+      });
+    unblockedState(project([designRunning, asked(2), menuCancelled(3)]));
+
+    const both = [designRunning, approvalRequested(2), asked(3)];
+    expect(project(both).blockers).toHaveLength(2);
+    const left = project([...both, menuCancelled(4)]);
+    expect(left.status).toBe("blocked");
+    expect(left.blockers).toEqual([approvalSince(2)]);
+  });
+
   test("SC304: an automatic approval, with interaction off, leaves the run running with no blocker", () => {
     const autoApproved = runEvent(
       2,

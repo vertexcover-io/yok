@@ -31,6 +31,8 @@ import {
   stopTerminal,
   summarize,
   systemPromptFlags,
+  typeOver,
+  writeToInbox,
 } from "./common.ts";
 
 // pi's built-in tools that write a file and the input field that names it. Unlike Claude, pi
@@ -109,7 +111,8 @@ const PI_BOTTOM = /^─+( ↓ \d+ more ─+)?$/;
 
 export type PiScreen = Readonly<{ busy: boolean; emptyInput: boolean }>;
 
-export const readPiScreen = (screen: string): PiScreen => {
+// The input box with its two rules, or a dialog that took its place.
+const findPiBox = (screen: string): readonly string[] | undefined => {
   const lines = screen.split("\n").map((line) => line.trimEnd());
   const rules = lines.flatMap((line, i) => (PI_BORDER.test(line) ? [i] : []));
   const columns = (i: number): number => [...(lines[i] ?? "")].length;
@@ -117,14 +120,32 @@ export const readPiScreen = (screen: string): PiScreen => {
   const borders = rules.filter((i) => columns(i) === width);
   const bottom = borders.findLast((i) => PI_BOTTOM.test(lines[i] ?? ""));
   const top = borders.findLast((i) => bottom !== undefined && i < bottom);
-  if (top === undefined || bottom === undefined) return { busy: false, emptyInput: false };
-  const box = lines.slice(top, bottom + 1);
+  return top === undefined || bottom === undefined ? undefined : lines.slice(top, bottom + 1);
+};
+
+export const readPiScreen = (screen: string): PiScreen => {
+  const box = findPiBox(screen);
+  if (box === undefined) return { busy: false, emptyInput: false };
   return {
     busy: PI_WORKING.test(box[0] ?? ""),
     emptyInput:
       !box.some((line) => PI_SCROLLED.test(line)) &&
       box.slice(1, -1).every((line) => line.trim() === ""),
   };
+};
+
+const PI_CURSOR = /^\s*[❯→]\s/;
+
+// A dialog stands between the rules too, and is known by its cursor.
+const readScreen: IAgentProvider["readScreen"] = async (terminal) => {
+  const screen = await terminal.capture(0);
+  if (!screen.ok) return screen;
+  const inside = findPiBox(screen.value)?.slice(1, -1);
+  const isBox = inside !== undefined && !inside.some((line) => PI_CURSOR.test(line));
+  const draft = isBox ? inside.map((line) => line.trim()).join("\n") : null;
+  const isEmpty = readPiScreen(screen.value).emptyInput;
+  // a box scrolled to a blank line is not empty
+  return { ok: true, value: { text: screen.value, draft: isEmpty ? "" : draft || null } };
 };
 
 // pi shows the status in its own pane; like Codex, yok renders the run status in the tmux status
@@ -164,15 +185,30 @@ const promptFor = <T>(request: RunRequest<T>): string =>
     ? request.prompt
     : `${request.prompt}\n\nAnswer with only a JSON value, with no prose or code fence around it, that matches this JSON Schema:\n${JSON.stringify(z.toJSONSchema(request.outputFormat))}`;
 
+const MODEL_ONLY_ARGS = [
+  "--no-approve",
+  "--no-session",
+  "--no-tools",
+  "--no-extensions",
+  "--no-skills",
+  "--no-prompt-templates",
+  "--no-context-files",
+];
+
 // `pi --print` prints the assistant's answer text; `--session-id` pins the id so the result can
 // be linked, and pi's output carries no structured envelope (unlike Claude's -p or Codex's exec).
 const piRunArgs = <T>(request: RunRequest<T>, newId: string): readonly string[] => [
   "--print",
-  "--approve",
+  ...(request.modelOnly === true ? MODEL_ONLY_ARGS : ["--approve"]),
   ...piSessionArgs(request.session, newId),
   ...(request.model !== undefined ? ["--model", request.model] : []),
   ...(request.effort !== undefined ? ["--thinking", request.effort] : []),
-  ...(request.systemPrompt !== undefined ? ["--append-system-prompt", request.systemPrompt] : []),
+  ...(request.systemPrompt !== undefined
+    ? [
+        request.modelOnly === true ? "--system-prompt" : "--append-system-prompt",
+        request.systemPrompt,
+      ]
+    : []),
   // a prompt starting with - or @ would otherwise be read as an option or a file
   "--",
   promptFor(request),
@@ -251,22 +287,6 @@ export const piProvider = ({
   const prompt = (terminal: ITerminal, text: string): Promise<Result<void>> =>
     promptTerminal(terminal, text, log);
 
-  // pi queues a message submitted while it works, so whileBusy skips the working check; the box
-  // must be empty, so a person's draft or an open picker is never sent with the text.
-  const promptWhenReady = async (
-    terminal: ITerminal,
-    text: string,
-    options: Readonly<{ whileBusy?: boolean }> = {},
-  ): Promise<Result<"sent" | "not-ready">> => {
-    const captured = await terminal.capture();
-    if (!captured.ok) return captured;
-    const screen = readPiScreen(captured.value);
-    if ((screen.busy && options.whileBusy !== true) || !screen.emptyInput)
-      return { ok: true, value: "not-ready" };
-    const sent = await promptTerminal(terminal, text, log);
-    return sent.ok ? { ok: true, value: "sent" } : sent;
-  };
-
   const stop = (terminal: ITerminal): Promise<Result<void>> => stopTerminal("pi", terminal, log);
 
   const run = async <T = string>(request: RunRequest<T>): Promise<AgentResult<T>> => {
@@ -324,7 +344,12 @@ export const piProvider = ({
     prompt,
     stop,
     limitResetWait: () => Promise.resolve(null),
-    promptWhenReady,
+    sendMessage: async (terminal, text, inbox) => {
+      const written = inbox === undefined ? undefined : await writeToInbox(inbox, text);
+      if (written?.ok === true) return { ok: true, value: "sent" };
+      return typeOver(terminal, text, readScreen);
+    },
+    readScreen,
     run,
   };
 };

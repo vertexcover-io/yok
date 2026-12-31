@@ -52,7 +52,7 @@ A project changes a shipped skill through `extensions` in its `orchestrate.confi
 
 ## 7. The person can leave.
 
-The Stop hook sends an agent back when it ends a turn with work owed. The auto-resume helper pauses and resumes when a usage cap resets or an API error may have passed. A model switch between stages needs no one. A comment left in the browser is typed into the agent's terminal by the server. While a run waits for its merge, the server watches the pull request and opens the session again when there is work.
+The Stop hook sends an agent back when it ends a turn with work owed. The auto-resume helper pauses and resumes when a usage cap resets or an API error may have passed. A model switch between stages needs no one. The server sends a comment left in the browser to the agent. While a run waits for its merge, the server watches the pull request and opens the session again when there is work.
 
 **Why.** The two audited runs spent most of their hours waiting on a human. Every wait we remove is hours saved.
 

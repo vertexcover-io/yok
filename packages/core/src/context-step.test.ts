@@ -184,7 +184,8 @@ const fakeProvider = (relaunchOk = true) => {
     stop: async () => ({ ok: true, value: undefined }),
     run: async () => ({ ok: false, error: new Error("unused") }),
     limitResetWait: async () => null,
-    promptWhenReady: async () => ({ ok: true, value: "not-ready" }),
+    sendMessage: async () => ({ ok: true, value: "not-ready" }),
+    readScreen: async () => ({ ok: true, value: null }),
   };
   return { provider, relaunches };
 };

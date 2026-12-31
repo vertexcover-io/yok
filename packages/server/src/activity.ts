@@ -384,6 +384,11 @@ const WRITERS: Writers = {
       tag: "answer",
     };
   },
+  "agent.menu.cancelled": ({ payload }, around) => ({
+    line: say(around, "note", "Closed the agent's menu so it could read a comment", {
+      details: [...detail(payload.reason), ...detail(payload.menu)],
+    }),
+  }),
   "agent.limit.reached": ({ payload }, around) => ({
     line: say(around, "warn", "Agent hit its usage limit", {
       details: detail(payload.message),

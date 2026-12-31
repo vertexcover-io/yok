@@ -28,7 +28,7 @@ import {
   respawnAgent,
   stopTerminal,
   summarize,
-  typeLine,
+  typeOver,
 } from "./common.ts";
 import { realpathOr } from "./trust.ts";
 
@@ -108,6 +108,21 @@ export const codexArgs = (options: CodexArgOptions): string[] => [
   ...(options.prompt !== undefined ? [options.prompt] : []),
 ];
 
+// Codex cannot replace its system prompt without a file, so systemPrompt is still added to it. No
+// flag turns off the AGENTS.md in the person's own Codex home; a limit of 0 drops the folder's.
+const MODEL_ONLY_ARGS = [
+  "--sandbox",
+  "read-only",
+  "--ephemeral",
+  "--ignore-user-config",
+  "--ignore-rules",
+  ...["hooks", "apps", "plugins", "shell_tool", "unified_exec"].flatMap((name) => [
+    "--disable",
+    name,
+  ]),
+  ...configFlags(['web_search="disabled"', "project_doc_max_bytes=0"]),
+];
+
 // The sandbox is bypassed as in codexArgs: inside it `yok orchestrate` cannot open yok.db.
 export const codexRunArgs = <T>(request: RunRequest<T>, schemaFile?: string): string[] => [
   "exec",
@@ -116,7 +131,9 @@ export const codexRunArgs = <T>(request: RunRequest<T>, schemaFile?: string): st
     : []),
   "--json",
   "--skip-git-repo-check",
-  "--dangerously-bypass-approvals-and-sandbox",
+  ...(request.modelOnly === true
+    ? MODEL_ONLY_ARGS
+    : ["--dangerously-bypass-approvals-and-sandbox"]),
   ...settingFlags(request),
   ...appendFlags(request.systemPrompt),
   ...(schemaFile !== undefined ? ["--output-schema", schemaFile] : []),
@@ -191,21 +208,42 @@ export const redactCodexRunArgs = (args: readonly string[]): string[] =>
     i === args.length - 1 || arg.startsWith("developer_instructions=") ? "[redacted]" : arg,
   );
 
-// Only a bare › counts as an empty input box. Codex draws an empty box's hint dim, so a screen
-// captured with colors drops dim text, then every other color code, leaving what was typed.
-const EMPTY_INPUT = /^\s*›\s*$/;
-const BUSY = /esc to interrupt/i;
+// Codex draws an empty box's hint dim. A true color holds a 2 as well (38;2;R;G;B), so this drops
+// some colored text too, and is only for the line of the box.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
-const DIM_TEXT = /\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m[^\x1b]*/g;
+const DIM_TEXT = /\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m[^\x1b\n]*/g;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
 const COLOR_CODE = /\x1b\[[\d;]*m/g;
+const CURSOR = /^\s*›/;
+// a line of the transcript opens at the edge; a draft after its first line is indented. Newer
+// versions draw a rule over and under the input box.
+const TRANSCRIPT = /^[^\s›─]/;
+const RULE = /^─+$/;
+// the model and folder under the input box
+const FOOTER = /^\s+\S.* · [~/]/;
 
-const hasEmptyInput = (screen: string): boolean =>
-  screen
-    .replace(DIM_TEXT, "")
-    .replace(COLOR_CODE, "")
-    .split("\n")
-    .some((line) => EMPTY_INPUT.test(line));
+// The box is the last ›, with only the draft's own lines down to the footer. A menu's cursor is a ›
+// too, but has no footer under it, and an old message has the agent's lines under it.
+const readDraft = (colored: string): string | null => {
+  const lines = colored.replace(COLOR_CODE, "").split("\n");
+  const box = lines.findLastIndex((line) => CURSOR.test(line));
+  const boxLine = colored.split("\n")[box];
+  if (boxLine === undefined) return null;
+  const first = boxLine.replace(DIM_TEXT, "").replace(COLOR_CODE, "").replace(CURSOR, "").trim();
+  const footer = lines.findIndex((line, i) => i > box && FOOTER.test(line));
+  const rest = lines.slice(box + 1, Math.max(footer, box + 1));
+  if (first === "" && rest.every((line) => line.trim() === "" || RULE.test(line))) return "";
+  if (footer === -1 || rest.some((line) => TRANSCRIPT.test(line))) return null;
+  const draft = [first, ...rest.map((line) => line.trim())];
+  return draft.filter((line) => line !== "" && !RULE.test(line)).join("\n");
+};
+
+const readScreen: IAgentProvider["readScreen"] = async (terminal) => {
+  const screen = await terminal.capture(0, { colors: true });
+  if (!screen.ok) return screen;
+  const text = screen.value.replace(COLOR_CODE, "");
+  return { ok: true, value: { text, draft: readDraft(screen.value) } };
+};
 
 const statusLineOf = ({
   orchestrateArgv,
@@ -338,20 +376,6 @@ export const codexProvider = ({
   const prompt = (terminal: ITerminal, text: string): Promise<Result<void>> =>
     promptTerminal(terminal, text, log);
 
-  // While busy, Codex runs a typed slash command such as /rename at once.
-  const promptWhenReady = async (
-    terminal: ITerminal,
-    text: string,
-    options: Readonly<{ whileBusy?: boolean }> = {},
-  ): Promise<Result<"sent" | "not-ready">> => {
-    const screen = await terminal.capture(undefined, { colors: true });
-    if (!screen.ok) return screen;
-    const busy = options.whileBusy !== true && BUSY.test(screen.value);
-    if (busy || !hasEmptyInput(screen.value)) return { ok: true, value: "not-ready" };
-    const typed = await typeLine(terminal, text);
-    return typed.ok ? { ok: true, value: "sent" } : typed;
-  };
-
   const stop = (terminal: ITerminal): Promise<Result<void>> => stopTerminal("codex", terminal, log);
 
   const run = async <T = string>(request: RunRequest<T>): Promise<AgentResult<T>> => {
@@ -397,7 +421,9 @@ export const codexProvider = ({
     prompt,
     stop,
     limitResetWait: () => Promise.resolve(null),
-    promptWhenReady,
+    // Codex has no inbox yok can reach. While busy, it runs a typed slash command such as /rename at once.
+    sendMessage: (terminal, text) => typeOver(terminal, text, readScreen),
+    readScreen,
     run,
   };
 };

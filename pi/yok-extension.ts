@@ -9,6 +9,10 @@
 // spawns the hook subcommand, and translates its reply back into pi's event result.
 
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // The argv of the `yok orchestrate` program, passed by the provider at launch (JSON array).
@@ -172,6 +176,66 @@ const piMcpConfig = (server: YokMcpServer) =>
         exposure: "direct" as const,
       };
 
+// --- the inbox: messages yok sends while pi runs ------------------------------------------------
+
+// The text of the line writeToInbox in packages/core/src/agents/common.ts sends.
+const messageText = (line: string): string | undefined => {
+  try {
+    const content = JSON.parse(line)?.message?.content;
+    return typeof content === "string" ? content : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+// hold and release: pi refuses a message during a /compact, so what comes then waits for its end.
+type Inbox = Readonly<{ path: string; hold: () => void; release: () => void; close: () => void }>;
+
+// pi has no inbox of its own, so this opens a socket and submits what arrives. The input box is left
+// alone. While pi works, the message goes in after the running tool call, a question's included.
+export const openInbox = (pi: Pick<ExtensionAPI, "sendUserMessage">, isIdle: () => boolean): Inbox => {
+  // a new folder is closed to other users, and so is the socket in it
+  const dir = mkdtempSync(join(tmpdir(), "yok-pi-"));
+  const path = join(dir, "inbox.sock");
+  let held: string[] | undefined;
+  const submit = (text: string): void => {
+    if (held !== undefined) held.push(text);
+    else pi.sendUserMessage(text, isIdle() ? undefined : { deliverAs: "steer" });
+  };
+  const server = createServer((socket) => {
+    let line = "";
+    socket.setEncoding("utf8");
+    socket.on("data", (part: string) => {
+      line += part;
+    });
+    socket.on("end", () => {
+      const text = messageText(line);
+      if (text !== undefined) submit(text);
+    });
+    socket.on("error", () => undefined);
+  });
+  server.on("error", () => undefined);
+  server.listen(path);
+  return {
+    path,
+    hold: () => {
+      held ??= [];
+    },
+    // pi still refuses messages while its handlers for the compaction's end run
+    release: () => {
+      setTimeout(() => {
+        const texts = held ?? [];
+        held = undefined;
+        if (texts.length > 0) submit(texts.join("\n\n"));
+      }, 0);
+    },
+    close: () => {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+};
+
 // --- the extension ------------------------------------------------------------------------------
 
 export default function (pi: ExtensionAPI) {
@@ -187,15 +251,29 @@ export default function (pi: ExtensionAPI) {
 
   const sessionIdOf = (ctx: { sessionManager: { getSessionId(): string } }) => ctx.sessionManager.getSessionId();
 
+  let inbox: Inbox | undefined;
+
   // SessionStart: link the session to its run. pi reports reason "startup" for a fresh process and
-  // "resume" for an interactive resume; a context node's new session also arrives as "startup".
+  // "resume" for an interactive resume; a context node's new session also arrives as "startup". A
+  // "reload" is the same session, whose shutdown closed its inbox.
   pi.on("session_start", (event, ctx) => {
     if (!inYokRun) return;
-    if (event.reason === "reload") return; // same session re-runs handlers; nothing to link
+    inbox?.close();
+    inbox = openInbox(pi, () => ctx.isIdle());
     runHook("session-start", "link-session", {
       session_id: sessionIdOf(ctx),
       source: event.reason,
+      inbox: inbox.path,
     });
+  });
+
+  pi.on("session_shutdown", () => {
+    inbox?.close();
+    inbox = undefined;
+  });
+
+  pi.on("session_before_compact", (event) => {
+    if (event.reason === "manual") inbox?.hold();
   });
 
   // A compaction completes in place, so its success is reported as the SessionStart source
@@ -203,6 +281,7 @@ export default function (pi: ExtensionAPI) {
   // Only a typed /compact is a context node's; pi's own threshold or overflow compactions are not.
   pi.on("session_compact", (event, ctx) => {
     if (!inYokRun || event.reason !== "manual") return;
+    inbox?.release();
     runHook("session-start", "link-session", { session_id: sessionIdOf(ctx), source: "compact" });
   });
 
@@ -210,6 +289,7 @@ export default function (pi: ExtensionAPI) {
   // so the run carries on in the fuller session instead of waiting out the helper's cap.
   pi.on("session_compact_failed", (event, ctx) => {
     if (!inYokRun || event.reason !== "manual") return;
+    inbox?.release();
     runHook("session-start", "link-session", { session_id: sessionIdOf(ctx), source: "compact-failed" });
   });
 

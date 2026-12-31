@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
+import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   type AgentResult,
   type AnsweredQuestion,
+  type IAgentProvider,
   type ILogger,
   type ITerminal,
   NonEmptyStringSchema,
@@ -13,6 +16,17 @@ import {
   type ToolResult,
 } from "@yok/sdk";
 import * as z from "zod";
+
+// Text given to an agent can come from outside yok (a review comment). A raw ESC or CR in it could
+// end a bracketed paste early and press keys of its own, or reach the terminal of whoever watches
+// the agent's pane, so only tab and newline survive.
+const isControl = (code: number): boolean =>
+  (code < 0x20 && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f);
+
+export const withoutControls = (text: string): string =>
+  Array.from(text)
+    .filter((char) => !isControl(char.codePointAt(0) ?? 0))
+    .join("");
 
 // An agent's TUI never returns while it is waiting for Enter to submit; the spike found 150ms reliable.
 const SUBMIT_DELAY_MS = 150;
@@ -174,3 +188,57 @@ export const systemPromptFlags = (systemPrompt: SystemPrompt | undefined): strin
   const flag = systemPrompt.mode === "replace" ? "--system-prompt" : "--append-system-prompt";
   return [flag, systemPrompt.text];
 };
+
+// Claude 2.1.358 keeps showing the empty box for 0.7 seconds before a question open above it takes the
+// keyboard, so a look any earlier would take the box for free. Twice that, to be safe.
+const CLEARED_MS = 1500;
+
+// Types into the input box and submits, whatever the box held. Ctrl+U deletes up to the cursor and
+// Ctrl+K from it on: one press empties a line and the next joins it to its neighbour, and in an
+// empty box they do nothing. The box is looked at again after that, since Claude hands the keyboard
+// to an open question once the draft under it is gone, and Enter would answer it.
+export const typeOver = async (
+  terminal: ITerminal,
+  text: string,
+  readScreen: IAgentProvider["readScreen"],
+  // whether text still in the box after clearing can only be the agent's own hint
+  { showsHints = false } = {},
+): Promise<Result<"typed" | "not-ready">> => {
+  const seen = await readScreen(terminal);
+  if (!seen.ok) return seen;
+  const draft = seen.value?.draft ?? null;
+  if (draft === null) return { ok: true, value: "not-ready" };
+  if (draft !== "") {
+    const presses = 2 * draft.split("\n").length - 1;
+    const keys = ["C-k", "C-u"].flatMap((key) => Array<string>(presses).fill(key));
+    const cleared = await terminal.sendKeys(keys);
+    if (!cleared.ok) return cleared;
+    await sleep(CLEARED_MS);
+    const now = await readScreen(terminal);
+    if (!now.ok) return now;
+    const left = now.value?.draft ?? null;
+    if (left === null || (left !== "" && !showsHints)) return { ok: true, value: "not-ready" };
+  }
+  const typed = await typeLine(terminal, text);
+  return typed.ok ? { ok: true, value: "typed" } : typed;
+};
+
+const INBOX_TIMEOUT_MS = 2000;
+
+// One line of JSON, in the shape Claude Code 2.1.358's own sessions send each other; yok's pi
+// extension reads the same. The socket answers nothing, so a line it took counts as sent: a busy
+// agent reads it later, and typing the text as well would give it twice.
+export const writeToInbox = (path: string, text: string): Promise<Result<void>> =>
+  new Promise((resolve) => {
+    const message = { role: "user", content: withoutControls(text) };
+    const line = { msgV: 1, msg_id: randomUUID(), type: "user", message, priority: "next" };
+    const socket = connect(path, () => socket.end(`${JSON.stringify(line)}\n`));
+    socket.setTimeout(INBOX_TIMEOUT_MS, () => socket.destroy(new Error("the inbox is stuck")));
+    socket.on("error", (error) => resolve({ ok: false, error: error.message }));
+    socket.on("finish", () => {
+      socket.setTimeout(0);
+      resolve({ ok: true, value: undefined });
+    });
+    // unread bytes from the other end would keep its close from being reported
+    socket.resume();
+  });

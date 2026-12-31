@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -13,6 +14,7 @@ import type {
 import * as sdkInternal from "@yok/sdk/internal";
 import { VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
+import { writeToInbox } from "./common.ts";
 import { installedPiPluginArgs, piArgs, piPluginRoot, piProvider, readPiScreen } from "./pi.ts";
 
 afterEach(() => mock.restore());
@@ -191,7 +193,7 @@ describe("readPiScreen", () => {
 
 type Sent = string | readonly string[];
 
-const fakeTerminal = (captured: Result<string>) => {
+const fakeTerminal = (captured: Result<string>, cleared = captured) => {
   const sent: Sent[] = [];
   const done = async () => ({ ok: true as const, value: undefined });
   const terminal: ITerminal = {
@@ -203,7 +205,7 @@ const fakeTerminal = (captured: Result<string>) => {
       sent.push(keys);
       return done();
     },
-    capture: async () => captured,
+    capture: async () => (sent.flat().includes("C-u") ? cleared : captured),
     isAlive: async () => true,
     kill: done,
     rename: done,
@@ -251,41 +253,118 @@ describe("pi check", () => {
   });
 });
 
-describe("piProvider.promptWhenReady", () => {
-  const provider = piProvider({ host: UNUSED_HOST, binary: "pi" });
-  const promptOn = async (captured: Result<string>, whileBusy?: boolean) => {
-    const fake = fakeTerminal(captured);
-    const options = whileBusy === undefined ? {} : { whileBusy };
-    const result = await provider.promptWhenReady(fake.terminal, "hello", options);
-    return { result, sent: fake.sent };
+describe("piProvider.sendMessage", () => {
+  // allowHalfOpen: like a busy pi, it reads the line and leaves the connection open
+  const listen = async (allowHalfOpen: boolean) => {
+    const path = join(mkdtempSync(join(tmpdir(), "in-")), "s");
+    const lines: string[] = [];
+    const server = createServer({ allowHalfOpen }, (socket) => {
+      socket.on("data", (part) => lines.push(part.toString()));
+    });
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    return { path, lines, [Symbol.dispose]: () => void server.close() };
   };
 
-  test("SC10: text is typed only into an empty input box, and only while pi is idle unless whileBusy", async () => {
-    const idle = await promptOn({ ok: true, value: IDLE });
-    expect(idle.result).toEqual({ ok: true, value: "sent" });
-    expect(idle.sent.flat()).toContain("hello");
-    expect(idle.sent.flat()).toContain("Enter");
-    expect((await promptOn({ ok: true, value: BUSY }, true)).result).toEqual({
-      ok: true,
+  const cases: Readonly<{
+    name: string;
+    inbox: "live" | "busy" | "dead" | "none";
+    screen: string;
+    cleared?: string;
+    value: "sent" | "typed" | "not-ready";
+    typed: Sent[];
+    received: string[];
+  }>[] = [
+    {
+      name: "a live inbox takes the comment past a draft, and nothing is typed",
+      inbox: "live",
+      screen: DRAFT,
       value: "sent",
-    });
+      typed: [],
+      received: ["a comment"],
+    },
+    {
+      name: "an inbox that leaves the connection open has the comment, so it is not typed too",
+      inbox: "busy",
+      screen: IDLE,
+      value: "sent",
+      typed: [],
+      received: ["a comment"],
+    },
+    {
+      name: "a dead inbox gets the comment typed once into the empty input box",
+      inbox: "dead",
+      screen: IDLE,
+      value: "typed",
+      typed: ["a comment", ["Enter"]],
+      received: [],
+    },
+    {
+      name: "with no inbox, a draft is cleared and the comment typed, also while pi works",
+      inbox: "none",
+      screen: DRAFT,
+      cleared: BUSY,
+      value: "typed",
+      typed: [["C-k", "C-u"], "a comment", ["Enter"]],
+      received: [],
+    },
+    {
+      name: "with no inbox, text that does not go is never sent with the comment",
+      inbox: "none",
+      screen: DRAFT,
+      value: "not-ready",
+      typed: [["C-k", "C-u"]],
+      received: [],
+    },
+    {
+      name: "with no inbox, a dialog of pi's own gets no key",
+      inbox: "none",
+      screen: DIALOG,
+      value: "not-ready",
+      typed: [],
+      received: [],
+    },
+  ];
 
-    for (const [value, whileBusy] of [
-      [DRAFT, undefined],
-      [DIALOG, undefined],
-      [BUSY, undefined],
-      [DRAFT, true],
-    ] as const) {
-      expect(await promptOn({ ok: true, value }, whileBusy)).toEqual({
-        result: { ok: true, value: "not-ready" },
-        sent: [],
+  test.each(cases)(
+    "SC9743: $name",
+    async ({ inbox, screen, cleared = screen, value, typed, received }) => {
+      using live = await listen(inbox === "busy");
+      const paths = {
+        live: live.path,
+        busy: live.path,
+        dead: `${live.path}-gone`,
+        none: undefined,
+      };
+      const { terminal, sent } = fakeTerminal(
+        { ok: true, value: screen },
+        { ok: true, value: cleared },
+      );
+
+      const provider = piProvider({ host: UNUSED_HOST, binary: "pi" });
+      const result = await provider.sendMessage(terminal, "a comment", paths[inbox]);
+
+      expect(result).toEqual({ ok: true, value });
+      expect(sent).toEqual(typed);
+      for (let i = 0; i < 50 && live.lines.length < received.length; i++) await Bun.sleep(10);
+      expect(live.lines.map((line) => JSON.parse(line).message.content)).toEqual(received);
+    },
+  );
+});
+
+describe("writeToInbox", () => {
+  test("security-1: escape codes and other control characters are left out of the message, and its lines and tabs stay", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "in-")), "s");
+    const read = new Promise<string>((resolve) => {
+      const server = createServer((socket) => {
+        socket.on("data", (part) => resolve(part.toString()));
+        socket.on("close", () => server.close());
       });
-    }
-
-    expect(await promptOn({ ok: false, error: "no pane" })).toEqual({
-      result: { ok: false, error: "no pane" },
-      sent: [],
+      server.listen(path);
     });
+
+    await writeToInbox(path, "one\x1b]52;c;aGk=\x07\r\n\ttwo\x9b31m\x7f");
+
+    expect(JSON.parse(await read).message.content).toBe("one]52;c;aGk=\n\ttwo31m");
   });
 });
 
@@ -346,6 +425,38 @@ describe("piProvider.run", () => {
     expect(prompt).toStartWith("go");
     expect(prompt).toContain('"answer"');
     expect(schema.result).toEqual({ ok: true, output: { answer: 42 }, sessionId: "n1" });
+  });
+
+  test.each([
+    {
+      name: "a model-only call replaces the system prompt and loads no tools, extensions, skills, project files or session",
+      modelOnly: true,
+      flags: [
+        "--no-approve",
+        "--no-session",
+        "--no-tools",
+        "--no-extensions",
+        "--no-skills",
+        "--no-prompt-templates",
+        "--no-context-files",
+        "--session-id",
+        "n1",
+        "--system-prompt",
+        "decide",
+      ],
+    },
+    {
+      name: "a normal call appends the system prompt and keeps all of those",
+      modelOnly: false,
+      flags: ["--approve", "--session-id", "n1", "--append-system-prompt", "decide"],
+    },
+  ])("SC9745: $name", async ({ modelOnly, flags }) => {
+    const { args } = await runPi({
+      prompt: "hi",
+      systemPrompt: "decide",
+      ...(modelOnly ? { modelOnly } : {}),
+    });
+    expect(args).toEqual(["--print", ...flags, "--", "hi"]);
   });
 
   test("qa-06: a JSON answer pi wraps in a code fence is still read as the schema's value", async () => {

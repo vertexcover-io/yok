@@ -16,6 +16,7 @@ import {
   workflowSessions,
 } from "@yok/sdk/internal";
 import { deliverQuestions } from "./chat.ts";
+import { checkMenu, stopMenuWatches } from "./menu.ts";
 
 export type DeliveryOutcome =
   | Readonly<{ kind: "delivered"; ids: readonly string[] }>
@@ -98,13 +99,22 @@ export const deliverComments = async (
   if (!agent.success) return waiting("agent session is not linked yet");
   const provider = deps.providerFor(agent.data);
   const message = deliveryMessage(sent, run.name);
-  const typed = await provider.promptWhenReady(pane, message, { whileBusy: true });
-  if (!typed.ok) return waiting(typed.error);
-  if (typed.value === "not-ready") return waiting("agent has a menu open or text in its input box");
+  // Claude drops an inbox message there unless a person allows it, and an open menu hides the mode.
+  const bypasses = run.permissionMode === "bypassPermissions";
+  const inbox = run.sessions.findLast((session) => session.inbox !== undefined)?.inbox;
+  const send = () => provider.sendMessage(pane, message, bypasses ? undefined : inbox);
+  const ref = { id: run.id, cwd: run.cwd, name: run.name };
+  const behindMenu = { run: ref, comments: sent, message, terminal: pane, provider };
+  const first = await send();
+  const isBlocked = first.ok && first.value === "not-ready";
+  const isClear = isBlocked && (await checkMenu({ ...behindMenu, isTyped: true }, deps));
+  const given = isClear ? await send() : first;
+  if (!given.ok) return waiting(given.error);
+  if (given.value === "not-ready") return waiting("agent has a menu open");
   const ids = sent.map((c) => c.id);
   await deps.storage.comments.markDelivered(run.id, sent);
   const logged = await emitRunEvent(
-    { id: run.id, cwd: run.cwd, name: run.name },
+    ref,
     {
       type: "artifact.comment.delivered",
       source: "viewer",
@@ -114,6 +124,9 @@ export const deliverComments = async (
   );
   if (!logged.ok)
     deps.log.error({ runId: run.id, error: logged.error }, "delivery event not logged");
+  // What was typed is read. What went to the inbox waits there behind an open menu, and the next
+  // comment is not held up while the model decides.
+  if (given.value === "sent") void checkMenu({ ...behindMenu, isTyped: false }, deps);
   return { kind: "delivered", ids };
 };
 
@@ -182,4 +195,5 @@ export const deliverLeftQuestions = async (deps: DeliveryDeps): Promise<void> =>
 export const stopDeliveries = (): void => {
   for (const timer of retries.values()) clearTimeout(timer);
   retries.clear();
+  stopMenuWatches();
 };

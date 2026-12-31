@@ -334,6 +334,16 @@ export const QuestionAnsweredEvent = z.object({
   }),
 });
 
+// yok closed the agent's open menu so the agent could read these comments. menu is the text it
+// showed, reason the small model's.
+export const MenuCancelledEvent = z.object({
+  payload: z.strictObject({
+    ids: z.array(NonEmptyStringSchema).min(1),
+    menu: NonEmptyStringSchema,
+    reason: z.string(),
+  }),
+});
+
 // A turn an API error ended that waiting will not clear, such as authentication or billing, or
 // one the wait helper gave up on.
 export const AgentStoppedEvent = z.object({ payload: LimitReachedEvent.shape.payload });
@@ -867,6 +877,7 @@ export const EVENT_SCHEMAS = {
   "agent.question.waiting": QuestionWaitingEvent,
   "agent.question.submitted": QuestionSubmittedEvent,
   "agent.question.answered": QuestionAnsweredEvent,
+  "agent.menu.cancelled": MenuCancelledEvent,
   "agent.stopped": AgentStoppedEvent,
   "agent.stuck": AgentStuckEvent,
   "agent.input.unreachable": AgentInputUnreachableEvent,
@@ -1583,6 +1594,8 @@ export const builtInHandlers: EventHandlers = {
   "agent.question.waiting": onQuestionWaiting,
   "agent.question.submitted": onQuestionSubmitted,
   "agent.question.answered": onQuestionAnswered,
+  // whichever menu it was, no question is open behind it any more
+  "agent.menu.cancelled": (state) => unblock(state, "question"),
   "orchestrate.question.allowed": onQuestionAllowed,
   "agent.limit.waiting": onLimitWaiting,
   "agent.limit.resumed": (state) => unblock(state, "usage-limit"),

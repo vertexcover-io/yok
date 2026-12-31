@@ -21,7 +21,7 @@ import {
 } from "@yok/sdk";
 import { isCompiled, processEnv } from "@yok/sdk/internal";
 
-import { shellQuote } from "./common.ts";
+import { shellQuote, withoutControls } from "./common.ts";
 // Bundled as text, so a compiled yok binary carries it too.
 import TMUX_CONFIG from "./tmux.conf" with { type: "text" };
 
@@ -171,16 +171,6 @@ const pasteText = async (
   if (!loaded.ok) return loaded;
   return runTmux(socket, ["paste-buffer", "-p", "-d", "-b", buffer, "-t", target]);
 };
-
-// Text typed into a pane can come from outside yok (a review comment). A raw ESC or CR in
-// it could end a bracketed paste early and press keys of its own, so only tab and newline survive.
-const isControl = (code: number): boolean =>
-  (code < 0x20 && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f);
-
-const withoutControls = (text: string): string =>
-  Array.from(text)
-    .filter((char) => !isControl(char.codePointAt(0) ?? 0))
-    .join("");
 
 // One pane, at a tmux target that every command takes: a pane id such as %3, which survives a
 // session rename, or =name: for the pane of the session named exactly `name`.

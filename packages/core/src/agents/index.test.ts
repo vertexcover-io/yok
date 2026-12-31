@@ -1,14 +1,18 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
   type Exec,
+  type ITerminal,
   type ITerminalHost,
   McpServersSchema,
   noopLogger,
   resolveMcpServers,
 } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
+import * as z from "zod";
+import { WorkflowAgentSchema } from "../workflow/types.ts";
 import { claudeArgs } from "./claude.ts";
 import { codexArgs } from "./codex.ts";
+import MENU_SCREENS from "./fixtures/menu-screens.json";
 import { agentProvider, findSessionAgent } from "./index.ts";
 import { yokTerminalHost } from "./tmux.ts";
 
@@ -39,6 +43,91 @@ describe("agentProvider", () => {
     for (const agent of ["claude", "codex", "pi"] as const) {
       expect(agentProvider({ agent, host, log: noopLogger }).type).toBe(agent);
     }
+  });
+});
+
+// Whole visible screens of Claude Code 2.1.358, Codex 0.180.0 and pi 1.11.0. draft: what the input box
+// holds, null when none shows.
+const screens = z
+  .array(
+    z.object({
+      agent: WorkflowAgentSchema,
+      name: z.string(),
+      screen: z.array(z.string()),
+      draft: z.string().nullable(),
+    }),
+  )
+  .parse(MENU_SCREENS)
+  .map(({ screen, ...rest }) => ({ ...rest, screen: screen.join("\n") }));
+
+describe("an agent's input box on a whole screen", () => {
+  // Shows `cleared` at once when the box is cleared, and `later` 800 ms after that.
+  const screenPane = (screen: string, cleared: string, later = cleared) => {
+    let clearedAt = Number.POSITIVE_INFINITY;
+    const show = () => {
+      if (clearedAt === Number.POSITIVE_INFINITY) return screen;
+      return Date.now() - clearedAt < 800 ? cleared : later;
+    };
+    const calls: (string | readonly string[])[] = [];
+    const asked: (number | undefined)[] = [];
+    const pane = {
+      capture: async (lines?: number) => {
+        asked.push(lines);
+        return { ok: true as const, value: show() };
+      },
+      sendText: async (text: string) => {
+        calls.push(text);
+        return { ok: true as const, value: undefined };
+      },
+      sendKeys: async (keys: readonly string[]) => {
+        calls.push(keys);
+        if (keys.includes("C-u")) clearedAt = Date.now();
+        return { ok: true as const, value: undefined };
+      },
+    } as unknown as ITerminal;
+    return { pane, calls, asked };
+  };
+  const providerOf = (agent: z.infer<typeof WorkflowAgentSchema>) =>
+    agentProvider({ agent, host: recordingHost([]), log: noopLogger });
+
+  test.each(screens)(
+    "$agent, $name: readScreen gives the visible screen alone and $draft in the box",
+    async ({ agent, screen, draft }) => {
+      const { pane, asked } = screenPane(screen, screen);
+      expect(await providerOf(agent).readScreen(pane)).toEqual({
+        ok: true,
+        value: { text: screen, draft },
+      });
+      expect(asked).toEqual([0]);
+    },
+  );
+
+  test.each(screens.filter(({ draft }) => draft === null))(
+    "$agent, $name: with no input box, a message to type gets no key",
+    async ({ agent, screen }) => {
+      const { pane, calls } = screenPane(screen, screen);
+      expect(await providerOf(agent).sendMessage(pane, "a comment", undefined)).toEqual({
+        ok: true,
+        value: "not-ready",
+      });
+      expect(calls).toEqual([]);
+    },
+  );
+
+  // Claude 2.1.358 shows the empty box for 0.7 seconds more, then hands the keyboard to the question.
+  test("a question that takes the keyboard once the draft is cleared gets neither text nor Enter", async () => {
+    const find = (wanted: string) => screens.find(({ name }) => name === wanted)?.screen ?? "";
+    const { pane, calls } = screenPane(
+      find("a question above a draft"),
+      `${"─".repeat(130)}\n❯\n${"─".repeat(130)}`,
+      find("a question"),
+    );
+
+    expect(await providerOf("claude").sendMessage(pane, "a comment", undefined)).toEqual({
+      ok: true,
+      value: "not-ready",
+    });
+    expect(calls).toEqual([["C-k", "C-u"]]);
   });
 });
 

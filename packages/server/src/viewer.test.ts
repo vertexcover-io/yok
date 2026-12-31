@@ -1306,8 +1306,8 @@ describe("agent status on the stream", () => {
   });
 
   test("a live session whose last delivery waits shows the reason", async () => {
-    const busyBox = `${RULE}\n❯ half typed\n${RULE}\n  Model: Opus`;
-    const data = await agentOf(busyBox, true, "named", async ({ post, namedId }) => {
+    const openMenu = `${RULE}\n Which colour?\n ❯ 1. Red\n   2. Blue`;
+    const data = await agentOf(openMenu, true, "named", async ({ post, namedId }) => {
       await post(`/runs/${namedId}/comments`, {
         comments: [
           { place: { artifact: "artifacts/a.md" }, audience: "agent", kind: "global", text: "hi" },
@@ -1316,7 +1316,7 @@ describe("agent status on the stream", () => {
     });
     expect(data).toEqual({
       state: "waiting",
-      reason: "agent has a menu open or text in its input box",
+      reason: "agent has a menu open",
     });
   });
 });
