@@ -1363,7 +1363,7 @@ describe("a run's page", () => {
   // The headless call, which takes a comment that says Rename for a change request.
   const sortComments: HeadlessCall = async ({ prompt }) => {
     const said = prompt.includes("Rename")
-      ? { status: "requested", text: "Added to the list. Press Start when you're ready." }
+      ? { status: "requested", text: "" }
       : { status: "answered", text: "Yes." };
     const answers = (prompt.match(/^c\d+/gm) ?? []).map((id) => ({ id, ...said }));
     return { ok: true, sessionId: "s-question", output: JSON.stringify({ answers }) };
@@ -1582,6 +1582,10 @@ describe("a run's page", () => {
       await notices.notice("2 changes started. The agent is coming back.").waitFor();
       await expectPage(savedChanges.self()).toBeHidden();
       await expectPage(agentPanel.card("Rename the file")).toContainText("Change requested");
+      // nothing was answered: past the time in which the page gathers answers, no notice says so
+      await page.waitForTimeout(1500);
+      await expectPage(notices.notice("Rename")).toHaveCount(0);
+      await expectPage(notices.notice("questions")).toHaveCount(0);
       const started = (await app.storage.runs.readEvents(run.id)).filter(
         ({ type }) => type === "artifact.comment.started",
       );

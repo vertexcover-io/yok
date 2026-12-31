@@ -2537,10 +2537,10 @@ const unread = new Map();
 const TOGETHER_MS = 800;
 
 function noteAnswers(isFirst) {
+  const all = comments.flatMap((c) => answersOf(c).map(({ at }) => ({ id: c.id, key: `${c.id} ${at}` })));
   // that a change is on the list is no answer, and the list shows it
-  const isJustSaved = (c) => c.saved !== null && answersOf(c).length === 1;
-  const all = comments.filter((c) => !isJustSaved(c)).flatMap((c) => answersOf(c).map(({ at }) => ({ id: c.id, key: `${c.id} ${at}` })));
-  const arrived = isFirst ? [] : all.filter(({ id, key }) => !hadAnswers.has(key) && !isAnswerInView(id));
+  const listed = new Set(comments.filter((c) => c.saved !== null && !c.saved.isAnswered).map(({ id }) => id));
+  const arrived = isFirst ? [] : all.filter(({ id, key }) => !hadAnswers.has(key) && !listed.has(id) && !isAnswerInView(id));
   hadAnswers = new Set(all.map(({ key }) => key));
   for (const { id } of arrived) answered.add(id);
   if (answered.size > 0) answersTimer ??= setTimeout(tellAnswers, TOGETHER_MS);

@@ -160,7 +160,10 @@ describe("turning comments into card threads", () => {
     ["a change a person started", { status: "requested" }, {}, "Change requested"],
     [
       "a change nobody started",
-      { status: "requested", saved: { request: "request c1 0", words: "Rename it" } },
+      {
+        status: "requested",
+        saved: { request: "request c1 0", words: "Rename it", isAnswered: false },
+      },
       {},
       "Not started",
     ],

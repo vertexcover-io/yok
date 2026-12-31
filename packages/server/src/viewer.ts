@@ -39,6 +39,7 @@ import {
   findTriggerWait,
   type ISessionStore,
   listApprovals,
+  SAVED_REPLY,
   type SessionDetail,
   type StoredDraft,
   workflowSessions,
@@ -600,8 +601,9 @@ type FilesBody = Readonly<{
 // of each person the activity tells of
 // saved: the change the comment asks for while nobody has started it, or null
 type ListedComment = PlacedComment & Readonly<{ saved: SavedChange | null }>;
-// request: the id Start takes; words: what the list calls it
-export type SavedChange = Readonly<{ request: string; words: string }>;
+// request: the id Start takes; words: what the list calls it; isAnswered: whether the last reply says
+// more than that it is saved
+export type SavedChange = Readonly<{ request: string; words: string; isAnswered: boolean }>;
 type CommentsBody = Readonly<{
   comments: readonly ListedComment[];
   delivery: unknown;
@@ -670,7 +672,8 @@ const commentsBody = async (
     comments: placed.map((comment) => {
       const request = buildRequestId(comment);
       const words = describeSavedChange(comment.thread);
-      return { ...comment, saved: saved.has(request) ? { request, words } : null };
+      const isAnswered = comment.thread.at(-1)?.text !== SAVED_REPLY;
+      return { ...comment, saved: saved.has(request) ? { request, words, isAnswered } : null };
     }),
     delivery: lastDelivery(page.run.id) ?? null,
     askRefusal: findAskRefusal(page, state),

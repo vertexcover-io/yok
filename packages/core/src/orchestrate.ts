@@ -993,15 +993,13 @@ const commentsCommand = () => {
       // a question answered on a saved change leaves the change to be started
       const isStillSaved =
         opts.status === "answered" &&
-        text.trim() !== "" &&
         findSavedComments(await storage().runs.readEvents(run.id)).has(opts.id);
-      const replied = await storage().comments.reply(
-        run.id,
-        opts.id,
-        isStillSaved
-          ? { status: "requested", text: `${text.trim()}\n\n${STILL_SAVED_REPLY}` }
-          : { status: opts.status, text },
-      );
+      const asked = (await storage().comments.list(run.id)).find(({ id }) => id === opts.id);
+      const isListed = isStillSaved && asked?.resolvedAt === undefined && text.trim() !== "";
+      const replied = await storage().comments.reply(run.id, opts.id, {
+        status: isStillSaved ? "requested" : opts.status,
+        text: isListed ? `${text.trim()}\n\n${STILL_SAVED_REPLY}` : text,
+      });
       if (!replied.ok) return fail(replied.error);
       const sessions = (await storage().runs.findRun(run.id))?.sessions ?? [];
       const logged = await emitRunEvent(

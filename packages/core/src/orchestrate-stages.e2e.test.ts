@@ -839,17 +839,24 @@ describe("SC26: orchestrate comments", () => {
 describe("the run's agent replies to a question on a change that was saved", () => {
   const STILL = "Only cart.ts.\n\nThe change is still on the list.";
   test.each([
-    ["answers it: the change stays saved", "answered", false, "requested", STILL],
-    ["made the change: it is saved no more", "changed", false, "changed", "Only cart.ts."],
-    ["declines the change: it is saved no more", "declined", false, "declined", "Only cart.ts."],
+    ["answers it: the change stays saved", "answered", "open", "requested", STILL],
+    [
+      "answers it on a thread resolved meanwhile: the reply does not call it listed",
+      "answered",
+      "resolved",
+      "requested",
+      "Only cart.ts.",
+    ],
+    ["made the change: it is saved no more", "changed", "open", "changed", "Only cart.ts."],
+    ["declines the change: it is saved no more", "declined", "open", "declined", "Only cart.ts."],
     [
       "answers, on a change it was sent: it was not saved",
       "answered",
-      true,
+      "sent",
       "answered",
       "Only cart.ts.",
     ],
-  ] as const)("%s", async (_name, status, isSent, stored, text) => {
+  ] as const)("%s", async (_name, status, thread, stored, text) => {
     const repo = tempRepo();
     const home = tempDir();
     await initializedRun(home, repo);
@@ -872,9 +879,10 @@ describe("the run's agent replies to a question on a change that was saved", () 
       const items = [{ type: "request", id: "request c1 0", comment: "c1", body: "Rename" }];
       const fired = { state: "open", prs: [], items };
       const node = { nodeId: "pr-update", nodeRunId: "nr-wait" };
-      if (isSent)
+      if (thread === "sent")
         await log({ type: "workflow.trigger.fired", source: "test", ...node, payload: fired });
       await storage.comments.addUserReply("r-1", "c1", "Which files?", { runState: "running" });
+      if (thread === "resolved") await storage.comments.setResolved("r-1", "c1", true);
     });
 
     const reply = orchestrate(
