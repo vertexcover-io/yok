@@ -1536,7 +1536,7 @@ describe("the shipped workflows", () => {
     await expect(compileWorkflow(file, { cwd: ROOT })).resolves.toBeDefined();
   });
 
-  test.each(["task", "pr-fix", "quick", "regression"])(
+  test.each(["task", "pr-fix", "quick", "regression", "create-skill"])(
     "SC14: %s declares no gh check; the built-in git-host row checks the PR host",
     async (name) => {
       const file = join(import.meta.dir, "..", "..", "..", "..", "workflows", `${name}.yaml`);

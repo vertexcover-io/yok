@@ -3,8 +3,8 @@ name: skill-author
 description: >
   Write a new agent skill from a prompt, or edit one that exists, and make it a yok stage when
   asked: plan the change, show the plan, settle where a new skill is saved, and write it so any
-  agent can run it. Runs as the first stage of the skill workflow; the audit loop after it
-  checks and fixes what it wrote.
+  agent can run it. Runs as the writing stage of the create-skill workflow, after
+  create-workspace; the audit loop after it checks and fixes what it wrote.
 summary: |-
   Give the skill's name and whether it was created or edited, then what a person can now do with
   it and where it lives.
@@ -54,6 +54,7 @@ layout.
 
 | Field | Meaning |
 |---|---|
+| `workspace` | the create-workspace stage's output: the worktree to write the skill in. Null when the skill goes in the home folder. |
 | `skill` | the skill to edit: its folder, or its name. Empty means create, unless the prompt names a skill that exists. |
 | `yok` | true makes the skill a yok stage. A skill that already is one stays one. |
 | `prompt` | what the skill should do, or what to change in it |
@@ -69,9 +70,21 @@ Read all three in full: `yok orchestrate skill ref skill-author.authoring`, then
 
 ## 2. Create or edit
 
-The skill folders are, in order: `REPO_ROOT/.agents/skills`, `REPO_ROOT/.claude/skills`,
-`$HOME/.agents/skills`, `$HOME/.claude/skills`, and `path` when set. REPO_ROOT is
-`git rev-parse --show-toplevel`.
+**Settle where to work first.** `workspace` and `scope` decide REPO_ROOT and the skill folders,
+searched in the order given, with `path` last when set:
+
+| Input | REPO_ROOT | Skill folders |
+|---|---|---|
+| `workspace` is set | the `worktreeDir` of its repo; with several, the repo the skill belongs in | `REPO_ROOT/.agents/skills`, `REPO_ROOT/.claude/skills` |
+| `scope` is `user` | none: read a relative `path` against `$HOME` | `$HOME/.agents/skills`, `$HOME/.claude/skills` |
+| neither | `git rev-parse --show-toplevel` | all four, the repo's first |
+
+**Keep a workspace's skill inside REPO_ROOT,** since the run commits and opens a pull request from
+there. Read a relative `path` or `skill` folder against REPO_ROOT, and turn an absolute one in the
+project's own checkout into the same folder in REPO_ROOT. For any other folder, fail the stage and
+say that a skill outside the project needs `scope` set to `user`.
+
+Then decide what to do:
 
 - **`skill` is a folder:** edit it. It must hold a `SKILL.md`; when it does not, fail the stage
   with an error naming the folder.
@@ -147,13 +160,17 @@ the summary.
 ## 5. Work out SKILL_DIR
 
 - **Edit:** SKILL_DIR is the skill's folder from step 2 or 4.
-- **Create with `path`:** expand a leading `~`, and resolve a relative path against REPO_ROOT.
-  SKILL_DIR is `PATH/NAME`.
+- **Create with `path`:** expand a leading `~`, and resolve the path as step 2 says. SKILL_DIR is
+  `PATH/NAME`.
 - **Create with `scope: project`:** SKILL_DIR is `REPO_ROOT/FOLDER/skills/NAME`.
 - **Create with `scope: user`:** SKILL_DIR is `$HOME/FOLDER/skills/NAME`.
 
 When creating and `SKILL_DIR/SKILL.md` already exists, stop and fail the stage with an error
 naming SKILL_DIR, so a new skill never writes over one that is there.
+
+With a `workspace`, run `git -C REPO_ROOT check-ignore -v SKILL_DIR/SKILL.md`. When it prints a
+rule that does not start with `!`, git ignores the skill and it can never reach the pull request:
+fail the stage with an error naming that rule.
 
 ## 6. Write the skill
 

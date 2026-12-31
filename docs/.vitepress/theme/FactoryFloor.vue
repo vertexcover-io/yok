@@ -57,12 +57,12 @@ const lines: Line[] = [
   },
   {
     job: "Write an agent skill",
-    run: "skill",
+    run: "create-skill",
     stations: [
       { name: "Idea", look: "ticket" },
       { name: "Write", look: "build" },
       { name: "Audit", look: "review", loops: true },
-      { name: "Skill", look: "done" },
+      pullRequest,
     ],
   },
   {
