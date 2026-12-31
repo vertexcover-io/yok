@@ -91,6 +91,10 @@ describe("readClaudeTranscript", () => {
         origin: { kind: "task-notification" },
       }),
       user([{ type: "text", text: "why?" }]),
+      user("Another Claude session sent a message:\ncarry on", {
+        isMeta: true,
+        origin: { kind: "peer", from: "unknown" },
+      }),
       user("This session is being continued from a previous conversation.", {
         isCompactSummary: true,
       }),
@@ -103,6 +107,7 @@ describe("readClaudeTranscript", () => {
       { kind: "tool", name: "Read" },
       { kind: "question" },
       { kind: "prompt", text: "why?" },
+      { kind: "prompt", text: "Another Claude session sent a message:\ncarry on" },
     ]);
   });
 
