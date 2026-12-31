@@ -140,6 +140,7 @@ nodes:
           fixes: "{{ iteration.previous.bugs }}"
           source: qa
           round: "{{ iteration.index }}"
+          e2e: changed
 
       - id: qa
         type: agent

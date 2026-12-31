@@ -1,0 +1,94 @@
+name: merge-loop
+description: >-
+  Builds a small change, opens its pull request, then stays on it: fixes failed checks and
+  conflicts and answers comments until a person merges or closes it.
+# Try it with: yok run demo-workflows/merge-loop.yaml --prompt "add a function that sums a list"
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - id: create-workspace
+    type: agent
+    stage: create-workspace
+    input:
+      request: "{{ inputs.prompt }}"
+
+  - id: implement
+    type: agent
+    stage: implement
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ inputs.prompt }}"
+
+  - id: commit
+    type: agent
+    stage: git-commit
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+
+  - id: pr
+    type: agent
+    stage: visual-pr
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ inputs.prompt }}"
+
+  # Each pass waits for something new on the pull request, then works on it. Merged ends the loop.
+  - id: merge-loop
+    type: loop
+    until: "{{ iteration.nodes.pr-update.output.state != 'open' }}"
+    maxIterations: 50
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+    nodes:
+      - id: pr-update
+        type: wait
+        trigger: pull-request
+
+      - id: round
+        type: group
+        when: "{{ nodes.pr-update.output.state == 'open' }}"
+        input:
+          workspace: "{{ inputs.workspace }}"
+          items: "{{ nodes.pr-update.output.items }}"
+          round: "{{ iteration.index }}"
+        nodes:
+          - id: triage
+            type: agent
+            stage: pr-update-triage
+            input:
+              items: "{{ inputs.items }}"
+              round: "{{ inputs.round }}"
+              workspace: "{{ inputs.workspace }}"
+
+          # Finishes at once when nothing conflicts.
+          - id: resolve-conflicts
+            type: agent
+            stage: resolve-merge-conflict
+            input:
+              workspace: "{{ inputs.workspace }}"
+              conflicts: "{{ nodes.triage.output.conflicts }}"
+              push: false
+
+          # Pushes the round's one commit, and the merge above it.
+          - id: fix
+            type: agent
+            stage: fix
+            input:
+              workspace: "{{ inputs.workspace }}"
+              fixes: "{{ nodes.triage.output.fixes }}"
+              source: pr
+              round: "{{ inputs.round }}"
+              e2e: all
+              unanswered: leave
+
+          # tier deep, as the rest of the round, so the session does not restart inside it.
+          # allowFailure: a comment GitHub refuses never ends a run that waits for its merge.
+          - id: reply
+            type: agent
+            stage: pr-reply
+            tier: deep
+            allowFailure: true
+            input:
+              workspace: "{{ inputs.workspace }}"
+              answers: "{{ nodes.triage.output.answers }}"
+              round: "{{ inputs.round }}"

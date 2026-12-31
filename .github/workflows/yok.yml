@@ -19,6 +19,7 @@
 # run for its summary and one for each of its line comments that starts with /yok, so put /yok in
 # the summary or on the lines, not both. /yok matches in any case, and a prompt wrapped whole in
 # quotes, such as /yok "fix CI", loses the quotes.
+# Each one starts a run, also when another run works on the pull request: yok does not check.
 # Only people with write access to the repo start runs: the job asks GitHub for the commenter's
 # permission, because the event labels a member whose org membership is private CONTRIBUTOR.
 # Once the run starts, the job replies where /yok was typed with a link to the run's page, as
@@ -66,7 +67,7 @@ jobs:
             *) echo "Ignored: $COMMENTER has $permission access to $REPO and cannot start yok runs."; exit 0 ;;
           esac
           # /yok in any case: GitHub's startsWith in the job's if: ignores case too.
-          if [[ ! "${BODY,,}" =~ ^/yok([[:space:]]|$) ]]; then
+          if [[ ! "$BODY" =~ ^/[yY][oO][kK]([[:space:]]|$) ]]; then
             echo "Ignored: the comment does not start with /yok."
             exit 0
           fi
