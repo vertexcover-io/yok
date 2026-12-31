@@ -43,7 +43,7 @@ import {
   seedState,
   seedUser,
 } from "./fake-host.ts";
-import { checkWaitingRuns, decideUpdate } from "./pr-watch.ts";
+import { checkWaitingRuns, decideUpdate, pullRequestStateRoutes } from "./pr-watch.ts";
 import { runRoutes } from "./run.ts";
 import { startScheduler, stopScheduler, type TriggerDeps, triggerRoutes } from "./trigger.ts";
 import { viewerRoutes } from "./viewer.ts";
@@ -293,6 +293,7 @@ const request = (
       await next();
     })
     .route("/api/runs", runRoutes(all))
+    .route("/api/runs", pullRequestStateRoutes(all))
     .route("/api/triggers", triggerRoutes(all))
     .route("/", viewerRoutes(all))
     .request(path, {
@@ -379,6 +380,82 @@ describe("a run waiting on its pull requests", () => {
       ]);
     },
   );
+
+  describe("a person says how the pull request ended", () => {
+    const say = (world: World, run: RunRef, body: object, caller?: Parameters<typeof request>[4]) =>
+      request(world.deps(), "POST", `/api/runs/${run.id}/pull-request`, body, caller);
+
+    test("merged ends the wait and opens the session once, with GitHub never asked and the person stored", async () => {
+      const world = startWorld();
+      world.states.set(PR_URL, "open");
+      const run = await waitingRun(world);
+
+      expect((await say(world, run, { state: "merged" })).status).toBe(200);
+
+      expect(await waitStatus(world, run)).toEqual(ENDED);
+      expect((await stateIn(world, run)).nodeRuns["pr-update"]?.output).toEqual({
+        ...oneUpdate("merged"),
+        setBy: { user: null },
+      });
+      expect(world.calls).toEqual(["launch"]);
+
+      await checkWaitingRuns(world.deps());
+      expect(await firedEvents(world, run)).toHaveLength(1);
+      expect(world.launches).toHaveLength(1);
+    });
+
+    test("closed cancels the run and opens no session", async () => {
+      const world = startWorld();
+      const run = await waitingRun(world);
+
+      expect((await say(world, run, { state: "closed" })).status).toBe(200);
+
+      expect(await waitStatus(world, run)).toEqual(["cancelled", "interrupted"]);
+      expect(world.calls).toEqual([]);
+    });
+
+    test("a run that does not wait, one whose session still closes and an unknown state are refused, and nothing is stored", async () => {
+      const world = startWorld();
+      const working = await openedRun(world);
+      const closing = await waitingRun(world);
+      world.live.add(closing.terminal);
+
+      expect((await say(world, working, { state: "merged" })).status).toBe(409);
+      expect((await say(world, closing, { state: "merged" })).status).toBe(409);
+      expect((await say(world, closing, { state: "open" })).status).toBe(400);
+      expect((await say(world, { ...closing, id: "r-none" }, { state: "merged" })).status).toBe(
+        404,
+      );
+
+      expect(await waitStatus(world, closing)).toEqual(WAITING);
+      expect(world.launches).toEqual([]);
+    });
+
+    test("only the run's own starter may, since its session opens with their GitHub login", async () => {
+      const world = startWorld();
+      const olga = await seedUser(world.storage, {
+        name: "Olga",
+        github: { id: 1, login: "olga" },
+      });
+      const maya = await seedUser(world.storage, {
+        name: "Maya",
+        github: { id: 2, login: "maya" },
+      });
+      const run = await waitingRun(world, [PR_URL], { source: "web", user: olga });
+      const as = async (userId: string) => {
+        const user = await world.storage.users.find(userId);
+        if (user === undefined) throw new Error("no user");
+        return { userId, user, via: "cookie" } as const;
+      };
+
+      expect((await say(world, run, { state: "merged" }, await as(maya))).status).toBe(403);
+      expect(await waitStatus(world, run)).toEqual(WAITING);
+      expect((await say(world, run, { state: "merged" }, await as(olga))).status).toBe(200);
+      expect((await stateIn(world, run)).nodeRuns["pr-update"]?.output).toMatchObject({
+        setBy: { user: olga },
+      });
+    });
+  });
 
   test("SC9010: a run whose pull request merged while no server ran is ended and its session opened by the first tick of the next server", async () => {
     const world = startWorld(openStorage(mkdtempSync(join(tmpdir(), "yok-watch-db-"))));

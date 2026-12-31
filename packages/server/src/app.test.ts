@@ -2844,7 +2844,7 @@ describe("run and project owners", () => {
       expect(res.status).toBe(403);
       expect(((await res.json()) as { error: { code: string; message: string } }).error).toEqual({
         code: "forbidden",
-        message: `run ${run.name} belongs to Bo; only Bo can resume or retry it`,
+        message: `run ${run.name} belongs to Bo; only Bo can resume, retry or finish it`,
       });
     }
   });

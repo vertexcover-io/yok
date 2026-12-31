@@ -145,6 +145,7 @@ const RUN: RunSummary = {
   prompt: null,
   status: "running",
   steps: { done: 0, total: null, stoppedAt: null },
+  isMarkedMerged: false,
   repositories: [],
   worktrees: [],
   result: null,
@@ -670,6 +671,13 @@ describe("a run's one status", () => {
     ["all closed", done, [pull({ state: "closed" })], "done"],
   ] as const)("%s", (_label, over, pulls, state) => {
     expect(describeHeadline({ ...RUN, ...over }, pulls).state).toBe(state);
+  });
+
+  test("a finished run a person marked as merged reads Merged while GitHub still shows its pull request open, closed or not at all", () => {
+    const run = { ...RUN, ...done, isMarkedMerged: true };
+    for (const pulls of [null, [pull()], [pull({ state: "closed" })]]) {
+      expect(describeHeadline(run, pulls)).toEqual({ state: "done", text: "Merged" });
+    }
   });
 
   test("a run that waits for its merge says so, in the list and on its page", () => {

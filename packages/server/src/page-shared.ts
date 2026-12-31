@@ -187,6 +187,20 @@ export const deleteQuestion = (name: string, status: string): string =>
 export const stopRunRequest = (id: string): Promise<Response> =>
   fetchSignedIn(`/api/runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
 
+export type PullRequestEnd = "merged" | "closed";
+
+export const pullRequestEndQuestion = (name: string, end: PullRequestEnd): string =>
+  end === "merged"
+    ? `Mark the pull request of ${name} as merged? The run finishes. Nothing changes on GitHub.`
+    : `Mark the pull request of ${name} as closed? The run is marked cancelled. Nothing changes on GitHub.`;
+
+export const setPullRequestEnd = (id: string, state: PullRequestEnd): Promise<Response> =>
+  fetchSignedIn(`/api/runs/${encodeURIComponent(id)}/pull-request`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ state }),
+  });
+
 // Stop refuses a run that finished since the page loaded, and a starting run whose agent session
 // has not opened yet; there is nothing to stop in either, so the delete goes ahead. A running run
 // with no session recorded may still have an agent working, so that refusal stands for it.
@@ -903,7 +917,7 @@ export const describeNeed = (blocker: Blocker): string =>
 // The run's one status on its own page. pulls: where each of its pull requests stands, or null
 // until every one is known.
 export const describeHeadline = (
-  run: Pick<RunSummary, "status" | "blocker" | "current" | "loop" | "round">,
+  run: Pick<RunSummary, "status" | "blocker" | "current" | "loop" | "round" | "isMarkedMerged">,
   pulls: readonly PRStatus[] | null,
 ): Said => {
   const state = classifyRun(run);
@@ -918,6 +932,7 @@ export const describeHeadline = (
   if ((status === "failed" || status === "cancelled") && current !== null) {
     return { state, text: `${describeStatus(run)} at ${nameStep(current, loop)}` };
   }
+  if (status === "completed" && run.isMarkedMerged) return { state, text: "Merged" };
   if (status !== "completed" || pulls === null) return { state, text: describeStatus(run) };
   if (pulls.some((pull) => pull.state === "open"))
     return { state: "needs", text: "Pending review" };

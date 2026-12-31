@@ -46,6 +46,7 @@ html { scroll-padding-top: var(--bar-h); }
 .now-box[data-state="needs"] { border-left-color: var(--accent-fill); }
 .now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .now-box small { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
+.now-ends { display: flex; flex-wrap: wrap; gap: 8px; }
 .now-box .options { margin: 4px 0 0; padding-left: 22px; color: var(--muted); font-size: 16px; }
 /* the question alone on one line: the Overview holds the form that answers it */
 .now-box.brief #nowText { flex: 1 1 0; min-width: 0; }
@@ -978,6 +979,10 @@ button.folder:hover { color: var(--fg); }
     <section class="now-box" id="nowBox" data-state="needs" aria-label="What the run needs" hidden>
       <div id="nowText"></div>
       <button class="button primary" type="button" id="nowBtn" hidden></button>
+      <div class="now-ends" id="nowEnds" hidden>
+        <button class="button" type="button" data-end="merged">Mark as merged</button>
+        <button class="button" type="button" data-end="closed">Mark as closed</button>
+      </div>
     </section>
   </header>
 
@@ -1120,8 +1125,8 @@ import { drawQuestionForm } from "/assets/question-form.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
   countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, isUndecided, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, nextPullRead, notify, parseRunAddress, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
-  SAVED, STOPPABLE_STATUSES, save, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
+  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, isUndecided, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, nextPullRead, notify, parseRunAddress, pullRequestEndQuestion, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  SAVED, STOPPABLE_STATUSES, save, setPullRequestEnd, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
@@ -4052,6 +4057,7 @@ function renderNow() {
   $("#nowBox").classList.toggle("brief", hasForm());
   const isApproval = isNeed && blocker.reason === "approval";
   $("#nowBtn").hidden = !(isApproval || (isNeed && agentLive));
+  $("#nowEnds").hidden = !(isNeed && blocker.reason === "trigger");
   if (!isNeed) return;
   if (hasForm()) {
     replaceIfChanged($("#nowText"), [el("p", "one-line", describeBlocker(blocker))]);
@@ -4076,6 +4082,19 @@ $("#nowBtn").addEventListener("click", () => {
   const { reason, details } = run?.blocker ?? {};
   if (hasForm()) return step(openForm);
   step(() => (reason === "approval" ? openArtifact(details.file) : openTerminal()));
+});
+
+// For work merged by hand, which GitHub shows as closed, or a pull request yok cannot read.
+$("#nowEnds").addEventListener("click", async (event) => {
+  const end = event.target.closest("[data-end]")?.dataset.end;
+  if (end === undefined || !confirm(pullRequestEndQuestion(runName ?? runId, end))) return;
+  showRelaunchError(null, false);
+  const buttons = [...$("#nowEnds").children];
+  for (const button of buttons) button.disabled = true;
+  const res = await setPullRequestEnd(runId, end).catch(() => null);
+  for (const button of buttons) button.disabled = false;
+  if (res?.ok) return say(end === "merged" ? "Marked as merged; the run is finishing" : "Marked as closed; the run is cancelled");
+  showRelaunchError({ message: await readErrorMessage(res) }, false);
 });
 
 /* ---------- the Overview: where the run is, and what it changed ---------- */

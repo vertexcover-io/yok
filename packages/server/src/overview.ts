@@ -24,6 +24,7 @@ import {
   NodeIteratedEvent,
   NodeStartedEvent,
   nodePath,
+  PullRequestUpdateSchema,
   resolvePolicies,
   type User,
 } from "@yok/sdk/internal";
@@ -39,6 +40,14 @@ export const RunStatusSchema = z.enum([
   "unreadable",
 ]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
+
+const isMarkedMerged = (nodeRuns: State["nodeRuns"]): boolean =>
+  Object.values(nodeRuns).some(({ nodeType, output, nodes }) => {
+    const update = nodeType === "wait" ? PullRequestUpdateSchema.safeParse(output).data : undefined;
+    return (
+      (update?.state === "merged" && update.setBy !== undefined) || isMarkedMerged(nodes ?? {})
+    );
+  });
 
 export type RunPullRequest = Readonly<{ repo: string; number: number; url: string }>;
 
@@ -77,6 +86,8 @@ export type RunSummary = Readonly<{
   pr: string | null;
   // one per repo, the newest first
   pullRequests: readonly RunPullRequest[];
+  // a person said its pull requests are merged, whatever GitHub shows
+  isMarkedMerged: boolean;
   // the repositories its workspace holds, by name; none before it has one
   repositories: readonly string[];
   // none before the run has a workspace, and for one that works in the project's own folder
@@ -351,6 +362,7 @@ export const summarizeRun = (
     completedAt: null,
     pr: asked[0]?.url ?? null,
     pullRequests: asked,
+    isMarkedMerged: false,
     repositories: [],
     worktrees: [],
     result: null,
@@ -393,6 +405,7 @@ export const summarizeRun = (
     completedAt: state.completedAt,
     pr: pullRequests[0]?.url ?? null,
     pullRequests,
+    isMarkedMerged: isMarkedMerged(state.nodeRuns),
     repositories: Object.keys(state.workspace.repositories),
     worktrees: listWorktrees(state, run.cwd),
     result:
