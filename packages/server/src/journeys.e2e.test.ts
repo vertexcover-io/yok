@@ -56,6 +56,7 @@ import {
   questionForm,
   runPage,
   runsPage,
+  savedChanges,
   sessionsTab,
   settingsPage,
 } from "./test-pages.ts";
@@ -1362,7 +1363,7 @@ describe("a run's page", () => {
   // The headless call, which takes a comment that says Rename for a change request.
   const sortComments: HeadlessCall = async ({ prompt }) => {
     const said = prompt.includes("Rename")
-      ? { status: "requested", text: "The run takes this on now." }
+      ? { status: "requested", text: "Added to the list. Press Start when you're ready." }
       : { status: "answered", text: "Yes." };
     const answers = (prompt.match(/^c\d+/gm) ?? []).map((id) => ({ id, ...said }));
     return { ok: true, sessionId: "s-question", output: JSON.stringify({ answers }) };
@@ -1453,8 +1454,8 @@ describe("a run's page", () => {
       await agentPanel.card("Is it safe to merge?").filter({ hasText: "Yes." }).waitFor();
       await agentPanel.ask("Rename total to sum");
       const change = agentPanel.card("Rename total to sum");
-      await change.filter({ hasText: "Change requested" }).waitFor();
-      await change.filter({ hasText: "The run takes this on now." }).waitFor();
+      await change.filter({ hasText: "Not started" }).waitFor();
+      await change.filter({ hasText: "Press Start when you're ready." }).waitFor();
       await expectPage(runPage.status()).toHaveText("Waiting for merge");
       const done = { status: "changed", text: "Renamed in abc1234." } as const;
       await app.storage.comments.reply(review.id, "c2", done);
@@ -1542,6 +1543,65 @@ describe("a run's page", () => {
       await expectPage(agentPanel.card("And tomorrow?")).not.toContainText("the agent is away");
       first.resolve();
       await agentPanel.card("And tomorrow?").filter({ hasText: "Yes." }).waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "changes asked for on a run that waits for its merge collect in a list, one can be removed, and Start starts the rest; one asked for before the agent came back by itself waits until it is done",
+    async () => {
+      const app = await start({ answer: sortComments });
+      const run = await addRunWaitingForMerge(app);
+      await runPage.open(app.origin, run.id);
+      await expectPage(agentPanel.use()).toHaveText(
+        "Ask a question or request a change. Changes wait until you press Start.",
+      );
+      await expectPage(savedChanges.self()).toBeHidden();
+
+      const asked = ["Rename total to sum", "Rename the test", "Rename the file"];
+      for (const words of asked) {
+        await agentPanel.ask(words);
+        await agentPanel.card(words).filter({ hasText: "Not started" }).waitFor();
+      }
+      await agentPanel.ask("Is it safe to merge?");
+      await agentPanel.card("Is it safe to merge?").filter({ hasText: "Yes." }).waitFor();
+      await expectPage(savedChanges.title()).toHaveText("3 changes ready to start");
+      await expectPage(savedChanges.words()).toHaveText(asked);
+
+      await savedChanges.remove("Rename the test");
+      await expectPage(savedChanges.words()).toHaveText(["Rename total to sum", "Rename the file"]);
+      await savedChanges.start().click();
+      await notices.notice("2 changes started. The agent is coming back.").waitFor();
+      await expectPage(savedChanges.self()).toBeHidden();
+      await expectPage(agentPanel.card("Rename the file")).toContainText("Change requested");
+      const started = (await app.storage.runs.readEvents(run.id)).filter(
+        ({ type }) => type === "artifact.comment.started",
+      );
+      expect(started.map(({ payload }) => payload)).toEqual([
+        { requests: ["request c1 0", "request c3 0"] },
+      ]);
+
+      const woken = await addTestRun(app, {
+        name: "woken",
+        project: "shop",
+        cwd: run.cwd,
+        live: true,
+      });
+      const folder = { artifactId: null, audience: "agent", kind: "global" } as const;
+      await app.storage.comments.add(woken.id, [{ ...folder, text: "Rename the folder" }], {
+        runState: "running",
+      });
+      const saved = { status: "requested", text: "Added to the list." } as const;
+      await app.storage.comments.reply(woken.id, "c1", saved);
+      await runPage.open(app.origin, woken.id);
+      await expectPage(agentPanel.use()).toHaveText(
+        "The agent is working. It will see your message right away.",
+      );
+      await expectPage(savedChanges.words()).toHaveText(["Rename the folder"]);
+      await expectPage(savedChanges.note()).toHaveText(
+        "You can start these when the agent is done.",
+      );
+      await expectPage(savedChanges.start()).toBeDisabled();
     },
     JOURNEY_MS,
   );

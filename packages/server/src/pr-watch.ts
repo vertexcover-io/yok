@@ -27,6 +27,7 @@ import {
   type Comment as PageComment,
   type PullRequestItem,
   type PullRequestUpdate,
+  RequestsStartedEvent,
   TriggerCheckPassedEvent,
   TriggerFiredEvent,
   TriggerWaitingEvent,
@@ -85,7 +86,7 @@ const summarizePullRequests = (snapshots: readonly PRSnapshot[]): PullRequestUpd
 
 type DecisionInput = Readonly<{
   snapshots: readonly PRSnapshot[];
-  // the comments on the run's page that ask for a change and were not sent yet
+  // the comments on the run's page whose change a person started and that were not sent yet
   requests: readonly PageComment[];
   // the run's log so far
   events: readonly Event[];
@@ -129,10 +130,16 @@ const buildCommentItem = (pr: string, comment: Comment): NewItem => {
   return { item: { type: "comment", id, pr, url, author, bot, body, path, line }, at: createdAt };
 };
 
-// The request is the last thing a person wrote on the thread, so a follow-up is a new item.
+const findRequestPosition = ({ thread }: PageComment): number =>
+  thread.findLastIndex((entry) => entry.by === "user");
+
+// The request is the last thing a person wrote on the thread, so a follow-up is a new one.
+export const buildRequestId = (comment: PageComment): string =>
+  `request ${comment.id} ${findRequestPosition(comment)}`;
+
 const buildRequestItem = (comment: PageComment): NewItem => {
-  const position = comment.thread.findLastIndex((entry) => entry.by === "user");
-  const id = `request ${comment.id} ${position}`;
+  const position = findRequestPosition(comment);
+  const id = buildRequestId(comment);
   const body = describeThread({ ...comment, thread: comment.thread.slice(0, position + 1) });
   return {
     item: { type: "request", id, comment: comment.id, body },
@@ -140,19 +147,39 @@ const buildRequestItem = (comment: PageComment): NewItem => {
   };
 };
 
+type UnsentRequests = Readonly<{
+  started: readonly PageComment[];
+  saved: readonly PageComment[];
+}>;
+
 // The changes asked for on the run's page that no update held yet. Resolving a thread withdraws its
 // request until a reply reopens it.
-const listUnsentRequests = async (
-  runId: string,
-  storage: IStorage,
-): Promise<readonly PageComment[]> => {
-  const comments = await storage.comments.list(runId);
+// Started: a person pressed Start on them, so they may wake the run; the saved ones wait for that.
+export const sortUnsentRequests = (
+  comments: readonly PageComment[],
+  events: readonly Event[],
+): UnsentRequests => {
   const requested = comments.filter(
     (comment) => comment.status === "requested" && comment.resolvedAt === undefined,
   );
-  if (requested.length === 0) return [];
-  const sent = listSentIds(await storage.runs.readEvents(runId));
-  return requested.filter((comment) => !sent.has(buildRequestItem(comment).item.id));
+  const sent = listSentIds(events);
+  const pressed = new Set(
+    events
+      .filter((event) => event.type === "artifact.comment.started")
+      .flatMap((event) => RequestsStartedEvent.parse(event).payload.requests),
+  );
+  const unsent = requested.filter((comment) => !sent.has(buildRequestId(comment)));
+  return {
+    started: unsent.filter((comment) => pressed.has(buildRequestId(comment))),
+    saved: unsent.filter((comment) => !pressed.has(buildRequestId(comment))),
+  };
+};
+
+const readUnsentRequests = async (runId: string, storage: IStorage): Promise<UnsentRequests> => {
+  const comments = await storage.comments.list(runId);
+  // every tick asks this of every waiting run, and few hold a request: the log is not read for the rest
+  const hasRequest = comments.some((comment) => comment.status === "requested");
+  return sortUnsentRequests(comments, hasRequest ? await storage.runs.readEvents(runId) : []);
 };
 
 const isFromPerson = (item: PullRequestItem): boolean =>
@@ -373,7 +400,7 @@ const readDecision = async (
   );
   const trusted = await findTrustedLogins(run.id, snapshots, events, host, deps);
   // Read after GitHub answered: a follow-up written meanwhile takes its thread back to the call.
-  const requests = await listUnsentRequests(run.id, deps.storage);
+  const { started: requests } = await readUnsentRequests(run.id, deps.storage);
   const now = deps.now().getTime();
   return decideUpdate({ snapshots, requests, events, settings, trusted, now });
 };
@@ -398,8 +425,8 @@ const endWait = async (
   deps: WatchDeps,
 ): Promise<Result<unknown, LaunchError>> => {
   if (update.state !== "open") {
-    const left = await listUnsentRequests(run.id, deps.storage);
-    await declineComments(run, left, closedReason(update.state), deps);
+    const { started, saved } = await readUnsentRequests(run.id, deps.storage);
+    await declineComments(run, [...started, ...saved], closedReason(update.state), deps);
   }
   if (update.state === "closed") {
     unwrap(await storeFiredUpdate(deps.storage, run, nodeRunId, update));
@@ -449,9 +476,10 @@ const checkWaitingRun = async (run: WorkflowRun, deps: WatchDeps): Promise<void>
   if (update !== null) await wakeRun(waiting, nodeRunId, update, deps);
 };
 
-// A change asked for on the run's page does not wait for the run's next check.
+// A change a person started on the run's page does not wait for the run's next check.
 const checkIfDue = async (run: WorkflowRun, deps: WatchDeps): Promise<void> => {
-  const hasRequest = (await listUnsentRequests(run.id, deps.storage)).length > 0;
+  const { started } = await readUnsentRequests(run.id, deps.storage);
+  const hasRequest = started.length > 0;
   const isAskedFor = hasRequest && !failedWithRequest.has(run.id);
   if (!isAskedFor && !isCheckDue(run.id, deps.now())) return;
   try {

@@ -490,6 +490,13 @@ const WRITERS: Writers = {
     const text = `replied on ${nameCommented(payload)}`;
     return { line: say(around, "person", text, { by, details }) };
   },
+  "artifact.comment.started": ({ payload }, around) => {
+    const count = payload.requests.length;
+    const by = { userId: payload.userId ?? null };
+    return {
+      line: say(around, "person", `started ${count} ${count === 1 ? "change" : "changes"}`, { by }),
+    };
+  },
   "forge.pull-request.merge-accepted": ({ payload }, around) => ({
     line: say(around, "person", `merged ${namePlace(payload.url)}`, {
       by: { userId: payload.userId ?? null },

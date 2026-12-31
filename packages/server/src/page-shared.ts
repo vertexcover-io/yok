@@ -797,7 +797,7 @@ export const readBlockerError = (blocker: Blocker | null): string | null => {
   }
 };
 
-const waitsForMerge = ({ blocker }: Pick<RunSummary, "blocker">): boolean =>
+export const waitsForMerge = ({ blocker }: Pick<RunSummary, "blocker">): boolean =>
   blocker?.reason === "trigger";
 
 export const describeStatus = (run: Pick<RunSummary, "status" | "blocker">): string => {
@@ -805,6 +805,34 @@ export const describeStatus = (run: Pick<RunSummary, "status" | "blocker">): str
   return classifyRun(run) === "paused" && run.blocker !== null
     ? describeBlocker(run.blocker)
     : capitalize(RUN_STATUS_WORDS[run.status]);
+};
+
+// What happens to a message for the agent now, said beside the box it is written in.
+export const describeMessageUse = ({
+  status,
+  blocker,
+}: Pick<RunSummary, "status" | "blocker">): string => {
+  if (status === "gone") {
+    return "The agent isn't running. It sees your message once the run is resumed.";
+  }
+  if (status === "starting") return "The agent is starting. It will see your message soon.";
+  if (status === "running") return "The agent is working. It will see your message right away.";
+  if (status !== "blocked") {
+    return "This run is finished. You can ask questions, but not request changes.";
+  }
+  switch (blocker?.reason) {
+    case "trigger":
+      return "Ask a question or request a change. Changes wait until you press Start.";
+    case "approval":
+      return "The agent needs your approval. Approve, or say what to change.";
+    case "question":
+      return "The agent asked you a question. It sees your message after you answer.";
+    case "usage-limit":
+    case "api-error":
+      return "The agent is paused and goes on by itself. It sees your message then.";
+    default:
+      return "The agent stopped. Your message goes to its session.";
+  }
 };
 
 // The step a run is on, with the round of its loop.

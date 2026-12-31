@@ -744,6 +744,15 @@ const CommentResolvedEvent = z.object({
   }),
 });
 
+// A person pressed Start on these requests: "request c1 0" is the change comment c1's first message
+// asks for. Until then a waiting run does nothing about one.
+export const RequestsStartedEvent = z.object({
+  payload: z.strictObject({
+    requests: z.array(NonEmptyStringSchema).min(1),
+    userId: NonEmptyStringSchema.optional(),
+  }),
+});
+
 // GitHub took a merge a person sent from the PR tab: merged it, or put it in a merge queue.
 const PullRequestMergeAcceptedEvent = z.object({
   payload: z.strictObject({
@@ -862,6 +871,7 @@ export const EVENT_SCHEMAS = {
   "artifact.comment.delivered": CommentDeliveredEvent,
   "artifact.comment.replied": CommentRepliedEvent,
   "artifact.comment.resolved": CommentResolvedEvent,
+  "artifact.comment.started": RequestsStartedEvent,
   "artifact.approval.requested": ApprovalEvent,
   "artifact.approval.granted": ApprovalEvent,
   "policy.applied": PolicyAppliedEvent,

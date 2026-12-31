@@ -385,6 +385,8 @@ export const agentPanel = {
       return at && list && at.height > 0 && at.top >= list.top - 1 && at.bottom <= list.bottom + 1;
     }, words),
   box: () => page.locator("#askText"),
+  // what happens to a message now, over the box
+  use: () => page.locator("#askUse"),
   send: () => page.locator("#askSend"),
   // why the agent takes no question, beside the button
   note: () => page.locator("#askNote"),
@@ -404,6 +406,17 @@ export const agentPanel = {
   scrollTo: (top: number) =>
     page.locator("#threadsPanel").evaluate((panel, y) => panel.scrollTo(0, y), top),
   scrollTop: () => page.locator("#threadsPanel").evaluate((panel) => panel.scrollTop),
+};
+
+// The changes asked for on a run that waits for its merge, which nobody has started.
+export const savedChanges = {
+  self: () => page.locator("#savedChanges"),
+  title: () => page.locator("#savedTitle"),
+  words: () => page.locator("#savedList .saved-words"),
+  note: () => page.locator("#savedNote"),
+  error: () => page.locator("#savedError"),
+  remove: (words: string) => page.getByRole("button", { name: `Remove: ${words}` }).click(),
+  start: () => page.locator("#startBtn"),
 };
 
 // What any page says in its corner.

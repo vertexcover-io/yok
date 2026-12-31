@@ -488,6 +488,13 @@ describe("lines", () => {
     expect(lines.map(({ text }) => text.includes(name))).toEqual([true, true]);
   });
 
+  test("pressing Start says who started how many changes", () => {
+    const requests = ["request c1 0", "request c3 2"];
+    expect(during(event("artifact.comment.started", { requests, userId: "u1" }))).toMatchObject([
+      { icon: "person", by: { userId: "u1" }, text: "started 2 changes" },
+    ]);
+  });
+
   test("comments and an approval sent together are told one by one", () => {
     const at = { platform: "yok", file: "artifacts/design.md" };
     const lines = during(

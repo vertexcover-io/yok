@@ -68,6 +68,7 @@ export {
   type PullRequestItem,
   type PullRequestUpdate,
   PullRequestUpdateSchema,
+  RequestsStartedEvent,
   type StepOutcome,
   type StepReport,
   TriggerCheckPassedEvent,

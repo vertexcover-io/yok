@@ -397,7 +397,19 @@ mark.hl.is-done { background: transparent; }
 .threads-body > * + * { border-top: 1px solid var(--line); }
 .threads-body:empty { display: none; }
 .ask-box { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 16px; }
-#threadsPanel:not(:empty) + .ask-box { border-top: 1px solid var(--line); }
+.threads > :is(.ask-box, .saved-changes) { border-top: 1px solid var(--line); }
+.message-use { margin: 0; font-size: 14px; color: var(--muted); }
+/* the changes nobody has started yet, over the box they were asked for in */
+.saved-changes { flex: 0 1 auto; min-height: 118px; max-height: 45%; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; background: var(--accent-soft); }
+.saved-changes[hidden] { display: none; }
+.saved-changes h2 { margin: 0; font-family: var(--ui); font-size: 15px; font-weight: 500; }
+.saved-changes ul { min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.saved-changes li { display: flex; align-items: center; gap: 10px; }
+.saved-changes .saved-words { flex: 1; min-width: 0; padding: 5px 0; border: 0; background: none; color: var(--fg); font-size: 14px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-changes .saved-words:hover { text-decoration: underline; }
+.saved-changes > p { margin: 0; }
+.saved-changes > p:empty { display: none; }
+#startBtn { align-self: flex-end; }
 .ask-box label { font-weight: 500; }
 /* what the question is on stands in the box over the words, as it will on the card */
 .ask-field { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 2px; }
@@ -1097,11 +1109,19 @@ button.folder:hover { color: var(--fg); }
       <button class="panel-close" type="button" id="panelClose" title="Close" aria-label="Close the comments"></button>
       <div id="threadsPanel"></div>
       <button class="panel-way" type="button" id="seeAll" aria-controls="threadsPanel" hidden></button>
+      <section class="saved-changes" id="savedChanges" aria-labelledby="savedTitle" hidden>
+        <h2 id="savedTitle">Changes ready to start</h2>
+        <ul id="savedList"></ul>
+        <p class="hint" id="savedNote"></p>
+        <p class="send-error" id="savedError" role="alert"></p>
+        <button class="button primary" type="button" id="startBtn"></button>
+      </section>
       <form class="ask-box" id="askBox">
         <label class="visually-hidden" for="askText">Ask the agent</label>
+        <p class="message-use" id="askUse"></p>
         <div class="ask-field">
           <div class="ask-anchor" id="askAnchor"><span class="card-place" id="askPlace"></span><button type="button" id="askDrop" aria-label="Ask about the whole of it instead" hidden>×</button><span class="quote" id="askQuote" hidden></span></div>
-          <textarea id="askText" rows="3" placeholder="Ask a question, or ask for a change" aria-describedby="askPlace askQuote askNote"></textarea>
+          <textarea id="askText" rows="3" placeholder="Ask a question or request a change" aria-describedby="askUse askPlace askQuote askNote"></textarea>
           <div class="ask-row">
             <span id="askNote" role="status"></span>
             <button class="button" type="submit" id="askSend" title="⌘↵"><span id="askLabel">Send</span></button>
@@ -1124,9 +1144,9 @@ import { findQuote, quoteContext } from "/assets/anchor.js";
 import { drawQuestionForm } from "/assets/question-form.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
-  countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
+  countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describeMessageUse, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
   formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, isUndecided, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, nextPullRead, notify, parseRunAddress, pullRequestEndQuestion, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
-  SAVED, STOPPABLE_STATUSES, save, setPullRequestEnd, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
+  SAVED, STOPPABLE_STATUSES, save, setPullRequestEnd, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts, waitsForMerge,
 } from "/assets/shared.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
@@ -2367,6 +2387,7 @@ function renderThreads() {
   const hasTeam = comments.some((c) => tabFor(c) === "team") || teams.some((team) => team.error !== null || team.threads.length > 0);
   const tab = hasTeam ? threadsTab : "agent";
   $("#askBox").hidden = tab === "team";
+  renderSaved(tab);
   const place = readPlace();
   if (allFrom !== place.key) allFrom = null;
   const isAll = allFrom !== null;
@@ -2860,6 +2881,7 @@ async function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote,
     quote: shown,
     at: { left: rect.left, top: rect.bottom + 10 },
     refusal: askRefusal,
+    use: run === null ? null : describeMessageUse(run),
     team: { placeholder: "Note for teammates. The agent won't see this.", send: "Post for team ⌘↵" },
     post: (audience, text) =>
       cards.postYokComment(runId, {
@@ -2944,7 +2966,71 @@ function renderAskBox() {
   $("#askSend").setAttribute("aria-busy", String(asking));
   $("#askLabel").textContent = asking ? "Sending…" : "Send";
   $("#askNote").textContent = askRefusal ?? "";
+  renderMessageUse();
 }
+
+function renderMessageUse() {
+  $("#askUse").hidden = run === null || askRefusal !== null;
+  $("#askUse").textContent = run === null ? "" : describeMessageUse(run);
+}
+
+/* ---------- the changes nobody has started ---------- */
+
+let starting = false;
+const listSaved = () => comments.filter((c) => c.savedRequest !== null);
+const countChanges = (n) => `${n} ${n === 1 ? "change" : "changes"}`;
+
+function savedRow(c) {
+  const words = el("button", "saved-words", short(c.text, 160));
+  words.type = "button";
+  words.title = c.text;
+  words.addEventListener("click", () => focusComment(c.id, "card"));
+  const remove = el("button", "button quiet", "Remove");
+  remove.type = "button";
+  remove.setAttribute("aria-label", `Remove: ${short(c.text, 80)}`);
+  remove.addEventListener("click", () => void removeSaved(c.id));
+  const row = el("li");
+  row.append(words, remove);
+  return row;
+}
+
+function renderSaved(tab) {
+  const saved = listSaved();
+  const isOver = run === null || !["running", "blocked", "gone"].includes(run.status);
+  $("#savedChanges").hidden = saved.length === 0 || tab === "team" || isOver;
+  if ($("#savedChanges").hidden) return;
+  const canStart = waitsForMerge(run);
+  $("#savedTitle").textContent = `${countChanges(saved.length)} ready to start`;
+  cards.replaceKeepingFocus($("#savedList"), saved.map(savedRow));
+  $("#savedNote").textContent = canStart ? "" : "You can start these when the agent is done.";
+  $("#startBtn").disabled = starting || !canStart;
+  $("#startBtn").textContent = starting ? "Starting…" : `Start ${countChanges(saved.length)}`;
+}
+
+async function postSaved(path, body) {
+  const res = await fetchSignedIn(`/runs/${runId}/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+  $("#savedError").textContent = res?.ok ? "" : res ? await res.text() : "The server is not reachable. Try again.";
+  await refreshComments();
+  return res?.ok === true;
+}
+
+const removeSaved = (id) => postSaved(`comments/${encodeURIComponent(id)}/resolve`, { resolved: true });
+
+$("#startBtn").addEventListener("click", async () => {
+  // what the button counts, so a change a teammate adds meanwhile is not started unseen
+  const requests = listSaved().map((c) => c.savedRequest);
+  if (starting || requests.length === 0) return;
+  starting = true;
+  renderThreads();
+  const isStarted = await postSaved("changes/start", { requests });
+  starting = false;
+  renderThreads();
+  if (isStarted) say(`${countChanges(requests.length)} started. The agent is coming back.`);
+});
 
 // What the box asks about: the words or lines picked here, else the whole of what the tab shows.
 function readAsk() {
@@ -4274,6 +4360,8 @@ function applySummary(body) {
   run = body;
   runStatus = run.status;
   prModule?.followRun(run);
+  renderMessageUse();
+  renderThreads();
   renderTab();
   renderAbout();
   renderNow();

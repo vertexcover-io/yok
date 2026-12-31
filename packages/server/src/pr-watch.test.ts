@@ -873,7 +873,7 @@ describe("a run waiting on its pull requests", () => {
 });
 
 describe("what a person writes on a waiting run's page", () => {
-  const TAKEN = "The run takes this on now.";
+  const TAKEN = "Added to the list. Press Start when you're ready.";
 
   // The headless call gives every comment of its message STATUS and TEXT.
   const answering =
@@ -906,6 +906,23 @@ describe("what a person writes on a waiting run's page", () => {
     const path = `/runs/${run.id}/comments/${id}/reply`;
     expect((await request(world.deps(), "POST", path, { text })).status).toBe(200);
     await settle(world, run);
+  };
+
+  type ShownComment = Readonly<{ id: string; savedRequest: string | null }>;
+
+  // The requests the page lists as not started.
+  const listSaved = async (world: World, run: RunRef): Promise<readonly string[]> => {
+    const shown = await request(world.deps(), "GET", `/runs/${run.id}/comments`);
+    const { comments } = (await shown.json()) as { comments: readonly ShownComment[] };
+    return comments.flatMap(({ savedRequest }) => (savedRequest === null ? [] : [savedRequest]));
+  };
+
+  const pressStart = (world: World, run: RunRef, requests: readonly string[]) =>
+    request(world.deps(), "POST", `/runs/${run.id}/changes/start`, { requests });
+
+  // Presses Start on everything the page lists.
+  const start = async (world: World, run: RunRef) => {
+    expect((await pressStart(world, run, await listSaved(world, run))).status).toBe(201);
   };
 
   // The run's session after a round's work: it takes up the wait again and closes.
@@ -948,7 +965,67 @@ describe("what a person writes on a waiting run's page", () => {
     expect([world.launches, world.typed]).toEqual([[], []]);
   });
 
-  test("a change request wakes the run at the next tick, before its next check is due, with CI running and a comment 1 minute old, and takes the failed check beside it", async () => {
+  test("three changes asked for leave the run waiting, and one press of Start wakes it once with all three", async () => {
+    const world = startWorld();
+    world.states.set(PR_URL, "open");
+    const run = await waitingRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
+    world.page.answer = answering("requested", TAKEN);
+    for (const text of ["Rename total.", "Test empty lists.", "Show the discount."])
+      await write(world, run, text);
+    await checkWaitingRuns(world.deps(15));
+    await checkWaitingRuns(world.deps(300));
+    expect(await firedEvents(world, run)).toEqual([]);
+    expect(await listSaved(world, run)).toEqual(["request c1 0", "request c2 0", "request c3 0"]);
+
+    await start(world, run);
+    expect(await listSaved(world, run)).toEqual([]);
+    await checkWaitingRuns(world.deps(315));
+    await waitAgain(world, run);
+    await checkWaitingRuns(world.deps(330));
+
+    const items = ["request c1 0", "request c2 0", "request c3 0"].map((id) => ({ id }));
+    expect(await listUpdates(world, run)).toMatchObject([{ items }]);
+    expect(world.launches).toHaveLength(1);
+  });
+
+  test("a failed check wakes the run without the change nobody started, which is still listed when the run waits again", async () => {
+    const world = startWorld();
+    world.states.set(PR_URL, "open");
+    const run = await waitingRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
+    world.page.answer = answering("requested", TAKEN);
+    await write(world, run, "Rename total to sum.");
+    world.shown.set(PR_URL, { checks: [check("test", "failed")] });
+
+    await checkWaitingRuns(world.deps());
+
+    expect(await listUpdates(world, run)).toEqual([openUpdate(...oneFailure(1).items)]);
+    const refused = await pressStart(world, run, ["request c1 0"]);
+    expect([refused.status, await refused.text()]).toEqual([
+      409,
+      "The agent is working. You can start these when it is done.",
+    ]);
+    await waitAgain(world, run);
+    expect(await listSaved(world, run)).toEqual(["request c1 0"]);
+  });
+
+  test("a press of Start on a list that changed since starts nothing, and a second press on one change starts it once", async () => {
+    const world = startWorld();
+    world.states.set(PR_URL, "open");
+    const run = await waitingRun(world);
+    world.page.answer = answering("requested", TAKEN);
+    await write(world, run, "Rename total to sum.");
+    await followUp(world, run, "c1", "Call it subtotal.");
+
+    const stale = await pressStart(world, run, ["request c1 0"]);
+    expect([stale.status, await stale.text()]).toEqual([
+      409,
+      "The list changed. Check it, then press Start again.",
+    ]);
+    const presses = await Promise.all([1, 2].map(() => pressStart(world, run, ["request c1 2"])));
+    expect(presses.map(({ status }) => status).toSorted()).toEqual([201, 409]);
+  });
+
+  test("a change request that was started wakes the run at the next tick, before its next check is due, with CI running and a comment 1 minute old, and takes the failed check beside it", async () => {
     const world = startWorld();
     world.states.set(PR_URL, "open");
     world.access.answer = () => ({ ok: true, value: true });
@@ -957,6 +1034,7 @@ describe("what a person writes on a waiting run's page", () => {
     world.page.answer = answering("requested", TAKEN);
     await write(world, run, "Rename total to sum.");
     expect(await listThreads(world, run)).toEqual([["requested", TAKEN]]);
+    await start(world, run);
     expect(await waitStatus(world, run)).toEqual(WAITING);
     world.shown.set(PR_URL, {
       checks: [check("test", "failed"), check("lint", "pending")],
@@ -975,13 +1053,14 @@ describe("what a person writes on a waiting run's page", () => {
     expect(world.typed).toEqual([]);
   });
 
-  test("a server that stops between the request and the wake loses nothing: the next one's first tick wakes the run, once", async () => {
+  test("a server that stops between the press of Start and the wake loses nothing: the next one's first tick wakes the run, once", async () => {
     const dbHome = mkdtempSync(join(tmpdir(), "yok-watch-db-"));
     const world = startWorld(openStorage(dbHome));
     world.states.set(PR_URL, "open");
     const run = await waitingRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
     world.page.answer = answering("requested", TAKEN);
     await write(world, run, "Rename total to sum.");
+    await start(world, run);
     stopDeliveries();
     await world.storage.close();
 
@@ -1007,12 +1086,14 @@ describe("what a person writes on a waiting run's page", () => {
     const run = await waitingRun(world, [PR_URL], {}, "", LOOP_WORKFLOW);
     world.page.answer = answering("requested", TAKEN);
     await write(world, run, "Rename total to sum.");
+    await start(world, run);
     await checkWaitingRuns(world.deps(15));
     const done = { status: "changed", text: "Renamed in abc1234." } as const;
     unwrap(await world.storage.comments.reply(run.id, "c1", done));
     await waitAgain(world, run);
 
     await followUp(world, run, "c1", "In the docs too.");
+    await start(world, run);
     await checkWaitingRuns(world.deps(30));
 
     const first = "c1 · whole run\n  Rename total to sum.";
@@ -1029,12 +1110,14 @@ describe("what a person writes on a waiting run's page", () => {
     const run = await waitingRun(world);
     world.page.answer = answering("requested", TAKEN);
     await write(world, run, "Rename total to sum.");
+    await start(world, run);
     unwrap(await world.storage.comments.setResolved(run.id, "c1", true));
 
     await checkWaitingRuns(world.deps(15));
     expect(await firedEvents(world, run)).toEqual([]);
 
     await followUp(world, run, "c1", "Do rename it.");
+    await start(world, run);
     await checkWaitingRuns(world.deps(30));
 
     expect((await listUpdates(world, run))[0]).toMatchObject({
@@ -1042,12 +1125,13 @@ describe("what a person writes on a waiting run's page", () => {
     });
   });
 
-  test("while GitHub fails, a pending request is tried at once and then only every checkEvery", async () => {
+  test("while GitHub fails, a started request is tried at once and then only every checkEvery", async () => {
     const world = startWorld();
     const run = await waitingRun(world);
     await checkWaitingRuns(world.deps());
     world.page.answer = answering("requested", TAKEN);
     await write(world, run, "Rename total to sum.");
+    await start(world, run);
     const asked = () => world.calls.filter((call) => call === `watch ${PR_URL}`).length;
     const before = asked();
 
@@ -1063,7 +1147,7 @@ describe("what a person writes on a waiting run's page", () => {
     ["merged", ENDED],
     ["closed", ["cancelled", "interrupted"]],
   ] as const)(
-    "a request left when the pull request is %s is declined with that reason",
+    "a change nobody started when the pull request is %s is declined with that reason",
     async (state, status) => {
       const world = startWorld();
       world.states.set(PR_URL, "open");
@@ -1072,9 +1156,9 @@ describe("what a person writes on a waiting run's page", () => {
       await write(world, run, "Rename total to sum.");
       world.states.set(PR_URL, state);
 
-      await checkWaitingRuns(world.deps(15));
+      await checkWaitingRuns(world.deps());
 
-      const reason = `the pull request was ${state} before the run got to this request`;
+      const reason = `Not done: the pull request was ${state} first.`;
       expect(await listThreads(world, run)).toEqual([["declined", reason]]);
       expect(await waitStatus(world, run)).toEqual(status);
       expect(await listUpdates(world, run)).toEqual([oneUpdate(state)]);
@@ -1129,7 +1213,7 @@ const pageRequest = (minutes: number): PageComment => ({
   createdAt: timeAt(minutes),
   thread: [
     { by: "user", text: "Rename it.", at: timeAt(minutes), runState: "running" },
-    { by: "agent", text: "The run takes this on now.", at: timeAt(minutes) },
+    { by: "agent", text: "Added to the list.", at: timeAt(minutes) },
   ],
 });
 

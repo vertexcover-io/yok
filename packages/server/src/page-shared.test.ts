@@ -12,6 +12,7 @@ import {
   describeChecks,
   describeCron,
   describeHeadline,
+  describeMessageUse,
   describePullRequest,
   describeQuiet,
   describeRefusal,
@@ -686,6 +687,36 @@ describe("a run's one status", () => {
       Array(3).fill("Waiting for merge"),
     );
   });
+
+  const WORKING = "The agent is working. It will see your message right away.";
+  const FINISHED = "This run is finished. You can ask questions, but not request changes.";
+  test.each([
+    ["running", null, WORKING],
+    [
+      "blocked",
+      BLOCKERS.trigger,
+      "Ask a question or request a change. Changes wait until you press Start.",
+    ],
+    [
+      "blocked",
+      BLOCKERS.approval,
+      "The agent needs your approval. Approve, or say what to change.",
+    ],
+    [
+      "blocked",
+      BLOCKERS.question,
+      "The agent asked you a question. It sees your message after you answer.",
+    ],
+    ["completed", null, FINISHED],
+    ["failed", null, FINISHED],
+    ["cancelled", null, FINISHED],
+    ["gone", null, "The agent isn't running. It sees your message once the run is resumed."],
+  ] as const)(
+    "what a message does on a run that is %s, blocked by %p",
+    (status, blocker, words) => {
+      expect(describeMessageUse({ status, blocker })).toBe(words);
+    },
+  );
 
   const checks = (...states: readonly PRCheck["state"][]): readonly PRCheck[] =>
     states.map((state) => ({ name: "ci", state, url: null, tookMs: null }));

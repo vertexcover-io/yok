@@ -18,8 +18,12 @@ import type { ThreadsBody } from "./pull-request-routes.ts";
 export type Audience = "agent" | "team";
 type Entry = Comment["thread"][number];
 // A yok comment as GET /runs/:id/comments and the stream send it: each entry's markdown rendered.
+// savedRequest: the change it asks for that nobody has started, or null
 export type ShownComment = Omit<PlacedComment, "thread"> &
-  Readonly<{ thread: readonly (Entry & Readonly<{ html: string }>)[] }>;
+  Readonly<{
+    savedRequest: string | null;
+    thread: readonly (Entry & Readonly<{ html: string }>)[];
+  }>;
 type HostThread = ThreadsBody["threads"][number];
 type HostComment = ThreadsBody["comments"][number] | ThreadsBody["reviews"][number];
 
@@ -254,6 +258,8 @@ export type ComposerParts = Readonly<{
   at: Readonly<{ left: number; top: number }>;
   // why the agent takes no comment now, or null
   refusal: string | null;
+  // what happens to a comment for the agent now, or null before the run is read
+  use: string | null;
   team: Readonly<{ placeholder: string; send: string }>;
   post: (audience: Audience, text: string) => Promise<Posted>;
   // the comment is stored and the box is gone
@@ -303,11 +309,12 @@ export const openComposer = (parts: ComposerParts): void => {
     `The agent isn't taking comments: ${refusal?.split(": ").at(-1)}`,
   );
   off.id = "composerAgentOff";
+  const use = el("p", "message-use", parts.use ?? "");
   const form = el(
     "form",
     "composer",
     el("div", "composer-head", title, el("span", "hint", "To"), audiences),
-    ...(refusal === null ? [] : [off]),
+    ...(refusal === null ? [use] : [off]),
     ...(parts.quote === null ? [] : [quote]),
     text,
     error,
@@ -320,6 +327,7 @@ export const openComposer = (parts: ComposerParts): void => {
     const isForTeam = toTeam.checked;
     form.classList.toggle("to-team", isForTeam);
     form.classList.toggle("to-agent", !isForTeam);
+    use.hidden = isForTeam;
     text.placeholder = isForTeam ? parts.team.placeholder : "Ask or tell the agent…";
     send.textContent = isForTeam ? parts.team.send : "Send ⌘↵";
   };
@@ -418,6 +426,7 @@ const yokStatus = (c: ShownComment, waiting: string | null): CardThread["status"
   if (c.status === "sent" && waiting !== null) {
     return { key: "waiting", label: `Waiting: ${waiting}` };
   }
+  if (c.savedRequest !== null) return { key: c.status, label: "Not started" };
   return { key: c.status, label: YOK_STATUS[c.status] };
 };
 
@@ -990,7 +999,7 @@ const listAlike = (within: Element, node: Element): readonly HTMLElement[] =>
   );
 
 // Puts NODES in place of what WITHIN holds; a control that had the keyboard has it on the new one.
-const replaceKeepingFocus = (within: HTMLElement, nodes: readonly HTMLElement[]): void => {
+export const replaceKeepingFocus = (within: HTMLElement, nodes: readonly HTMLElement[]): void => {
   const held = document.activeElement;
   const at =
     held !== null && within.contains(held)
