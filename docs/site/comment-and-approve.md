@@ -21,7 +21,7 @@ A comment on a diagram, a picture or a video is on the whole of it, so name the 
 
 To comment on the whole document, press **Comment on file**, or `C` with nothing selected.
 
-You can comment at any time, not only when the run waits for you. If the agent is busy, it reads your comment when it is free.
+You can comment at any time, not only when the run waits for you. A line over the box says what will happen to your message. If the agent is busy, it reads your comment when it is free. While the run waits for its merge, you can [ask a question](#ask-a-question) or [ask for a change](./ask-for-changes.md#on-the-pull-request) the same way.
 
 ## Approve
 
@@ -29,8 +29,10 @@ Some steps wait for your OK, such as [design](./skills.md#design) and [planning]
 
 You can also type `approve` in the agent's terminal.
 
+When someone comments on [the pull request a run waits on](./ask-for-changes.md#on-the-pull-request), or starts the changes asked for on the run's page, the agent writes a draft first: the change it will make for each comment, and the exact words it will post. Nothing is pushed or posted until you approve it. Comment on the draft to change either.
+
 > [!NOTE]
-> When a run [asks no questions](./unattended-runs.md), these are approved automatically, and the agent takes no comments until the run has ended. To step in sooner, use the **Terminal** tab.
+> When a run [asks no questions](./unattended-runs.md), these are approved automatically. You can still comment and ask the agent anything here.
 
 ## Ask a question
 
@@ -46,7 +48,7 @@ Selecting words or lines does not change that. To ask about them alone, press th
 
 If the answer comes where you cannot see it, a notice in the corner says **Agent answered**. Press **Open** to go to it. The notice stays until you do, reach the answer another way, or close it with **×**.
 
-You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
+You can ask while a run waits for its merge, which does not wake it. A [change you ask for](./ask-for-changes.md#on-the-pull-request) there is saved until you press **Start**. You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
 
 ## Talk to your team
 

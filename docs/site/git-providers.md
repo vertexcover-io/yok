@@ -1,6 +1,6 @@
 # Git providers
 
-yok works with GitHub and Bitbucket. It needs access for one thing: pull requests. It opens them, reads their comments and replies. Connect the one you use. You do not need the other.
+yok works with GitHub and Bitbucket. It needs access for one thing: pull requests. It opens them, reads their checks and comments, and replies. Connect the one you use. You do not need the other.
 
 ## GitHub
 
@@ -48,6 +48,7 @@ The **Integrations** page in your browser says which of the two is connected. Fo
 |---|---|---|
 | open a pull request | yes | yes |
 | fix a pull request with `pr-fix` | yes | yes |
+| [stay on the pull request until the merge](./life-of-a-run.md#while-it-waits-for-the-merge) | yes | no; the run ends at the pull request |
 | read, comment on and merge a pull request on [the run's page](./follow-your-runs.md#watch-the-code) | yes | no, only a link to it |
 | [start a run from a comment](#start-a-run-from-a-pull-request-comment) | yes | no |
 
@@ -85,4 +86,5 @@ yok --remote project add web --git git@github.com:acme/web.git
 
 - In a review thread, `/yok fix this` means that thread.
 - `/yok --workflow quick …` uses another workflow.
+- Every `/yok` starts a run. Yok does not check whether another run is working on the pull request.
 - Only people who can write to the repository can start runs.

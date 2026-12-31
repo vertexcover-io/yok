@@ -43,7 +43,7 @@ The command, the server and the engine are one program, so there is one thing to
 4. **The agent does the step,** as it would do any task you gave it.
 5. **The agent hands in the result,** with `yok orchestrate done`: a small output, a summary for people (a headline and a few labelled facts), and the documents it wrote.
 6. **The engine checks the result.** If it passes, the step is recorded as completed. If it does not, the agent is told what is wrong, and hands it in again. [What counts as done](./what-counts-as-done.md) has the checks.
-7. **Back to 2,** until the engine replies that the run is finished. yok then closes the agent's terminal.
+7. **Back to 2,** until the engine replies that the run is finished. yok then closes the agent's terminal. It also closes it [while the run waits for its merge](#while-it-waits-for-the-merge).
 
 Only the engine can record that a step started or completed. If the agent tries to write those lines itself, or to change the record's file, the call is refused.
 
@@ -79,6 +79,23 @@ While yok waits, the run is `blocked`. In your browser it reads **Paused**, with
 > [!NOTE]
 > yok does this for Claude only. With [Codex or Pi](./coding-agents.md), wait until the agent works again, then use `yok attach` or `yok resume`.
 
+## While it waits for the merge
+
+A `task` or `quick` run does not end when it opens its pull request. It stays on it until you merge or close it:
+
+1. **The run waits.** Its page says `Waiting for merge`, and the agent's terminal closes. No agent runs while it waits.
+2. **The server looks at the pull request** every 2 minutes. A failed check, a conflict with the base branch or a comment is new work.
+3. **It lets things settle.** It waits until every check has ended and people have been quiet for 5 minutes, but no longer than 30 minutes. Then it opens the agent again, in the same conversation, with one list of what is new.
+4. **The agent does one round.** It fixes what it can, pushes once and answers on the pull request. Before it does anything about a person's comment, it asks for [your approval](./comment-and-approve.md#approve). Then the run waits again.
+5. **You end it.** When you merge the pull request, the run finishes as `completed`; `task` runs its last step, `retro`, first. When you close it, the run is `cancelled`. If you merged the work by hand, or yok cannot see the pull request, press **Mark as merged** or **Mark as closed** on the run's page: the run ends the same way, and nothing changes on GitHub.
+
+- **Ask on the run's page too.** A question there is answered without waking the run. The [changes you ask for](./ask-for-changes.md#on-the-pull-request) are saved until you press **Start**. The agent then comes back at once with all of them, without the wait of step 3. When it comes back for something else first, your list stays until it is done.
+- **What stays yours:** yok never merges or approves a pull request, never resolves a person's thread, and never runs a CI job again.
+- **A check that keeps failing:** at the third failure in a row, the agent asks you whether to try again or leave it. A check that fails on the base branch too is left alone, and named on the pull request.
+- **The server must be running.** One that was off, or a laptop that slept, looks at every waiting run as soon as it is back.
+
+You can change [the 2 and the 5 minutes](./config-file.md#pull-requests). To end one run at the pull request instead, [skip the step](./commands.md#options-of-yok-run). On Bitbucket, a run always ends there.
+
 ## Statuses
 
 ```
@@ -92,12 +109,12 @@ While yok waits, the run is `blocked`. In your browser it reads **Paused**, with
 | Status | What it means |
 |---|---|
 | `starting` | The agent's terminal is opening. The run has no name yet. |
-| `running` | The agent is working, or it waits for you to approve a design or a plan. |
-| `blocked` | The agent cannot go on by itself. It asked a question, yok is waiting out a limit or an error, or the agent stopped making progress. |
+| `running` | The agent is working. |
+| `blocked` | The agent cannot go on by itself. It asked a question, it waits for you to approve a document, yok is waiting out a limit or an error, or the agent stopped making progress. A run that [waits for its merge](#while-it-waits-for-the-merge) is `blocked` too; its page says `Waiting for merge`. |
 | `completed` | No step is left, and no failure stopped the run. |
 | `failed` | A step failed, and the workflow did not allow for that. |
-| `cancelled` | Someone stopped it with `yok stop`. |
-| `gone` | The run was still going, but its terminal has closed. |
+| `cancelled` | Someone stopped it with `yok stop`, or closed its pull request without merging it. |
+| `gone` | The run was still going, but its terminal has closed. A run that waits for its merge is never `gone`. |
 
 `failed`, `cancelled` and `gone` are not the end. Finished steps are kept, so the run can carry on from where it stopped. [Get a run going again](./get-a-run-going-again.md) says what to do for each status.
 

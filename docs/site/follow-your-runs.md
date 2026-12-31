@@ -42,7 +42,7 @@ On **Runs**:
 
 ### One run
 
-Press a run's name to open its page. The top shows its status, how long it took, and a link to each pull request. When it started is on **Overview**. A run that needs you also says what it waits for, with a button that goes there. On a small screen, the top shrinks to one line over the tabs as you scroll.
+Press a run's name to open its page. The top shows its status, how long it took, and a link to each pull request. When it started is on **Overview**. A run that needs you also says what it waits for, with a button that goes there unless that is its merge. On a small screen, the top shrinks to one line over the tabs as you scroll.
 
 The status is one of these:
 
@@ -50,6 +50,7 @@ The status is one of these:
 |---|---|
 | **Running** | the agent works, on the step named beside it |
 | **Blocked** | it waits for you: to approve a file, to answer a question, or to look at an agent that is stuck or hit an error |
+| **Waiting for merge** | its work is done, and its pull request waits for you: [merge it, or comment on it](./life-of-a-run.md#while-it-waits-for-the-merge) |
 | **Paused** | it waits out a usage limit, and goes on by itself |
 | **Failed**, **Cancelled** | it stopped, at the step named beside it |
 | **Pending review** | it is finished, and a pull request of it is still open |
@@ -116,7 +117,7 @@ With Claude Code, the bottom line is yok's: the step it is on, how many are done
 - **To talk to it,** type, as in any session.
 - **To leave,** press ``Ctrl-\`` (Control and backslash). The run keeps going. Do not type `/exit`: that closes the agent.
 
-The run's page has the same screen in its **Terminal** tab. The session closes when the run finishes; [`yok resume`](./get-a-run-going-again.md#its-terminal-is-gone) opens it again.
+The run's page has the same screen in its **Terminal** tab. The session closes when the run finishes; [`yok resume`](./get-a-run-going-again.md#its-terminal-is-gone) opens it again. It also closes while the run waits for its pull request to be merged, and yok opens it again when there is work to do.
 
 ## From the command line
 
@@ -149,5 +150,7 @@ It mentions you when it needs you, and when a run finishes or fails. You answer 
 [How to set it up](./team-chat.md).
 
 ## When a run needs you
+
+A run that says `Waiting for merge` has done its work: [review its pull request](./life-of-a-run.md#while-it-waits-for-the-merge), and merge it or comment on it. `yok ls` says `Waiting for merge` too, and `yok ls --status blocked` lists it.
 
 If a run is `blocked` or `failed`, or says `running` but nothing happens, see [Get a run going again](./get-a-run-going-again.md).

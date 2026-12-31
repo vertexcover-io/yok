@@ -7,9 +7,9 @@ Two words explain most of yok.
 
 ```
  workflow: quick
- ┌───────────┐   ┌────────┐   ┌────────┐   ┌──────────────┐
- │ get ready │ ► │ build  │ ► │ review │ ► │ pull request │
- └───────────┘   └────────┘   └────────┘   └──────────────┘
+ ┌───────────┐   ┌────────┐   ┌────────┐   ┌──────────────┐   ┌────────────────────┐
+ │ get ready │ ► │ build  │ ► │ review │ ► │ pull request │ ► │ wait for the merge │
+ └───────────┘   └────────┘   └────────┘   └──────────────┘   └────────────────────┘
 
  run 1: "Rename the Save button"
  run 2: "Fix the typo in the footer"
@@ -23,7 +23,7 @@ In every run, **the agent does each step, and yok decides what comes next**. yok
 2. **Start a run** with your task in plain words: `yok run quick --prompt "…"`, or on **Home** in your browser.
 3. **Step in when asked.** Bigger workflows ask questions, and show you a design and a plan to approve.
 4. **Leave it alone.** The agent keeps working after you close the window.
-5. **Review the result.** For coding work, that is a pull request. For [other work](./any-repeatable-work.md), it is whatever your workflow makes.
+5. **Review the result.** For coding work, that is a pull request. The run [stays on it](./life-of-a-run.md#while-it-waits-for-the-merge), fixing failed checks and answering comments, until you merge it. For [other work](./any-repeatable-work.md), it is whatever your workflow makes.
 
 ## What a run gives you
 

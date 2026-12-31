@@ -65,13 +65,14 @@ The biggest package, and the one you will edit most.
 | `agents/` | Claude and Codex providers, the tmux host, and the hook settings each agent needs |
 | `hooks/` | the handlers behind each agent hook: link-session, continue-workflow, record-guard, and friends |
 | `context-step.ts` | new-session and compact steps, and the model switch |
+| `trigger-wait.ts` | a `wait` on the run's pull request: starting it, and ending it with what is new |
 | `auto-resume.ts` | pausing a run until a usage limit resets, or retrying after an API error that may pass |
 | `doctor.ts` | the machine, repo, and config checks |
 | `notifier.ts` | the built-in Slack subscriber |
 
 ### `@yok/server`: the one long-lived process
 
-A Hono app on one HTTP port on loopback, at the port in `server.port`: the API under `/api`, the web pages on every other path, a Host/Origin guard on every request that also accepts `SERVER_DOMAIN` from the home's `.env`, and, when `SERVER_DOMAIN` is set, a caller check after it that every route but a few open ones must pass (a signed-in cookie or a CLI token; [ADR 0014](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0014-yok-checks-the-caller-on-every-route-of-a-gated-server.md)). Without `SERVER_DOMAIN` the server is local and open. The routes that matter are `GET /api/health`, `POST /api/runs`, `/api/projects` and `POST /api/doctor`: a run starts from a project's name, which every request must give, and the server pulls a checkout it cloned with `git pull --ff-only`, then compiles the workflow, loads the env and runs the doctor on that project's checkout. `POST /api/doctor` returns the doctor's report on a project and stores nothing. It also serves the web pages: Home at `/`, the list of every run at `/runs` (what `yok view` opens when no run is named), a run's page at `/runs/RUN_ID`, `/automations`, `/integrations` and `/settings`. It keeps each open page live over one websocket, `/stream` for Home, Runs and Automations and `/runs/RUN_ID/stream` for a run's page (`live-stream.ts`), stores comments, and types them into the run's tmux session when the agent's input box is free. It is the only process that launches agent sessions. It is started on demand by the CLI and stays up until stopped. A run's page opens on an Overview tab. Its Activity tab tells what happened in each step, worked out from the run's events (`activity.ts`), and it has an Artifacts tab and a Sessions tab. While the agent is live, a Terminal tab attaches to the run's tmux session over the `/api/runs/RUN_ID/terminal` websocket (`terminal.ts`), which runs `tmux attach-session` in a Bun PTY. A run with a worktree has a Code tab: `GET /runs/RUN_ID/changes` (`worktree-changes.ts`) reads each worktree against its base branch, on a copy of its git index so that the agent's own git commands are not disturbed, and `pull-request-routes.ts` serves a repository's pull request once it has one.
+A Hono app on one HTTP port on loopback, at the port in `server.port`: the API under `/api`, the web pages on every other path, a Host/Origin guard on every request that also accepts `SERVER_DOMAIN` from the home's `.env`, and, when `SERVER_DOMAIN` is set, a caller check after it that every route but a few open ones must pass (a signed-in cookie or a CLI token; [ADR 0014](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0014-yok-checks-the-caller-on-every-route-of-a-gated-server.md)). Without `SERVER_DOMAIN` the server is local and open. The routes that matter are `GET /api/health`, `POST /api/runs`, `/api/projects` and `POST /api/doctor`: a run starts from a project's name, which every request must give, and the server pulls a checkout it cloned with `git pull --ff-only`, then compiles the workflow, loads the env and runs the doctor on that project's checkout. `POST /api/doctor` returns the doctor's report on a project and stores nothing. It also serves the web pages: Home at `/`, the list of every run at `/runs` (what `yok view` opens when no run is named), a run's page at `/runs/RUN_ID`, `/automations`, `/integrations` and `/settings`. It keeps each open page live over one websocket, `/stream` for Home, Runs and Automations and `/runs/RUN_ID/stream` for a run's page (`live-stream.ts`), stores comments, and types them into the run's tmux session when the agent's input box is free. It is the only process that launches agent sessions. Every 15 seconds its trigger loop starts the due schedules (`trigger.ts`), then looks at the pull requests of the runs that wait for a merge and opens a session again when there is work (`pr-watch.ts`). It is started on demand by the CLI and stays up until stopped. A run's page opens on an Overview tab. Its Activity tab tells what happened in each step, worked out from the run's events (`activity.ts`), and it has an Artifacts tab and a Sessions tab. While the agent is live, a Terminal tab attaches to the run's tmux session over the `/api/runs/RUN_ID/terminal` websocket (`terminal.ts`), which runs `tmux attach-session` in a Bun PTY. A run with a worktree has a Code tab: `GET /runs/RUN_ID/changes` (`worktree-changes.ts`) reads each worktree against its base branch, on a copy of its git index so that the agent's own git commands are not disturbed, and `pull-request-routes.ts` serves a repository's pull request once it has one.
 
 ### `@yok/cli`: commands for people
 
@@ -85,7 +86,7 @@ A skill's scripts live beside it, declared as references, and run through `yok o
 
 ### `workflows/`: the shipped graphs
 
-`task.yaml` is the full pipeline; `quick.yaml`, `co-design.yaml`, `regression.yaml`, `create-skill.yaml` and `pr-fix.yaml` are the others: `co-design.yaml` agrees a design with the user, then includes `quick` to build it, and `pr-fix.yaml` works on an open pull request's own branch. `demo-workflows/` holds smaller ones used by tests and for trying things: `step-demo` runs exec and wait nodes in a parallel and a group, `kitchen-sink` uses every node type, `context-demo` exercises session resets.
+`task.yaml` is the full pipeline; `quick.yaml`, `co-design.yaml`, `regression.yaml`, `create-skill.yaml` and `pr-fix.yaml` are the others: `co-design.yaml` agrees a design with the user, then includes `quick` to build it, and `pr-fix.yaml` works on an open pull request's own branch. `demo-workflows/` holds smaller ones used by tests and for trying things: `step-demo` runs exec and wait nodes in a parallel and a group, `kitchen-sink` uses every node type, `context-demo` exercises session resets, `merge-loop` opens a pull request and stays on it until it is merged.
 
 ## The processes at run time
 
@@ -109,7 +110,7 @@ flowchart LR
     HLP -->|claude --resume| CC
 ```
 
-Every box is the same binary. Only the CLI and the hooks are short-lived. The server is one per yok home. The agent is one per run, in its own tmux session, and it outlives the server if the server is stopped.
+Every box is the same binary. Only the CLI and the hooks are short-lived. The server is one per yok home. The agent is one per run, in its own tmux session, and it outlives the server if the server is stopped. A run that waits for its merge has no session.
 
 ## The files on disk
 
@@ -134,6 +135,7 @@ The release binary and the dev build never share a home, so they never share a s
 | add an action a skill can take on a run | a subcommand in `packages/core/src/orchestrate.ts`, logic in `runs.ts` |
 | add a command a person types | `packages/cli/src/NAME.ts`, registered in `index.ts` |
 | change how the next node is chosen | `packages/core/src/workflow/next.ts` |
+| change what wakes a waiting run | `decideUpdate` in `packages/server/src/pr-watch.ts`; what it reads from GitHub is `watch` in `packages/sdk/src/pull-requests.ts` |
 | change what `done` accepts | `packages/core/src/workflow/done.ts`, `verifiers.ts` |
 | add a fact to the record | an event type and its handler in `packages/sdk/src/events.ts`, maybe a field in `contracts.ts` |
 | change how the agent is launched or hooked | `packages/core/src/agents/claude.ts`, `claude-hooks.ts` |

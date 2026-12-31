@@ -52,7 +52,7 @@ A project changes a shipped skill through `extensions` in its `orchestrate.confi
 
 ## 7. The person can leave.
 
-The Stop hook sends an agent back when it ends a turn with work owed. The auto-resume helper pauses and resumes when a usage cap resets or an API error may have passed. A model switch between stages needs no one. A comment left in the browser is typed into the agent's terminal by the server.
+The Stop hook sends an agent back when it ends a turn with work owed. The auto-resume helper pauses and resumes when a usage cap resets or an API error may have passed. A model switch between stages needs no one. A comment left in the browser is typed into the agent's terminal by the server. While a run waits for its merge, the server watches the pull request and opens the session again when there is work.
 
 **Why.** The two audited runs spent most of their hours waiting on a human. Every wait we remove is hours saved.
 
@@ -60,7 +60,7 @@ The Stop hook sends an agent back when it ends a turn with work owed. The auto-r
 
 ## 8. The engine knows nothing about software.
 
-`next` and `done` know nodes, dependencies, expressions, artifacts, and events. They do not know what a plan is, what a test is, or what a PR is. All of that lives in skills and in the workflow file.
+`next` and `done` know nodes, dependencies, expressions, artifacts, and events. They do not know what a plan is, what a test is, or what a PR is. All of that lives in skills and in the workflow file. There is one exception: a `wait` step can name the trigger `pull-request`. `next` and `done` still see only a wait with a trigger; what a pull request is stays in `trigger-wait.ts` and the server's `pr-watch.ts` ([ADR 0063](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0063-a-run-waits-on-its-pull-request-with-its-session-closed-and-the-server-polls-github.md)).
 
 **Why.** Version one hard-coded the pipeline into a skill, so changing it for one ticket or one project meant editing prose and hoping. A workflow file you can edit per task is the whole point of the rewrite.
 
