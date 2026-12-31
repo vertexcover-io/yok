@@ -25,3 +25,4 @@ Both shipped workflows run it as the second stage, right after `ticket-fetcher`.
 - `references/select-repos.md`: how to choose repos for a multi-repo workspace.
 - `scripts/workspace.ts`: the script. Commands: `info`, `create BRANCH`, `add BRANCH --repos`, `remove BRANCH`. Flags: `--run NAME` or `--run-id ID`, `--repos A,B`, `--base BRANCH`, `--force` (remove with uncommitted files).
 - `scripts/workspace.test.ts`, `scripts/workspace.e2e.test.ts`: unit and end-to-end tests.
+- `evals/evals.json`: an eval suite.
