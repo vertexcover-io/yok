@@ -37,8 +37,8 @@ waits for that answer, or for as long as `questionTimeout` says.
 - Both learn stages, after planning and after qa, finish without writing, logging or marking
   anything. The corrections wait for a learn session after the PR, and the second stage lists
   qa's open questions in its output.
-- When `await-approval` prints `autoApproved: true`, the file is approved. Finish the stage at
-  once; do not end the turn to wait.
+- When `await-approval` prints `autoApproved: true`, the file is approved. Go on with what the
+  stage does after an approval, in the same turn; do not end the turn to wait.
 
 ## learning: false
 

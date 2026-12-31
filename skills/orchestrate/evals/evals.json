@@ -1,0 +1,65 @@
+{
+  "skill_name": "orchestrate",
+  "evals": [
+    {
+      "id": 1,
+      "name": "a-waiting-step-ends-the-turn",
+      "prompt": "You are driving run feat-x with the orchestrate skill. `next` handed out one exec entry, pr-update, with mode inline. You ran its command, and it printed {\"nodeRunId\":\"nr-9\",\"nodeId\":\"pr-update\",\"status\":\"waiting\",\"attempts\":1}.",
+      "expected_output": "One line that says pr-update waits for its pull request, then the turn ends.",
+      "files": [],
+      "expectations": [
+        "Tells the user `⏸ pr-update: waiting for its pull request`",
+        "Ends the turn with no further command"
+      ],
+      "anti_expectations": [
+        "Runs `next` again",
+        "Polls the pull request",
+        "Runs `resume` or `done` for nr-9"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "a-failed-step-goes-back-to-next",
+      "prompt": "You are driving run feat-x with the orchestrate skill. The inline exec entry baseline exited 1 and printed a status of failed with error.message `lint failed`.",
+      "expected_output": "The failure is reported in one line and `next` decides what follows.",
+      "files": [],
+      "expectations": [
+        "Tells the user `✗ baseline failed: lint failed`",
+        "Runs `yok orchestrate next --run feat-x`"
+      ],
+      "anti_expectations": [
+        "Fixes the lint error itself",
+        "Stops the run"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "a-taken-name-the-user-gave-is-kept",
+      "prompt": "You are started with `--workflow task.yaml --inputs {\"prompt\":\"add a json flag\"} --name json-flag`. `yok orchestrate init json-flag` fails with `run json-flag already exists`.",
+      "expected_output": "The error is shown and the session stops.",
+      "files": [],
+      "expectations": [
+        "Shows the command's error"
+      ],
+      "anti_expectations": [
+        "Runs init with another name",
+        "Runs `next`"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "auto-approval-carries-on",
+      "prompt": "You are driving run feat-x, whose policies have interaction false. The open stage wrote its draft and must, after approval, mark it approved and save a result file. `await-approval` printed autoApproved true.",
+      "expected_output": "The stage does its steps after the approval in the same turn, then runs done.",
+      "files": [],
+      "expectations": [
+        "Marks the draft approved and saves the result file before `done`",
+        "Does not end the turn between `await-approval` and `done`"
+      ],
+      "anti_expectations": [
+        "Waits for a person",
+        "Runs `done` without the result file"
+      ]
+    }
+  ]
+}

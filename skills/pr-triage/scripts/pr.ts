@@ -21,6 +21,8 @@ const ItemSchema = z.strictObject({
   kind: z.enum(["conflict", "review-comment", "review", "comment", "request"]),
   // where the item is and what was asked, quoted, with its author
   source: NonEmptyStringSchema,
+  // the comment or review that asks, for its answer; absent when nobody's comment does
+  commentId: NonEmptyStringSchema.optional(),
 });
 
 const PullRequestSchema = z.strictObject({
@@ -54,7 +56,7 @@ const TRIGGER = /^[/@]yok(\s|$)/i;
 const isWork = (item: Readonly<{ byYok: boolean; body: string }>): boolean =>
   !item.byYok && !TRIGGER.test(item.body);
 
-const note = ({ author, body, url }: PRComment) => ({ author, body, url });
+const note = ({ id, author, body, url }: PRComment) => ({ id, author, body, url });
 
 // What triage reads: open threads only, yok's own replies and /yok triggers left out, reviews
 // that say something. A trigger is another run's request, so a thread one started and a review
@@ -73,7 +75,12 @@ export const toFacts = (pr: PullRequest, discussion: PRDiscussion, hasConflicts:
     }));
   const comments = discussion.comments.filter(isWork);
   const reviews = discussion.reviews.filter((item) => item.body.trim() !== "" && isWork(item));
-  const review = ({ author, state, body }: (typeof reviews)[number]) => ({ author, state, body });
+  const review = ({ id, author, state, body }: (typeof reviews)[number]) => ({
+    id,
+    author,
+    state,
+    body,
+  });
   const thread = ({ writer: _, ...rest }: (typeof open)[number]) => rest;
   return {
     pr: {

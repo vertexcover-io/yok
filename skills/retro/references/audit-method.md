@@ -123,8 +123,8 @@ into an issue or a written drop.
 
 | # | Detector | Where | Signal |
 |---|----------|-------|--------|
-| D1 | Unsolicited human text | `01-spine.txt` | A message that is not the kickoff and not an answer to a pending question. Every `QUEUED` message is one by definition. **Every post-gate message is an issue** — see The plan gate |
-| D2 | Question audit | `05-ask-user.txt` | Every question asked after the plan gate is an issue. Before it, flag answers that correct rather than select. An `AUTOMATIC REPLY` is no answer: the question still counts, and what to check is that the agent recorded an assumption, not a decision |
+| D1 | Unsolicited human text | `01-spine.txt` | A message that is not the kickoff and not an answer to a pending question. Every `QUEUED` message is one by definition. **Every post-gate message is an issue**, except what a `merge-loop` round asked for — see The plan gate |
+| D2 | Question audit | `05-ask-user.txt` | Every question asked after the plan gate is an issue, except a `merge-loop` round's. Before it, flag answers that correct rather than select. An `AUTOMATIC REPLY` is no answer: the question still counts, and what to check is that the agent recorded an assumption, not a decision |
 | D2b | Document was unreadable | `01-spine.txt` | A human message asking what a document meant — "explain this", "not clear", "what does this mean", "rewrite this". The document failed. Pre-gate trigger 1 |
 | D2c | Repeated instruction | `01-spine.txt` | The same ask from the human two or more times, or the same ground covered twice. Pre-gate triggers 2 and 3 |
 | D3 | Error clusters | `04-tool-errors.txt`, `00-summary.txt` | Three or more failures in one command family is a lead |
@@ -172,12 +172,15 @@ take the time of the `planning` node's last `workflow.node.completed` event from
 `--gate-time ISO` and re-run. With no time to pass, say so under "What the recordings could not tell me".
 
 The pipeline's contract is that it runs from the plan gate to the PR with no stopping, no
-pausing, and no questions. So the two halves of a run mean opposite things.
+pausing, and no questions. The contract ends when the run waits on its open pull request: its
+`merge-loop` then stops, by design, for a person to approve the answers to people's comments or to
+decide about a check that keeps failing. So the parts of a run mean different things.
 
 | Where | A human message means |
 |-------|-----------------------|
 | Before the plan gate | The design is being decided. Most messages are expected. Measure the wait, and file an issue against the four triggers below |
-| **After the plan gate** | **The contract broke.** File an issue every time, no exceptions |
+| **After the plan gate, until `merge-loop` starts** | **The contract broke.** File an issue every time, no exceptions |
+| In `merge-loop` | An approval or an answer the round asked for is expected: count its time as waiting on a human. File an issue only when the person corrected the draft, or had to step in unasked |
 
 ### Pre-gate triggers
 
@@ -201,6 +204,9 @@ land the question or did not record the answer.
 or the git history already said.
 
 ### Post-gate messages
+
+Post-gate here means after the plan gate and before `merge-loop` starts; the table above covers the
+loop's own messages.
 
 **Every post-gate human message is an issue.** Not because the human was slow, and not because
 the question was unreasonable. Because in an unattended run nobody is there to answer it. Whatever
@@ -387,7 +393,7 @@ they are labels, not sentences.
 | Started | local time, with the timezone named |
 | Total time | human-readable, such as `31h 12m` |
 | Waiting on human | human-readable. Blocked time only |
-| Waiting after the plan gate | human-readable, and the message count. This number should be `0m` |
+| Waiting after the plan gate | human-readable, and the message count, up to the start of `merge-loop`. This number should be `0m` |
 | Issues | `N major, M minor` |
 | Result | shipped or not, then every PR as an embedded markdown link |
 

@@ -38,7 +38,7 @@ It first keeps the last round's design check as `.yok/RUN/qa/design-check-N.json
 alone: `frame-shots` with one `--frame` each and no `--device`. Give every new or changed shot a fresh reviewer.
 
 **With no `e2eShots` step in the environment**, the fix stage shot nothing. Then a screen the fixes *might have
-changed* is owed too: read `git diff PARENT..HEAD`, where PARENT is the parent of the oldest commit whose subject starts `fix(qa-ROUND `, and take each screen that shows anything the diff touches, its own view, a component,
+changed* is owed too: read `git diff PARENT..HEAD`, where PARENT is the parent of the oldest commit with a line that starts `fix(qa-ROUND `, and take each screen that shows anything the diff touches, its own view, a component,
 style, asset or text it uses, or the data it draws. Where the diff touches something every screen shares, or you
 cannot tell which screens show it, take them all. The capture runners replay those frames' saved routes on each
 device, and drive only where a step fails.

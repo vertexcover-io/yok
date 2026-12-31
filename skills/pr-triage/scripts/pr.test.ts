@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { execWithTimeout, type PRComment, type PRDiscussion, type PullRequest } from "@yok/sdk";
-import { collect, main, PrTriageInputSchema, toFacts } from "./pr.ts";
+import { collect, main, PrTriageInputSchema, PrTriageOutputSchema, toFacts } from "./pr.ts";
 
 const HEAD = "a".repeat(40);
 
@@ -131,6 +131,18 @@ describe("toFacts", () => {
     });
 
     expect(result.reviews.map((item) => item.body)).toEqual(["Looks close, see threads"]);
+  });
+
+  test("a review's summary, a comment and a thread's comment each come with the id an answer names", () => {
+    const result = facts({
+      threads: [thread("a.ts", [note("rename x")])],
+      comments: [note("why a map?")],
+      reviews: [review("rename total")],
+    });
+
+    expect(result.reviews[0]?.id).toBe("PRR_1");
+    expect(result.comments[0]?.id).toBe(note("").id);
+    expect(result.threads[0]?.comments[0]?.id).toBe(note("").id);
   });
 
   test("SC52: a thread counts once a writer is in it; other people's threads, comments and reviews go to fromOthers", () => {
@@ -311,6 +323,31 @@ describe("main with a gh on PATH", () => {
     expect(calls).toContain("owner=vertexcover-io");
     expect(calls).toContain("name=web");
     expect(calls).toContain("number=42");
+  });
+});
+
+describe("PrTriageOutputSchema", () => {
+  const triaged = (item: object) => ({
+    task: "Work on pull request 42.",
+    pr: {
+      repo: "vertexcover-io/web",
+      number: 42,
+      url: "https://github.com/vertexcover-io/web/pull/42",
+      branch: "feat-sync",
+      base: "main",
+      head: HEAD,
+    },
+    hasConflicts: true,
+    items: [{ kind: "review-comment", source: "a.ts:7, sam: rename x", ...item }],
+    leftOut: [{ kind: "conflict", source: "conflicts with main" }],
+  });
+
+  test.each([
+    ["with nobody's comment behind it", true, {}],
+    ["with its comment's id", true, { commentId: "PRR_1" }],
+    ["with an empty id", false, { commentId: "" }],
+  ])("SC9029: a work list whose item comes %s is accepted: %p", (_name, accepted, item) => {
+    expect(PrTriageOutputSchema.safeParse(triaged(item)).success).toBe(accepted);
   });
 });
 

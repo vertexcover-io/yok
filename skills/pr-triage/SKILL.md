@@ -65,8 +65,9 @@ the run takes from the pull request's host.
    `conflict` item when `hasConflicts` is true, and one `request` item per piece of work the
    prompt asks for that no other item covers. Give each item a `source` that says where it is
    and quotes what was asked with its author: the file and line for a thread, the reviewer for a
-   review, the commenter for a comment, the prompt for a request. Where two items contradict,
-   keep both and say which is newer.
+   review, the commenter for a comment, the prompt for a request. Give an item that
+   someone wrote its `commentId` too: the `id` of the comment or review that asks. Where two items contradict, keep
+   both and say which is newer.
 3. **Keep what the prompt asks for.** When the prompt names the work, the items it names go to
    `items` and every other open item goes to `leftOut`. When the prompt names nothing in
    particular, every open item goes to `items`. A prompt that ends `Asked in URL` was typed

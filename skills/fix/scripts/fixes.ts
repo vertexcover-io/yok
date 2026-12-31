@@ -35,12 +35,17 @@ const readResults = async (path: string): Promise<Result<readonly FixResult[], F
 const LoopRoundSchema = z.looseObject({
   source: NonEmptyStringSchema,
   round: z.number(),
+  unanswered: z.string().optional().catch(undefined),
   fixes: z
     .array(z.looseObject({ id: NonEmptyStringSchema, askUser: z.boolean().optional() }))
     .optional()
     .catch(undefined),
 });
 type Requested = NonNullable<z.infer<typeof LoopRoundSchema>["fixes"]>;
+
+// The skill gives this exact reason when nobody can answer and the workflow lets the item be left.
+const isLeftUnasked = (result: FixResult): boolean =>
+  result.status === "left" && result.reason === "nobody to ask";
 
 // An assumption stands in for the user's answer only once yok answered a question of this step
 // itself. Outside a run nothing records that, so it is taken as given.
@@ -69,12 +74,17 @@ const findUnsettled = (
   results: readonly FixResult[],
   requested: Requested,
   mayAssume: boolean,
+  mayLeaveUnasked: boolean,
 ): readonly Finding[] =>
   requested
     .filter((item) => item.askUser)
     .filter((item) =>
       results.some(
-        ({ id, decision, assumption }) => id === item.id && !decision && !(mayAssume && assumption),
+        (result) =>
+          result.id === item.id &&
+          !result.decision &&
+          !(mayAssume && result.assumption) &&
+          !(mayLeaveUnasked && isLeftUnasked(result)),
       ),
     )
     .map((item) => ({
@@ -203,6 +213,7 @@ export const checkFixResults = async (
     return { pass: false, findings: [{ message }] };
   }
   const requested = round.success ? round.data.fixes : undefined;
+  const mayLeaveUnasked = round.success && round.data.unanswered === "leave";
   const mayAssume = requested !== undefined && (await canAssume(input, cwd));
   const check = async (path: string): Promise<readonly Finding[]> => {
     const results = await readResults(path);
@@ -212,7 +223,7 @@ export const checkFixResults = async (
     if (requested === undefined) return unheld;
     return [
       ...findOrderFaults(path, results.value, requested),
-      ...findUnsettled(path, results.value, requested, mayAssume),
+      ...findUnsettled(path, results.value, requested, mayAssume, mayLeaveUnasked),
       ...unheld,
     ];
   };

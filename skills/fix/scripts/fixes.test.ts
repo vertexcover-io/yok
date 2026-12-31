@@ -78,13 +78,19 @@ const checkoutAsked = async (answer: Readonly<{ autoAfterMinutes?: number }>): P
 const resultIn = (name: string, items: readonly object[]) =>
   check([fixResult("review-2", fileHolding(name, JSON.stringify(items)))]);
 
-// A review-2 fix node handed `fixes`, with its result file at the path done resolves.
-const roundResult = (fixes: JsonValue[], items: readonly object[], cwd?: string) => {
+// Round 2's fix node handed `fixes`, with its result file at the path done resolves.
+const roundResult = (
+  fixes: JsonValue[],
+  items: readonly object[],
+  source = "review",
+  more: Readonly<Record<string, string>> = {},
+  cwd?: string,
+) => {
   const fixesDir = join(dir, "artifacts", "fixes");
   mkdirSync(fixesDir, { recursive: true });
-  const path = join(fixesDir, "review-2.json");
+  const path = join(fixesDir, `${source}-2.json`);
   writeFileSync(path, JSON.stringify(items));
-  return check([fixResult("review-2", path)], { fixes, source: "review", round: 2 }, cwd);
+  return check([fixResult(`${source}-2`, path)], { fixes, source, round: 2, ...more }, cwd);
 };
 
 const fixResult = (name: string, path: string): ArtifactRef => ({ type: "fix-result", name, path });
@@ -196,6 +202,50 @@ describe("checkFixResults", () => {
     });
   });
 
+  test("SC9029: the items pr-fix's review and qa loops hand over pass with the result file they had before", async () => {
+    const asked = { id: "b", summary: "s", trigger: "t", hint: "h", askUser: true };
+
+    for (const source of ["review", "qa"]) {
+      expect(await roundResult([{ id: "a" }, asked], [closed, left], source)).toEqual({
+        pass: true,
+        findings: [],
+      });
+    }
+  });
+
+  const stuck = { id: "check CI / test", askUser: true };
+  const leftAs = (reason: string) => ({ id: stuck.id, status: "left", reason });
+
+  test("SC9032: a pull request round with no result file is refused", async () => {
+    const result = await check([], { fixes: [], source: "pr", round: 2 });
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "this round's fix-result artifact is artifacts/fixes/pr-2.json: write it and pass it with --artifact",
+    ]);
+  });
+
+  test.each([
+    ["with nothing to fix and [] as its file", [], []],
+    ["whose stuck check is left with nobody to ask", [stuck], [leftAs("nobody to ask")]],
+  ])(
+    "SC9032: a round that may leave a question unanswered, %s, passes whatever its source",
+    async (_name, fixes, items) => {
+      for (const source of ["pr", "nightly"]) {
+        const result = await roundResult(fixes, items, source, { unanswered: "leave" });
+        expect(result).toEqual({ pass: true, findings: [] });
+      }
+    },
+  );
+
+  test.each([
+    ["left for another reason", leftAs("nobody answered"), { unanswered: "leave" }],
+    ["left with nobody to ask where the workflow does not allow it", leftAs("nobody to ask"), {}],
+  ])("SC9032: an item to ask about, %s, still needs a decision", async (_name, item, more) => {
+    const result = await roundResult([stuck], [item], "pr", more);
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "check CI / test has askUser: ask the user and record the answer as its decision, or its assumption when nobody answered in time",
+    ]);
+  });
+
   test.each([
     ["is empty", []],
     ["omits b", [closed]],
@@ -228,9 +278,9 @@ describe("checkFixResults", () => {
       const nobody = await checkoutAsked({ autoAfterMinutes: 30 });
       const person = await checkoutAsked({});
 
-      expect((await roundResult(requested, [item], nobody)).findings).toEqual([]);
+      expect((await roundResult(requested, [item], "review", {}, nobody)).findings).toEqual([]);
       expect((await roundResult(requested, [item])).findings).toEqual([]);
-      expect((await roundResult(requested, [item], person)).findings).toMatchObject([
+      expect((await roundResult(requested, [item], "review", {}, person)).findings).toMatchObject([
         {
           message:
             "a has askUser: ask the user and record the answer as its decision, or its assumption when nobody answered in time",
