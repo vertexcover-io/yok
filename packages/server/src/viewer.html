@@ -219,7 +219,7 @@ html { scroll-padding-top: var(--bar-h); }
 .term-head > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 14px; color: var(--muted); }
 .term-state { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); }
 /* content-box: the fit addon sizes the terminal from this box's height and width, so they must exclude the padding. */
-.term-host { flex: 1; min-height: 0; padding: 14px 16px 16px; box-sizing: content-box; background: #1b1b1b; }
+.term-host { flex: 1; min-height: 0; padding: 14px 16px 16px; box-sizing: content-box; background: light-dark(#ffffff, #1b1b1b); color: light-dark(#131313, #ffffff); }
 
 /* artifacts: the files on the left, the open one on the right */
 /* where both cannot have their width, the list of files gives way first */
@@ -3337,6 +3337,8 @@ let term = null;
 let fitAddon = null;
 let socket = null;
 let detached = false;
+// whether tmux asked, on this attach, to be told when the terminal turns light or dark
+let tmuxWantsMode = false;
 let retryMs = 1000;
 let retryTimer = null;
 let xtermLoading = null;
@@ -3398,6 +3400,50 @@ function sendTerm(message) {
 
 const TERMINAL_FACE = '"JetBrains Mono"';
 
+// The terminal's colours in the page's mode. Agents print text picked for a dark screen, white
+// included, so on a light one xterm darkens ordinary text that would not read. It corrects dim text
+// only in part, and drawn lines and blocks not at all.
+function readTerminalColours() {
+  const { backgroundColor: background, color: foreground } = getComputedStyle($("#termHost"));
+  const isDark = yokTheme.isDark();
+  return {
+    minimumContrastRatio: isDark ? 1 : 4.5,
+    theme: {
+      background,
+      foreground,
+      cursor: foreground,
+      cursorAccent: background,
+      ...(isDark
+        ? { brightBlack: "#b4b4b4", selectionBackground: "rgba(255, 255, 255, 0.3)" }
+        : {
+            brightBlack: "#55554f",
+            selectionBackground: "rgba(0, 0, 0, 0.2)",
+            // dark enough for a line on the white page, and light enough for black words on them
+            white: "#767676",
+            brightWhite: "#8a8a8a",
+          }),
+    },
+  };
+}
+
+document.addEventListener("yok:theme", () => {
+  if (term === null) return;
+  Object.assign(term.options, readTerminalColours());
+  // tmux read the colours when it attached. On this notice it reads them again and tells the agent. A
+  // tmux that never asked for it may type it into the agent's prompt.
+  if (tmuxWantsMode) sendTerm({ type: "input", data: `\x1b[?997;${yokTheme.isDark() ? 1 : 2}n` });
+});
+
+function noteModeRequests(t) {
+  for (const [final, wanted] of [["h", true], ["l", false]]) {
+    t.parser.registerCsiHandler({ prefix: "?", final }, (params) => {
+      if (params.includes(2031)) tmuxWantsMode = wanted;
+      // xterm.js still handles the sequence itself
+      return false;
+    });
+  }
+}
+
 function createTerminal() {
   const t = new window.Terminal({
     allowProposedApi: true,
@@ -3410,7 +3456,7 @@ function createTerminal() {
     cursorStyle: "bar",
     cursorInactiveStyle: "bar",
     cursorWidth: 3,
-    theme: { background: "#1b1b1b", foreground: "#ffffff", brightBlack: "#b4b4b4" },
+    ...readTerminalColours(),
     linkHandler: { activate: (_event, uri) => confirmAndOpen(uri) },
   });
   fitAddon = new window.FitAddon.FitAddon();
@@ -3435,6 +3481,7 @@ function createTerminal() {
   } catch {
     // No WebGL here: xterm keeps its default DOM renderer.
   }
+  noteModeRequests(t);
   t.onData((data) => sendTerm({ type: "input", data }));
   t.onResize(({ cols, rows }) => sendTerm({ type: "resize", cols, rows }));
   new ResizeObserver(() => {
@@ -3449,6 +3496,7 @@ function createTerminal() {
 function attach() {
   clearTimeout(retryTimer);
   detached = false;
+  tmuxWantsMode = false;
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${scheme}://${location.host}/api/runs/${runId}/terminal?cols=${term.cols}&rows=${term.rows}`);
   ws.binaryType = "arraybuffer";
