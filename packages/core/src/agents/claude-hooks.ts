@@ -112,7 +112,8 @@ const textOf = (content: unknown): string =>
 
 const userEntries = (line: ClaudeLine): TranscriptEntry[] => {
   const content = line.message?.content;
-  if (line.isMeta === true) return [];
+  // What yok sends to the session's inbox is marked meta too, but it is a message to the agent.
+  if (line.isMeta === true && line.origin?.kind !== "peer") return [];
   // What Claude carries on from after it compacts, not something the person typed.
   if (line.isCompactSummary === true) return [];
   // A finished background task is written as a user line, but nobody typed it.

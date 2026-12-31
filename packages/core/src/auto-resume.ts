@@ -25,7 +25,6 @@ const MAX_LIMITS_IN_A_ROW = 20;
 const FIRST_ERROR_WAIT_MS = 30_000;
 const MAX_ERRORS_IN_A_ROW = 4;
 const CHECK_EVERY_MS = 60_000;
-const CONTINUE = "continue";
 const LIMIT_REACHED = "agent.limit.reached";
 const ERROR_REACHED = "agent.error.reached";
 
@@ -177,15 +176,24 @@ const restartAfterLimit = async (
   }
 };
 
-// An API error leaves helpers that are still healthy, which a restart would kill, so continue is
-// typed instead.
+// Claude shows a message on its inbox as another session's, so a bare "continue" would not say what.
+const errorNote = (run: RunRef): string =>
+  `Your last turn on yok run ${run.name} stopped on an API error. Carry on with the work from where you left off.`;
+
+// An API error leaves helpers that are still healthy, which a restart would kill, so the agent is
+// sent a message instead.
 const continueAfterError = async (
+  { storage, run, sessionId }: AutoResumeOptions,
   agent: IAgentProvider,
   terminal: ITerminal,
 ): Promise<string | undefined> => {
-  const prompted = await agent.sendMessage(terminal, CONTINUE, undefined);
-  if (!prompted.ok) return prompted.error;
-  return prompted.value === "not-ready" ? "the agent was not ready for input" : undefined;
+  const linked = await storage.runs.findRun(run.id);
+  // Claude holds an inbox message there until a person allows it.
+  const bypasses = linked?.permissionMode === "bypassPermissions";
+  const inbox = linked?.sessions.find((session) => session.sessionId === sessionId)?.inbox;
+  const sent = await agent.sendMessage(terminal, errorNote(run), bypasses ? undefined : inbox);
+  if (!sent.ok) return sent.error;
+  return sent.value === "not-ready" ? "the agent was not ready for input" : undefined;
 };
 
 // Started detached when an agent hits a usage limit or an API error that may pass: waits, then
@@ -224,7 +232,7 @@ export const runAutoResume = async (options: AutoResumeOptions): Promise<void> =
   if (!(await sleepUnlessMovedOn(start.now.getTime() + retry.ms, hasMovedOn)))
     return log.info({ sessionId }, "auto-resume: the session moved on");
   const failure = isError
-    ? await continueAfterError(agent, terminal)
+    ? await continueAfterError(options, agent, terminal)
     : await restartAfterLimit(options, agent, terminal);
   if (failure !== undefined) {
     await appendRunEvent(storage, run, stopped);

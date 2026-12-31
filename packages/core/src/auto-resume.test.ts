@@ -22,6 +22,7 @@ import {
   type Result,
   type RunRef,
   runDirOf,
+  type WorkflowRun,
 } from "@yok/sdk";
 import { appendRunEvent, memoryStorage, withStorage } from "@yok/sdk/internal";
 import { runAutoResume } from "./auto-resume.ts";
@@ -30,7 +31,7 @@ import { initializedRun, orchestrate, tempDir, tempRepo } from "./test-orchestra
 // a run and the storage it is kept in
 type StoredRun = RunRef & Readonly<{ storage: IStorage }>;
 
-const setUp = async () => {
+const setUp = async (row: Partial<WorkflowRun> = {}) => {
   // a checkout with the run's workflow, for the env a restart loads
   const cwd = tempRepo();
   const storage = memoryStorage();
@@ -52,6 +53,7 @@ const setUp = async () => {
     config: null,
     tiers: null,
     createdAt,
+    ...row,
   });
   const run: StoredRun = { id: "r-1", cwd, name: "feat-x", storage };
   mkdirSync(runDirOf(cwd, "feat-x"), { recursive: true });
@@ -134,7 +136,7 @@ const TERMINAL: ITerminal = {
 type Relaunch = { terminal: ITerminal; sessionId: string; options: LaunchOptions };
 type Seen = {
   waits: { terminal: ITerminal; message: string }[];
-  prompts: string[];
+  sent: { text: string; inbox: string | undefined }[];
   relaunches: Relaunch[];
 };
 
@@ -146,7 +148,7 @@ const fakeAgent = (
   answer: "sent" | "not-ready" | "failed" = "sent",
   relaunched: () => Promise<Result<void>> = async () => RELAUNCHED,
 ): { agent: IAgentProvider; seen: Seen } => {
-  const seen: Seen = { waits: [], prompts: [], relaunches: [] };
+  const seen: Seen = { waits: [], sent: [], relaunches: [] };
   const agent: IAgentProvider = {
     type: "claude",
     skillPrefix: "/",
@@ -157,18 +159,18 @@ const fakeAgent = (
       return relaunched();
     },
     prompt: unused,
+    sendMessage: async (_terminal, text, inbox) => {
+      seen.sent.push({ text, inbox });
+      return answer === "failed"
+        ? { ok: false, error: "tmux capture failed" }
+        : { ok: true, value: answer };
+    },
+    readScreen: unused,
     stop: unused,
     run: unused,
     limitResetWait: async (terminal, message) => {
       seen.waits.push({ terminal, message });
       return reset;
-    },
-    readScreen: unused,
-    sendMessage: async (_terminal, text) => {
-      seen.prompts.push(text);
-      return answer === "failed"
-        ? { ok: false, error: "tmux capture failed" }
-        : { ok: true, value: answer };
     },
   };
   return { agent, seen };
@@ -203,6 +205,9 @@ const payloadsById = async (run: StoredRun, ids: readonly string[]) =>
 const HOUR = 3_600_000;
 const LAUNCH = { cwd: "/repo", orchestrateArgv: ["/o.ts"], pluginDir: "/plugin-repo" };
 const HOME = mkdtempSync(join(tmpdir(), "yok-home-"));
+const ERROR_NOTE =
+  "Your last turn on yok run feat-x stopped on an API error. Carry on with the work from where you left off.";
+const TOLD = [{ text: ERROR_NOTE, inbox: undefined }];
 const NOTE =
   "You were stopped by a usage limit on yok run feat-x and Claude was restarted. Background helpers and background shells you started are gone, and notifications they queued may be lost. Check each helper's output, restart any that did not finish, then carry on with the workflow.";
 
@@ -251,7 +256,7 @@ describe("runAutoResume", () => {
         from,
       });
       expect(Date.now()).toBeGreaterThanOrEqual(Date.parse(resumeAt));
-      expect(seen.prompts).toEqual([]);
+      expect(seen.sent).toEqual([]);
       expect(seen.relaunches.map((relaunch) => relaunch.sessionId)).toEqual(["s1"]);
       expect(await payloadOf(run, "agent.limit.resumed")).toEqual({
         sessionId: "s1",
@@ -298,7 +303,7 @@ describe("runAutoResume", () => {
       effort: "high",
       env: { YOK_RUN_ID: "r-1" },
     });
-    expect(seen.prompts).toEqual([]);
+    expect(seen.sent).toEqual([]);
     expect(resumedAtRelaunch).toBeUndefined();
     expect(await payloadOf(run, "agent.limit.resumed")).toEqual({ sessionId: "s1", limitEventId });
     expect(await payloadOf(run, "agent.stopped")).toBeUndefined();
@@ -333,9 +338,37 @@ describe("runAutoResume", () => {
     expect(await payloadsOf(run, "agent.stopped")).toEqual(await payloadsById(run, [limitEventId]));
   });
 
+  test.each<[string, Partial<WorkflowRun>, string | undefined]>([
+    [
+      "the socket of the session that stopped, not of a later one",
+      {
+        sessions: [
+          { agent: "claude", sessionId: "s1", inbox: "/s1.sock" },
+          { agent: "claude", sessionId: "s2", inbox: "/s2.sock" },
+        ],
+      },
+      "/s1.sock",
+    ],
+    [
+      "no socket when the run bypasses permission prompts, since Claude would hold the message",
+      {
+        permissionMode: "bypassPermissions",
+        sessions: [{ agent: "claude", sessionId: "s1", inbox: "/s1.sock" }],
+      },
+      undefined,
+    ],
+  ])("after an API error the agent is told to carry on, on %s", async (_, row, inbox) => {
+    const { run } = await setUp(row);
+    const errorEventId = await errorReached(run);
+    const { agent, seen } = fakeAgent(null);
+    await waitWith(run, errorEventId, agent);
+    expect(seen.sent).toEqual([{ text: ERROR_NOTE, inbox }]);
+    expect(await payloadOf(run, "agent.error.resumed")).toEqual({ sessionId: "s1", errorEventId });
+  });
+
   test.each([
     ["not ready for input", "not-ready"],
-    ["unreachable when continue is typed", "failed"],
+    ["unreachable when the message is sent", "failed"],
   ] as const)(
     "an agent %s gets no resumed event, and agent.stopped is recorded so a person is pinged",
     async (_, answer) => {
@@ -343,7 +376,7 @@ describe("runAutoResume", () => {
       const errorEventId = await errorReached(run);
       const { agent, seen } = fakeAgent(null, answer);
       await waitWith(run, errorEventId, agent);
-      expect(seen.prompts).toEqual(["continue"]);
+      expect(seen.sent).toEqual(TOLD);
       expect(await payloadOf(run, "agent.error.resumed")).toBeUndefined();
       expect(await payloadsOf(run, "agent.stopped")).toEqual([ERROR_STOPPED]);
     },
@@ -425,7 +458,7 @@ describe("runAutoResume", () => {
       onSleep = () => duringWait(run);
       const { agent, seen } = fakeAgent(reset, answer);
       await waitWith(run, eventId, agent);
-      expect(seen.prompts).toEqual([]);
+      expect(seen.sent).toEqual([]);
       expect(seen.relaunches).toEqual([]);
       expect(Date.now()).toBeLessThanOrEqual(Date.parse("2026-10-01T13:01:00Z"));
       expect(await payloadOf(run, "agent.limit.resumed")).toBeUndefined();
@@ -509,7 +542,7 @@ describe("runAutoResume", () => {
     const eventId = await stopPastCap(run);
     const { agent, seen } = fakeAgent(null);
     await waitWith(run, eventId, agent);
-    expect(seen.prompts).toEqual([]);
+    expect(seen.sent).toEqual([]);
     expect(seen.relaunches).toEqual([]);
     expect(await payloadOf(run, "agent.limit.waiting")).toBeUndefined();
     expect(await payloadOf(run, "agent.error.waiting")).toBeUndefined();
@@ -534,7 +567,7 @@ describe("runAutoResume", () => {
       log: noopLogger,
     });
     expect(seen.waits).toEqual([]);
-    expect(seen.prompts).toEqual([]);
+    expect(seen.sent).toEqual([]);
     expect(await payloadOf(run, "agent.limit.waiting")).toBeUndefined();
     expect(await payloadsOf(run, "agent.stopped")).toEqual(
       await payloadsById(run, [codexLimit, claudeLimit]),
@@ -547,7 +580,7 @@ describe("runAutoResume", () => {
     [3, "2026-10-01T13:02:00.000Z"],
     [4, "2026-10-01T13:04:00.000Z"],
   ])(
-    "SC4: API error %p in a row waits until %s, then types continue once and restarts nothing",
+    "SC4: API error %p in a row waits until %s, then tells the agent to carry on once and restarts nothing",
     async (inARow, resumeAt) => {
       const { run } = await setUp();
       for (const _ of Array.from({ length: inARow - 1 })) await errorReached(run);
@@ -563,7 +596,7 @@ describe("runAutoResume", () => {
         resumeAt,
       });
       expect(Date.now()).toBeGreaterThanOrEqual(Date.parse(resumeAt));
-      expect(seen.prompts).toEqual(["continue"]);
+      expect(seen.sent).toEqual(TOLD);
       expect(seen.waits).toEqual([]);
       expect(seen.relaunches).toEqual([]);
       expect(await payloadOf(run, "agent.error.resumed")).toEqual({
@@ -596,7 +629,7 @@ describe("runAutoResume", () => {
       const errorEventId = await errorReached(run, { progressed });
       const { agent, seen } = fakeAgent(null);
       await waitWith(run, errorEventId, agent);
-      expect(seen.prompts).toEqual(progressed ? ["continue"] : []);
+      expect(seen.sent).toEqual(progressed ? TOLD : []);
       expect(await payloadOf(run, "agent.error.waiting")).toEqual(
         progressed ? expect.objectContaining({ resumeAt: "2026-10-01T13:00:30.000Z" }) : undefined,
       );
@@ -614,7 +647,7 @@ describe("runAutoResume", () => {
     expect(await payloadOf(run, "agent.error.waiting")).toMatchObject({
       resumeAt: "2026-10-01T13:00:30.000Z",
     });
-    expect(seen.prompts).toEqual(["continue"]);
+    expect(seen.sent).toEqual(TOLD);
     expect(await payloadOf(run, "agent.stopped")).toBeUndefined();
   });
 });
