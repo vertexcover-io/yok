@@ -207,8 +207,9 @@ Every event has `trigger` (`manual`/`auto`) and `whyTriggered` (one sentence: wh
 made this a candidate). An item from QA came from no exchange, and `qa-items` says what its event
 carries. Every other event has the two ends of the exchange it came from, each a few words copied
 character for character from one message (not from tool output, not a paraphrase):
-- `evidenceTo`: from the user's correction, the first time they made it. When the user stated the
-  rule with `/yok:learn <rule>` and nothing was corrected, it is from that message.
+- `evidenceTo`: from the user's correction, the first time they made it: a message, or their own
+  words in an `ANSWER`. When the user stated the rule with `/yok:learn <rule>` and nothing was
+  corrected, it is from that message.
 - `evidenceFrom`: from your own message or tool call (code you wrote or a command you ran counts)
   that they corrected. Never the user's words. Leave it out only for a rule the user stated with
   nothing corrected.
