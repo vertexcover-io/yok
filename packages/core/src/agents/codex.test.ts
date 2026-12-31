@@ -13,6 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
@@ -168,6 +169,48 @@ describe("codexRunArgs", () => {
       "--dangerously-bypass-approvals-and-sandbox",
       "-c",
       'developer_instructions="be terse"',
+      "next",
+    ]);
+  });
+
+  test.each([
+    {
+      name: "a model-only call runs in the read-only sandbox, keeps no session, and has the person's config, hooks, tools, web search and the folder's AGENTS.md off",
+      modelOnly: true,
+      flags: [
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--disable",
+        "hooks",
+        "--disable",
+        "apps",
+        "--disable",
+        "plugins",
+        "--disable",
+        "shell_tool",
+        "--disable",
+        "unified_exec",
+        "-c",
+        'web_search="disabled"',
+        "-c",
+        "project_doc_max_bytes=0",
+      ],
+    },
+    {
+      name: "a normal call bypasses the sandbox and keeps all of those",
+      modelOnly: false,
+      flags: ["--dangerously-bypass-approvals-and-sandbox"],
+    },
+  ])("SC9750: $name", ({ modelOnly, flags }) => {
+    const request = { prompt: "next", cwd: "/r", ...(modelOnly ? { modelOnly } : {}) };
+    expect(codexRunArgs(request)).toEqual([
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      ...flags,
       "next",
     ]);
   });
@@ -416,28 +459,175 @@ const screenPane = (screen: string) => {
 const HINT_BOX = "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m";
 const WORKING = "• Working (3s • esc to interrupt)";
 
-describe("codexProvider.promptWhenReady", () => {
-  const cases: readonly (readonly [string, string, boolean, "sent" | "not-ready"])[] = [
-    ["an empty input marker", "header\n›\nfooter", false, "sent"],
-    ["a box showing only Codex's dim hint", HINT_BOX, false, "sent"],
-    ["a box holding typed text", "\x1b[1m›\x1b[0m half typed", false, "not-ready"],
-    ["undimmed text after the marker", "› Ask Codex to do anything", false, "not-ready"],
-    ["an empty marker while Codex works", `${WORKING}\n${HINT_BOX}`, false, "not-ready"],
-    ["an empty marker while Codex works, sent while busy", `${WORKING}\n${HINT_BOX}`, true, "sent"],
-    ["typed text while Codex works, sent while busy", `${WORKING}\n› half`, true, "not-ready"],
-    ["no input marker at all", "Select an option\n1. Yes", false, "not-ready"],
-  ];
-  for (const [name, screen, whileBusy, expected] of cases) {
-    test(`${name} is ${expected}`, async () => {
-      const { pane, calls } = screenPane(screen);
-      const result = await codexProvider({ host: fakeHost({}) }).promptWhenReady(pane, "continue", {
-        whileBusy,
-      });
+// Real captures of Codex 0.172 and 0.180, trimmed.
+const APPROVAL = `› Run this command and ask me to approve it, since it writes outside the sandbox: touch cx2.txt
 
-      expect(result).toEqual({ ok: true, value: expected });
-      expect(calls.length > 0).toBe(expected === "sent");
+
+• I’ll request approval to create cx2.txt outside the read-only sandbox.
+
+• Running touch cx2.txt
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Do you approve running \`touch cx2.txt\` to create the file outside the read-only sandbox?
+
+  $ touch cx2.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with \`touch cx2.txt\` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+`;
+const TRANSCRIPT = `› Run this command and ask me to approve it, since it writes outside the sandbox: touch cx2.txt
+
+
+✗ You canceled the request to run touch cx2.txt
+
+• Ran touch cx2.txt
+  └ (no output)
+
+■ Conversation interrupted - use /feedback if something went wrong
+`;
+const FOOTER_172 = "  GPT-6.1-Sol high · /repo · Approve external file write";
+const BOX_RULE = "─".repeat(120);
+const NOTICE_CARD = `  Your 2026 Codex Recap
+
+› Watch now
+  Don’t ask again for 2026
+
+  ↑↓ choose · enter select · esc dismiss · type to continue`;
+
+describe("codexProvider.sendMessage", () => {
+  test("SC9725: a comment for Codex is typed into its empty input box once, a socket gets nothing", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "in-")), "s");
+    let connections = 0;
+    const server = createServer((socket) => {
+      connections += 1;
+      socket.end();
     });
-  }
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    const { pane, calls } = screenPane(HINT_BOX);
+    const provider = codexProvider({ host: fakeHost({}) });
+
+    const result = await provider.sendMessage(pane, "a comment", path);
+    server.close();
+
+    expect(result).toEqual({ ok: true, value: "typed" });
+    expect(calls).toEqual([
+      ["sendText", "a comment"],
+      ["sendKeys", ["Enter"]],
+    ]);
+    expect(connections).toBe(0);
+  });
+
+  // The hint of 0.180 as yok captures it: the grey ends on the next line, before the rule under it.
+  const IDLE_180 = [
+    `\x1b[38;2;128;128;128m${BOX_RULE}`,
+    "\x1b[1m\x1b[39m›\x1b[0m \x1b[2mAsk Codex to do anything",
+    `\x1b[0m\x1b[38;2;128;128;128m${BOX_RULE}`,
+    "\x1b[39m  \x1b[38;2;246;226;183mGPT-6.1 Sol high\x1b[39m · \x1b[38;2;171;223;167m/repo\x1b[39m",
+    "  \x1b[1m←\x1b[0m for agents · \x1b[1m?\x1b[0m for shortcuts",
+  ].join("\n");
+  const DRAFT_180 = IDLE_180.replace("\x1b[2mAsk Codex to do anything", "codex draft");
+  const IDLE_172 = `${TRANSCRIPT}\n\n${HINT_BOX}\n\n${FOOTER_172}`;
+  const DRAFT_172 = IDLE_172.replace(HINT_BOX, "\x1b[1m›\x1b[0m half typed words\n  on two lines");
+  const OLD_MESSAGE = `\x1b[1m›\x1b[0m Rename the button\n\n• I renamed it.\n`;
+  const TYPED: readonly PaneCall[] = [
+    ["sendText", "a comment"],
+    ["sendKeys", ["Enter"]],
+  ];
+  const CLEAR_ONE: PaneCall = ["sendKeys", ["C-k", "C-u"]];
+  const CLEAR_TWO: PaneCall = ["sendKeys", ["C-k", "C-k", "C-k", "C-u", "C-u", "C-u"]];
+
+  // Ctrl+K and Ctrl+U empty the box, as Codex does with a draft.
+  const draftPane = (screen: string, cleared: string) => {
+    const { pane, calls } = screenPane(screen);
+    const isCleared = () =>
+      calls.some(([name, keys]) => name === "sendKeys" && String(keys).includes("C-u"));
+    const capture = async () => ({ ok: true as const, value: isCleared() ? cleared : screen });
+    return { pane: { ...pane, capture }, calls };
+  };
+
+  test.each<{
+    name: string;
+    screen: string;
+    cleared?: string;
+    value: "typed" | "not-ready";
+    pressed: readonly PaneCall[];
+  }>([
+    {
+      name: "0.172's empty input box is typed into",
+      screen: IDLE_172,
+      value: "typed",
+      pressed: TYPED,
+    },
+    {
+      name: "0.180's empty input box is typed into",
+      screen: IDLE_180,
+      value: "typed",
+      pressed: TYPED,
+    },
+    {
+      name: "a draft is cleared, and the comment typed once",
+      screen: DRAFT_180,
+      cleared: IDLE_180,
+      value: "typed",
+      pressed: [CLEAR_ONE, ...TYPED],
+    },
+    {
+      name: "a draft of two lines is cleared the same way while Codex works",
+      screen: `${WORKING}\n${DRAFT_172}`,
+      cleared: `${WORKING}\n${IDLE_172}`,
+      value: "typed",
+      pressed: [CLEAR_TWO, ...TYPED],
+    },
+    {
+      name: "a draft that does not go is never sent with the comment",
+      screen: DRAFT_180,
+      value: "not-ready",
+      pressed: [CLEAR_ONE],
+    },
+    {
+      name: "an empty box under a notice card is typed into",
+      screen: `${NOTICE_CARD}\n${IDLE_180}`,
+      value: "typed",
+      pressed: TYPED,
+    },
+    {
+      name: "an open menu gets no key",
+      screen: APPROVAL.replace("› 1. Yes, proceed (y)", "\x1b[1;7m› 1. Yes, proceed (y)\x1b[0m"),
+      value: "not-ready",
+      pressed: [],
+    },
+    {
+      name: "an old message with the agent's answer and the footer under it gets no key",
+      screen: `${OLD_MESSAGE}\n${FOOTER_172}`,
+      value: "not-ready",
+      pressed: [],
+    },
+    {
+      name: "an old message at the end of a screen with no footer gets no key",
+      screen: "\x1b[1m›\x1b[0m Rename the button",
+      value: "not-ready",
+      pressed: [],
+    },
+  ])("SC9748: $name", async ({ screen, cleared = screen, value, pressed }) => {
+    const { pane, calls } = draftPane(screen, cleared);
+
+    const result = await codexProvider({ host: fakeHost({}) }).sendMessage(
+      pane,
+      "a comment",
+      undefined,
+    );
+
+    expect(result).toEqual({ ok: true, value });
+    expect(calls).toEqual([...pressed]);
+  });
 });
 
 describe("codexProvider pane control", () => {

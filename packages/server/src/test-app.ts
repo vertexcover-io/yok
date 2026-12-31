@@ -42,6 +42,8 @@ export type TestApp = Readonly<{
   sessions: ISessionStore;
   // the tmux sessions that are up; a launch adds its own
   alive: Set<string>;
+  // each text typed and key pressed in the agent's terminal, such as keys:Escape
+  calls: readonly string[];
   stop: () => Promise<void>;
   // cuts every connection and answers nothing until comeBack, as a server that restarts does
   goDown: () => Promise<void>;
@@ -53,10 +55,12 @@ export type TestApp = Readonly<{
 type Given = Readonly<{
   gated?: boolean;
   gitHost?: IPullRequests;
-  // what a finished run's agent answers a question with
+  // the agent's headless call: what it answers a finished run's question or a decision on a menu with
   answer?: HeadlessCall;
   // what an attached terminal shows
   screen?: string;
+  // what yok reads on the agent's own screen
+  agentScreen?: () => string;
   // the doctor's checks before a start; one that fails refuses it
   checks?: readonly DoctorRow[];
   // what GitHub answers a check of a person's token
@@ -77,6 +81,7 @@ export const startTestApp = async ({
   gitHost = fakePullRequests([]),
   answer = answerAll("Yes."),
   screen = "",
+  agentScreen = () => EMPTY_BOX,
   checks = [],
   githubFetch,
 }: Given = {}): Promise<TestApp> => {
@@ -84,7 +89,7 @@ export const startTestApp = async ({
   const storage = memoryStorage();
   const sessions = memorySessionStore();
   const alive = new Set<string>();
-  const fake = fakeHost(EMPTY_BOX, (name) => alive.has(name)).host;
+  const { host: fake, calls } = fakeHost(agentScreen, (name) => alive.has(name));
   const host = {
     ...fake,
     find: (name: string) => ({
@@ -138,6 +143,7 @@ export const startTestApp = async ({
     storage,
     sessions,
     alive,
+    calls,
     goDown: () => server.stop(true),
     comeBack: () => {
       server = serve(port, root.fetch);

@@ -306,6 +306,16 @@ describe("lines", () => {
     expect(answered).toMatchObject({ icon: "person", by, details: [{ label: null, text: "Yes" }] });
   });
 
+  test("SC9728: a menu closed for a comment is told with the reason and the menu's text", () => {
+    const reason = "The comment drops the cache.";
+    const menu = " Redis or Postgres?\n ❯ 1. Redis\n   2. Postgres";
+    const [closed] = during(event("agent.menu.cancelled", { ids: ["c1"], menu, reason }));
+    expect(closed).toMatchObject({
+      text: "Closed the agent's menu so it could read a comment",
+      details: [{ text: reason }, { text: menu }],
+    });
+  });
+
   test("an answer yok gave itself says Auto-answered after 30 min, and names no person", () => {
     const answers = [{ question: "Ship it?", answer: "No one answered in 30 minutes." }];
     const [answered] = during(

@@ -183,7 +183,7 @@ const continueAfterError = async (
   agent: IAgentProvider,
   terminal: ITerminal,
 ): Promise<string | undefined> => {
-  const prompted = await agent.promptWhenReady(terminal, CONTINUE);
+  const prompted = await agent.sendMessage(terminal, CONTINUE, undefined);
   if (!prompted.ok) return prompted.error;
   return prompted.value === "not-ready" ? "the agent was not ready for input" : undefined;
 };

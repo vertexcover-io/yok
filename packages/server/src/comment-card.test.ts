@@ -207,6 +207,40 @@ describe("turning comments into card threads", () => {
     },
   );
 
+  const REASON = "The comment is about a button, not the cache.";
+  test.each([
+    {
+      name: "a delivered comment with a reason",
+      status: "delivered",
+      waiting: REASON,
+      label: `Waiting: ${REASON}`,
+      awaited: { label: `Waiting: ${REASON}`, isMoving: false },
+    },
+    {
+      name: "a delivered comment with none",
+      status: "delivered",
+      waiting: null,
+      label: "Waiting for a reply",
+      awaited: { label: "Waiting for a reply", isMoving: true },
+    },
+    {
+      name: "an answered comment with a reason left over",
+      status: "answered",
+      waiting: REASON,
+      label: "Answered",
+      awaited: null,
+    },
+  ] as const)("SC9733: $name reads $label", (c) => {
+    const thread = fromYokComment(
+      { ...c1, status: c.status },
+      place({ refusal: null, waiting: c.waiting }),
+    );
+    expect(thread.status.label).toBe(c.label);
+    expect(thread.awaited).toEqual(
+      c.awaited === null ? null : { ...c.awaited, since: hoursBefore(1) },
+    );
+  });
+
   test("a question waits since its last words were written, and one no agent will answer does not wait", () => {
     const asked = { by: "user", text: "And now?", at: hoursBefore(0.25), html: "" } as const;
     const comment: ShownComment = {

@@ -97,6 +97,9 @@ export type RunRequest<T = string> = {
   readonly effort?: Effort;
   // always added to the agent's own system prompt
   readonly systemPrompt?: string;
+  // just the model answering `prompt` under `systemPrompt`, with none of the agent's tools, hooks, MCP
+  // servers, settings files or saved sessions
+  readonly modelOnly?: boolean;
   // Claude only (--permission-mode)
   readonly permissionMode?: PermissionMode;
   readonly outputFormat?: z.ZodType<T>;
@@ -109,6 +112,14 @@ export type RunRequest<T = string> = {
 export type AgentResult<T = string> =
   | { readonly ok: true; readonly output: T; readonly sessionId: string }
   | { readonly ok: false; readonly error: Error; readonly sessionId?: string };
+
+export type AgentScreen = Readonly<{
+  // without the scrollback or colors
+  text: string;
+  // what the input box holds: "" when it is empty, null when no input box shows. A hint an agent
+  // draws in an empty box may read as text.
+  draft: string | null;
+}>;
 
 export interface IAgentProvider {
   readonly type: AgentType;
@@ -125,14 +136,19 @@ export interface IAgentProvider {
   // how long until the usage limit that stopped the agent in `terminal` resets, read from its
   // error message or else its screen; null when neither names a time
   limitResetWait(terminal: ITerminal, message: string, now: Date): Promise<ResetWait | null>;
-  // types `text` and submits it only at an empty input: a usage-limit menu is answered with
-  // "wait" first, and Enter is never pressed into any other menu or dialog. With whileBusy, it
-  // also submits while the agent works, which queues the message for its next turn.
-  promptWhenReady(
+  // gives a running session a message, also while it works. `inbox` is the socket its start hook
+  // reported: Claude and pi take the message there, whatever their screen shows. With no socket, or
+  // one that refuses, and always for Codex, it is typed: text in the input box is cleared first and
+  // lost, and with no input box on the screen nothing is typed and the answer is "not-ready".
+  // "sent" is the socket.
+  sendMessage(
     terminal: ITerminal,
     text: string,
-    options?: Readonly<{ whileBusy?: boolean }>,
-  ): Promise<Result<"sent" | "not-ready">>;
+    inbox: string | undefined,
+  ): Promise<Result<"sent" | "typed" | "not-ready">>;
+  // reads the visible screen; null right after answering a usage-limit menu with "wait", which is
+  // the one menu a provider answers itself
+  readScreen(terminal: ITerminal): Promise<Result<AgentScreen | null>>;
   stop(terminal: ITerminal): Promise<Result<void>>;
   // headless: waits for the answer
   run<T = string>(request: RunRequest<T>): Promise<AgentResult<T>>;

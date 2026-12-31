@@ -18,11 +18,15 @@ import { appendRunEvent } from "@yok/sdk/internal";
 import type { Locator, Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
 import {
+  EMPTY_BOX,
   fakePullRequests,
   git,
   gitOrigin,
   type HeadlessCall,
   MERGE_WAIT,
+  menuLinesOf,
+  openInbox,
+  RULE,
   seedUser,
   writeTree,
 } from "./fake-host.ts";
@@ -4588,13 +4592,16 @@ describe("a run's page", () => {
     await expectPage(control).toBeFocused();
   };
 
-  const addAskingRun = async (app: TestApp, state: Partial<State> = {}): Promise<WorkflowRun> => {
+  const addAskingRun = async (
+    app: TestApp,
+    seed: Pick<Parameters<typeof addTestRun>[1], "run" | "state"> = {},
+  ): Promise<WorkflowRun> => {
     const run = await addTestRun(app, {
       name: "comment-links",
       project: "shop",
       cwd: await addTestProject(app, "shop"),
       live: true,
-      state,
+      ...seed,
     });
     await emitOn(app, run, "workflow.node.started", { nodeType: "agent" }, "implement");
     return run;
@@ -4720,9 +4727,11 @@ describe("a run's page", () => {
     async () => {
       const app = await start();
       const run = await addAskingRun(app, {
-        policies: {
-          values: { interaction: true, learning: true, questionTimeout: 1 },
-          sources: {},
+        state: {
+          policies: {
+            values: { interaction: true, learning: true, questionTimeout: 1 },
+            sources: {},
+          },
         },
       });
       const questions = [{ question: "Ship it?", options: ["Yes", "No"] }];
@@ -4819,6 +4828,68 @@ describe("a run's page", () => {
       });
       await expectPage(questionForm.self()).toBeHidden();
       await runPage.now().getByRole("button", { name: "Answer in terminal" }).waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "SC9734: a comment that does not touch the agent's open question says on its card why it waits, until the question closes, and one that makes the question pointless closes it, takes it off the Overview and shows in Activity",
+    async () => {
+      const question = "Redis or Postgres for the cache?";
+      const menu = `${RULE}\n ${question}\n ❯ 1. Redis\n   2. Postgres\n Enter to select · Esc to cancel`;
+      const wait = { decision: "wait", reason: "The comment is about a button, not the cache." };
+      const cancel = { decision: "cancel", reason: "The comment drops the cache." };
+      const terminal = { screen: menu };
+      const app: TestApp = await start({
+        agentScreen: () => (app.calls.includes("keys:Escape") ? EMPTY_BOX : terminal.screen),
+        // the small model's stand-in
+        answer: async ({ prompt, outputFormat }) => {
+          const decision = prompt.includes("dropping caching") ? cancel : wait;
+          const menuLines = menuLinesOf(menu);
+          const parsed = outputFormat?.safeParse({ menuOpen: true, menuLines, ...decision });
+          return parsed?.success === true
+            ? { ok: true, output: parsed.data, sessionId: "s-decide" }
+            : { ok: false, error: new Error("not a decision") };
+        },
+      });
+      using inbox = await openInbox();
+      const run = await addAskingRun(app, {
+        run: {
+          sessions: [{ agent: "claude", sessionId: "s-comment-links", inbox: inbox.path }],
+        },
+      });
+      const questions = [{ question, options: ["Redis", "Postgres"] }];
+      await askQuestion(app, run, { toolUseId: "t1", questions });
+
+      await runPage.open(app.origin, run.id);
+      await expectPage(questionForm.self()).toBeVisible();
+      await agentPanel.ask("Rename this button");
+      const renameCard = agentPanel.card("Rename this button");
+      await expectPage(renameCard).toContainText(`Waiting: ${wait.reason}`);
+      await expectPage(questionForm.self()).toBeVisible();
+
+      // a person answers in the terminal
+      terminal.screen = EMPTY_BOX;
+      const answers = [{ question, answer: "Redis" }];
+      await answerQuestion(app, run, { toolUseId: "t1", answers });
+      await expectPage(renameCard).toContainText("Waiting for a reply");
+      await expectPage(renameCard).not.toContainText(wait.reason);
+      await expectPage(questionForm.self()).toBeHidden();
+      expect(app.calls).toEqual([]);
+
+      terminal.screen = menu;
+      await askQuestion(app, run, { toolUseId: "t2", questions });
+      await expectPage(questionForm.self()).toBeVisible();
+      await agentPanel.ask("Stop, we're dropping caching");
+      await expectPage(questionForm.self()).toBeHidden();
+      await expectPage(runPage.now()).toBeHidden();
+      await expectPage(agentPanel.card("dropping caching")).toContainText("Waiting for a reply");
+      expect(app.calls).toEqual(["keys:Escape"]);
+
+      await runPage.openTab("Activity");
+      const step = runPage.activityStep("implement");
+      await expectPage(step).toContainText("Closed the agent's menu so it could read a comment");
+      await expectPage(step).toContainText(cancel.reason);
     },
     JOURNEY_MS,
   );

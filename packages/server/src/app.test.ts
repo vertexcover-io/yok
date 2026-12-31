@@ -5046,7 +5046,7 @@ describe("POST /runs/resume", () => {
       host: { ...base.host, find: () => pane },
       providerFor: (agent: IAgentProvider["type"]) => ({
         ...base.providerFor(agent),
-        promptWhenReady: (_pane: ITerminal, text: string) => {
+        sendMessage: (_pane: ITerminal, text: string) => {
           typed.push(text);
           return Promise.resolve({ ok: true as const, value: "sent" as const });
         },

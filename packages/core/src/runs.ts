@@ -186,9 +186,7 @@ const nameSession = async (run: WorkflowRun, options: InitOptions): Promise<void
   const { terminal, provider, name, log } = options;
   if (terminal === undefined || provider === undefined || provider.type === "pi") return;
   try {
-    const named = unwrap(
-      await provider.promptWhenReady(terminal, `/rename ${name}`, { whileBusy: true }),
-    );
+    const named = unwrap(await provider.sendMessage(terminal, `/rename ${name}`, undefined));
     if (named === "not-ready")
       log.warn({ runId: run.id }, "session not named: its input box is not free");
   } catch (error) {

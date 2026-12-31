@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
-import { claudeProvider } from "@yok/core";
+import { agentProvider, type WorkflowAgent } from "@yok/core";
 import type {
   AgentResult,
   Blocker,
@@ -149,7 +150,8 @@ export const fakeProvider = (
   stop: () => Promise.resolve({ ok: true, value: undefined }),
   run: () => Promise.resolve({ ok: false, error: new Error("not implemented") }),
   limitResetWait: () => Promise.resolve(null),
-  promptWhenReady: () => Promise.resolve({ ok: true, value: "not-ready" }),
+  sendMessage: () => Promise.resolve({ ok: true, value: "not-ready" }),
+  readScreen: () => Promise.resolve({ ok: true, value: null }),
 });
 
 export type HeadlessCall = (request: RunRequest) => Promise<AgentResult>;
@@ -159,15 +161,42 @@ const noHeadlessCall: HeadlessCall = async () => ({
   error: new Error("this test gives the agent no headless call"),
 });
 
-// The real Claude provider over a fake pane, so delivery runs the same screen checks as in a run.
-// Its headless call is always the stand-in `run`, so no test starts a real claude.
-export const claudeOver = (
+// The agent's real provider over a fake pane, so delivery runs the same screen checks as in a run.
+// Its headless call is always the stand-in `run`, so no test starts a real agent.
+export const agentOver = (
+  agent: WorkflowAgent,
   host: ITerminalHost,
   run: HeadlessCall = noHeadlessCall,
 ): IAgentProvider => ({
-  ...claudeProvider({ host, binary: "claude", log: noopLogger }),
+  ...agentProvider({ agent, host, log: noopLogger }),
   run: <T>(request: RunRequest<T>) => run(request as RunRequest) as Promise<AgentResult<T>>,
 });
+
+export const claudeOver = (host: ITerminalHost, run?: HeadlessCall): IAgentProvider =>
+  agentOver("claude", host, run);
+
+// The menu on a fake screen as the small model copies it: all its text but the rules.
+export const menuLinesOf = (screen: string): string[] =>
+  screen.split("\n").filter((line) => line.trim() !== "" && !/^─+$/.test(line));
+
+// Like the socket a Claude session listens on: it closes a connection once it has read a line. A
+// stuck one reads the line too, but never closes.
+export const openInbox = async ({ stuck = false } = {}) => {
+  const path = join(mkdtempSync(join(tmpdir(), "in-")), "s");
+  const lines: string[] = [];
+  const server = createServer({ allowHalfOpen: true }, (socket) => {
+    let read = "";
+    socket.on("error", () => undefined);
+    socket.on("data", (chunk) => {
+      read += chunk.toString();
+      if (!read.endsWith("\n")) return;
+      lines.push(...read.trimEnd().split("\n"));
+      if (!stuck) socket.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  return { path, lines, [Symbol.dispose]: () => void server.close() };
+};
 
 // A minimal state that parses, holding the given node runs.
 export const seedState = (runDir: string, nodeRuns: Readonly<Record<string, NodeRun>>): State => ({

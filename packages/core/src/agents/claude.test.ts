@@ -424,7 +424,12 @@ describe("claudeProvider.launch logging", () => {
 });
 
 const outputSchema = z.object({ a: z.number() });
-const outputJsonSchema = JSON.stringify(z.toJSONSchema(outputSchema));
+const outputJsonSchema = JSON.stringify({
+  type: "object",
+  properties: { a: { type: "number" } },
+  required: ["a"],
+  additionalProperties: false,
+});
 
 describe("claudeRunArgs", () => {
   const head = ["-p", "hi", "--output-format", "json"];
@@ -455,7 +460,7 @@ describe("claudeRunArgs", () => {
     expect(claudeRunArgs(request)).toEqual([...head, ...tail]);
   });
 
-  test("a headless system prompt is a plain string that is always appended", () => {
+  test("a headless system prompt is a plain string that is appended", () => {
     expect(claudeRunArgs({ prompt: "hi", cwd: "/repo", systemPrompt: "be terse" })).toEqual([
       ...head,
       "--append-system-prompt",
@@ -471,6 +476,37 @@ describe("claudeRunArgs", () => {
       "auto",
     ]);
     expect(claudeRunArgs(request)).not.toContain("--permission-mode");
+  });
+
+  test.each([
+    {
+      name: "a model-only call replaces the system prompt and loads no settings, servers, tools or session",
+      modelOnly: true,
+      flags: [
+        "--system-prompt",
+        "decide",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--tools",
+        "",
+        "--no-session-persistence",
+      ],
+    },
+    {
+      name: "a normal call appends the system prompt and keeps all of those",
+      modelOnly: false,
+      flags: ["--append-system-prompt", "decide"],
+    },
+  ])("SC9727: $name, and its schema names no draft", ({ modelOnly, flags }) => {
+    const args = claudeRunArgs({
+      prompt: "hi",
+      cwd: "/repo",
+      systemPrompt: "decide",
+      outputFormat: outputSchema,
+      ...(modelOnly ? { modelOnly } : {}),
+    });
+    expect(args).toEqual([...head, ...flags, ...schemaArgs]);
   });
 });
 
@@ -623,42 +659,42 @@ describe("claudeProvider.limitResetWait", () => {
   });
 });
 
-describe("claudeProvider.promptWhenReady", () => {
-  const typedInto = async (screens: readonly string[], options = {}) => {
+describe("claudeProvider.sendMessage, typing", () => {
+  const typedInto = async (screens: readonly string[]) => {
     const calls: Call[] = [];
     const provider = claudeProvider({ host: fakeHost() });
     const pane = fakePane("p", calls, true, screens);
-    const result = await provider.promptWhenReady(pane, "continue", options);
+    const result = await provider.sendMessage(pane, "continue", undefined);
     const typed = calls.map((c) =>
       c.method === "sendText" ? c.text : c.method === "sendKeys" ? c.keys : c.method,
     );
     return { result, typed };
   };
-  const SENT = [["C-u"], "continue", ["Enter"]];
+  const TYPED = ["continue", ["Enter"]];
+  const SENT = { ok: true, value: "typed" } as const;
 
-  test.each([
-    ["an empty input box", [`● Done.\n${PROMPT}`]],
-    [
-      "a numbered list in Claude's reply above the input box",
-      [`1. Fixed the bug\n2. Added a test\n${PROMPT}`],
-    ],
-  ])("%s: the input is cleared and the text submitted", async (_, screens) => {
-    expect(await typedInto(screens)).toEqual({
-      result: { ok: true, value: "sent" },
-      typed: SENT,
-    });
+  test.each<[string, string]>([
+    ["an empty input box", `● Done.\n${PROMPT}`],
+    ["a numbered list in Claude's reply above it", `1. Fixed the bug\n2. Added a test\n${PROMPT}`],
+    ["Claude at work above it", `· Ionizing… (6s · ↓ 359 tokens)\n${PROMPT}`],
+    ["a named session's box", `· Ionizing… (6s)\n${NAMED_PROMPT}`],
+  ])("SC14: %s is typed into at once", async (_, screen) => {
+    expect(await typedInto([screen])).toEqual({ result: SENT, typed: TYPED });
+  });
+
+  test("Claude's own hint in the box is typed over, though it is still there after clearing", async () => {
+    const hint = box("❯ Send a message to try again");
+    expect(await typedInto([hint])).toEqual({ result: SENT, typed: [["C-k", "C-u"], ...TYPED] });
   });
 
   test("an open limit menu is answered with Stop and wait before the text is typed", async () => {
     expect(await typedInto([LIMIT_MENU, PROMPT])).toEqual({
-      result: { ok: true, value: "sent" },
-      typed: [["Down", "Enter"], ...SENT],
+      result: SENT,
+      typed: [["Down", "Enter"], ...TYPED],
     });
   });
 
   test.each([
-    ["a draft in the input box", `${RULE}\n❯ half a message\n${RULE}`],
-    ["a permission dialog", "Do you want to run this command?\n❯ 1. Yes\n  2. No"],
     [
       "an unnumbered dialog",
       "Monthly spend limit reached\n❯ Adjust monthly spend limit: $20.00\n  Wait for limit to reset",
@@ -667,44 +703,17 @@ describe("claudeProvider.promptWhenReady", () => {
       "a dialog showing only its footer",
       "Do you want to proceed?\nEnter to confirm · Esc to cancel",
     ],
-    ["Claude at work above its input box", `· Vibing… (3s)\n${PROMPT}`],
     ["a bare ❯ outside the input box", "● Done.\n❯\n  ? for shortcuts"],
+    ["a panel with no ❯", `${RULE}\n Status\n Version 2.1.312\n Esc to close`],
     [
       "a live limit menu without Stop and wait",
       "What do you want to do?\n❯ 1. Upgrade your plan\n  2. Ask your admin",
     ],
-  ])("%s: nothing is typed and the answer is not-ready", async (_, screen) => {
+  ])("SC14: %s: nothing is typed and the answer is not-ready", async (_, screen) => {
     expect(await typedInto([screen])).toEqual({
       result: { ok: true, value: "not-ready" },
       typed: [],
     });
-  });
-
-  test.each<[string, "sent" | "not-ready", string]>([
-    ["an idle empty box", "sent", PROMPT],
-    [
-      "an empty box under a spinner",
-      "sent",
-      `· Ionizing… (6s · ↓ 359 tokens)\n${box("❯")}\n  Model: Opus`,
-    ],
-    ["a named session's empty box under a spinner", "sent", `· Ionizing… (6s)\n${NAMED_PROMPT}`],
-    ["half-typed text", "not-ready", box("❯ half a sentence")],
-    ["the queued-messages hint", "not-ready", box("❯ Press up to edit queued messages")],
-    [
-      "an empty ❯ between rules above the bottom box, which holds text",
-      "not-ready",
-      `${box("❯")}\n${box("❯ half")}`,
-    ],
-    [
-      "a permission prompt under a spinner",
-      "not-ready",
-      `· Ionizing… (6s)\n${RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`,
-    ],
-    ["a panel with no ❯", "not-ready", `${RULE}\n Status\n Version 2.1.312\n Esc to close`],
-  ])("SC14: whileBusy, %s -> %s, and the box is never cleared", async (_, value, screen) => {
-    const { result, typed } = await typedInto([screen], { whileBusy: true });
-    expect(result).toEqual({ ok: true, value });
-    expect(typed).toEqual(value === "sent" ? ["continue", ["Enter"]] : []);
   });
 });
 

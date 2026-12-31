@@ -102,7 +102,8 @@ export type YokPlace = Readonly<{
   readers: Readers;
   // why the server takes no agent comment now; a team thread's box never reads it
   refusal: string | null;
-  // the delivery's reason while it waits on the agent, or null
+  // why the agent has not read it yet: its open menu's reason, else the delivery's while the comment is
+  // not delivered, or null
   waiting: string | null;
 }>;
 export type PanelSection = Readonly<{
@@ -433,7 +434,7 @@ export const authorOf = (entry: Pick<Entry, "by" | "userId">, readers: Readers):
 // A team comment reaches no agent, so it has no delivery status.
 const yokStatus = (c: ShownComment, waiting: string | null): CardThread["status"] => {
   if (c.audience === "team") return { key: "team", label: "" };
-  if (c.status === "sent" && waiting !== null) {
+  if ((c.status === "sent" || c.status === "delivered") && waiting !== null) {
     return { key: "waiting", label: `Waiting: ${waiting}` };
   }
   if (c.saved !== null) return { key: c.status, label: "Not started" };

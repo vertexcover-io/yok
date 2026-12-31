@@ -23,6 +23,10 @@ To comment on the whole document, press **Comment on file**, or `C` with nothing
 
 You can comment at any time, not only when the run waits for you. A line over the box says what will happen to your message. If the agent is busy, it reads your comment when it is free. While the run waits for its merge, you can [ask a question](#ask-a-question) or [ask for a change](./ask-for-changes.md#on-the-pull-request) the same way.
 
+If the agent is waiting on a menu, such as a question or a request to run a command, yok checks whether your comment changes that choice. "Stop, we're dropping caching" closes a question about the cache, so the agent reads your comment at once. An unrelated comment leaves the menu open, and your comment says why it waits. yok never picks an option for you.
+
+Text you left in the agent's input box usually stays there. When yok has to type the comment, as it always does for Codex, that text is lost.
+
 ## Approve
 
 Some steps wait for your OK, such as [design](./skills.md#design) and [planning](./skills.md#planning). Press **Approve**, and the run carries on. If you ticked boxes in the document and have not sent them, the button sends them too.

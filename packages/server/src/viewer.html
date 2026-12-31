@@ -1186,6 +1186,8 @@ let hasComments = false;
 let delivery = null;
 // why a question to the agent stands still, as its card says it
 let hold = null;
+// why a comment waits behind the agent's open menu, by comment id
+let menuReasons = {};
 // the signed-in viewer's user id, or null; and each author's display name by user id
 let you = null;
 // the same id from the page's menu: undefined until read, then null with no sign-in
@@ -2224,7 +2226,7 @@ function threadOf(c) {
     chip: kindChip(c),
     readers: { you, people },
     refusal: askRefusal,
-    waiting: hold,
+    waiting: menuReasons[c.id] ?? (c.status === "sent" ? hold : null),
   });
   return { ...thread, ...quoteOf(c) };
 }
@@ -2511,6 +2513,7 @@ function applyComments(body) {
   hasComments = true;
   delivery = body.delivery;
   hold = delivery?.kind === "waiting" ? delivery.reason : null;
+  menuReasons = body.menuReasons;
   askRefusal = body.askRefusal;
   you = body.you;
   people = body.people;

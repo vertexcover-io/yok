@@ -80,6 +80,7 @@ import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
 import QUESTION_FORM_JS from "./generated/question-form.js" with { type: "text" };
 import HOME_HTML from "./home.html" with { type: "text" };
 import { type LiveStream, streamLive } from "./live-stream.ts";
+import { menuReasons } from "./menu.ts";
 import {
   findViewedRun,
   foldRounds,
@@ -611,6 +612,8 @@ export type SavedChange = Readonly<{ request: string; words: string; isAnswered:
 type CommentsBody = Readonly<{
   comments: readonly ListedComment[];
   delivery: unknown;
+  // why each comment waits behind the agent's open menu, by comment id
+  menuReasons: Readonly<Record<string, string>>;
   askRefusal: string | null;
   you: string | null;
   people: Readonly<Record<string, string>>;
@@ -663,7 +666,14 @@ const commentsBody = async (
   { you, users, events }: CommentReaders,
 ): Promise<CommentsBody> => {
   if (page.kind === "starting") {
-    return { comments: [], delivery: null, askRefusal: "run has no name yet", you, people: {} };
+    return {
+      comments: [],
+      delivery: null,
+      menuReasons: {},
+      askRefusal: "run has no name yet",
+      you,
+      people: {},
+    };
   }
   const [comments, state] = await Promise.all([
     deps.storage.comments.list(page.run.id),
@@ -680,6 +690,7 @@ const commentsBody = async (
       return { ...comment, saved: saved.has(request) ? { request, words, isAnswered } : null };
     }),
     delivery: lastDelivery(page.run.id) ?? null,
+    menuReasons: menuReasons(page.run.id),
     askRefusal: findAskRefusal(page, state),
     you,
     people: namePeople(comments, events, users),

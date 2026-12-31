@@ -29,7 +29,8 @@ import {
   stopTerminal,
   summarize,
   systemPromptFlags,
-  typeLine,
+  typeOver,
+  writeToInbox,
 } from "./common.ts";
 import { claudeConfigCheck, trustLaunchFolder } from "./trust.ts";
 
@@ -104,47 +105,49 @@ export const readClaudeScreen = (screen: string): ClaudeScreen => {
   return busy ? { kind: "busy" } : box;
 };
 
-// Some Claude versions preselect "Upgrade your plan" in the limit menu, so a bare Enter would buy
-// an upgrade; this picks "Stop and wait". Returns the screen to judge next, or null for a menu it
-// cannot answer safely. It answers once: a menu still open leaves no empty box, so nothing is typed.
-const answerLimitMenu = async (
-  terminal: ITerminal,
-  screen: string,
-): Promise<Result<string | null>> => {
-  const keys = limitMenuKeys(screen);
-  if (keys === null) return { ok: true, value: null };
-  if (keys.length === 0) return { ok: true, value: screen };
-  const answered = await terminal.sendKeys(keys);
-  if (!answered.ok) return answered;
-  return terminal.capture();
-};
-
 const limitResetWait = async (terminal: ITerminal, message: string, now: Date) => {
   const screen = await terminal.capture();
   return readResetWait({ message, screen: screen.ok ? screen.value : "", now });
 };
 
-// Claude queues a message submitted while it works, so whileBusy ignores the busy sign. The box
-// must already be empty, so a person's half-typed text is never cleared mid-turn.
-const promptWhenReady = async (
-  terminal: ITerminal,
-  text: string,
-  options: Readonly<{ whileBusy?: boolean }> = {},
-): Promise<Result<"sent" | "not-ready">> => {
-  const whileBusy = options.whileBusy === true;
-  const captured = await terminal.capture();
-  if (!captured.ok) return captured;
-  const screen = await answerLimitMenu(terminal, captured.value);
-  if (!screen.ok) return screen;
-  if (screen.value === null) return { ok: true, value: "not-ready" };
-  const box = whileBusy ? readClaudeBox(screen.value) : readClaudeScreen(screen.value);
-  if (box.kind !== "ready" || box.text !== "") return { ok: true, value: "not-ready" };
-  if (!whileBusy) {
-    const cleared = await terminal.sendKeys([CLAUDE_CLEAR_INPUT_KEY]);
-    if (!cleared.ok) return cleared;
+// Some Claude versions preselect "Upgrade your plan" in the limit menu, so a bare Enter would buy
+// an upgrade; this picks "Stop and wait". A limit menu without that option is left alone.
+const readScreen: IAgentProvider["readScreen"] = async (terminal) => {
+  const first = await terminal.capture(0);
+  if (!first.ok) return first;
+  const keys = limitMenuKeys(first.value) ?? [];
+  if (keys.length > 0) {
+    const answered = await terminal.sendKeys(keys);
+    if (!answered.ok) return answered;
   }
-  const typed = await typeLine(terminal, text);
-  return typed.ok ? { ok: true, value: "sent" } : typed;
+  const screen = keys.length > 0 ? await terminal.capture(0) : first;
+  if (!screen.ok) return screen;
+  if (keys.length > 0 && limitMenuKeys(screen.value)?.length !== 0)
+    return { ok: true, value: null };
+  const box = readClaudeBox(screen.value);
+  return {
+    ok: true,
+    value: { text: screen.value, draft: box.kind === "ready" ? box.text.trim() : null },
+  };
+};
+
+const BYPASS_MODE = /⏵⏵ bypass permissions on/;
+
+// The mode line sits under the input box; the transcript above it may quote the same words.
+const bypassesPermissions = (screen: string): boolean => {
+  const lines = screen.split("\n");
+  return lines.slice(lines.findLastIndex(isPlainRule) + 1).some((line) => BYPASS_MODE.test(line));
+};
+
+const sendMessage: IAgentProvider["sendMessage"] = async (terminal, text, inbox) => {
+  const typeIt = () => typeOver(terminal, text, readScreen, { showsHints: true });
+  if (inbox === undefined) return typeIt();
+  const screen = await terminal.capture();
+  if (!screen.ok) return screen;
+  // Claude Code would open a dialog there and drop the message unless a person allows it.
+  if (bypassesPermissions(screen.value)) return typeIt();
+  const written = await writeToInbox(inbox, text);
+  return written.ok ? { ok: true, value: "sent" } : typeIt();
 };
 
 export type ClaudeArgOptions = Readonly<{
@@ -223,6 +226,21 @@ export const claudeArgs = (options: ClaudeArgOptions): string[] => {
   ];
 };
 
+const MODEL_ONLY_ARGS = [
+  "--setting-sources",
+  "",
+  "--strict-mcp-config",
+  "--tools",
+  "",
+  "--no-session-persistence",
+];
+
+// Claude Code 2.1.358 refuses a schema that names the 2020-12 draft, which Zod writes into each one.
+const claudeJsonSchema = (format: z.ZodType): string => {
+  const { $schema: _, ...schema } = z.toJSONSchema(format);
+  return JSON.stringify(schema);
+};
+
 export const claudeRunArgs = <T>(request: RunRequest<T>): string[] => [
   "-p",
   request.prompt,
@@ -231,11 +249,17 @@ export const claudeRunArgs = <T>(request: RunRequest<T>): string[] => [
   ...(request.model !== undefined ? ["--model", request.model] : []),
   ...(request.effort !== undefined ? ["--effort", request.effort] : []),
   ...(request.permissionMode !== undefined ? ["--permission-mode", request.permissionMode] : []),
-  ...(request.systemPrompt !== undefined ? ["--append-system-prompt", request.systemPrompt] : []),
+  ...(request.systemPrompt !== undefined
+    ? [
+        request.modelOnly === true ? "--system-prompt" : "--append-system-prompt",
+        request.systemPrompt,
+      ]
+    : []),
+  ...(request.modelOnly === true ? MODEL_ONLY_ARGS : []),
   ...(request.session?.mode === "resume" ? ["--resume", request.session.id] : []),
   ...(request.session?.mode === "fork" ? ["--resume", request.session.id, "--fork-session"] : []),
   ...(request.outputFormat !== undefined
-    ? ["--json-schema", JSON.stringify(z.toJSONSchema(request.outputFormat))]
+    ? ["--json-schema", claudeJsonSchema(request.outputFormat)]
     : []),
 ];
 
@@ -247,7 +271,7 @@ const ClaudeCliOutputSchema = z.object({
 });
 
 // Logged in place of the full argv: prompt and system-prompt text can hold anything the user typed.
-const REDACTED_RUN_FLAGS = new Set(["-p", "--append-system-prompt"]);
+const REDACTED_RUN_FLAGS = new Set(["-p", "--append-system-prompt", "--system-prompt"]);
 const redactRunArgs = (args: readonly string[]): string[] =>
   args.map((arg, i) => (REDACTED_RUN_FLAGS.has(args[i - 1] ?? "") ? "[redacted]" : arg));
 
@@ -396,7 +420,8 @@ export const claudeProvider = ({
     prompt,
     stop,
     limitResetWait,
-    promptWhenReady,
+    sendMessage,
+    readScreen,
     run,
   };
 };

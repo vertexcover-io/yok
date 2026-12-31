@@ -158,7 +158,7 @@ const startWorld = (storage: IStorage = memoryStorage()) => {
         return { ok: true, value: { terminalName, terminal: fakePane(terminalName) } };
       }),
       run: <T>(asked: RunRequest<T>) => page.answer(asked as RunRequest) as Promise<AgentResult<T>>,
-      promptWhenReady: async (_pane, text) => {
+      sendMessage: async (_pane, text) => {
         typed.push(text);
         return { ok: true, value: "sent" };
       },
