@@ -24,6 +24,7 @@ import {
   page,
   QUESTION_HOME,
   selectText,
+  serveMermaid,
   storeRun,
   tempDir,
   until,
@@ -615,6 +616,336 @@ describe("viewer in a browser", () => {
     expect(await isWhole("c4")).toBe(false);
   }, 30000);
 
+  const FLOW = "```mermaid\nflowchart LR\n  Browser --> Server\n```";
+  const answer = async (text: string): Promise<void> => {
+    await postAgentComment("How does it work?", ONE_FILE);
+    await storage.comments.reply("r1", "c1", { status: "answered", text });
+  };
+
+  test("a mermaid block in a comment is a drawn diagram in the panel and in Open large, no wider than the panel, and a new comment that redraws the panel never takes the drawing away", async () => {
+    await serveMermaid();
+    const chain = Array.from({ length: 12 }, (_, n) => `  Step${n} --> Step${n + 1}`).join("\n");
+    await answer(`It goes so:\n\n\`\`\`mermaid\nflowchart LR\n${chain}\n\`\`\``);
+    await addTeammateComment(FLOW);
+    await page.goto(`${url}#artifacts/design.md`);
+    await card("c1").locator(".fold-line").click();
+    const drawing = card("c1").locator(".msg.agent pre.mermaid svg");
+    await drawing.waitFor();
+    await expectPage(drawing).toContainText("Step12");
+    const [svg, panel] = await Promise.all([
+      drawing.boundingBox(),
+      page.locator("#threadsPanel").boundingBox(),
+    ]);
+    expect(svg?.width ?? 0).toBeGreaterThan(100);
+    expect(svg?.width ?? 0).toBeLessThan(panel?.width ?? 0);
+
+    // a redraw swaps every card, so a diagram drawn anew would be missing right after it
+    await page.evaluate(() => {
+      const counts: number[] = [];
+      Object.assign(window, { undrawnAfterRedraw: counts });
+      const panel = document.querySelector("#threadsPanel");
+      if (panel === null) return;
+      new MutationObserver(() => {
+        const undrawn = [...panel.querySelectorAll(".card pre.mermaid")].filter(
+          (pre) => !pre.firstElementChild?.shadowRoot?.querySelector("svg"),
+        );
+        counts.push(undrawn.length);
+      }).observe(panel, { childList: true });
+    });
+    await postAgentComment("And how small?", START_SMALL);
+    await card("c3").waitFor();
+    const counts = (await evaluate("window.undrawnAfterRedraw")) as number[];
+    expect(counts.length).toBeGreaterThan(0);
+    expect(counts.filter((count) => count > 0)).toEqual([]);
+
+    await card("c1").getByRole("button", { name: "Open large" }).click();
+    await page.locator(".whole .msg.agent pre.mermaid svg", { hasText: "Step12" }).waitFor();
+    await page.keyboard.press("Escape");
+
+    // a short comment with no reply opens large too, once it holds a diagram
+    await page.click("#threadsPanel [data-tab=team]");
+    await card("c2").locator("pre.mermaid svg", { hasText: "Server" }).waitFor();
+    await expectPage(card("c2").getByRole("button", { name: "Open large" })).toBeVisible();
+  }, 30000);
+
+  const flowOf = (body: string): string => `flowchart LR\n  ${body}`;
+  const styleOf = (css: string): string => `%%{init: {${css}}}%%\n${flowOf("A --> B")}`;
+  // What each of these diagrams would ask an outside server for, were it drawn.
+  const PICTURES: Readonly<Record<string, string>> = {
+    "an image shape": flowOf('A@{ img: "https://pictures.example/1.png", label: "x" }'),
+    "an image shape whose key is escaped": flowOf(
+      'A@{ "\\x69mg": "https://pictures.example/2.png" }',
+    ),
+    "an img tag": flowOf("A[\"<img src='https://pictures.example/3.png'>\"]"),
+    "another tag that loads": flowOf(
+      "A[\"<video poster='https://pictures.example/4.png'></video>\"]",
+    ),
+    "a CSS address": "classDiagram\n  class A\n  style A fill:url(https://pictures.example/5.png)",
+    "a CSS address with an escape":
+      "classDiagram\n  class A\n  style A fill:u\\72l(https://pictures.example/6.png)",
+    "a CSS address with a written-out bracket":
+      "classDiagram\n  class A\n  style A fill:url#lpar;https://pictures.example/7.png#rpar;",
+    "a CSS address behind a written-out escape":
+      "sequenceDiagram\n  rect u#92;72l(https://pictures.example/8.png)\n  A->>B: hi\n  end",
+    "a style of its own, with an escaped address": styleOf(
+      '"themeCSS": ".label { background: u\\\\72l(https://pictures.example/10.png) }"',
+    ),
+    "a style of its own under an escaped name": styleOf(
+      '"theme\\u0043SS": ".label { background: \\u0075rl(https://pictures.example/11.png) }"',
+    ),
+    "an image set in a style line":
+      "classDiagram\n  class A\n  style A background:image-set('https://pictures.example/23.png' 1x)",
+    "an image shape split by a setting": flowOf(
+      'A@%%{init: {}}%%{ img: "https://pictures.example/13.png", label: "x" }',
+    ),
+    "an img tag with a stray bracket": flowOf(
+      "A[\"<img < src='https://pictures.example/14.png'>\"]",
+    ),
+    "a CSS address after a line break in a setting":
+      '%%{init: {"fontFamily": "x; background:\\nurl(https://pictures.example/15.png)"}}%%\nflowchart LR\n  A --> B',
+    "a tag with a line break before its address": flowOf(
+      'A@{ label: "<video\\nposter=https://pictures.example/16.png></video>" }',
+    ),
+    "a CSS address behind mermaid's own marks":
+      "classDiagram\n  class A\n  style A fill:urlﬂ°°40¶ßhttps://pictures.example/17.pngﬂ°°41¶ß",
+    "a CSS address split by a setting":
+      "classDiagram\n  class A\n  style A fill:u%%{init: {}}%%rl(https://pictures.example/18.png)",
+    "an actor's icon split by a setting":
+      'sequenceDiagram\n  participant A\n  prop%%{init: {}}%%erties A: {"icon": "https://pictures.example/19.png"}\n  A->>B: hi',
+    "a CSS address after a line break in front matter":
+      '---\nconfig:\n  fontFamily: "x; background:\\nurl(https://pictures.example/20.png)"\n---\nflowchart LR\n  A --> B',
+    "an actor's icon":
+      'sequenceDiagram\n  participant A\n  properties A: {"icon": "https://pictures.example/12.png"}\n  A->>B: hi',
+  };
+
+  // Mermaid leaves these styles out itself, so the drawing names no picture.
+  const LEFT_OUT: Readonly<Record<string, string>> = {
+    "a CSS image set": styleOf(
+      '"themeCSS": ".label { background: image-set(\'https://pictures.example/9.png\' 1x) }"',
+    ),
+    "a style sheet from another site": styleOf(
+      '"themeCSS": "@import \'https://pictures.example/21.css\';"',
+    ),
+    "a style sheet under an escaped name in front matter":
+      '---\nconfig:\n  "theme\\x43SS": "@import \'https://pictures.example/22.css\';"\n---\nflowchart LR\n  A --> B',
+  };
+
+  test("a comment's diagram that mermaid cannot draw, or that names an outside picture, shows its source as a code block and asks no other server for anything", async () => {
+    await serveMermaid();
+    const outside: string[] = [];
+    // sees only what leaves the browser: a load the page's policy refuses never gets here
+    await page.route("https://pictures.example/**", (route) => {
+      outside.push(route.request().url());
+      return route.abort();
+    });
+    const sources = [flowOf("A --> --> (("), ...Object.values(PICTURES)];
+    const drawable = Object.values(LEFT_OUT);
+    const blocks = [...sources, ...drawable].map((source) => `\`\`\`mermaid\n${source}\n\`\`\``);
+    await answer([...blocks, FLOW].join("\n\n"));
+    await page.goto(`${url}#artifacts/design.md`);
+    await card("c1").locator(".fold-line").click();
+    const reply = card("c1").locator(".msg.agent");
+    await reply.locator("pre.mermaid svg", { hasText: "Browser" }).waitFor();
+    const drawn = reply.locator("pre.mermaid svg");
+    await expectPage(drawn).toHaveCount(drawable.length + 1);
+    await expectPage(drawn.filter({ hasText: "pictures.example" })).toHaveCount(0);
+    await expectPage(reply.locator("pre:not(.mermaid) > code")).toHaveCount(sources.length);
+    await expectPage(reply.locator("pre:not(.mermaid) > code")).toHaveText(sources);
+    expect(outside).toEqual([]);
+  }, 30000);
+
+  // Diagrams that only look as if they might name a picture.
+  const ORDINARY: Readonly<Record<string, string>> = {
+    Manual: flowOf("A[/Manual step\\] --> B(Round)"),
+    "Build img": flowOf("A[Build img] --> B"),
+    "getUrl()": flowOf('A["getUrl()"] --> B'),
+    "temp (old)": flowOf('A["C:\\temp (old)"] --> B'),
+    "Two lines": flowOf('A["Two lines<br/>here"] --> B'),
+    "More lines": flowOf('A["More lines\\nhere (draft)"] --> B'),
+    Shape: "classDiagram\n  class Shape\n  <<interface>> Shape\n  Shape : +area() int",
+    Themed: `%%{init: {"theme": "forest"}}%%\n${flowOf("A[/Themed\\] --> B")}`,
+    Titled: `---\ntitle: Titled\n---\n${flowOf("A --> B")}`,
+    "Titled step": `---\ntitle: Titled step\n---\n${flowOf("A[/Manual\\] --> B")}`,
+    "(draft)": flowOf('A["Two\\n(draft)"] --> B'),
+    "Read properties": flowOf("A[Read properties: x] --> B{Ok?}"),
+    "PATCH /users": "sequenceDiagram\n  A->>B: PATCH /users properties: {name}",
+    "Rounded start": flowOf('A@{ shape: rounded, label: "Rounded start" } --> B[/Build img\\]'),
+  };
+
+  test("an ordinary diagram in a comment is drawn, also when its words look like a picture's address", async () => {
+    await serveMermaid();
+    const blocks = Object.values(ORDINARY).map((source) => `\`\`\`mermaid\n${source}\n\`\`\``);
+    await answer(blocks.join("\n\n"));
+    await page.goto(`${url}#artifacts/design.md`);
+    await card("c1").locator(".fold-line").click();
+    const drawn = card("c1").locator(".msg.agent pre.mermaid svg");
+    await expectPage(drawn).toHaveCount(blocks.length);
+    await expectPage(drawn).toContainText(Object.keys(ORDINARY));
+  }, 30000);
+
+  test("with no way to reach the diagram library, a comment and a document show a diagram's source as a code block", async () => {
+    await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+    await answer(FLOW);
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await expectPage(page.locator("#docRoot pre:not(.mermaid) > code")).toHaveText(
+      /flowchart LR\s+Browser --> Server/,
+    );
+    await page.goto(`${url}#artifacts/design.md`);
+    await page.reload();
+    await card("c1").locator(".fold-line").click();
+    await expectPage(card("c1").locator(".msg.agent pre:not(.mermaid) > code")).toHaveText(
+      /flowchart LR\s+Browser --> Server/,
+    );
+  }, 30000);
+
+  test("a diagram whose library failed to load is drawn the next time it shows, with no reload of the page", async () => {
+    await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await page.locator("#docRoot pre:not(.mermaid) > code").waitFor();
+    await serveMermaid();
+    // only the hash changes, so the page stays
+    await page.goto(`${url}#artifacts/code.md`);
+    await expectPage(page.locator("#docRoot")).not.toContainText("Before the diagram.");
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await page.locator("#docRoot pre.mermaid svg", { hasText: "Browser" }).waitFor();
+  }, 30000);
+
+  test("a diagram library that is not the pinned file, byte for byte, never runs, and the diagram shows as a code block", async () => {
+    await page.route("https://cdn.jsdelivr.net/**", (route) =>
+      route.fulfill({
+        body: "document.body.dataset.unpinned = true;",
+        contentType: "text/javascript",
+        headers: { "access-control-allow-origin": "*" },
+      }),
+    );
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await expectPage(page.locator("#docRoot pre:not(.mermaid) > code")).toHaveCount(1);
+    await expectPage(page.locator("body[data-unpinned]")).toHaveCount(0);
+  }, 30000);
+
+  test("a link in a comment's diagram opens in a new tab when it is https and goes nowhere otherwise, and pressing it is no press on the card", async () => {
+    await serveMermaid();
+    const links = [
+      'click A href "https://docs.example/a"',
+      'click B href "http://docs.example/b"',
+    ].join("\n  ");
+    await addTeammateComment(
+      `\`\`\`mermaid\nflowchart LR\n  A --> B\n  ${links}\n\`\`\``,
+      START_SMALL,
+    );
+    await page.context().route("https://docs.example/**", (route) => route.fulfill({ body: "" }));
+    await page.goto(`${url}#artifacts/design.md`);
+    await page.click("#threadsPanel [data-tab=team]");
+    const drawn = card("c1").locator("pre.mermaid svg a");
+    await expectPage(drawn).toHaveCount(2);
+    const attributes = await drawn.evaluateAll((links) =>
+      links.map((link) =>
+        ["href", "xlink:href", "target", "rel"].flatMap((name) => link.getAttribute(name) ?? []),
+      ),
+    );
+    expect(attributes).toEqual([["https://docs.example/a", "_blank", "noreferrer"], []]);
+    const opening = page.context().waitForEvent("page");
+    await drawn.first().click();
+    await opening;
+    await expectPage(card("c1")).not.toHaveClass(/focus/);
+    await card("c1")
+      .locator(".md")
+      .click({ position: { x: 2, y: 2 } });
+    await expectPage(card("c1")).toHaveClass(/focus/);
+  }, 30000);
+
+  test("a comment's diagram that asks for its full width, and a journey, shrink to the panel and keep their shape", async () => {
+    await serveMermaid();
+    const chain = Array.from({ length: 12 }, (_, n) => `  Step${n} --> Step${n + 1}`).join("\n");
+    const wide = `%%{init: {"flowchart": {"useMaxWidth": false}}}%%\nflowchart LR\n${chain}`;
+    const journey = "journey\n  title A day\n  section Work\n    Write the plan: 5: Me";
+    await addTeammateComment(
+      [wide, journey].map((source) => `\`\`\`mermaid\n${source}\n\`\`\``).join("\n\n"),
+    );
+    await page.goto(`${url}#artifacts/design.md`);
+    await page.click("#threadsPanel [data-tab=team]");
+    const drawn = card("c1").locator("pre.mermaid svg");
+    await expectPage(drawn).toHaveCount(2);
+    const shapes = await drawn.evaluateAll((all) =>
+      all.map((svg) => {
+        const { width, height } = svg.getBoundingClientRect();
+        const [, , boxWidth = 0, boxHeight = 0] = (svg.getAttribute("viewBox") ?? "")
+          .split(" ")
+          .map(Number);
+        const room = document.querySelector(".card[data-cid=c1] pre.mermaid")?.clientWidth ?? 0;
+        return { fits: width <= room, stretch: height / width / (boxHeight / boxWidth) };
+      }),
+    );
+    expect(shapes.map(({ fits }) => fits)).toEqual([true, true]);
+    for (const { stretch } of shapes) expect(stretch).toBeCloseTo(1, 1);
+  }, 30000);
+
+  test("a thread whose question is only a diagram names it in its header once the question has scrolled away, also after a redraw", async () => {
+    await serveMermaid();
+    await postAgentComment(FLOW, ONE_FILE);
+    const long = Array.from({ length: 60 }, (_, n) => `Line ${n}.`).join("\n\n");
+    await storage.comments.reply("r1", "c1", { status: "answered", text: long });
+    await page.goto(`${url}#artifacts/design.md`);
+    await card("c1").locator(".fold-line").click();
+    await card("c1").locator("pre.mermaid svg").waitFor();
+    await card("c1").locator(".clip-btn").last().click();
+    await card("c1").getByText("Line 40.").scrollIntoViewIfNeeded();
+    const asked = card("c1").locator(".card-asked");
+    await expectPage(asked).toBeVisible();
+    await expectPage(asked).toHaveText("Diagram");
+    await addTeammateComment("Redraws the panel.");
+    await page.locator("#threadsPanel [data-tab=team]").waitFor();
+    await expectPage(asked).toHaveText("Diagram");
+  }, 30000);
+
+  test("a comment's diagram has no tooltip, so a commenter's words never become a box on the page", async () => {
+    await serveMermaid();
+    await addTeammateComment(
+      '```mermaid\nflowchart LR\n  A --> B\n  click A href "https://docs.example/a" "#lt;b#gt;Over the page#lt;/b#gt;"\n```',
+    );
+    await page.goto(`${url}#artifacts/design.md`);
+    await page.click("#threadsPanel [data-tab=team]");
+    const drawn = card("c1").locator("pre.mermaid svg");
+    await drawn.locator("a").hover();
+    await expectPage(drawn.locator("[title]")).toHaveCount(0);
+    await expectPage(page.locator(".mermaidTooltip")).toHaveCount(0);
+  }, 30000);
+
+  test("a table, headings and a quote in a comment are comment-sized in the panel, the table with borders and a scroll of its own", async () => {
+    const row = Array.from({ length: 9 }, (_, n) => `column ${n}`);
+    const table = [row, row.map(() => "---"), row].map((cells) => `| ${cells.join(" | ")} |`);
+    await answer(["# Big", "", "### Small", "", "> Quoted words", "", ...table].join("\n"));
+    await page.goto(`${url}#artifacts/design.md`);
+    await card("c1").locator(".fold-line").click();
+    const body = card("c1").locator(".msg.agent .md");
+    await body.locator("table").waitFor();
+    const shown = await body.evaluate((md) => {
+      const styleOf = (selector: string): CSSStyleDeclaration =>
+        getComputedStyle(md.querySelector(selector) ?? md);
+      const table = md.querySelector("table") ?? md;
+      return {
+        text: Number.parseFloat(getComputedStyle(md).fontSize),
+        headings: ["h1", "h3"].map((name) => Number.parseFloat(styleOf(name).fontSize)),
+        headingMargin: styleOf("h1").marginTop,
+        quoteLine: styleOf("blockquote").borderLeftWidth,
+        cellBorder: styleOf("td").borderTopWidth,
+        scrolls: table.scrollWidth > table.clientWidth,
+        fits: table.getBoundingClientRect().right <= md.getBoundingClientRect().right + 1,
+      };
+    });
+    const [h1 = 0, h3 = 0] = shown.headings;
+    expect(h1).toBeGreaterThan(h3);
+    expect(h1).toBeLessThanOrEqual(shown.text * 1.25);
+    expect(h3).toBeGreaterThanOrEqual(shown.text);
+    expect(shown).toMatchObject({
+      headingMargin: "0px",
+      quoteLine: "2px",
+      cellBorder: "1px",
+      scrolls: true,
+      fits: true,
+    });
+  }, 30000);
+
   test("SC9710: a Markdown artifact holds the numbered marks of its threads and no card, each tab lists its own cards, and a thread ends at its first message until it is opened", async () => {
     await postAgentComment("Why one?", ONE_FILE);
     await storage.comments.reply("r1", "c1", { status: "answered", text: "**Yes** — see `x`" });
@@ -1182,12 +1513,7 @@ describe("viewer in a browser", () => {
   }, 30000);
 
   test("a comment on a diagram is on the whole of it, outlines it, keeps its drawing, finds it after a reload and reaches the agent with the diagram's lines", async () => {
-    await page.route("https://cdn.jsdelivr.net/**", (route) =>
-      route.fulfill({
-        path: join(import.meta.dir, "../../../node_modules/mermaid/dist/mermaid.min.js"),
-        contentType: "text/javascript",
-      }),
-    );
+    await serveMermaid();
     await page.goto(`${url}#artifacts/diagram.md`);
     const diagram = page.locator("#docRoot pre.mermaid");
     await diagram.locator("svg").waitFor();
@@ -1222,6 +1548,128 @@ describe("viewer in a browser", () => {
     // the words beside the diagram still take a comment
     await selectText(false, "After the diagram");
     await wordsPlus().waitFor();
+  }, 30000);
+
+  const writeDiagram = (...lines: string[]): void =>
+    writeFileSync(
+      join(runDir, "artifacts", "diagram.md"),
+      ["# Flow", "", "```mermaid", ...lines, "```", "", "After it.", ""].join("\n"),
+    );
+
+  test("in a document, a diagram's node shows its tooltip and a Gantt task goes where it links", async () => {
+    await serveMermaid();
+    writeDiagram(
+      "flowchart LR",
+      "  A[Start] --> B",
+      '  click A href "https://docs.example/a" "Read the plan"',
+    );
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const drawn = page.locator("#docRoot pre.mermaid svg");
+    await drawn.getByText("Start", { exact: true }).hover();
+    await expectPage(page.locator(".mermaidTooltip")).toHaveText("Read the plan");
+
+    await page.route("https://docs.example/**", (route) => route.fulfill({ body: "The plan" }));
+    writeDiagram(
+      "gantt",
+      "  dateFormat YYYY-MM-DD",
+      "  Write the plan :a1, 2026-01-01, 30d",
+      '  click a1 href "https://docs.example/plan"',
+    );
+    await page.reload();
+    await drawn.getByText("Write the plan", { exact: true }).click();
+    await page.waitForURL("https://docs.example/plan");
+  }, 30000);
+
+  const ganttOf = (name: string): string =>
+    `gantt\n  dateFormat YYYY-MM-DD\n  ${name} :a1, 2026-01-01, 30d\n  click a1 href "https://docs.example/${name}"`;
+
+  test("in a document with two linked Gantt charts, a task of the first goes where it links", async () => {
+    await serveMermaid();
+    await page.route("https://docs.example/**", (route) => route.fulfill({ body: "The plan" }));
+    writeDiagram(ganttOf("First"), "```", "", "```mermaid", ganttOf("Second"));
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const drawn = page.locator("#docRoot pre.mermaid svg");
+    await expectPage(drawn).toHaveCount(2);
+    await drawn.getByText("First", { exact: true }).click();
+    await page.waitForURL("https://docs.example/First");
+
+    // also once another document's chart has been drawn and this one is put back
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await expectPage(drawn).toHaveCount(2);
+    writeFileSync(
+      join(runDir, "artifacts", "steps.md"),
+      `\`\`\`mermaid\n${ganttOf("Third")}\n\`\`\`\n`,
+    );
+    await page.goto(`${url}#artifacts/steps.md`);
+    await drawn.filter({ hasText: "Third" }).waitFor();
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await drawn.getByText("Second", { exact: true }).click();
+    await page.waitForURL("https://docs.example/Second");
+  }, 30000);
+
+  test("a document's diagram that asks for its own width keeps it, and the page scrolls to the rest", async () => {
+    await serveMermaid();
+    const chain = Array.from({ length: 14 }, (_, n) => `  Step${n} --> Step${n + 1}`).join("\n");
+    writeDiagram('%%{init: {"flowchart": {"useMaxWidth": false}}}%%', "flowchart LR", chain);
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const drawn = page.locator("#docRoot pre.mermaid svg");
+    await drawn.waitFor();
+    const lost = () =>
+      drawn.evaluate((svg) =>
+        Math.round(Number(svg.getAttribute("width")) - svg.getBoundingClientRect().width),
+      );
+    await becomes(lost, 0);
+  }, 30000);
+
+  test("an edit elsewhere in a document does not flash a list that holds a diagram", async () => {
+    await serveMermaid();
+    const list =
+      "# Flow\n\n- One\n\n  ```mermaid\n  flowchart LR\n    A --> B\n  ```\n\nAfter it.\n";
+    const file = join(runDir, "artifacts", "diagram.md");
+    writeFileSync(file, list);
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await page.locator("#docRoot pre.mermaid svg").waitFor();
+    writeFileSync(file, list.replace("After it.", "Edited since."));
+    await page.locator("#docRoot", { hasText: "Edited since." }).waitFor();
+    await expectPage(page.locator("#docRoot > .changed")).toHaveText(["Edited since."]);
+  }, 30000);
+
+  test("a link to another file of the run in a diagram's label opens that file", async () => {
+    await serveMermaid();
+    writeDiagram("flowchart LR", `  A["<a href='design.md'>The design</a>"] --> B`);
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await page.locator("#docRoot pre.mermaid svg a", { hasText: "The design" }).click();
+    await page.waitForURL(`${url}#artifacts/design.md`);
+    await expectPage(page.locator("#docRoot")).toContainText("one file per run");
+  }, 30000);
+
+  test("the first edit to an open document flashes the block that changed and not its diagram", async () => {
+    await serveMermaid();
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await page.locator("#docRoot pre.mermaid svg").waitFor();
+    writeFileSync(
+      join(runDir, "artifacts", "diagram.md"),
+      DIAGRAM.replace("After the diagram.", "Edited since."),
+    );
+    await page.locator("#docRoot", { hasText: "Edited since." }).waitFor();
+    await expectPage(page.locator("#docRoot > .changed")).toHaveText(["Edited since."]);
+  }, 30000);
+
+  test("a comment on a document's diagram that cannot be drawn is on the whole of its code block, and is there after a reload", async () => {
+    await serveMermaid();
+    writeDiagram("flowchart LR", "  A --> --> ((");
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const code = page.locator("#docRoot pre:not(.mermaid)", { hasText: "A --> --> ((" });
+    await code.waitFor();
+    await pressPlus(code);
+    await expectPage(page.locator("#composerQuote")).toHaveText("Diagram");
+    await page.fill("#composerText", "This one is broken.");
+    await page.click("#sendNowBtn");
+    const outlined = page.locator("#docRoot pre:not(.mermaid)[data-hl-picture]");
+    await outlined.waitFor();
+    await page.reload();
+    await outlined.waitFor();
+    await expectPage(outlined.locator("mark")).toHaveCount(0);
   }, 30000);
 
   test("a diagram an HTML artifact draws after it loads takes a comment as a whole, which finds it after a reload", async () => {

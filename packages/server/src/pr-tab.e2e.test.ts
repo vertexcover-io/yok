@@ -35,6 +35,7 @@ import {
   page,
   QUESTION_HOME,
   selectText,
+  serveMermaid,
   tempDir,
   until,
   waitFor,
@@ -100,6 +101,7 @@ describe("PR tab in a browser", () => {
   });
   const THREADS_URL = "https://github.com/o/alpha/pull/7";
   const NO_DIFF_URL = "https://github.com/o/alpha/pull/15";
+  const DRAWN_URL = "https://github.com/o/alpha/pull/19";
   const DEEP_URL = "https://github.com/o/deep/pull/17";
   const BIG_URL = "https://github.com/o/big/pull/11";
   const H0 = "0".repeat(40);
@@ -191,6 +193,12 @@ describe("PR tab in a browser", () => {
       pullRequest("alpha", GONE_URL, gone.featSha, ALPHA_BODY),
       pullRequest("alpha", THREADS_URL, threadsOrigin.featSha, "Threads."),
       pullRequest("alpha", NO_DIFF_URL, noDiff.featSha, "No diff."),
+      pullRequest(
+        "alpha",
+        DRAWN_URL,
+        alpha.featSha,
+        "How it goes:\n\n```mermaid\nflowchart LR\n  Browser --> Server\n```",
+      ),
       pullRequest("deep", DEEP_URL, deep.featSha, longBody),
       pullRequest("big", BIG_URL, big.featSha, "Big."),
     ];
@@ -208,6 +216,9 @@ describe("PR tab in a browser", () => {
     ]);
     await seedPullRequestRun(storage, pullRequestRun("no-diff"), { alpha: noDiff.clone }, [
       ["alpha", NO_DIFF_URL],
+    ]);
+    await seedPullRequestRun(storage, pullRequestRun("drawn"), { alpha: alpha.clone }, [
+      ["alpha", DRAWN_URL],
     ]);
     await seedPullRequestRun(storage, pullRequestRun("deep"), { deep: deep.clone }, [
       ["deep", DEEP_URL],
@@ -1120,6 +1131,16 @@ describe("PR tab in a browser", () => {
     await expectPage(card).not.toHaveText(/<picture|<details|<sub/);
     await expectPage(card.locator("img")).toHaveCount(0);
     expect(imageRequests).toEqual([]);
+  }, 30000);
+
+  test("a mermaid block in the pull request's description and in a GitHub comment is a drawn diagram", async () => {
+    await serveMermaid();
+    const body = "Look:\n\n```mermaid\nflowchart LR\n  Queue --> Worker\n```";
+    discussion = { threads: [], comments: [prComment("IC_D", body, 30)], reviews: [] };
+    await openTab("drawn", "description");
+    await page.locator(".pr-desc-body pre.mermaid svg", { hasText: "Server" }).waitFor();
+    await openTeam();
+    await teamCard("Look:").locator("pre.mermaid svg", { hasText: "Worker" }).waitFor();
   }, 30000);
 
   test("the description links to the pull request on GitHub, in a new tab, and follows the repository picked", async () => {

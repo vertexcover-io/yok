@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { BunPlugin } from "bun"
 
-/** Builds the pages' browser files into packages/server/src/generated/ (or the folder given), which viewer.ts embeds: live.js, which keeps every page live with partysocket, and for the run page pr-page.js, the PR tab with @pierre/diffs, highlight-worker.js, which colours that tab's code in a worker, comment-card.js, the comment card every tab draws, question-form.js, the form that answers the agent's question, and anchor.js, which finds a comment's words. The server runs anchor.ts too, so viewer.ts cannot embed that file as text: a compiled yok would then have no module of it. */
+/** Builds the pages' browser files into packages/server/src/generated/ (or the folder given), which viewer.ts embeds: live.js, which keeps every page live with partysocket, and for the run page pr-page.js, the PR tab with @pierre/diffs, highlight-worker.js, which colours that tab's code in a worker, comment-card.js, the comment card every tab draws, diagrams.js, which draws mermaid diagrams, question-form.js, the form that answers the agent's question, and anchor.js, which finds a comment's words. The server runs anchor.ts too, so viewer.ts cannot embed that file as text: a compiled yok would then have no module of it. */
 
 const SERVER_SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "server", "src")
 const OUT_DIR = process.argv[2] ?? join(SERVER_SRC, "generated")
@@ -45,13 +45,13 @@ const GRAMMARS_FROM_PAGE: BunPlugin = {
   },
 }
 
-// The page loads the card from /assets/comment-card.js; pr-page.js imports it from there instead
-// of carrying a second copy.
-const CARD_FROM_ASSETS: BunPlugin = {
-  name: "card-from-assets",
+// The page loads the card and the diagrams from /assets/; a bundle that uses them imports them from
+// there instead of carrying a second copy.
+const SHARED_FROM_ASSETS: BunPlugin = {
+  name: "shared-from-assets",
   setup(build) {
-    build.onResolve({ filter: /^\.\/comment-card\.ts$/ }, () => ({
-      path: "/assets/comment-card.js",
+    build.onResolve({ filter: /^\.\/(comment-card|diagrams)\.ts$/ }, ({ path }) => ({
+      path: path.replace("./", "/assets/").replace(/ts$/, "js"),
       external: true,
     }))
   },
@@ -77,9 +77,10 @@ const bundle = async (entry: string, plugins: BunPlugin[]): Promise<string> => {
 }
 
 mkdirSync(OUT_DIR, { recursive: true })
-writeFileSync(join(OUT_DIR, "pr-page.js"), await bundle("pr-page.ts", [PR_PAGE_TRIM, CARD_FROM_ASSETS]))
+writeFileSync(join(OUT_DIR, "pr-page.js"), await bundle("pr-page.ts", [PR_PAGE_TRIM, SHARED_FROM_ASSETS]))
 writeFileSync(join(OUT_DIR, "highlight-worker.js"), await bundle("highlight-worker.ts", [GRAMMARS_FROM_PAGE, PR_PAGE_TRIM]))
-writeFileSync(join(OUT_DIR, "comment-card.js"), await bundle("comment-card.ts", []))
+writeFileSync(join(OUT_DIR, "comment-card.js"), await bundle("comment-card.ts", [SHARED_FROM_ASSETS]))
+writeFileSync(join(OUT_DIR, "diagrams.js"), await bundle("diagrams.ts", []))
 writeFileSync(join(OUT_DIR, "question-form.js"), await bundle("question-form.ts", []))
 writeFileSync(join(OUT_DIR, "anchor.js"), await bundle("anchor.ts", []))
 writeFileSync(join(OUT_DIR, "live.js"), await bundle("live.ts", []))

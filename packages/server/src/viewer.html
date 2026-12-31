@@ -434,7 +434,7 @@ mark.hl.is-done { background: transparent; }
 .card-copy, .card-fold { display: grid; }
 .card-copy.done { color: var(--ok); }
 :is(.card-copy, .card-open) .icon { width: 16px; height: 16px; }
-.card:is(.has-replies, :has(.clip-btn:not([hidden]))) .card-open { display: grid; }
+.card:is(.has-replies, :has(.clip-btn:not([hidden]), pre.mermaid)) .card-open { display: grid; }
 .card.open > .card-head { position: sticky; top: calc(var(--tabs-h, 0px) + var(--group-h, 0px)); z-index: 1; }
 /* the question in one line. It hangs from the header over the answer, so nothing under it moves. */
 .card-asked { position: absolute; top: calc(100% - 7px); right: 0; left: 0; display: none; padding: 0 16px 7px; overflow: hidden; background: var(--bg); box-shadow: var(--ring, 0 0 transparent), 0 1px 0 var(--line), 0 5px 8px -5px rgb(0 0 0 / .28); color: var(--fg); font-size: 14px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
@@ -467,7 +467,16 @@ mark.hl.is-done { background: transparent; }
 /* a long code line scrolls inside the card, also where a Markdown document's code would wrap */
 .card.thread .md pre { max-width: 100%; overflow-x: auto; }
 .card.thread .md :is(pre, pre code) { white-space: pre; overflow-wrap: normal; }
-.card.thread .md code { font-family: var(--mono); font-size: 13px; }
+.card.thread .md :is(code, pre.mermaid) { font-family: var(--mono); font-size: 13px; }
+/* a wide table scrolls inside the comment, with its words whole */
+.card.thread .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; overflow-wrap: normal; font-size: .93em; }
+.card.thread .md :is(th, td) { min-width: 60px; padding: 4px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.card.thread .md :is(h1, h2, h3, h4, h5, h6) { margin: 4px 0 0; font-size: 1em; font-weight: 600; line-height: 1.35; }
+.card.thread .md h1 { font-size: 1.2em; }
+.card.thread .md h2 { font-size: 1.1em; }
+.card.thread .md > :first-child { margin-top: 0; }
+.card.thread .md blockquote { display: flex; flex-direction: column; gap: 6px; padding-left: 10px; border-left: 2px solid var(--border); }
+.card.thread .md :is(blockquote, blockquote p) { color: var(--muted); }
 .card.thread .md a { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
 .card.thread .md img { max-width: 100%; }
 .card.thread .words-full { white-space: pre-wrap; }
@@ -527,9 +536,8 @@ button.card-context:hover .card-place { text-decoration: underline; text-underli
 .whole-body .card.thread .md { gap: 10px; font-size: 16.5px; line-height: 1.6; }
 .whole-body .card.thread .md code { font-size: 14px; }
 .whole-body .card-context .quote { white-space: normal; }
-/* a wide table scrolls inside the answer, with its words whole */
-.whole-body .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; overflow-wrap: normal; }
-.whole-body .md :is(th, td) { min-width: 90px; padding: 6px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.whole-body .card.thread .md table { font-size: inherit; }
+.whole-body .card.thread .md :is(th, td) { min-width: 90px; padding: 6px 12px; }
 .whole-body .replies { gap: 22px; padding-left: 16px; }
 .whole-foot { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 32px 18px; border-top: 1px solid var(--line); }
 .whole-foot > :empty { display: none; }
@@ -1106,6 +1114,7 @@ button.folder:hover { color: var(--fg); }
 
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
+import { drawDiagrams } from "/assets/diagrams.js";
 import { followLive } from "/assets/live.js";
 import { drawQuestionForm } from "/assets/question-form.js";
 import {
@@ -1369,29 +1378,6 @@ function withLineLabels(article) {
   }
 }
 
-let mermaidLoading = null;
-function loadMermaid() {
-  mermaidLoading ??= new Promise((resolve) => {
-    const script = document.createElement("script");
-    script.src = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js";
-    script.onload = () => resolve(window.mermaid);
-    script.onerror = () => resolve(null);
-    document.head.append(script);
-  });
-  return mermaidLoading;
-}
-
-async function drawMermaid(root) {
-  const blocks = root.querySelectorAll("pre.mermaid:not([data-processed])");
-  // a chart drawn while its tab is hidden measures nothing; showView draws it then
-  if (blocks.length === 0 || $("#artifactsPane").hidden) return;
-  const mermaid = await loadMermaid();
-  if (!mermaid) return;
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default" });
-  await mermaid.run({ nodes: blocks }).catch(() => {});
-}
-
 const MARK_CSS = "mark.hl{color:inherit;background:rgba(245,166,35,.24);border-bottom:1px solid #935600;cursor:pointer;padding:1px 0}mark.hl.k-delete{background:#fbe2df;border-bottom-color:#b2362d;text-decoration:line-through}mark.hl.is-done{background:transparent;border-bottom-width:1px}.hl-number{cursor:pointer}.hl-number::after{content:attr(data-number);padding:0 3px;color:#935600;font:12px/0 monospace;vertical-align:super}[data-hl-picture]{outline:2px solid #935600;outline-offset:3px;cursor:pointer}:is(mark.hl,[data-hl-picture]).pulse{animation:pulseMark 1.2s ease-out}@keyframes pulseMark{0%,40%{box-shadow:0 0 0 4px #f5a623}100%{box-shadow:0 0 0 0 transparent}}";
 
 function iframeLoaded(iframe) {
@@ -1453,7 +1439,9 @@ function sectionLink(path, name) {
 // A link in a document's own words goes to a section of the file or to another file of the run. One
 // to another site or page is the browser's own; any other would open a run that does not exist.
 function followDocLink(event) {
-  const link = event.target.closest("#docRoot a[href]:not(.anchor)");
+  if (!event.target.closest("#docRoot")) return;
+  // a diagram's link stands in a shadow root, where the event's target is only the root's box
+  const link = event.composedPath()[0].closest("a[href]:not(.anchor)");
   if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
   const href = link.getAttribute("href");
   if (/^([a-z][a-z0-9+.-]*:|\/)/i.test(href)) return;
@@ -1635,7 +1623,6 @@ function docView(reply) {
     addCodeTools(article);
     // drawing takes the source away, and it is what a comment on the diagram quotes
     for (const pre of article.querySelectorAll("pre.mermaid")) pre.dataset.source = pre.textContent.trim();
-    drawMermaid(article);
     return article;
   }
   if (reply.type === "html") {
@@ -1808,6 +1795,8 @@ async function showFile(path, { keepScroll }) {
   if (currentReply.type === "md") {
     for (const block of view.querySelectorAll(":scope > [data-lines]")) blockKeys.add(blockKey(block));
     if (keepScroll) flashChanged(view, before);
+    // after the blocks are compared: a drawing takes a diagram's text away
+    drawDiagrams(view, "agent");
   }
   pane.scrollTop = keepScroll ? top : 0;
   renderOutline(view);
@@ -1831,14 +1820,17 @@ async function select(path) {
 
 /* ---------- highlights ---------- */
 
-// A diagram or an image takes a comment as a whole: marks inside one would break its drawing.
+// A diagram or an image takes a comment as a whole: marks inside one would break its drawing. So does
+// a diagram that could not be drawn, whose marks are placed before that is known.
+const DIAGRAM = ".mermaid, pre[data-source]";
+
 function pictureAt(node) {
   const at = elementOf(node);
   const svg = at.closest("svg");
-  return at.closest(".mermaid") ?? svg?.parentElement.closest("svg") ?? svg ?? at.closest("img");
+  return at.closest(DIAGRAM) ?? svg?.parentElement.closest("svg") ?? svg ?? at.closest("img");
 }
 
-const listPictures = (root) => [...root.querySelectorAll(".mermaid, svg, img")].filter((node) => pictureAt(node) === node);
+const listPictures = (root) => [...root.querySelectorAll(`${DIAGRAM}, svg, img`)].filter((node) => pictureAt(node) === node);
 
 // What a comment on a picture quotes. It names the picture again after a redraw, whose ids differ.
 function pictureWords(picture) {
@@ -1871,7 +1863,7 @@ function textNodes(root) {
   const { SHOW_ELEMENT, SHOW_TEXT, FILTER_ACCEPT, FILTER_REJECT, FILTER_SKIP } = NodeFilter;
   const walker = root.ownerDocument.createTreeWalker(root, SHOW_ELEMENT | SHOW_TEXT, (node) => {
     if (node.nodeType === Node.TEXT_NODE) return FILTER_ACCEPT;
-    return node.matches(".mermaid, svg, style, script") ? FILTER_REJECT : FILTER_SKIP;
+    return node.matches(`${DIAGRAM}, svg, style, script`) ? FILTER_REJECT : FILTER_SKIP;
   });
   const nodes = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
@@ -3539,7 +3531,6 @@ function showView(name) {
   $("#prPane").hidden = name !== "pr";
   renderNow();
   renderMini();
-  if (name === "artifacts") void drawMermaid($("#docHost"));
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
   // one who comes back to it goes where they had scrolled

@@ -128,6 +128,7 @@ const nodeRun = (artifacts: readonly string[], nodes?: Record<string, unknown>) 
 const BUNDLES = [
   "anchor.js",
   "comment-card.js",
+  "diagrams.js",
   "highlight-worker.js",
   "live.js",
   "pr-page.js",
@@ -135,7 +136,7 @@ const BUNDLES = [
 ];
 
 describe("the pages' bundles", () => {
-  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, highlight-worker.js, live.js, pr-page.js and question-form.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
+  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, diagrams.js, highlight-worker.js, live.js, pr-page.js and question-form.js, pr-page.js loads the card from /assets/comment-card.js and the card loads the diagrams from /assets/diagrams.js, at paths git ignores", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     const out = tempDir("bundle");
     const built = spawnSync("bun", ["scripts/build-bundles.ts", out], {
@@ -147,6 +148,7 @@ describe("the pages' bundles", () => {
     expect(statSync(join(out, "comment-card.js")).size).toBeLessThan(60 * 1024);
     expect(statSync(join(out, "highlight-worker.js")).size).toBeLessThan(512 * 1024);
     expect(statSync(join(out, "pr-page.js")).size).toBeLessThan(2.5 * 1024 * 1024);
+    expect(readFileSync(join(out, "comment-card.js"), "utf8")).toContain("/assets/diagrams.js");
     const prPage = readFileSync(join(out, "pr-page.js"), "utf8");
     expect(prPage).toContain("/assets/comment-card.js");
     expect(prPage).not.toContain("Write a reply on GitHub");

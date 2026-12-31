@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import type { Comment, CommentDraft } from "@yok/sdk/internal";
 import type { PlacedComment } from "./comment-places.ts";
+import { drawDiagrams, isHttps } from "./diagrams.ts";
 import {
   fetchSignedIn,
   firstName,
@@ -380,13 +381,11 @@ export const openComposer = (parts: ComposerParts): void => {
   text.focus();
 };
 
-const isHttps = (value: string | null): boolean => /^https:\/\//i.test(value ?? "");
-
 // Markdown the server rendered with HTML off. A template parses it inert, so nothing loads: a link
 // that is not https becomes its text, and a picture becomes a link to it, since the page makes no
-// request off the yok server. A picture inside a link becomes its words, so the link still goes
-// where it pointed.
-export const parseRenderedHtml = (html: string): DocumentFragment => {
+// request off the yok server for what a person wrote. A picture inside a link becomes its words, so
+// the link still goes where it pointed. A diagram is drawn, unless it names a picture.
+export const drawMarkdown = (html: string): DocumentFragment => {
   const template = el("template");
   template.innerHTML = html;
   for (const image of template.content.querySelectorAll("img")) {
@@ -402,6 +401,7 @@ export const parseRenderedHtml = (html: string): DocumentFragment => {
     }
     link.replaceWith(link.textContent ?? "");
   }
+  drawDiagrams(template.content, "anyone");
   return template.content;
 };
 
@@ -663,7 +663,7 @@ const drawContext = (thread: CardThread, actions: CardActions): readonly HTMLEle
 };
 
 const drawBody = (m: CardMessage): HTMLElement =>
-  m.html === null ? el("div", "md words-full", m.text) : el("div", "md", parseRenderedHtml(m.html));
+  m.html === null ? el("div", "md words-full", m.text) : el("div", "md", drawMarkdown(m.html));
 
 // About ten lines. A message taller than this is long, and shows about six (.clip.short).
 const LONG_PX = 230;
@@ -1158,13 +1158,17 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     rest,
   );
   if (thread.status.key !== "draft") {
-    // the page's CSS shows it on a card with replies or a long message
+    // the page's CSS shows it on a card with replies, a long message or a diagram
     const open = iconButton("large", "card-open", "Open large");
     open.onclick = () => openWhole(thread, actions);
     head.append(drawCopy(thread, actions), open);
   }
   if (canFold) {
-    const asked = el("div", "card-asked", words[0]?.textContent ?? "");
+    const question = words[0]?.cloneNode(true);
+    if (question instanceof Element) {
+      for (const pre of question.querySelectorAll("pre.mermaid")) pre.replaceWith("Diagram");
+    }
+    const asked = el("div", "card-asked", question?.textContent ?? "");
     asked.setAttribute("aria-hidden", "true");
     names.append(asked);
     head.append(arrow);
@@ -1211,7 +1215,9 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     if (!opened.has(id)) bringTopBack(card);
   };
   if (!canFold) {
-    card.addEventListener("click", ({ target }) => {
+    card.addEventListener("click", (event) => {
+      // a link in a diagram stands inside its shadow root
+      const [target] = event.composedPath();
       if (!(target instanceof Element)) return;
       // a press on a control, or the end of a selection of the card's words, is no press on the card
       if (target.closest("a, form, summary, button:not(.card-names)") !== null) return;

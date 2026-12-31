@@ -67,6 +67,8 @@ import ANCHOR_JS from "./generated/anchor.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import DIAGRAMS_JS from "./generated/diagrams.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import HIGHLIGHT_WORKER_JS from "./generated/highlight-worker.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import LIVE_JS from "./generated/live.js" with { type: "text" };
@@ -860,6 +862,9 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       c.body(COMMENT_CARD_JS as string, 200, {
         "content-type": "text/javascript; charset=utf-8",
       }),
+    )
+    .get("/assets/diagrams.js", (c) =>
+      c.body(DIAGRAMS_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
     .get("/assets/question-form.js", (c) =>
       c.body(QUESTION_FORM_JS as string, 200, {

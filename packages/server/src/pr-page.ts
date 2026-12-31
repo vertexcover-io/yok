@@ -15,12 +15,12 @@ import {
 import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/diffs/worker";
 import type { MergeMethod, PRCheck, PRStatus } from "@yok/sdk";
 import {
+  drawMarkdown,
   el,
   errorLine,
   markBusy,
   openComposer,
   type Posted,
-  parseRenderedHtml,
   postHostComment,
   postYokComment,
   sendPost,
@@ -1814,9 +1814,7 @@ const drawBody = ({ descriptionHtml, pr }: PullRequestView): readonly HTMLElemen
   );
   const body = el("div", "doc pr-desc-body");
   body.append(
-    descriptionHtml === ""
-      ? el("p", "hint", "No description.")
-      : parseRenderedHtml(descriptionHtml),
+    descriptionHtml === "" ? el("p", "hint", "No description.") : drawMarkdown(descriptionHtml),
   );
   return [about, body];
 };
