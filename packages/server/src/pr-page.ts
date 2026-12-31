@@ -37,6 +37,7 @@ import {
   cutPage,
   describeChecks,
   describeConflict,
+  describeMessageUse,
   type FileTree,
   fetchSignedIn,
   formatAgo,
@@ -182,7 +183,7 @@ const facts = new Map<string, Facts>();
 // the run's pull requests as its summary names them
 let links: readonly RunPullRequest[] = [];
 // the run whose page this is, as its last summary tells it
-let run: Pick<RunSummary, "id" | "project" | "status"> | null = null;
+let run: Pick<RunSummary, "id" | "project" | "status" | "blocker"> | null = null;
 
 // Where each pull request stands on GitHub, by its address. viewer.html keeps it and says it at the
 // top of the page, so the merge button never says something else. read asks GitHub now, and answers
@@ -761,6 +762,7 @@ const commentOnCode = (tab: Tab, place: CodePlace): void =>
     quote: describePlace(place),
     at: { left: pointer.x, top: pointer.y },
     refusal: readAgentRefusal(),
+    use: run === null ? null : describeMessageUse(run),
     team: TEAM_ON_GITHUB,
     post: (audience, text) => (audience === "agent" ? askAgent : startThread)(tab, place, text),
     sent: async (audience, id) => {
@@ -779,6 +781,7 @@ const commentOnPullRequest = (tab: Tab, button: HTMLElement): void => {
     quote: null,
     at: { left, top: bottom + 10 },
     refusal: readAgentRefusal(),
+    use: run === null ? null : describeMessageUse(run),
     team: TEAM_ON_GITHUB,
     post: (audience, text) =>
       audience === "team"

@@ -271,6 +271,24 @@ describe("renderStatusline", () => {
   );
 });
 
+describe("a run waiting on its pull request", () => {
+  test("SC9047: the status line reads Waiting for merge", async () => {
+    const run = await makeRun({
+      status: "blocked",
+      blockers: [
+        {
+          reason: "trigger",
+          node: "pr-update",
+          since: ago(MINUTE),
+          details: { trigger: "pull-request", nodeRunId: "nr-1" },
+        },
+      ],
+      nodeRuns: { "pr-update": node("running", { nodeType: "wait" }) },
+    });
+    expect(await lineOf(run)).toContain("▸ ⏸ Waiting for merge");
+  });
+});
+
 describe("the newest blocker", () => {
   const approval = {
     reason: "approval",

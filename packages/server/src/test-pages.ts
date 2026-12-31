@@ -422,6 +422,8 @@ export const agentPanel = {
       return at && list && at.height > 0 && at.top >= list.top - 1 && at.bottom <= list.bottom + 1;
     }, words),
   box: () => page.locator("#askText"),
+  // what happens to a message now, over the box
+  use: () => page.locator("#askUse"),
   send: () => page.locator("#askSend"),
   // why the agent takes no question, beside the button
   note: () => page.locator("#askNote"),
@@ -430,9 +432,38 @@ export const agentPanel = {
     await agentPanel.send().click();
     await agentPanel.card(words).waitFor();
   },
+  // Writes TEXT under the comment that holds WORDS, from its open card.
+  reply: async (words: string, text: string): Promise<void> => {
+    const card = agentPanel.card(words);
+    await card.getByRole("button", { name: "Reply", exact: true }).click();
+    await card.getByRole("textbox").fill(text);
+    await card.locator(".reply-box button").first().click();
+    await card.locator(".msg", { hasText: text }).waitFor();
+  },
+  list: () => page.locator("#threadsPanel"),
   scrollTo: (top: number) =>
     page.locator("#threadsPanel").evaluate((panel, y) => panel.scrollTo(0, y), top),
   scrollTop: () => page.locator("#threadsPanel").evaluate((panel) => panel.scrollTop),
+};
+
+// The changes asked for on a run that waits for its merge, which nobody has started.
+export const savedChanges = {
+  self: () => page.locator("#savedChanges"),
+  title: () => page.locator("#savedTitle"),
+  words: () => page.locator("#savedList .saved-words"),
+  // how many rows show whole
+  rowsInView: () =>
+    page.locator("#savedList").evaluate((list) => {
+      const { top, bottom } = list.getBoundingClientRect();
+      return [...list.children].filter((row) => {
+        const at = row.getBoundingClientRect();
+        return at.top >= top - 1 && at.bottom <= bottom + 1;
+      }).length;
+    }),
+  note: () => page.locator("#savedNote"),
+  error: () => page.locator("#savedError"),
+  remove: (words: string) => page.getByRole("button", { name: `Remove: ${words}` }).click(),
+  start: () => page.locator("#startBtn"),
 };
 
 // What any page says in its corner.

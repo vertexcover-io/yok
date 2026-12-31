@@ -14,6 +14,7 @@ import type {
 } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import { builtInHandlers, memoryStorage } from "@yok/sdk/internal";
+import { MERGE_WAIT } from "./fake-host.ts";
 import {
   foldRounds,
   listSteps,
@@ -22,7 +23,7 @@ import {
   readRunFiles,
   summarizeRun,
 } from "./overview.ts";
-import { describeSteps, stepCells } from "./page-shared.ts";
+import { describeStatus, describeSteps, stepCells } from "./page-shared.ts";
 
 const runRecord = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
   id: "r-1",
@@ -634,6 +635,19 @@ describe("summarizeRun pull requests", () => {
     }
   });
 
+  test("a prompt with two pull request lines is about the last one, and one whose last line is no https link names none", () => {
+    const numbersOf = (last: string) => {
+      const prompt = `/yok fix it\n\nPull request: https://github.com/acme/shop/pull/3\n\nPull request: ${last}`;
+      const files = { state: null, workflow: null, hasRunDir: false };
+      return summarizeRun(runRecord({ inputs: { prompt } }), files, null, {}).pullRequests.map(
+        (link) => link.number,
+      );
+    };
+
+    expect(numbersOf("https://github.com/acme/shop/pull/204")).toEqual([204]);
+    expect(numbersOf("http://github.com/acme/shop/pull/204")).toEqual([]);
+  });
+
   test("SC4: a web run's source is web, and an API run and one saved before sources have none", () => {
     const sources = ([{ source: "web" }, { source: "api" }, {}] as const).map(
       (started) =>
@@ -667,21 +681,34 @@ describe("summarizeRun round", () => {
     {
       given: "running inside two loops",
       state: stateOf({ nodeRuns: inLoop("running") }),
+      loop: "review-loop",
       round: 2,
     },
     {
       given: "failed inside two loops",
       state: stateOf({ status: "failed", nodeRuns: inLoop("failed") }),
+      loop: "review-loop",
+      round: 2,
+    },
+    {
+      given: "running inside a loop that is in a group",
+      state: stateOf({
+        nodeRuns: {
+          publish: nodeRun("running", { nodeType: "group", nodes: inLoop("running") }),
+        },
+      }),
+      loop: "publish.review-loop",
       round: 2,
     },
     {
       given: "running outside a loop",
       state: stateOf({ nodeRuns: { design: nodeRun("running") } }),
+      loop: null,
       round: null,
     },
-  ])("a run $given reads round $round", ({ state, round }) => {
+  ])("a run $given reads loop $loop and round $round", ({ state, loop, round }) => {
     const summary = summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {});
-    expect(summary.round).toBe(round);
+    expect(summary).toMatchObject({ loop, round });
   });
 });
 
@@ -842,6 +869,14 @@ describe("summarizeRun with a dead terminal", () => {
       });
     },
   );
+
+  test("SC9006: a run waiting on its pull request with no session reads blocked, labelled Waiting for merge, not gone", () => {
+    const state = stateOf({ status: "blocked", blockers: [MERGE_WAIT] });
+    const files = { state, workflow: null, hasRunDir: true };
+    const summary = summarizeRun(runRecord(), files, false, {});
+    expect(summary).toMatchObject({ status: "blocked", blocker: MERGE_WAIT });
+    expect(describeStatus(summary)).toBe("Waiting for merge");
+  });
 });
 
 test("a run that is still starting knows its steps from the workflow it starts on, and none when that cannot be read", async () => {

@@ -58,8 +58,10 @@ export {
 } from "./plugin.ts";
 export {
   cancelRun,
+  finishTriggerWait,
   getNodeFacts,
   loadStartEnv,
+  type ResumeReport,
   reopenCancelledRun,
   retryFailedSteps,
 } from "./runs.ts";
@@ -76,5 +78,11 @@ export {
   StageSchema,
 } from "./stage.ts";
 export { THEME_SCRIPT } from "./theme-script.ts";
+export {
+  listRunPullRequests,
+  readFiredUpdate,
+  storeFiredUpdate,
+  type TriggerSettings,
+} from "./trigger-wait.ts";
 export { isInsideDir, listMatchingFiles } from "./workflow/done.ts";
 export * from "./workflow/index.ts";

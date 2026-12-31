@@ -673,6 +673,24 @@ describe("gitHost", () => {
   });
 });
 
+describe("pullRequest", () => {
+  test("SC9026: checkEvery and waitAfterComment load as milliseconds, and each may be left out", () => {
+    const load = (pullRequest: object) => ConfigSchema.parse({ version: 2, pullRequest });
+    const both = load({ checkEvery: "3m", waitAfterComment: "90s" });
+    expect(both.pullRequest).toEqual({ checkEvery: 180_000, waitAfterComment: 90_000 });
+    expect(load({ checkEvery: "60s" }).pullRequest).toEqual({ checkEvery: 60_000 });
+  });
+
+  test.each([
+    ["checkEvery", "30s", "Must be at least 1m"],
+    ["waitAfterComment", "31m", "Must be at most 30m"],
+    ["checkEvery", "2 minutes", 'Expected a duration such as "90s" or "2m"'],
+  ])("SC9026: %s: %s is refused with: %s", (key, text, message) => {
+    const loaded = ConfigSchema.safeParse({ version: 2, pullRequest: { [key]: text } });
+    expect(loaded.error?.issues).toMatchObject([{ path: ["pullRequest", key], message }]);
+  });
+});
+
 describe("loadConfigAt", () => {
   test("a path naming a folder fails with an error naming the path", async () => {
     const folder = join(root, "configs");

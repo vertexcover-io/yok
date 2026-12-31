@@ -17,7 +17,6 @@ import {
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { gunzipSync } from "node:zlib";
 import {
   builtInChecks,
   captureLogger,
@@ -72,6 +71,7 @@ import {
   fakeProvider,
   fakePullRequests,
   liveReader,
+  MERGE_WAIT,
   seedState,
   seedUser,
   seedRun as storeRun,
@@ -1073,6 +1073,58 @@ describe("checkCheckoutWith", () => {
     expect(asked).toEqual([
       ["tmux", `env:${key}`, ...builtInChecks(plan, env).map((check) => check.name)],
     ]);
+  });
+});
+
+describe("the /yok GitHub Action", () => {
+  // Runs the job's script on a /yok comment, with a gh that lets the commenter in and records what
+  // it is asked to post, against a server that starts a run.
+  const runJob = async (comment: string) => {
+    const bin = mkdtempSync(join(tmpdir(), "yok-job-"));
+    const posted = join(bin, "posted");
+    const gh = `#!/bin/sh\ncase "$2" in */permission) echo write ;; *) echo "$*" >> "${posted}" ;; esac\n`;
+    writeFileSync(join(bin, "gh"), gh, { mode: 0o755 });
+    const file = join(import.meta.dir, "../../../.github/workflows/yok.yml");
+    const step = z.object({ run: z.string() });
+    const job = z
+      .object({ jobs: z.object({ start: z.object({ steps: z.tuple([step]) }) }) })
+      .parse(Bun.YAML.parse(readFileSync(file, "utf8")));
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => Response.json({ view: "https://yok.test/runs/r-1" }, { status: 201 }),
+    });
+    const child = Bun.spawn(["bash", "-c", job.jobs.start.steps[0].run], {
+      env: {
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
+        BODY: "/yok fix the typo",
+        COMMENTER: "pat",
+        REPO: "o/r",
+        PR_URL: "https://github.com/o/r/pull/1",
+        LINK: `https://github.com/o/r/pull/1#${comment}`,
+        YOK_SERVER_URL: `http://127.0.0.1:${server.port}`,
+        YOK_PROJECT: "web",
+        YOK_TOKEN: "yok_x",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const output = `${await new Response(child.stdout).text()}${await new Response(child.stderr).text()}`;
+    const exitCode = await child.exited;
+    await server.stop(true);
+    return { exitCode, output, note: existsSync(posted) ? readFileSync(posted, "utf8") : null };
+  };
+
+  test("SC9044: a started run makes the job reply with the run's link, in the conversation and in a thread", async () => {
+    const note = "[yok]: Started a yok run on this: https://yok.test/runs/r-1";
+    expect(await runJob("issuecomment-9")).toMatchObject({
+      exitCode: 0,
+      note: `pr comment https://github.com/o/r/pull/1 --body ${note}\n`,
+    });
+    expect(await runJob("discussion_r7")).toMatchObject({
+      exitCode: 0,
+      note: `api repos/o/r/pulls/1/comments/7/replies -f body=${note} --silent\n`,
+    });
   });
 });
 
@@ -2794,7 +2846,7 @@ describe("run and project owners", () => {
     });
   });
 
-  test("a signed-in caller cannot resume or retry another person's run, which would launch with that person's GitHub token", async () => {
+  test("SC9016: a signed-in caller cannot resume or retry another person's run, which would launch with that person's GitHub token", async () => {
     const { app, deps, bearer } = await gatedRoot();
     const github = { id: 2, login: "bo", token: "gho_bo" };
     const other = await seedUser(deps.storage, { name: "Bo", github });
@@ -2809,12 +2861,12 @@ describe("run and project owners", () => {
       expect(res.status).toBe(403);
       expect(((await res.json()) as { error: { code: string; message: string } }).error).toEqual({
         code: "forbidden",
-        message: `run ${run.name} belongs to Bo; only Bo can resume or retry it`,
+        message: `run ${run.name} belongs to Bo; only Bo can resume, retry or finish it`,
       });
     }
   });
 
-  test("a signed-in caller resumes their own run past the owner check", async () => {
+  test("SC9016: a signed-in caller resumes their own run past the owner check", async () => {
     const { app, deps, userId, bearer } = await gatedRoot();
     const run = await seedRun(deps.storage, { run: { source: "slack", user: userId } });
 
@@ -3020,6 +3072,22 @@ describe("Slack commands", () => {
     expect(reply.split("\n")[0]).toBe("*`r-1`* · fix-login · `ok`");
     expect(reply).toContain("http://localhost:1/runs/r-1");
     expect(launches).toEqual([]);
+  });
+
+  test("SC9006: run status of a run waiting for its merge says Waiting for merge", async () => {
+    const { deps } = await chatDeps();
+    const root = gitRepo();
+    await addProjectEntry(deps.storage, "demo", root);
+    await storeNamedRun(deps.storage, {
+      project: "demo",
+      root,
+      id: "r-waiting",
+      name: "add-sum",
+      status: "blocked",
+      blockers: [MERGE_WAIT],
+    });
+
+    expect(await chat(deps, "run status add-sum")).toContain("*Status* Waiting for merge ·");
   });
 
   test("SC33: run status of a run yok.db does not hold replies not-found naming it", async () => {
@@ -3315,16 +3383,27 @@ type NamedRunSeed = Readonly<{
   id: string;
   name: string;
   status: State["status"];
+  blockers?: State["blockers"];
+  nodeRuns?: State["nodeRuns"];
   terminal?: string;
+  user?: string;
 }>;
 
 // Run ID named NAME in PROJECT at ROOT, as orchestrate init leaves it: its .yok/NAME folder
 // holds a file, its state is STATUS and its session is TERMINAL. PROJECT is added at ROOT when
 // there is none.
-const storeNamedRun = async (
-  storage: IStorage,
-  { project, root, id, name, status, terminal = "t1" }: NamedRunSeed,
-): Promise<string> => {
+const storeNamedRun = async (storage: IStorage, seed: NamedRunSeed): Promise<string> => {
+  const {
+    project,
+    root,
+    id,
+    name,
+    status,
+    blockers = [],
+    nodeRuns = {},
+    terminal = "t1",
+    user,
+  } = seed;
   const runDir = runDirOf(root, name);
   mkdirSync(runDir, { recursive: true });
   writeFileSync(join(runDir, "notes.md"), "kept until yok rm\n");
@@ -3341,8 +3420,10 @@ const storeNamedRun = async (
     config: null,
     tiers: null,
     createdAt: "2026-01-01T00:00:00.000Z",
+    ...(user === undefined ? {} : { user }),
   };
-  await storeRun(storage, run, { ...seedState(runDir, {}), runId: id, runName: name, status });
+  const state = { ...seedState(runDir, nodeRuns), runId: id, runName: name, status, blockers };
+  await storeRun(storage, run, state);
   return runDir;
 };
 
@@ -3578,6 +3659,41 @@ describe("POST /runs/:id/stop", () => {
       expect((await stateOf(deps.storage, run)).status).toBe("cancelled");
     },
   );
+
+  test("SC9007: stopping run demo, waiting on its pull request with no session, answers 200, interrupts the wait and leaves it cancelled", async () => {
+    const { deps } = await resumeDeps();
+    const run = await seedRun(deps.storage, {
+      workflow: "name: ok\nnodes:\n  - { id: pr-update, type: wait, trigger: pull-request }\n",
+    });
+    const wait = {
+      ts: "2026-01-01T00:00:03.000Z",
+      source: "workflow",
+      runId: run.id,
+      nodeId: "pr-update",
+      nodeRunId: "nr-wait",
+    };
+    await appendEvent(deps.storage, {
+      ...wait,
+      id: "e-wait-started",
+      type: "workflow.node.started",
+      payload: { nodeType: "wait" },
+    });
+    await appendEvent(deps.storage, {
+      ...wait,
+      id: "trigger-waiting:nr-wait",
+      type: "workflow.trigger.waiting",
+      payload: { trigger: "pull-request", checkEveryMs: 120_000, waitAfterCommentMs: 300_000 },
+    });
+
+    const res = await stopRun({ ...deps, host: fakeHost("", false).host }, run.id);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      stopped: run.id,
+      interrupted: [{ nodeRunId: "nr-wait", nodeId: "pr-update" }],
+    });
+    expect(await stateOf(deps.storage, run)).toMatchObject({ status: "cancelled", blockers: [] });
+  });
 
   test("SC9703: stopping completed run demo-run is 409, kills nothing and leaves it completed", async () => {
     const { deps } = await projectDeps();
@@ -3904,6 +4020,30 @@ describe("/projects", () => {
     const removed = await remove(gone);
     expect(removed.status).toBe(200);
     expect(await listProjects(gone)).toEqual([]);
+  });
+
+  test("SC9046: a project whose run waits on its pull request with no session cannot be removed, even with --force", async () => {
+    const root = gitRepo();
+    const { deps } = await projectDeps();
+    const app = createApi({ ...deps, host: fakeHost(EMPTY_BOX, false).host });
+    await addProjectEntry(deps.storage, "demo", root);
+    const runDir = await storeNamedRun(deps.storage, {
+      project: "demo",
+      root,
+      id: "r-waiting",
+      name: "demo-run",
+      status: "blocked",
+      blockers: [MERGE_WAIT],
+    });
+
+    for (const query of ["", "?force=true"]) {
+      const refused = await app.request(`/projects/demo${query}`, { method: "DELETE" });
+      expect(refused.status).toBe(409);
+      expect((await errorOf(refused)).message).toBe(
+        "demo has runs still going: r-waiting; --force does not remove a run still going",
+      );
+    }
+    expect(existsSync(runDir)).toBe(true);
   });
 
   test.each([
@@ -4803,7 +4943,7 @@ describe("POST /runs/resume", () => {
     },
   };
 
-  test("a delete or stop of stopped run demo while its resume is launching is 409 busy, and the resumed run keeps its row", async () => {
+  test("SC9016: a delete or stop of stopped run demo while its resume is launching is 409 busy, and the resumed run keeps its row", async () => {
     const { deps, run, resumed, finishLaunch } = await holdLaunch();
 
     const deleted = await deleteRun(deps, run.id);
@@ -4822,7 +4962,7 @@ describe("POST /runs/resume", () => {
     expect((await stateOf(deps.storage, run)).status).toBe("running");
   });
 
-  test("a second resume of stopped run demo while the first is launching is 409 busy and launches nothing; the first failing leaves it cancelled and resumable", async () => {
+  test("SC9016: a second resume of stopped run demo while the first is launching is 409 busy and launches nothing; the first failing leaves it cancelled and resumable", async () => {
     const { deps, run, launches, resumed, finishLaunch } = await holdLaunch();
 
     const second = await resume(deps, run.id);

@@ -8,7 +8,7 @@ import { createGit, type IStorage, type LaunchOptions, noopLogger } from "@yok/s
 import { memoryStorage } from "@yok/sdk/internal";
 import { createYokClient } from "./client.ts";
 import { type DispatchDeps, dispatchCommand, splitWords } from "./dispatch.ts";
-import { fakeHost, fakeProvider, seedUser } from "./fake-host.ts";
+import { fakeHost, fakeProvider, fakePullRequests, seedUser } from "./fake-host.ts";
 import { sessionSecret, verifyValue } from "./identity.ts";
 import { replyText, startError } from "./render.ts";
 import { isSlackSigned, toBlocks } from "./slack.ts";
@@ -32,6 +32,7 @@ const chatDeps = (home: string, storage: IStorage = memoryStorage()): DispatchDe
   publicOrigin: "http://localhost:1",
   checkCheckout: async () => ({ env: { ok: true, value: {} }, report: summarize([]) }),
   git: createGit(),
+  gitHost: async () => ({ ok: true, value: fakePullRequests([]) }),
   gated: false,
   now: () => NOW,
 });

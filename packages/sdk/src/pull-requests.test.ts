@@ -14,6 +14,7 @@ import * as sdkInternal from "@yok/sdk/internal";
 import type { Exec } from "./check.ts";
 import { execWithTimeout } from "./process.ts";
 import {
+  answerComment,
   bitbucketAccount,
   callBitbucket,
   checkoutPullRequest,
@@ -21,6 +22,8 @@ import {
   type NewThread,
   openGitHost,
   openGitHostForUrl,
+  type PRCheck,
+  type PRDiscussion,
   type PullRequest,
   parseBitbucketRemote,
   pullRequestConflicts,
@@ -748,7 +751,7 @@ describe("GitHub discussion", () => {
     ]);
     expect(graphql).toHaveLength(2);
     expect(graphql[0]).not.toContain("after=CURSOR");
-    expect(graphql[1]?.join(" ")).toContain("-F after=CURSOR");
+    expect(graphql[1]?.join(" ")).toContain("-f after=CURSOR");
   });
 
   test("discussion marks what a GitHub app wrote, in a thread, in the conversation and as a review, and nothing a person wrote", async () => {
@@ -1011,6 +1014,9 @@ describe("GitHub posting", () => {
       post: await host.post("5", "Looks good"),
       setResolved: await host.setResolved("PRRT_1", true),
       checks: await host.checks("5"),
+      watch: await host.watch("5"),
+      readCheck: await host.readCheck("5", "Test / unit"),
+      hasPermission: await host.hasPermission("5", "pat", "write"),
       status: await host.status("5"),
       merge: await host.merge("5", "merge", FULL_HEAD),
     }).toEqual({
@@ -1019,6 +1025,9 @@ describe("GitHub posting", () => {
       post: refused,
       setResolved: refused,
       checks: refused,
+      watch: refused,
+      readCheck: refused,
+      hasPermission: refused,
       status: refused,
       merge: refused,
     });
@@ -1245,6 +1254,472 @@ describe("GitHub checks and merge", () => {
   });
 });
 
+describe("watching a GitHub pull request", () => {
+  const PR_150 = "https://github.com/vertexcover-io/yok/pull/150";
+  const RUNS = "https://github.com/vertexcover-io/yok/actions/runs";
+  const HEAD = "e679d9e97aaf29edda20ace9071274ae8d16f41e";
+  const BASE_HEAD = "49af6623c81ad85384502ad80d1ac5cc2ec5d81a";
+  const bot = { login: "review-bot", __typename: "Bot" };
+  const person = { login: "pat", __typename: "User" };
+  const docsRun = {
+    __typename: "CheckRun",
+    status: "COMPLETED",
+    checkSuite: { workflowRun: { workflow: { name: "Docs" } } },
+  };
+  const testRun = { ...docsRun, checkSuite: { workflowRun: { workflow: { name: "Test" } } } };
+
+  // GitHub's reply for pull request 150, cut down, with invented logins and words. Changed so it
+  // covers more: an older run of the test check, a build still running, a commit status, a person's
+  // review, a review with no text and a resolved thread.
+  const RECORDED = {
+    url: PR_150,
+    state: "MERGED",
+    mergeable: "UNKNOWN",
+    createdAt: "2026-12-18T13:10:00Z",
+    headRefOid: HEAD,
+    baseRefName: "main",
+    baseRefOid: "28b6a77c".padEnd(40, "0"),
+    baseRef: { target: { oid: BASE_HEAD } },
+    commits: {
+      nodes: [
+        {
+          commit: {
+            committedDate: "2026-12-27T12:14:20Z",
+            statusCheckRollup: {
+              contexts: {
+                nodes: [
+                  {
+                    ...testRun,
+                    name: "test",
+                    conclusion: "SUCCESS",
+                    detailsUrl: `${RUNS}/1/job/1`,
+                    startedAt: "2026-12-27T12:00:00Z",
+                    completedAt: "2026-12-27T12:05:00Z",
+                  },
+                  {
+                    ...testRun,
+                    name: "test",
+                    conclusion: "FAILURE",
+                    detailsUrl: `${RUNS}/52106907008/job/161120697038`,
+                    startedAt: "2026-12-27T12:14:35Z",
+                    completedAt: "2026-12-27T12:20:40Z",
+                  },
+                  {
+                    ...docsRun,
+                    name: "build",
+                    status: "IN_PROGRESS",
+                    conclusion: null,
+                    detailsUrl: `${RUNS}/52106907010/job/161120696684`,
+                    startedAt: "2026-12-27T12:14:34Z",
+                    completedAt: null,
+                  },
+                  {
+                    ...docsRun,
+                    name: "deploy",
+                    conclusion: "SKIPPED",
+                    detailsUrl: `${RUNS}/52106907010/job/161120833201`,
+                    startedAt: "2026-12-27T12:14:51Z",
+                    completedAt: "2026-12-27T12:14:50Z",
+                  },
+                  {
+                    __typename: "StatusContext",
+                    context: "coverage",
+                    state: "FAILURE",
+                    targetUrl: null,
+                    startedAt: "2026-12-27T12:21:00Z",
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    },
+    comments: {
+      nodes: [
+        {
+          id: "IC_1",
+          author: bot,
+          authorAssociation: "NONE",
+          body: "One finding outside the diff.",
+          url: `${PR_150}#issuecomment-1`,
+          createdAt: "2026-12-18T13:15:55Z",
+        },
+        {
+          id: "IC_2",
+          author: person,
+          authorAssociation: "MEMBER",
+          body: "[yok]: I went through the review comments.",
+          url: `${PR_150}#issuecomment-2`,
+          createdAt: "2026-12-26T07:25:08Z",
+        },
+      ],
+    },
+    reviews: {
+      nodes: [
+        {
+          id: "PRR_1",
+          author: person,
+          authorAssociation: "MEMBER",
+          body: "Please split this up.",
+          url: `${PR_150}#pullrequestreview-1`,
+          submittedAt: "2026-12-18T13:15:52Z",
+        },
+        {
+          id: "PRR_2",
+          author: bot,
+          authorAssociation: "NONE",
+          body: "",
+          url: `${PR_150}#pullrequestreview-2`,
+          submittedAt: "2026-12-18T13:16:00Z",
+        },
+      ],
+    },
+    reviewThreads: {
+      nodes: [
+        {
+          isResolved: false,
+          path: "packages/core/src/workflow/evaluate.ts",
+          line: 374,
+          comments: {
+            nodes: [
+              {
+                databaseId: 4977865106,
+                author: bot,
+                authorAssociation: "NONE",
+                body: "This drops the last item.",
+                url: `${PR_150}#discussion_r4977865106`,
+                createdAt: "2026-12-18T13:15:52Z",
+              },
+            ],
+          },
+        },
+        {
+          isResolved: true,
+          path: "skills/run/SKILL.md",
+          line: null,
+          comments: {
+            nodes: [
+              {
+                databaseId: 4977865154,
+                author: person,
+                authorAssociation: "MEMBER",
+                body: "Settled.",
+                url: `${PR_150}#discussion_r4977865154`,
+                createdAt: "2026-12-18T13:15:52Z",
+              },
+            ],
+          },
+        },
+      ],
+    },
+  };
+
+  const openGh = async (answer: (args: readonly string[]) => ReturnType<Exec>) => {
+    const host = await openGitHost(makeRepo(""), { exec: (_command, args) => answer(args) });
+    if (!host.ok) throw new Error(host.error);
+    return host.value;
+  };
+  const watchReply = async (fields: object) => {
+    const calls: (readonly string[])[] = [];
+    const host = await openGh(async (args) => {
+      calls.push(args);
+      const reply = { data: { repository: { pullRequest: { ...RECORDED, ...fields } } } };
+      return { code: 0, stdout: JSON.stringify(reply), stderr: "" };
+    });
+    return { calls, watched: await host.watch(PR_150) };
+  };
+
+  test("SC9027: GitHub's recorded reply for pull request 150 gives its state, the newest run of each check with when it ended, and its open comments with bots marked, in one call", async () => {
+    const { calls, watched } = await watchReply({});
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual(
+      expect.arrayContaining(["owner=vertexcover-io", "name=yok", "number=150"]),
+    );
+    expect(watched).toEqual({
+      ok: true,
+      value: {
+        url: PR_150,
+        state: "merged",
+        head: HEAD,
+        base: "main",
+        baseHead: BASE_HEAD,
+        conflicting: null,
+        headAt: "2026-12-27T12:14:20Z",
+        checks: [
+          {
+            name: "Test / test",
+            state: "failed",
+            url: `${RUNS}/52106907008/job/161120697038`,
+            tookMs: 365_000,
+            at: "2026-12-27T12:20:40Z",
+          },
+          {
+            name: "Docs / build",
+            state: "pending",
+            url: `${RUNS}/52106907010/job/161120696684`,
+            tookMs: null,
+            at: null,
+          },
+          {
+            name: "Docs / deploy",
+            state: "skipped",
+            url: `${RUNS}/52106907010/job/161120833201`,
+            tookMs: null,
+            at: "2026-12-27T12:14:50Z",
+          },
+          {
+            name: "coverage",
+            state: "failed",
+            url: null,
+            tookMs: null,
+            at: "2026-12-27T12:21:00Z",
+          },
+        ],
+        comments: [
+          {
+            id: "IC_1",
+            author: "review-bot",
+            bot: true,
+            trusted: false,
+            byYok: false,
+            body: "One finding outside the diff.",
+            url: `${PR_150}#issuecomment-1`,
+            createdAt: "2026-12-18T13:15:55Z",
+            path: null,
+            line: null,
+          },
+          {
+            id: "IC_2",
+            author: "pat",
+            bot: false,
+            trusted: true,
+            byYok: true,
+            body: "[yok]: I went through the review comments.",
+            url: `${PR_150}#issuecomment-2`,
+            createdAt: "2026-12-26T07:25:08Z",
+            path: null,
+            line: null,
+          },
+          {
+            id: "PRR_1",
+            author: "pat",
+            bot: false,
+            trusted: true,
+            byYok: false,
+            body: "Please split this up.",
+            url: `${PR_150}#pullrequestreview-1`,
+            createdAt: "2026-12-18T13:15:52Z",
+            path: null,
+            line: null,
+          },
+          {
+            id: "4977865106",
+            author: "review-bot",
+            bot: true,
+            trusted: false,
+            byYok: false,
+            body: "This drops the last item.",
+            url: `${PR_150}#discussion_r4977865106`,
+            createdAt: "2026-12-18T13:15:52Z",
+            path: "packages/core/src/workflow/evaluate.ts",
+            line: 374,
+          },
+        ],
+      },
+    });
+  });
+
+  test.each([
+    ["CONFLICTING", true],
+    ["MERGEABLE", false],
+    ["UNKNOWN", null],
+  ])(
+    "SC9027: a pull request GitHub calls %s reads as conflicting %p",
+    async (mergeable, conflicting) => {
+      const { watched } = await watchReply({ state: "OPEN", mergeable });
+      expect(watched).toMatchObject({ ok: true, value: { state: "open", conflicting } });
+    },
+  );
+
+  test("SC9027: a closed pull request whose base branch is deleted, with no commits left and no checks, still reads", async () => {
+    const { watched } = await watchReply({
+      state: "CLOSED",
+      baseRef: null,
+      commits: { nodes: [] },
+    });
+    expect(watched).toMatchObject({
+      ok: true,
+      value: {
+        state: "closed",
+        base: "main",
+        baseHead: RECORDED.baseRefOid,
+        headAt: RECORDED.createdAt,
+        checks: [],
+      },
+    });
+  });
+
+  test.each<[string, boolean, boolean, Awaited<ReturnType<Exec>>]>([
+    ["admin", true, true, { code: 0, stdout: "admin\n", stderr: "" }],
+    ["write", true, true, { code: 0, stdout: "write\n", stderr: "" }],
+    ["read", true, false, { code: 0, stdout: "read\n", stderr: "" }],
+    ["none", false, false, { code: 0, stdout: "none\n", stderr: "" }],
+    ["a 404", false, false, { code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }],
+  ])(
+    "SC9052: GitHub answering %s for a login gives read %p and write %p",
+    async (_name, read, write, reply) => {
+      const calls: string[] = [];
+      const host = await openGh(async (args) => {
+        calls.push(args.join(" "));
+        return reply;
+      });
+
+      expect(await host.hasPermission(PR_150, "pat", "read")).toEqual({ ok: true, value: read });
+      expect(await host.hasPermission(PR_150, "pat", "write")).toEqual({ ok: true, value: write });
+      expect(calls[0]).toBe(
+        "api repos/vertexcover-io/yok/collaborators/pat/permission --jq .permission",
+      );
+    },
+  );
+
+  test("SC9027: an owner or repo name gh would read as a number or a file is sent as plain text", async () => {
+    const calls: (readonly string[])[] = [];
+    const host = await openGh(async (args) => {
+      calls.push(args);
+      return { code: 1, stdout: "", stderr: "stop here" };
+    });
+
+    await host.watch("https://github.com/42/@x/pull/7");
+
+    const sentAs = (value: string) => calls[0]?.[calls[0].indexOf(value) - 1];
+    expect([sentAs("owner=42"), sentAs("name=@x"), sentAs("number=7")]).toEqual(["-f", "-f", "-F"]);
+  });
+
+  describe("reading one check", () => {
+    const JOB_LINK = `${RUNS}/52106907008/job/161120697038`;
+    const run = (name: string, conclusion: string, detailsUrl = JOB_LINK) => ({
+      ...testRun,
+      name,
+      conclusion,
+      detailsUrl,
+      startedAt: "2026-12-27T12:14:35Z",
+    });
+    const status = (context: string, targetUrl: string) => ({
+      __typename: "StatusContext",
+      context,
+      state: "FAILURE",
+      targetUrl,
+      startedAt: "2026-12-27T12:21:00Z",
+    });
+    const rollup = (nodes: readonly object[]) => ({ statusCheckRollup: { contexts: { nodes } } });
+    const LOG = Array.from({ length: 310 }, (_, index) => `line ${index + 1}`);
+
+    const readCheck = async (
+      name: string,
+      { here, onBase }: Readonly<{ here: readonly object[]; onBase: readonly object[] | null }>,
+    ) => {
+      const calls: (readonly string[])[] = [];
+      const host = await openGh(async (args) => {
+        calls.push(args);
+        if (args[0] === "run") return { code: 0, stdout: `${LOG.join("\n")}\n`, stderr: "" };
+        const pullRequest = {
+          commits: { nodes: [{ commit: rollup(here) }] },
+          baseRef: onBase === null ? null : { target: rollup(onBase) },
+        };
+        const reply = { data: { repository: { pullRequest } } };
+        return { code: 0, stdout: JSON.stringify(reply), stderr: "" };
+      });
+      return { calls, check: await host.readCheck(PR_150, name) };
+    };
+
+    const failed = [run("unit", "FAILURE"), run("lint", "SUCCESS")];
+    test.each<[string, PRCheck["state"] | null, readonly object[] | null]>([
+      ["passes on the base", "passed", [run("unit", "SUCCESS")]],
+      ["fails on the base too", "failed", [run("unit", "FAILURE")]],
+      ["did not run on the base", null, [run("lint", "SUCCESS")]],
+      ["has a deleted base branch", null, null],
+    ])(
+      "SC9028: a failed check that %s has baseState %p and the last 300 lines of its job's log",
+      async (_name, baseState, onBase) => {
+        const { calls, check } = await readCheck("Test / unit", { here: failed, onBase });
+
+        expect(check).toEqual({
+          ok: true,
+          value: {
+            name: "Test / unit",
+            state: "failed",
+            url: JOB_LINK,
+            tookMs: null,
+            baseState,
+            log: LOG.slice(10).join("\n"),
+          },
+        });
+        expect(calls.at(-1)?.join(" ")).toBe(
+          "run view --repo vertexcover-io/yok --job 161120697038 --log-failed",
+        );
+      },
+    );
+
+    test.each([
+      ["a check that is no GitHub Actions job", status("Test / unit", "https://ci.example.com/8")],
+      ["a check that has not failed", run("unit", "SUCCESS")],
+    ])("SC9028: %s has a null log and its link, and no log is asked for", async (_name, item) => {
+      const { calls, check } = await readCheck("Test / unit", { here: [item], onBase: [] });
+
+      const url = "targetUrl" in item ? item.targetUrl : JOB_LINK;
+      expect(check).toMatchObject({ ok: true, value: { url, baseState: null, log: null } });
+      expect(calls).toHaveLength(1);
+    });
+
+    const readFailedJob = async (jobLog: Readonly<{ code: number; stdout: string }>) => {
+      const host = await openGh(async (args) => {
+        if (args[0] === "run") {
+          return { code: 1, stdout: "", stderr: "run 52106907008 is still in progress" };
+        }
+        if (args[1] === "repos/vertexcover-io/yok/actions/jobs/161120697038/logs") {
+          return { ...jobLog, stderr: "gh: Gone (HTTP 410)" };
+        }
+        const pullRequest = { commits: { nodes: [{ commit: rollup(failed) }] }, baseRef: null };
+        const reply = { data: { repository: { pullRequest } } };
+        return { code: 0, stdout: JSON.stringify(reply), stderr: "" };
+      });
+      return host.readCheck(PR_150, "Test / unit");
+    };
+
+    test("SC9028: while other jobs still run, a failed check has the end of its job's whole log", async () => {
+      const check = await readFailedJob({ code: 0, stdout: `${LOG.join("\n")}\n` });
+      expect(check).toMatchObject({ ok: true, value: { log: LOG.slice(10).join("\n") } });
+    });
+
+    test("SC9028: a failed check whose log GitHub no longer has is still read, with a null log", async () => {
+      const check = await readFailedJob({ code: 1, stdout: "" });
+      expect(check).toMatchObject({
+        ok: true,
+        value: { state: "failed", url: JOB_LINK, log: null },
+      });
+    });
+
+    test("SC9028: a check the pull request does not have is refused by name, with the names it has", async () => {
+      const { check } = await readCheck("Test / e2e", { here: failed, onBase: [] });
+
+      expect(check).toEqual({
+        ok: false,
+        error: `${PR_150} has no check named "Test / e2e"; its checks are "Test / unit", "Test / lint"`,
+      });
+    });
+  });
+
+  test("SC9052: a server error from GitHub is an error, not a no", async () => {
+    const host = await openGh(async () => ({ code: 1, stdout: "", stderr: "gh: (HTTP 502)" }));
+    expect(await host.hasPermission(PR_150, "pat", "write")).toEqual({
+      ok: false,
+      error: expect.stringContaining("HTTP 502"),
+    });
+  });
+});
+
 describe("Bitbucket discussion", () => {
   const MEMBER = { uuid: "{m}", display_name: "Mia", nickname: "mia" };
   const STRANGER = { uuid: "{s}", display_name: "Stan", nickname: "stan" };
@@ -1440,6 +1915,9 @@ describe("conflicts and checkout through git", () => {
       post: fail,
       setResolved: fail,
       checks: fail,
+      watch: fail,
+      readCheck: fail,
+      hasPermission: fail,
       status: fail,
       merge: fail,
       view: async (branch) => ({
@@ -1702,5 +2180,86 @@ describe("which config picks the host", () => {
     if (!viewed.ok) throw new Error(viewed.error);
     expect(viewed.value).toMatchObject({ repo: "other/app", state: "open", branch: "feat" });
     expect(sent[0]).toBe(`${other}/pullrequests/5`);
+  });
+});
+
+describe("answerComment", () => {
+  const said = (id: string, body: string) => ({
+    id,
+    author: "sam",
+    trusted: true,
+    byYok: false,
+    body,
+    url: `https://github.com/o/r/pull/7#${id}`,
+    createdAt: "2026-12-30T10:00:00Z",
+  });
+  const { url: _, ...review } = said("PRR_1", "\n@pat rename total to sum\neverywhere");
+  const discussion: PRDiscussion = {
+    threads: [
+      {
+        id: "PRRT_1",
+        path: "a.ts",
+        line: 1,
+        startLine: null,
+        originalLine: 1,
+        side: "new",
+        onFile: false,
+        originalCommit: "a".repeat(40),
+        diffHunk: "",
+        outdated: false,
+        resolved: false,
+        comments: [said("discussion_r1", "add a check"), said("discussion_r2", "and a test")],
+      },
+    ],
+    comments: [said("IC_1", "why a map?")],
+    reviews: [{ ...review, state: "COMMENTED" }],
+  };
+  // A host with that discussion, and what it is asked to post.
+  const listen = async (commentId: string) => {
+    const opened = await openGitHost(makeRepo(""), {
+      exec: async () => ({ code: 1, stdout: "", stderr: "no gh here" }),
+    });
+    if (!opened.ok) throw new Error(opened.error);
+    const posted: (readonly [string, string | undefined])[] = [];
+    const host: IPullRequests = {
+      ...opened.value,
+      discussion: async () => ({ ok: true, value: discussion }),
+      comment: async (_pr, body, replyTo) => {
+        posted.push([body, replyTo]);
+        return { ok: true, value: "https://github.com/o/r/pull/7#new" };
+      },
+    };
+    return { result: await answerComment(host, "7", commentId, "Done."), posted };
+  };
+
+  test.each<[string, string, string, string | undefined]>([
+    [
+      "a later comment of a review thread is answered in that thread",
+      "discussion_r2",
+      "Done.",
+      "https://github.com/o/r/pull/7#discussion_r1",
+    ],
+    [
+      "a conversation comment gets a new comment that quotes it",
+      "IC_1",
+      "\n\n> why a map?\n\nDone.",
+      undefined,
+    ],
+    [
+      "a review's summary gets one that quotes its first line and tags nobody",
+      "PRR_1",
+      "\n\n> pat rename total to sum\n\nDone.",
+      undefined,
+    ],
+  ])("%s", async (_name, commentId, body, replyTo) => {
+    const { result, posted } = await listen(commentId);
+    expect(result).toEqual({ ok: true, value: "https://github.com/o/r/pull/7#new" });
+    expect(posted).toEqual([[body, replyTo]]);
+  });
+
+  test("an id the pull request does not have is an error that names it, and posts nothing", async () => {
+    const { result, posted } = await listen("IC_9");
+    expect(result).toEqual({ ok: false, error: "pull request 7 has no comment IC_9" });
+    expect(posted).toEqual([]);
   });
 });

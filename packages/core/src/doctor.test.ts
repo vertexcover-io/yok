@@ -887,7 +887,7 @@ describe("git-host row", () => {
   };
   const noGh = fakeExec({ "gh --version": { code: 127, stdout: "" } });
 
-  test.each(["visual-pr", "pr-triage", "pr-reply"])(
+  test.each(["visual-pr", "pr-triage", "pr-update-triage", "pr-reply"])(
     "a workflow with a %s step still fails without gh",
     async (stage) => {
       const row = await evaluate(hostRow(planWith("implement", stage)), {

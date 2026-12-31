@@ -13,7 +13,7 @@ import type {
   TierModel,
 } from "@yok/sdk";
 import { builtInHandlers, foldModelSwitch, projectEvents } from "@yok/sdk/internal";
-import { compileWorkflow } from "./compile.ts";
+import { checkSkips, compileWorkflow } from "./compile.ts";
 import {
   type Decision,
   decideNext,
@@ -1741,6 +1741,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
   const OUTPUTS: Readonly<Record<string, JsonObject>> = {
     "ticket-fetcher": { task: "do X" },
     "create-workspace": workspace,
+    "pr-update": { state: "merged", prs: [], items: [] },
     "pr-triage": { task: "do X", pr: { base: "main", branch: "feat-x" }, hasConflicts: false },
   };
   const APPROVED: JsonObject = {
@@ -1855,6 +1856,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
       },
       { id: "commit", input: { workspace } },
       { id: "pr", input: { workspace, task, qa: VERDICTS.PASS } },
+      { id: "pr-update" },
       { id: "retro", input: {} },
     ]);
     expect(handed.find(({ id }) => id === "pr")?.input).toEqual({
@@ -1888,6 +1890,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
       workspace,
       fixes: [{ ...bug, askUser: false }],
       source: "qa",
+      e2e: "changed",
       round: 2,
     });
     expect(handed.filter(({ id }) => id === "qa")[1]?.input).toMatchObject({ round: 2, rounds: 4 });
@@ -1908,8 +1911,8 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
   });
 
   test.each([
-    ["task", { prompt: "p" }, ["commit", "pr", "retro"]],
-    ["quick", { prompt: "p", qa: true }, ["commit", "pr"]],
+    ["task", { prompt: "p" }, ["commit", "pr", "pr-update", "retro"]],
+    ["quick", { prompt: "p", qa: true }, ["commit", "pr", "pr-update"]],
     ["pr-fix", { pr: "7", prompt: "p" }, ["pr-reply"]],
   ])(
     "four FAILs end %s's qa loop completed on its fourth pass, after three fix rounds, and the steps after it run",
@@ -1942,7 +1945,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
     );
 
     const ids = handed.map(({ id }) => id);
-    expect(ids.slice(ids.indexOf("qa"))).toEqual(["qa", "commit", "pr", "retro"]);
+    expect(ids.slice(ids.indexOf("qa"))).toEqual(["qa", "commit", "pr", "pr-update", "retro"]);
     expect(handed.find(({ id }) => id === "pr")?.input).toEqual({
       workspace,
       task: "do X",
@@ -1994,6 +1997,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
       "compact-after-review",
       "commit",
       "pr",
+      "pr-update",
       "retro",
     ]);
     expect(skipped.handed.find(({ id }) => id === "pr")?.input).toEqual({
@@ -2034,6 +2038,26 @@ nodes:
     ]);
     expect(ended("workflow.node.started", "b")).toHaveLength(2);
   });
+
+  test.each([
+    ["task", TASK_WORKFLOW, "publish.merge-loop", ["retro"]],
+    ["quick", join(WORKFLOWS, "quick.yaml"), "merge-loop", []],
+  ])(
+    "SC9039: %s waits on its pull request, and with the loop skipped it ends at the pull request",
+    async (_name, file, loop, after) => {
+      const plan = await compileWorkflow(file);
+      const walkFrom = async (skips: string[]) => {
+        const { stop, handed } = await walkShipped(plan, { ...start({ prompt: "p" }), skips }, {});
+        expect(stop).toEqual({ kind: "finished", status: "completed" });
+        const ids = handed.map(({ id }) => id);
+        return ids.slice(ids.indexOf("commit"));
+      };
+
+      expect(checkSkips(plan, [loop])).toBeUndefined();
+      expect(await walkFrom([])).toEqual(["commit", "pr", "pr-update", ...after]);
+      expect(await walkFrom([loop])).toEqual(["commit", "pr", ...after]);
+    },
+  );
 
   test("SC19: on a passing run retro is the last node handed out, and its failure leaves the run completed", async () => {
     const { state, stop, handed } = await walkShipped(
@@ -2187,6 +2211,7 @@ nodes:
       "qa",
       "commit",
       "pr",
+      "pr-update",
       "retro",
     ]);
     expect(stop).toEqual({ kind: "finished", status: "completed" });
@@ -2213,6 +2238,7 @@ nodes:
       "code-review",
       "commit",
       "pr",
+      "pr-update",
     ]);
     expect(readInput(handed, "implement")).toEqual({ workspace, task: "do X" });
     expect(readInput(handed, "fix")).toEqual({
@@ -2244,6 +2270,7 @@ nodes:
       "qa",
       "commit",
       "pr",
+      "pr-update",
     ]);
     expect(readInput(handed, "fix")).toMatchObject({ source: "review", qa: true });
     expect(handed.filter(({ id }) => id === "fix")[1]?.input).toEqual({
@@ -2251,6 +2278,7 @@ nodes:
       fixes: [{ ...bug, askUser: false }],
       source: "qa",
       round: 2,
+      e2e: "changed",
     });
     expect(handed.find(({ id }) => id === "qa")).toMatchObject({
       input: { workspace, task: "do X", round: 1, rounds: 4 },
@@ -2284,6 +2312,7 @@ nodes:
         ...qaSteps,
         "commit",
         "pr",
+        "pr-update",
       ]);
       expect(readInput(handed, "co-design")).toEqual({ request: "p" });
       expect(readInput(handed, "ticket-fetcher")).toEqual({ request: task });
@@ -2667,6 +2696,74 @@ describe("the shipped pr-fix workflow", () => {
 
     const after = await advance(plan, state);
     expect(stepIds(after.stop)).toEqual(["pr-reply"]);
+  });
+});
+
+describe("the merge-loop demo workflow", () => {
+  const FILE = join(import.meta.dir, "../../../../demo-workflows/merge-loop.yaml");
+  const PR = "https://github.com/o/r/pull/1";
+  const workspace = { branch: "feat", repos: [{ name: "r", worktreeDir: "/work/r" }] };
+  const conflict = { type: "conflict", id: "conflict a b", pr: PR, url: PR, base: "main" };
+  const update = (state: string, items: JsonValue[] = []): JsonValue => ({
+    state,
+    prs: [{ url: PR, state }],
+    items,
+  });
+  const triaged = {
+    conflicts: [{ repo: "r", base: "main" }],
+    fixes: [{ id: "check 1", summary: "s", trigger: "t", hint: "h" }],
+    answers: [],
+  };
+
+  test("SC9031: each open update gets a round's four steps with what they need and then another wait, also when its reply fails, and merged ends the loop with no round", async () => {
+    const plan = await compileWorkflow(FILE);
+    const updates = [update("open", [conflict]), update("open", [conflict]), update("merged")];
+    const refused = { error: { kind: "exception", message: "GitHub refused the comment" } };
+    const handedOut: string[] = [];
+    const inputs = new Map<string, JsonValue>();
+
+    const walk = async (state: State): Promise<Advanced> => {
+      const next = await advance(plan, state);
+      if (next.stop.kind === "finished") return next;
+      const leaf = expectLeaf(next.stop);
+      const { id } = leaf.node;
+      handedOut.push(id);
+      inputs.set(id, leaf.input);
+      const outputs: Readonly<Record<string, JsonValue | undefined>> = {
+        "create-workspace": workspace,
+        "pr-update": id === "pr-update" ? updates.shift() : undefined,
+        triage: triaged,
+      };
+      const ended =
+        id === "reply"
+          ? end(next.state, leaf.nodeRunId, "failed", refused)
+          : end(next.state, leaf.nodeRunId, "completed", { output: outputs[id] ?? "ok" });
+      return walk(ended);
+    };
+    const done = await walk(start({ prompt: "add a sum function" }));
+
+    const round = ["triage", "resolve-conflicts", "fix", "reply"];
+    expect(handedOut).toEqual([
+      ...["create-workspace", "implement", "commit", "pr"],
+      ...["pr-update", ...round],
+      ...["pr-update", ...round],
+      "pr-update",
+    ]);
+    expect(Object.fromEntries(inputs)).toMatchObject({
+      triage: { items: [conflict], round: 2, workspace },
+      "resolve-conflicts": { workspace, conflicts: triaged.conflicts, push: false },
+      fix: {
+        workspace,
+        fixes: triaged.fixes,
+        source: "pr",
+        round: 2,
+        e2e: "all",
+        unanswered: "leave",
+      },
+      reply: { workspace, answers: [], round: 2 },
+    });
+    expect(done.stop).toEqual({ kind: "finished", status: "completed" });
+    expect(findRun(done.state, "merge-loop", "round")?.status).toBe("skipped");
   });
 });
 

@@ -380,10 +380,9 @@ const runState = (cwd: string, status: State["status"]): State => ({
 // The stored run r-1 named demo, with its pane named demo-pane and the given state, if any.
 const paneRun = async (
   cwd: string,
-  status?: State["status"],
+  state?: State,
 ): Promise<Readonly<{ run: WorkflowRun; storage: IStorage }>> => {
   const draft = { ...savedRun("r-1", "demo"), terminal: "demo-pane" };
-  const state = status === undefined ? undefined : runState(cwd, status);
   const storage = await storageWith(cwd, [[draft, state]]);
   const run = await storage.runs.findRun("r-1");
   if (run === undefined) throw new Error("no run");
@@ -410,9 +409,32 @@ describe("findRunPane", () => {
     ["running", "Run demo has no running session. Resume it with: yok resume demo"],
     ["missing", "Run demo has no running session. Resume it with: yok resume demo"],
   ] as const)("SC2: a dead session of a run whose state is %s reads %s", async (status, line) => {
-    const { run, storage } = await paneRun(tempDir(), status === "missing" ? undefined : status);
+    const cwd = tempDir();
+    const { run, storage } = await paneRun(
+      cwd,
+      status === "missing" ? undefined : runState(cwd, status),
+    );
 
     expect(errorOf(await findRunPane(fakeHost(fakePane(false)), run, storage))).toBe(line);
+  });
+
+  test("SC9006: a run waiting on its pull request with no session says so, and not to resume it", async () => {
+    const cwd = tempDir();
+    const { run, storage } = await paneRun(cwd, {
+      ...runState(cwd, "blocked"),
+      blockers: [
+        {
+          reason: "trigger",
+          node: "pr-update",
+          since: "2026-01-01T00:00:00.000Z",
+          details: { trigger: "pull-request", nodeRunId: "nr-wait" },
+        },
+      ],
+    });
+
+    expect(errorOf(await findRunPane(fakeHost(fakePane(false)), run, storage))).toBe(
+      "Run demo is waiting for its pull request to be merged. Its session opens again when there is work.",
+    );
   });
 
   test("SC3: a live session returns its own pane", async () => {

@@ -3,8 +3,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { runDirOf, type SavedPolicies, type WorkflowRun } from "@yok/sdk";
-import { appendRunEvent, createState, type StoredDraft, withStorage } from "@yok/sdk/internal";
+import { type EmitInput, runDirOf, type SavedPolicies, type WorkflowRun } from "@yok/sdk";
+import {
+  appendRunEvent,
+  commentRepliedEvent,
+  createState,
+  type StoredDraft,
+  withStorage,
+} from "@yok/sdk/internal";
 import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 import { validateTicketDir } from "../../../skills/ticket-fetcher/scripts/ticket.ts";
 import {
@@ -893,6 +899,71 @@ describe("SC26: orchestrate comments", () => {
     expect(replied.map((e) => e.payload)).toEqual([
       expect.objectContaining({ id: "c2", platform: "yok", audience: "agent", sessions }),
     ]);
+  });
+});
+
+describe("the run's agent replies to a question on a change that was saved", () => {
+  const STILL = "Only cart.ts.\n\nThe change is still on the list.";
+  test.each([
+    ["answers it: the change stays saved", "answered", "open", "requested", STILL],
+    [
+      "answers it on a thread resolved meanwhile: the reply does not call it listed",
+      "answered",
+      "resolved",
+      "requested",
+      "Only cart.ts.",
+    ],
+    ["made the change: it is saved no more", "changed", "open", "changed", "Only cart.ts."],
+    ["declines the change: it is saved no more", "declined", "open", "declined", "Only cart.ts."],
+    [
+      "answers, on a change it was sent: it was not saved",
+      "answered",
+      "sent",
+      "answered",
+      "Only cart.ts.",
+    ],
+  ] as const)("%s", async (_name, status, thread, stored, text) => {
+    const repo = tempRepo();
+    const home = tempDir();
+    await initializedRun(home, repo);
+    await withStorage(home, async (storage) => {
+      const draft = {
+        artifactId: null,
+        audience: "agent",
+        kind: "global",
+        text: "Rename",
+      } as const;
+      await storage.comments.add("r-1", [draft], { runState: "running" });
+      const saved = await storage.comments.reply("r-1", "c1", { status: "requested", text: "Ok." });
+      if (!saved.ok) throw new Error(saved.error);
+      const run = { id: "r-1", cwd: repo, name: "feat-x" };
+      const log = async (event: EmitInput) => {
+        const logged = await appendRunEvent(storage, run, event);
+        if (!logged.ok) throw new Error(logged.error);
+      };
+      await log(commentRepliedEvent("viewer", saved.value, []));
+      const items = [{ type: "request", id: "request c1 0", comment: "c1", body: "Rename" }];
+      const fired = { state: "open", prs: [], items };
+      const node = { nodeId: "pr-update", nodeRunId: "nr-wait" };
+      if (thread === "sent")
+        await log({ type: "workflow.trigger.fired", source: "test", ...node, payload: fired });
+      await storage.comments.addUserReply("r-1", "c1", "Which files?", { runState: "running" });
+      if (thread === "resolved") await storage.comments.setResolved("r-1", "c1", true);
+    });
+
+    const reply = orchestrate(
+      repo,
+      home,
+      ["comments", "reply", "--run", "feat-x", "--id", "c1", "--status", status, "--text", "-"],
+      {},
+      "Only cart.ts.\n",
+    );
+
+    expect(reply.code).toBe(0);
+    const [comment] = await withStorage(home, (storage) => storage.comments.list("r-1"));
+    expect([comment?.status, comment?.thread.at(-1)?.text]).toEqual([stored, text]);
+    const last = (await eventsOf(home)).findLast((e) => e.type === "artifact.comment.replied");
+    expect(last?.payload).toMatchObject({ status: stored, text });
   });
 });
 

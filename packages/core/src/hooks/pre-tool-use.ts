@@ -15,7 +15,7 @@ import {
   type ToolVerdict,
   yokHome,
 } from "@yok/sdk";
-import { findRunningLeaf, isStillRunning } from "@yok/sdk/internal";
+import { findRunningLeaf, isStepBlocker, isStillRunning } from "@yok/sdk/internal";
 import * as z from "zod";
 import BASH_ANTIPATTERNS from "../../vendor/bash-antipatterns.sh" with { type: "text" };
 import { orchestrateLine } from "../runs.ts";
@@ -108,9 +108,9 @@ export const recordGuard: PreToolUseHandler = {
 };
 
 // The main agent's Bash call or file edit on a blocked run shows it working again, so it closes
-// every blocker but an approval, which stays open while the agent works on the person's
-// comments. A sub-agent shares the session id but may run while the main agent waits on the
-// person. Always allows: a failed record must not refuse the call.
+// every blocker but the step blockers, such as an approval, which stays open while the agent works
+// on the person's comments. A sub-agent shares the session id but may run while the main agent
+// waits on the person. Always allows: a failed record must not refuse the call.
 export const recordResumed: PreToolUseHandler = {
   name: "record-resumed",
   run: async (use, deps) => {
@@ -119,7 +119,7 @@ export const recordResumed: PreToolUseHandler = {
       const found = await findSessionState(use, deps);
       if (found === undefined) return ALLOW;
       const { run, state } = found;
-      const reasons = state.blockers.flatMap((b) => (b.reason === "approval" ? [] : [b.reason]));
+      const reasons = state.blockers.flatMap((b) => (isStepBlocker(b.reason) ? [] : [b.reason]));
       for (const reason of reasons) {
         const payload = { agent: use.agent, sessionId: use.sessionId, reason, tool: use.toolName };
         // Another call may have closed the blocker since the read above.

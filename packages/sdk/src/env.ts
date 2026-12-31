@@ -92,7 +92,7 @@ export const loadEnv = async (
 // A Slack run, or a web run with a yok user, gets its starter's GitHub env, read afresh so a token
 // connected mid-run is used. A Slack run no yok user started gets none. Any other run, a web run on
 // a local server included, keeps the server's own login.
-const runEnv = async (
+export const loadRunGitHubEnv = async (
   storage: IStorage,
   env: Readonly<Record<string, string>>,
   runId: string,
@@ -116,7 +116,7 @@ export const sessionEnv = async (
   home: string,
   shimDir: string,
 ): Promise<Record<string, string>> => ({
-  ...(await runEnv(storage, env, runId, home)),
+  ...(await loadRunGitHubEnv(storage, env, runId, home)),
   PATH: prependPath(shimDir, env.PATH ?? processEnv().PATH),
   YOK_RUN_ID: runId,
   YOK_HOME: home,

@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Notifier, runDirOf, type Samskara } from "@yok/sdk";
+import { ConfigSchema, type Notifier, runDirOf, type Samskara } from "@yok/sdk";
+import { createState } from "@yok/sdk/internal";
 import { noProjectConfig } from "../stage.ts";
+import { buildWaitingPayload } from "../trigger-wait.ts";
 import { checkSkips, compileWorkflow, readWorkflowFile, runStageDirs } from "./compile.ts";
 import { evaluateBoolean, type NodeResult, resolveValue, type Scope } from "./evaluate.ts";
 import { DEMO_STAGES, type DemoStage, writeStages } from "./test-stages.ts";
@@ -103,6 +105,90 @@ describe("compile", () => {
     expect((await compile(`envFile: /etc/x.env\n${workflow(script("a"))}`)).envFile).toBe(
       "/etc/x.env",
     );
+  });
+
+  const wait = (fields: string): string => workflow(`\n  - { id: merged, type: wait${fields} }`);
+
+  test.each([
+    ["a trigger", ", trigger: pull-request", { trigger: "pull-request", input: null }],
+    ["a duration", ", durationMs: 5, input: null", { durationMs: 5, input: null }],
+  ])("SC9001: a wait step with %s compiles", async (_name, fields, expected) => {
+    expect((await compile(wait(fields))).nodes).toMatchObject([{ type: "wait", ...expected }]);
+  });
+
+  test.each([
+    ["both a trigger and a duration", ", trigger: pull-request, durationMs: 5"],
+    ["neither a trigger nor a duration", ""],
+  ])(
+    "SC9001: a wait step with %s is refused, saying it needs one of them",
+    async (_name, fields) => {
+      const refused = await rejection(wait(fields));
+      expect(refused.code).toBe("schema");
+      expect(refused.message).toContain("wait needs durationMs or trigger, not both");
+    },
+  );
+
+  test.each([
+    ["the step's over the config's", ", checkEvery: 1m, waitAfterComment: 0s", "3m", 60_000, 0],
+    ["the config's over the default", "", "3m", 180_000, 300_000],
+    ["the default", "", undefined, 120_000, 300_000],
+  ])(
+    "SC9026: a waiting run uses %s setting",
+    async (_name, fields, checkEvery, checkEveryMs, waitAfterCommentMs) => {
+      const source = wait(`, trigger: pull-request${fields}`);
+      const [node] = (await compile(source)).nodes;
+      if (node?.type !== "wait") throw new Error("expected a wait step");
+      const config = ConfigSchema.parse({ version: 2, pullRequest: { checkEvery } });
+      const opened = {
+        nodeRunId: "nr-open",
+        nodeType: "agent" as const,
+        status: "completed" as const,
+        startedAt: "2026-12-27T09:00:00.000Z",
+        completedAt: "2026-12-27T09:00:00.000Z",
+        artifacts: [
+          { type: "pull-request" as const, name: "r", url: "https://github.com/o/r/pull/1" },
+        ],
+      };
+      writeFileSync(join(workflowDir, "workflow.yaml"), source);
+      const created = await createState({
+        runId: "r-1",
+        runDir: workflowDir,
+        version: "1.0.0",
+        eventHandlers: {},
+      });
+      const state = { ...created, nodeRuns: { open: opened } };
+
+      expect(buildWaitingPayload(node, state, config)).toEqual({
+        trigger: "pull-request",
+        checkEveryMs,
+        waitAfterCommentMs,
+      });
+    },
+  );
+
+  test("SC9026: a wait step keeps its settings as written, so its saved plan compiles again", async () => {
+    const fields = ", trigger: pull-request, checkEvery: 1m, waitAfterComment: 30m";
+    expect((await compile(wait(fields))).nodes).toMatchObject([
+      { checkEvery: "1m", waitAfterComment: "30m" },
+    ]);
+  });
+
+  test.each([
+    ["checkEvery: 30s", ", trigger: pull-request, checkEvery: 30s", "Must be at least 1m"],
+    [
+      "waitAfterComment: 31m",
+      ", trigger: pull-request, waitAfterComment: 31m",
+      "Must be at most 30m",
+    ],
+    [
+      "checkEvery beside durationMs",
+      ", durationMs: 5, checkEvery: 2m",
+      "checkEvery and waitAfterComment need trigger",
+    ],
+  ])("SC9026: a wait step with %s is refused", async (_name, fields, message) => {
+    const refused = await rejection(wait(fields));
+    expect(refused.code).toBe("schema");
+    expect(refused.message).toContain(message);
   });
 
   const includedChild = (name: string, settings: string): string => {
@@ -1384,6 +1470,7 @@ describe("the shipped quick workflow", () => {
       "qa-loop",
       "commit",
       "pr",
+      "merge-loop",
     ]);
     expect(plan.nodes.find((node) => node.id === "review-loop")).toMatchObject(REVIEW_LOOP);
   });
@@ -1399,7 +1486,7 @@ describe("the shipped task workflow", () => {
     return lane.nodes;
   };
 
-  test("SC2: task.yaml compiles to prep (baseline beside the plan group), review-loop.fix-round and publish holding commit and pr", async () => {
+  test("SC2: task.yaml compiles to prep (baseline beside the plan group), review-loop.fix-round and publish holding commit, pr and merge-loop", async () => {
     const plan = await compileWorkflow(TASK);
 
     expect(plan.nodes.map((node) => node.id)).toEqual([
@@ -1438,7 +1525,10 @@ describe("the shipped task workflow", () => {
       ],
     });
     const publish = plan.nodes.find((node) => node.id === "publish");
-    expect(publish).toMatchObject({ type: "group", nodes: [{ id: "commit" }, { id: "pr" }] });
+    expect(publish).toMatchObject({
+      type: "group",
+      nodes: [{ id: "commit" }, { id: "pr" }, { id: "merge-loop", type: "loop" }],
+    });
     expect(publish).not.toHaveProperty("when");
   });
 
@@ -1562,6 +1652,28 @@ describe("the shipped pr-fix workflow", () => {
       input: { pr: "{{ inputs.pr }}", prompt: "{{ inputs.prompt }}" },
     });
   });
+
+  test("SC9029: pr-fix hands resolve-merge-conflict and fix what it did before, and implement, which pushes, still always runs after resolve-conflicts", async () => {
+    const plan = await compileWorkflow(
+      join(import.meta.dir, "..", "..", "..", "..", "workflows", "pr-fix.yaml"),
+    );
+    const ids = plan.nodes.map((node) => node.id);
+
+    expect(plan.nodes.find((node) => node.id === "resolve-conflicts")).toMatchObject({
+      stage: { ref: "resolve-merge-conflict" },
+      input: {
+        workspace: "{{ nodes.create-workspace.output }}",
+        base: "{{ nodes.pr-triage.output.pr.base }}",
+        hasConflicts: "{{ nodes.pr-triage.output.hasConflicts }}",
+      },
+    });
+    const implement = plan.nodes.find((node) => node.id === "implement");
+    expect(implement).toMatchObject({ stage: { ref: "implement" } });
+    expect(implement).not.toHaveProperty("when");
+    expect(ids.indexOf("implement")).toBeGreaterThan(ids.indexOf("resolve-conflicts"));
+    expect(JSON.stringify(plan.nodes)).toContain('"source":"review"');
+    expect(JSON.stringify(plan.nodes)).toContain('"source":"qa"');
+  });
 });
 
 describe("the shipped workflows", () => {
@@ -1679,6 +1791,30 @@ describe("the shipped task workflow", () => {
     const learn =
       lane?.type === "group" ? lane.nodes.find((node) => node.id === "learn") : undefined;
     expect(learn).toMatchObject({ stage: "learn", mode: "subagent" });
+  });
+});
+
+describe("the merge loop", () => {
+  const ROOT = join(import.meta.dir, "..", "..", "..", "..");
+  const readMergeLoop = async (file: string) => {
+    const { nodes } = await readWorkflowFile(join(ROOT, file));
+    const publish = nodes.find((node) => node.id === "publish");
+    const siblings = publish?.type === "group" ? publish.nodes : nodes;
+    const loop = siblings.find((node) => node.id === "merge-loop");
+    if (loop?.type !== "loop") throw new Error(`${file} has no merge-loop`);
+    return loop;
+  };
+
+  test("SC9039: task and quick hold the loop the demo workflow tries out, with task's fix in a subagent", async () => {
+    const demo = await readMergeLoop("demo-workflows/merge-loop.yaml");
+    const quick = await readMergeLoop("workflows/quick.yaml");
+    const { input: _, ...withoutInput } = demo;
+    const inTask = JSON.parse(JSON.stringify(withoutInput), (_key, value) =>
+      value?.stage === "fix" ? { ...value, mode: "subagent" } : value,
+    );
+
+    expect(quick).toEqual(demo);
+    expect(await readMergeLoop("workflows/task.yaml")).toEqual(inTask);
   });
 });
 

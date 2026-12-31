@@ -17,12 +17,14 @@ import {
   builtInHandlers,
   findNodeRuns,
   findRunningLeaf,
+  findTriggerWait,
   isRunLive,
   isStillRunning,
   listArtifactsNewestFirst,
   NodeIteratedEvent,
   NodeStartedEvent,
   nodePath,
+  PullRequestUpdateSchema,
   readQuestionDeadline,
   resolvePolicies,
   type User,
@@ -39,6 +41,14 @@ export const RunStatusSchema = z.enum([
   "unreadable",
 ]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
+
+const isMarkedMerged = (nodeRuns: State["nodeRuns"]): boolean =>
+  Object.values(nodeRuns).some(({ nodeType, output, nodes }) => {
+    const update = nodeType === "wait" ? PullRequestUpdateSchema.safeParse(output).data : undefined;
+    return (
+      (update?.state === "merged" && update.setBy !== undefined) || isMarkedMerged(nodes ?? {})
+    );
+  });
 
 export type RunPullRequest = Readonly<{ repo: string; number: number; url: string }>;
 
@@ -79,6 +89,8 @@ export type RunSummary = Readonly<{
   pr: string | null;
   // one per repo, the newest first
   pullRequests: readonly RunPullRequest[];
+  // a person said its pull requests are merged, whatever GitHub shows
+  isMarkedMerged: boolean;
   // the repositories its workspace holds, by name; none before it has one
   repositories: readonly string[];
   // none before the run has a workspace, and for one that works in the project's own folder
@@ -88,7 +100,8 @@ export type RunSummary = Readonly<{
   result: string | null;
   // null for a run started through the API by something other than yok itself
   source: Exclude<NonNullable<WorkflowRun["source"]>, "api"> | null;
-  // the pass of the outermost loop the current step is in
+  // the path of the outermost loop the current step is in, such as "publish.merge-loop", and its pass
+  loop: string | null;
   round: number | null;
   // each policy's value and where it came from
   policies: SavedPolicies;
@@ -183,12 +196,19 @@ const linkTo = (url: string, name: string): readonly RunPullRequest[] => {
     : [{ repo: pullRequestRepo(url) ?? name, number: Number(number), url }];
 };
 
+// What PATTERN captures on the prompt's last such line: the GitHub Action adds its lines at the end.
+const readLastLine = (prompt: string, pattern: RegExp): string | undefined =>
+  [...prompt.matchAll(pattern)].at(-1)?.[1];
+
+const PULL_REQUEST_LINE = /^Pull request: (\S+)\s*$/gim;
+
 // The pull request a run was asked to work on, before a step names one: its pr input, or the line a
 // /yok comment adds to its prompt.
-const ASKED_LINE = /^Pull request: (https:\/\/\S+)$/m;
 const listAskedPullRequests = (inputs: WorkflowRun["inputs"]): readonly RunPullRequest[] => {
   const url =
-    typeof inputs.pr === "string" ? inputs.pr : ASKED_LINE.exec(promptOf(inputs) ?? "")?.[1];
+    typeof inputs.pr === "string"
+      ? inputs.pr
+      : readLastLine(promptOf(inputs) ?? "", PULL_REQUEST_LINE);
   return url === undefined || !isHttps(url) ? [] : linkTo(url, url);
 };
 
@@ -204,10 +224,14 @@ export const listPullRequestLinks = (state: State): readonly RunPullRequest[] =>
   return links.filter((link, at) => links.findIndex(({ repo }) => repo === link.repo) === at);
 };
 
-const findRound = (nodes: NodeRuns, [id, ...inside]: readonly string[]): number | null => {
-  const run = id === undefined ? undefined : nodes[id];
-  if (run === undefined) return null;
-  return run.nodeType === "loop" ? (run.iteration ?? null) : findRound(run.nodes ?? {}, inside);
+type LoopPlace = Pick<RunSummary, "loop" | "round">;
+const NO_LOOP: LoopPlace = { loop: null, round: null };
+
+const findLoop = (nodes: NodeRuns, path: readonly string[], depth = 1): LoopPlace => {
+  const run = nodes[path[depth - 1] ?? ""];
+  if (run === undefined) return NO_LOOP;
+  if (run.nodeType !== "loop") return findLoop(run.nodes ?? {}, path, depth + 1);
+  return { loop: path.slice(0, depth).join("."), round: run.iteration ?? null };
 };
 
 const UNLINKED: StartedBy = {
@@ -348,11 +372,12 @@ export const summarizeRun = (
     completedAt: null,
     pr: asked[0]?.url ?? null,
     pullRequests: asked,
+    isMarkedMerged: false,
     repositories: [],
     worktrees: [],
     result: null,
     source: run.source === undefined || run.source === "api" ? null : run.source,
-    round: null,
+    ...NO_LOOP,
     policies: run.policies ?? resolvePolicies({}),
     startedBy: resolveStartedBy(run, users),
   };
@@ -364,7 +389,9 @@ export const summarizeRun = (
     isFinished(state.nodeRuns, path.split(".")),
   ).length;
   const leaf = findRunningLeaf(state.nodeRuns);
-  const status = isRunLive(state.status) && agentAlive === false ? "gone" : state.status;
+  const isGone =
+    isRunLive(state.status) && agentAlive === false && findTriggerWait(state) === undefined;
+  const status = isGone ? "gone" : state.status;
   const blocker = status === "blocked" ? (state.blockers.at(-1) ?? null) : null;
   const stopped =
     state.status === "failed" || state.status === "cancelled"
@@ -390,13 +417,14 @@ export const summarizeRun = (
     completedAt: state.completedAt,
     pr: pullRequests[0]?.url ?? null,
     pullRequests,
+    isMarkedMerged: isMarkedMerged(state.nodeRuns),
     repositories: Object.keys(state.workspace.repositories),
     worktrees: listWorktrees(state, run.cwd),
     result:
       state.status === "completed"
         ? findLastSummary(state.nodeRuns)
         : findStopReason(state.nodeRuns, stopped),
-    round: current === null ? null : findRound(state.nodeRuns, current.split(".")),
+    ...(current === null ? NO_LOOP : findLoop(state.nodeRuns, current.split("."))),
     policies,
   };
 };

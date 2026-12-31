@@ -12,6 +12,7 @@ import {
   statusMark,
 } from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
+import type { SavedChange } from "./viewer.ts";
 
 // The run page's one comment card and the side panel that lists them all. viewer.html loads this file
 // as /assets/comment-card.js, and pr-page.js imports it from that address, so every tab runs one copy.
@@ -19,8 +20,12 @@ import type { ThreadsBody } from "./pull-request-routes.ts";
 export type Audience = "agent" | "team";
 type Entry = Comment["thread"][number];
 // A yok comment as GET /runs/:id/comments and the stream send it: each entry's markdown rendered.
+// saved: the change it asks for that nobody has started, or null
 export type ShownComment = Omit<PlacedComment, "thread"> &
-  Readonly<{ thread: readonly (Entry & Readonly<{ html: string }>)[] }>;
+  Readonly<{
+    saved: SavedChange | null;
+    thread: readonly (Entry & Readonly<{ html: string }>)[];
+  }>;
 type HostThread = ThreadsBody["threads"][number];
 type HostComment = ThreadsBody["comments"][number] | ThreadsBody["reviews"][number];
 
@@ -126,6 +131,7 @@ export type PanelView = Readonly<{
 const YOK_STATUS: Readonly<Record<Comment["status"], string>> = {
   sent: "Sending",
   delivered: "Waiting for a reply",
+  requested: "Change requested",
   answered: "Answered",
   changed: "Changed",
   declined: "Declined",
@@ -215,7 +221,7 @@ const post = async (url: string, body: unknown): Promise<PostResult> => {
     if (res.ok) return { ok: true, res };
     return { ok: false, error: (await res.text()) || `the server answered ${res.status}` };
   } catch {
-    return { ok: false, error: "the yok server did not answer; press Send again" };
+    return { ok: false, error: "the yok server did not answer; try again" };
   }
 };
 
@@ -254,6 +260,8 @@ export type ComposerParts = Readonly<{
   at: Readonly<{ left: number; top: number }>;
   // why the agent takes no comment now, or null
   refusal: string | null;
+  // what happens to a comment for the agent now, or null before the run is read
+  use: string | null;
   team: Readonly<{ placeholder: string; send: string }>;
   post: (audience: Audience, text: string) => Promise<Posted>;
   // the comment is stored and the box is gone
@@ -263,6 +271,12 @@ export type ComposerParts = Readonly<{
 }>;
 
 let closeOpenComposer: (() => void) | null = null;
+
+// Says in an open box what happens to a comment for the agent now, as the run moves on.
+export const showMessageUse = (use: string): void => {
+  const line = document.querySelector(`#${COMPOSER_ID} .message-use`);
+  if (line !== null) line.textContent = use;
+};
 
 export const isComposerOpen = (): boolean => closeOpenComposer !== null;
 // A box whose post is out stays, to show why the post failed.
@@ -305,11 +319,12 @@ export const openComposer = (parts: ComposerParts): void => {
     `The agent isn't taking comments: ${refusal?.split(": ").at(-1)}`,
   );
   off.id = "composerAgentOff";
+  const use = el("p", "message-use", parts.use ?? "");
   const form = el(
     "form",
     "composer",
     el("div", "composer-head", title, el("span", "hint", "To"), audiences),
-    ...(refusal === null ? [] : [off]),
+    ...(refusal === null ? [use] : [off]),
     ...(parts.quote === null ? [] : [quote]),
     text,
     error,
@@ -322,6 +337,7 @@ export const openComposer = (parts: ComposerParts): void => {
     const isForTeam = toTeam.checked;
     form.classList.toggle("to-team", isForTeam);
     form.classList.toggle("to-agent", !isForTeam);
+    use.hidden = isForTeam;
     text.placeholder = isForTeam ? parts.team.placeholder : "Ask or tell the agent…";
     send.textContent = isForTeam ? parts.team.send : "Send ⌘↵";
   };
@@ -420,6 +436,7 @@ const yokStatus = (c: ShownComment, waiting: string | null): CardThread["status"
   if (c.status === "sent" && waiting !== null) {
     return { key: "waiting", label: `Waiting: ${waiting}` };
   }
+  if (c.saved !== null) return { key: c.status, label: "Not started" };
   return { key: c.status, label: YOK_STATUS[c.status] };
 };
 
@@ -992,7 +1009,7 @@ const listAlike = (within: Element, node: Element): readonly HTMLElement[] =>
   );
 
 // Puts NODES in place of what WITHIN holds; a control that had the keyboard has it on the new one.
-const replaceKeepingFocus = (within: HTMLElement, nodes: readonly HTMLElement[]): void => {
+export const replaceKeepingFocus = (within: HTMLElement, nodes: readonly HTMLElement[]): void => {
   const held = document.activeElement;
   const at =
     held !== null && within.contains(held)

@@ -293,7 +293,7 @@ const waitingRow = (run) => {
   const { blocker } = run;
   const step = blocker.node ?? run.current;
   const place = [
-    ...(step === null ? [] : [nameStep(step, run.round)]),
+    ...(step === null ? [] : [nameStep(step, run.loop)]),
     describeSteps(run).toLowerCase(),
   ].filter((part) => part !== "").join(", ");
   const why = el("span", { className: "why" }, [statusMark("needs", BLOCKER_WORDS[blocker.reason]), span("meta", sinceNow(blocker.since))]);
@@ -313,7 +313,7 @@ const doing = (run, state) => {
   if (state === "starting") return "Setting up the session";
   if (state !== "paused") return describePosition(run);
   const pause = PAUSES[run.blocker.reason];
-  return run.current === null ? pause : `${pause} in ${nameStep(run.current, run.round)}`;
+  return run.current === null ? pause : `${pause} in ${nameStep(run.current, run.loop)}`;
 };
 
 const whoAndHow = (run) => {

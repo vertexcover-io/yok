@@ -13,7 +13,7 @@ import {
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
 import { createApi } from "./app.ts";
-import { claudeOver, fakeHost, seedRun, seedState } from "./fake-host.ts";
+import { claudeOver, fakeHost, fakePullRequests, seedRun, seedState } from "./fake-host.ts";
 import {
   becomes,
   DESIGN,
@@ -174,6 +174,7 @@ describe("sessions tab in a browser", () => {
       stopping: new AbortController().signal,
       now: () => new Date(),
       git: createGit(),
+      gitHost: async () => ({ ok: true, value: fakePullRequests([]) }),
       checkCheckout: async () => {
         throw new Error("unused");
       },

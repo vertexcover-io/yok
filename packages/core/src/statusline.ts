@@ -132,6 +132,7 @@ const blockedText = (blocker: Blocker): string => {
     return `API error, retrying at ${clockOf(blocker.details.resumeAt)}`;
   if (blocker.reason === "approval")
     return `approve ${blocker.details.file.slice("artifacts/".length)}`;
+  if (blocker.reason === "trigger") return "Waiting for merge";
   return blocker.reason === "stuck" ? "stuck" : "agent error";
 };
 

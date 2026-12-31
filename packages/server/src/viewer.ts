@@ -25,7 +25,7 @@ import type {
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
+import { emitRunEvent, NonEmptyStringSchema, runDirOf } from "@yok/sdk";
 import {
   appendRunEventIf,
   type Comment,
@@ -36,8 +36,10 @@ import {
   commentResolvedEvent,
   commentsAddedEvent,
   findQuestion,
+  findTriggerWait,
   type ISessionStore,
   listApprovals,
+  SAVED_REPLY,
   type SessionDetail,
   type StoredDraft,
   workflowSessions,
@@ -48,7 +50,7 @@ import * as z from "zod";
 import { listActivity, listActors, listJustAnswered } from "./activity.ts";
 import type { Vars } from "./api.ts";
 import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
-import { findAfterRunRefusal } from "./chat.ts";
+import { describeSavedChange, findAfterRunRefusal } from "./chat.ts";
 import {
   type ArtifactWords,
   type PlacedComment,
@@ -98,6 +100,7 @@ import {
 import { renderPage } from "./page-frame.ts";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
+import { buildRequestId, listSavedRequestIds } from "./pr-watch.ts";
 import { publicOrigin } from "./protocol.ts";
 import RUNS_HTML from "./runs.html" with { type: "text" };
 import VIEWER_HTML from "./viewer.html" with { type: "text" };
@@ -497,17 +500,11 @@ const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   return c.json(entry);
 };
 
-const INTERACTION_OFF =
-  "this run takes no agent comments while it is going: its interaction policy is off";
-
 // Why an agent comment is refused now, or null; a team comment reaches no agent and is never
-// refused. While the run goes it waits on the interaction policy; after the run, on whether its
-// questions can be asked. The run row keeps the policies the run launched with, so a missing or
-// unreadable state cannot open an unattended run; the state covers runs saved before policies.
-const findAskRefusal = (page: ReadyRun, state: State | null): string | null => {
-  if (hasRunEnded(state)) return findAfterRunRefusal(page.run);
-  return readPolicies(page.run.policies ?? state?.policies).interaction ? null : INTERACTION_OFF;
-};
+// refused. A run that has not ended takes every one, whatever its interaction policy says: that
+// only stops the agent from asking.
+const findAskRefusal = (page: ReadyRun, state: State | null): string | null =>
+  hasRunEnded(state) ? findAfterRunRefusal(page.run) : null;
 
 const ALREADY_ANSWERED = "This question was already answered.";
 
@@ -563,6 +560,8 @@ const placeDrafts = async (
 const BatchSchema = z.strictObject({ comments: z.array(CommentDraftSchema).min(1).max(50) });
 const FollowUpSchema = z.strictObject({ text: z.string().trim().min(1) });
 const ResolveSchema = z.strictObject({ resolved: z.boolean() });
+// the ids the page listed when Start was pressed, so a change added since is not started unseen
+const StartSchema = z.strictObject({ requests: z.array(NonEmptyStringSchema).min(1) });
 // one answer for each question of the call, in its order
 const AnswersSchema = z.strictObject({ answers: z.array(z.string().trim().min(1)).min(1) });
 const OpenSchema = z.strictObject({
@@ -604,8 +603,13 @@ type FilesBody = Readonly<{
 // askRefusal: why the run takes no agent comment now, or null; the page shows it on Ask agent
 // you: the caller's user id, or null with no sign-in; people: the name of each comment's author, and
 // of each person the activity tells of
+// saved: the change the comment asks for while nobody has started it, or null
+type ListedComment = PlacedComment & Readonly<{ saved: SavedChange | null }>;
+// request: the id Start takes; words: what the list calls it; isAnswered: whether the last reply says
+// more than that it is saved
+export type SavedChange = Readonly<{ request: string; words: string; isAnswered: boolean }>;
 type CommentsBody = Readonly<{
-  comments: readonly PlacedComment[];
+  comments: readonly ListedComment[];
   delivery: unknown;
   askRefusal: string | null;
   you: string | null;
@@ -666,8 +670,15 @@ const commentsBody = async (
     readStateOrNull(deps.storage, page.run.id),
   ]);
   const read = (path: string) => readWords(page, path);
+  const placed = await placeComments({ ...deps, readWords: read }, page, comments);
+  const saved = listSavedRequestIds(comments, events);
   return {
-    comments: await placeComments({ ...deps, readWords: read }, page, comments),
+    comments: placed.map((comment) => {
+      const request = buildRequestId(comment);
+      const words = describeSavedChange(comment.thread);
+      const isAnswered = comment.thread.at(-1)?.text !== SAVED_REPLY;
+      return { ...comment, saved: saved.has(request) ? { request, words, isAnswered } : null };
+    }),
     delivery: lastDelivery(page.run.id) ?? null,
     askRefusal: findAskRefusal(page, state),
     you,
@@ -1041,6 +1052,41 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       );
       if (toAgent) void scheduleDelivery(id, deps);
       return c.json({ comment: replied.value });
+    })
+    .post("/runs/:id/changes/start", async (c) => {
+      const page = await requireReadyRun(c, deps);
+      if (page instanceof Response) return page;
+      const body = StartSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) return c.text("invalid start", 400);
+      const { requests } = body.data;
+      const { id, cwd } = page.run;
+      return inRunQueue(id, async () => {
+        const [comments, events] = await Promise.all([
+          deps.storage.comments.list(id),
+          deps.storage.runs.readEvents(id),
+        ]);
+        const saved = listSavedRequestIds(comments, events);
+        if (requests.some((request) => !saved.has(request))) {
+          return c.text("The list changed. Check it, then press Start again.", 409);
+        }
+        const userId = c.get("caller")?.userId;
+        const stored = await appendRunEventIf(
+          deps.storage,
+          { id, cwd, name: basename(page.runDir) },
+          {
+            type: "artifact.comment.started",
+            source: "viewer",
+            payload: { requests, ...(userId === undefined ? {} : { userId }) },
+          },
+          (state) => state !== null && findTriggerWait(state) !== undefined,
+        );
+        if (stored.ok) return c.json({ started: requests }, 201);
+        if (stored.error === "condition-failed") {
+          return c.text("The agent is working. You can start these when it is done.", 409);
+        }
+        deps.log.error({ runId: id, error: stored.error }, "a start was not stored");
+        return c.text("the changes were not started; the server log has the reason", 500);
+      });
     })
     .post("/runs/:id/comments/:cid/resolve", async (c) => {
       const page = await requireReadyRun(c, deps);
