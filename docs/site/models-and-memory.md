@@ -55,6 +55,14 @@ In the `task` workflow, for example, yok compacts after planning. The agent star
 
 `prompt` says what to keep. A `new` step takes no `prompt`, because nothing is kept.
 
+### When the context is full
+
+One long step can still fill Claude's context. Claude then compacts the conversation by itself, on some models well before the context is full, and carries on with the same step. yok turns this on for every run, even if you turned auto-compact off in your own Claude settings. Your settings file does not change, and neither do the Claude sessions you start yourself, `yok claude` included.
+
+Claude may also compact a large conversation that has been idle for about an hour, such as a run that waits for your approval. To stop that, set `idleCompaction` to `false` in your own Claude settings.
+
+If `DISABLE_AUTO_COMPACT` or `DISABLE_COMPACT` is set, in the run's environment or under `env` in your Claude settings file, Claude does not compact by itself. The run then stops when its context is full, and yok cannot tell you.
+
 With Claude Code, the bottom line of [the agent's terminal](./follow-your-runs.md#inside-the-agent) shows how full the memory is. To see what a run cost, open **Sessions** on its page.
 
 ## What each agent can do
