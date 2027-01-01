@@ -18,7 +18,13 @@ import {
 } from "@yok/sdk";
 import { processEnv } from "@yok/sdk/internal";
 import * as z from "zod";
-import { parseStdin, preToolUseReply, runNoReplyHook, stopReply } from "../hooks/common.ts";
+import {
+  parseStdin,
+  preToolUseReply,
+  runNoReplyHook,
+  runSessionStartHook,
+  stopReply,
+} from "../hooks/common.ts";
 import { answerWait } from "../hooks/permission-request.ts";
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import {
@@ -193,7 +199,7 @@ const claudeSessionStart = (
   handler: SessionStartHandler,
 ): Promise<string> => {
   const inbox = processEnv().CLAUDE_CODE_MESSAGING_SOCKET;
-  return runNoReplyHook({
+  return runSessionStartHook({
     stdin,
     deps,
     handler,

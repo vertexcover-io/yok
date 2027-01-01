@@ -164,24 +164,29 @@ describe("the extension in a yok run", () => {
   type Handler = (event: object, ctx: object) => unknown;
 
   // The extension as `yok run` loads it, with a stand-in `yok` that keeps each hook call it gets.
-  const load = async () => {
+  const load = async (reply = "") => {
     const log = join(mkdtempSync(join(tmpdir(), "yok-hooks-")), "calls");
-    process.env.YOK_ORCHESTRATE_ARGV = JSON.stringify(["/bin/sh", "-c", 'cat >> "$0"; echo >> "$0"', log]);
+    process.env.YOK_ORCHESTRATE_ARGV = JSON.stringify([
+      ...["/bin/sh", "-c", 'cat >> "$0"; echo >> "$0"; case "$*" in *remind-progress*) printf %s "$YOK_TEST_REPLY";; esac', log],
+    ]);
+    process.env.YOK_TEST_REPLY = reply;
     process.env.YOK_RUN_ID = "r-1";
     const { default: extension } = await import(`./yok-extension.ts?${log}`);
     const handlers = new Map<string, Handler>();
     const submitted: string[] = [];
+    const told: unknown[] = [];
     extension({
       on: (event: string, handler: Handler) => handlers.set(event, handler),
       sendUserMessage: (text: string) => submitted.push(text),
+      sendMessage: (message: unknown) => told.push(message),
     });
     const ctx = { isIdle: () => true, sessionManager: { getSessionId: () => "s1" } };
     const emit = (type: string, event: object) => handlers.get(type)?.({ type, ...event }, ctx);
     const readHooks = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    return { emit, submitted, readHooks };
+    return { emit, submitted, told, readHooks };
   };
 
-  const ENV = ["YOK_ORCHESTRATE_ARGV", "YOK_RUN_ID"] as const;
+  const ENV = ["YOK_ORCHESTRATE_ARGV", "YOK_RUN_ID", "YOK_TEST_REPLY"] as const;
   const outside = ENV.map((name) => [name, process.env[name]] as const);
   afterEach(() => {
     for (const [name, value] of outside) {
@@ -213,6 +218,24 @@ describe("the extension in a yok run", () => {
       await Bun.sleep(50);
       expect(submitted).toEqual(["Stop\n\nUse green", "Thanks"]);
       emit("session_shutdown", {});
+    },
+  );
+
+  // only a typed /compact also runs link-session, which ends a context step
+  test.each([
+    ["manual", 2],
+    ["threshold", 1],
+    ["overflow", 1],
+  ])(
+    "after a %s compaction pi is told the rule on reporting progress, as a message that starts no turn, with %i hook calls",
+    async (reason, calls) => {
+      const { emit, told, submitted, readHooks } = await load('{"context":"Report progress"}');
+
+      emit("session_compact", { reason });
+
+      expect(readHooks()).toHaveLength(calls);
+      expect(told).toEqual([{ customType: "yok", content: "Report progress", display: true }]);
+      expect(submitted).toEqual([]);
     },
   );
 

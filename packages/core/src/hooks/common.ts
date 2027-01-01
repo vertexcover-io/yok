@@ -8,6 +8,7 @@ import {
   type Result,
   type RunRef,
   type RunSession,
+  type SessionStartInput,
   type State,
   type ToolVerdict,
 } from "@yok/sdk";
@@ -151,31 +152,54 @@ export const parseStdin = <T>(stdin: string, schema: z.ZodType<T>): Result<T> =>
 export const stopReply = (reply: HookReply): string =>
   reply.kind === "allow" ? "" : `${JSON.stringify({ decision: "block", reason: reply.message })}\n`;
 
-type NoReplyHook<AgentInput, HandlerInput> = Readonly<{
+type HandlerHook<AgentInput, HandlerInput, Reply> = Readonly<{
   stdin: string;
   deps: HookDeps;
   // the hook's name in log lines
   event: string;
   schema: z.ZodType<AgentInput>;
   toHandlerInput: (parsed: AgentInput) => HandlerInput;
-  handler: Readonly<{ name: string; run: (input: HandlerInput, deps: HookDeps) => Promise<void> }>;
+  handler: Readonly<{
+    name: string;
+    run: (input: HandlerInput, deps: HookDeps) => Promise<Reply>;
+  }>;
 }>;
 
-// For hooks that send the agent no reply (SessionStart, StopFailure). Bad input or a failing handler
-// is only logged: a hook that throws could break the session.
-export const runNoReplyHook = async <AgentInput, HandlerInput>(
-  hook: NoReplyHook<AgentInput, HandlerInput>,
-): Promise<string> => {
+// Bad input or a failing handler is only logged: a hook that throws could break the session.
+const runHandler = async <AgentInput, HandlerInput, Reply>(
+  hook: HandlerHook<AgentInput, HandlerInput, Reply>,
+): Promise<Reply | undefined> => {
   const { deps, event, handler } = hook;
   const parsed = parseStdin(hook.stdin, hook.schema);
   if (!parsed.ok) {
     deps.log.warn({ error: parsed.error }, `${event} ignored: hook input not understood`);
-    return "";
+    return undefined;
   }
-  await handler.run(hook.toHandlerInput(parsed.value), deps).catch((error: unknown) => {
+  try {
+    return await handler.run(hook.toHandlerInput(parsed.value), deps);
+  } catch (error) {
     deps.log.error({ err: error }, `${event}: ${handler.name} failed`);
-  });
+    return undefined;
+  }
+};
+
+// For hooks that send the agent no reply, such as StopFailure.
+export const runNoReplyHook = async <AgentInput, HandlerInput>(
+  hook: HandlerHook<AgentInput, HandlerInput, void>,
+): Promise<string> => {
+  await runHandler(hook);
   return "";
+};
+
+// Prints what the handler adds to the session's context. Claude and Codex read the same shape.
+export const runSessionStartHook = async <AgentInput>(
+  hook: HandlerHook<AgentInput, SessionStartInput, string | undefined>,
+  toReply = (context: string): object => ({
+    hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context },
+  }),
+): Promise<string> => {
+  const context = await runHandler(hook);
+  return context === undefined ? "" : `${JSON.stringify(toReply(context))}\n`;
 };
 
 // The agent runs its own permission prompt on empty output, so a call is never answered "allow".

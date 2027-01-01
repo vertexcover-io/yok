@@ -99,10 +99,11 @@ export type SessionStartInput = Readonly<{
   inbox?: string;
 }>;
 
-// One rule for a session starting, shared by every agent: it sees only the parsed input.
+// One rule for a session starting, shared by every agent: it sees only the parsed input. What it
+// returns is added to the agent's context.
 export type SessionStartHandler = Readonly<{
   name: string;
-  run: (input: SessionStartInput, deps: HookDeps) => Promise<void>;
+  run: (input: SessionStartInput, deps: HookDeps) => Promise<string | undefined>;
 }>;
 
 export type StopFailureInput = Readonly<{

@@ -14,7 +14,7 @@ import {
   type TranscriptEntry,
 } from "@yok/sdk";
 import * as z from "zod";
-import { parseStdin, preToolUseReply, runNoReplyHook, stopReply } from "../hooks/common.ts";
+import { parseStdin, preToolUseReply, runSessionStartHook, stopReply } from "../hooks/common.ts";
 import { questionGuard, recordGuard, recordResumed, runPreToolUse } from "../hooks/pre-tool-use.ts";
 import { sessionStartHandlers } from "../hooks/session-start.ts";
 import { continueWorkflow, offerLearn, runStop } from "../hooks/stop.ts";
@@ -106,7 +106,7 @@ const codexSessionStart = (
   deps: HookDeps,
   handler: SessionStartHandler,
 ): Promise<string> =>
-  runNoReplyHook({
+  runSessionStartHook({
     stdin,
     deps,
     handler,

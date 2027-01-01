@@ -62,6 +62,17 @@ const parseBlock = (out: HookOut): BlockReply | undefined => {
   return undefined;
 };
 
+// What the session-start hook adds to the agent's context: `{"context":"…"}`, or nothing.
+const parseContext = (out: HookOut): string | undefined => {
+  if (!out.stdout) return undefined;
+  try {
+    const context = JSON.parse(out.stdout.trim())?.context;
+    return typeof context === "string" ? context : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 // --- transcript: pi's session entries mapped to yok's TranscriptEntry --------------------------
 
 type TextBlock = { type: "text"; text?: unknown };
@@ -279,10 +290,16 @@ export default function (pi: ExtensionAPI) {
   // A compaction completes in place, so its success is reported as the SessionStart source
   // "compact", which is how completeContextOnSessionStart knows a context node's compact is done.
   // Only a typed /compact is a context node's; pi's own threshold or overflow compactions are not.
+  // The reminder follows every kind.
   pi.on("session_compact", (event, ctx) => {
-    if (!inYokRun || event.reason !== "manual") return;
-    inbox?.release();
-    runHook("session-start", "link-session", { session_id: sessionIdOf(ctx), source: "compact" });
+    if (!inYokRun) return;
+    const input = { session_id: sessionIdOf(ctx), source: "compact" };
+    if (event.reason === "manual") {
+      inbox?.release();
+      runHook("session-start", "link-session", input);
+    }
+    const reminder = parseContext(runHook("session-start", "remind-progress", input));
+    if (reminder !== undefined) pi.sendMessage({ customType: "yok", content: reminder, display: true });
   });
 
   // A compact that could not happen (e.g. "Nothing to compact") completes the node as not applied,
