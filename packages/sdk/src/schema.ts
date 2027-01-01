@@ -150,7 +150,8 @@ export const artifacts = sqliteTable(
     runId: text("run_id")
       .notNull()
       .references(() => runs.id, { onDelete: "cascade" }),
-    // the step that produced it; all three null on the row a file's first comment made
+    // the step that produced it; all three null on the row a file's first comment made. A file's
+    // draft has no name: the step gives one as it hands the file over
     nodeRunId: text("node_run_id"),
     type: text("type"),
     name: text("name"),
@@ -163,6 +164,9 @@ export const artifacts = sqliteTable(
     metadata: json("metadata"),
     // the run page folds it away; false also on the row a comment made, which the page never lists
     internal: integer("internal", { mode: "boolean" }).notNull().default(false),
+    // draft from when a step registers the file until the step hands it over; null on the row a
+    // comment made
+    status: text("status", { enum: ["draft", "final"] }),
     createdAt: createdAt(),
   },
   (t) => [

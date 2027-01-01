@@ -78,6 +78,13 @@
       "when": 1798490000000,
       "tag": "0010_artifact_internal",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798783297297,
+      "tag": "0011_artifact_status",
+      "breakpoints": true
     }
   ]
 }

@@ -44,6 +44,8 @@ export const isNormalizedRelativePath = (value: string): boolean =>
   !/^[A-Za-z]:/.test(value) &&
   !value.includes("\\") &&
   value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+// Whether a path names a group of files: a * in its last part and in no folder's.
+export const isGroupPattern = (value: string): boolean => /^[^*]*\*[^/]*$/.test(value);
 const RunPathSchema = NonEmptyStringSchema.refine(
   isNormalizedRelativePath,
   "Expected a normalized path relative to the run folder",
@@ -62,12 +64,15 @@ export const FileArtifactSchema = z.strictObject({
   path: ArtifactPathSchema,
   internal: z.literal(true).exactOptional(),
 });
-// The files of one folder a stage's SKILL.md named as a group, such as every screenshot. Only yok
-// adds one, as the stage ends; a * stands for any part of a file's name.
+// The files of one folder shown as a group, such as every screenshot: named in a stage's SKILL.md, or
+// by the agent with `artifact add`. Its * stands for any part of a file's name, never of a folder's.
 export const FilesArtifactSchema = z.strictObject({
   type: z.literal("files"),
   name: NonEmptyStringSchema,
-  files: ArtifactPathSchema,
+  files: ArtifactPathSchema.refine(
+    isGroupPattern,
+    "files must have a * in its file name, such as artifacts/phases/*",
+  ),
   internal: z.literal(true).exactOptional(),
 });
 // A link to something outside the run, such as a pull request.
@@ -80,6 +85,22 @@ export const ArtifactRefSchema = z.union([
   LinkArtifactSchema,
   FilesArtifactSchema,
 ]);
+
+export const SingleFileTypeSchema = SlugSchema.refine(
+  (type) => type !== "files",
+  "the type files marks a group of files: give a group a name and files instead",
+);
+
+// A file, or a folder's files as a group, that a step is writing and has not handed over yet. Its
+// step names a file only as it hands it over.
+export const DraftFileSchema = FileArtifactSchema.omit({ name: true }).extend({
+  type: SingleFileTypeSchema,
+  path: ArtifactPathSchema.refine(
+    (path) => !path.includes("*"),
+    "path names one file, with no *: give a group of files a name and files instead",
+  ),
+});
+export const DraftArtifactSchema = z.union([DraftFileSchema, FilesArtifactSchema]);
 
 export const TokenUsageSchema = z.strictObject({
   input: z.int().nonnegative(),
@@ -520,6 +541,7 @@ export type ArtifactRef = z.infer<typeof ArtifactRefSchema>;
 export type FileArtifact = z.infer<typeof FileArtifactSchema>;
 export type LinkArtifact = z.infer<typeof LinkArtifactSchema>;
 export type FilesArtifact = z.infer<typeof FilesArtifactSchema>;
+export type DraftArtifact = z.infer<typeof DraftArtifactSchema>;
 export type Layout = z.infer<typeof LayoutSchema>;
 export type SkipOutput = z.infer<typeof SkipOutputSchema>;
 

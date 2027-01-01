@@ -9,6 +9,7 @@ import {
   type Result,
   type State,
 } from "../contracts.ts";
+import { ArtifactRegisteredEvent } from "../events.ts";
 import { pullRequestRepo } from "../git.ts";
 import {
   type RunDraft,
@@ -258,9 +259,66 @@ const toArtifactRows = (runId: string, state: State | null, createdAt: string) =
       url: "url" in artifact ? artifact.url : null,
       metadata: getPRMetadata(artifact),
       internal: "internal" in artifact && artifact.internal === true,
+      status: "final" as const,
       createdAt,
     })),
   );
+
+// A draft row for each file or group a step registered, unless the step has one for that path.
+const addDrafts = (db: Db, event: Event): void => {
+  if (event.type !== "artifact.registered") return;
+  const { nodeRunId, payload } = ArtifactRegisteredEvent.parse(event);
+  for (const draft of payload.artifacts) {
+    const path = "files" in draft ? draft.files : draft.path;
+    const stored = db
+      .select({ id: tables.artifacts.id })
+      .from(tables.artifacts)
+      .where(
+        and(
+          eq(tables.artifacts.runId, event.runId),
+          eq(tables.artifacts.nodeRunId, nodeRunId),
+          eq(tables.artifacts.path, path),
+        ),
+      )
+      .get();
+    if (stored !== undefined) continue;
+    const row = {
+      id: newArtifactId(),
+      runId: event.runId,
+      nodeRunId,
+      type: draft.type,
+      name: "files" in draft ? draft.name : null,
+      path,
+      internal: draft.internal === true,
+      status: "draft" as const,
+      createdAt: event.ts,
+    };
+    db.insert(tables.artifacts).values(row).onConflictDoNothing().run();
+  }
+};
+
+// A completed step's drafts become final in place, so the comments on them stay: each file it
+// handed over, under the type and name it gave, and every group. A file it left out stays a draft.
+const finalizeDrafts = (db: Db, event: Event, handed: ReturnType<typeof toArtifactRows>): void => {
+  const { runId, nodeRunId } = event;
+  if (event.type !== "workflow.node.completed" || nodeRunId === undefined) return;
+  const isDraftOfStep = and(
+    eq(tables.artifacts.runId, runId),
+    eq(tables.artifacts.nodeRunId, nodeRunId),
+    eq(tables.artifacts.status, "draft"),
+  );
+  for (const { type, name, path, internal } of handed.filter((r) => r.nodeRunId === nodeRunId)) {
+    if (path === null) continue;
+    db.update(tables.artifacts)
+      .set({ type, name, status: "final", ...(internal ? { internal } : {}) })
+      .where(and(isDraftOfStep, eq(tables.artifacts.path, path)))
+      .run();
+  }
+  db.update(tables.artifacts)
+    .set({ status: "final" })
+    .where(and(isDraftOfStep, eq(tables.artifacts.type, "files")))
+    .run();
+};
 
 // Once a row is made, artifact.updated is the one writer of its metadata, and replaces it whole.
 // An event that names no row of its run throws, so the transaction stores neither.
@@ -300,7 +358,9 @@ const appendIn = (db: Db, runId: string, { event, state, expectedSeq }: AppendIn
       .set(state === null ? { lastEventSeq: event.seq } : { lastEventSeq: event.seq, state })
       .where(eq(tables.runs.id, runId))
       .run();
+    addDrafts(tx, event);
     const artifacts = toArtifactRows(runId, state, event.ts);
+    finalizeDrafts(tx, event, artifacts);
     if (artifacts.length > 0) {
       tx.insert(tables.artifacts).values(artifacts).onConflictDoNothing().run();
     }

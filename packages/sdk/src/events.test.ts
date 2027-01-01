@@ -2057,6 +2057,46 @@ describe("artifact.updated", () => {
   });
 });
 
+describe("artifact.registered", () => {
+  const registered = (artifact: JsonValue) => ({
+    type: "artifact.registered",
+    source: "orchestrate",
+    nodeId: "design",
+    nodeRunId: "design-1",
+    payload: { artifacts: [artifact] },
+  });
+
+  test("a file and a group are stored with their node run and change no state", async () => {
+    const { run, storage } = await storedRun(seed);
+    const file = { type: "design", path: "artifacts/design.md", internal: true };
+    const group = { type: "files", name: "Shots", files: "artifacts/shots/*" };
+
+    for (const artifact of [file, group]) {
+      expect((await appendRunEvent(storage, run, registered(artifact))).ok).toBe(true);
+    }
+
+    const events = await storage.runs.readEvents(run.id);
+    expect(events.map(({ nodeRunId, payload }) => [nodeRunId, payload])).toEqual([
+      ["design-1", { artifacts: [file] }],
+      ["design-1", { artifacts: [group] }],
+    ]);
+    expect(await storage.runs.readState(run.id)).toEqual({ ...seed, lastEventSeq: 2 });
+  });
+
+  test.each<Readonly<{ name: string; artifact: JsonValue }>>([
+    { name: "a name on a single file", artifact: { type: "a", name: "a", path: "artifacts/a.md" } },
+    { name: "a * in a single file", artifact: { type: "a", path: "artifacts/a-*.md" } },
+    { name: "a single file of type files", artifact: { type: "files", path: "artifacts/a.md" } },
+    { name: "a path outside artifacts/", artifact: { type: "a", path: "state.json" } },
+  ])("$name is refused, and nothing is stored", async ({ artifact }) => {
+    const { run, storage } = await storedRun(seed);
+
+    expect((await appendRunEvent(storage, run, registered(artifact))).ok).toBe(false);
+
+    expect(await storage.runs.readEvents(run.id)).toEqual([]);
+  });
+});
+
 describe("comment delivery events", () => {
   test("SC9504 case delivered: artifact.comment.delivered builds with and without sessions", () => {
     const delivered = (payload: Record<string, JsonValue>) =>
