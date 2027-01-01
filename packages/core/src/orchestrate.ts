@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Command, Option } from "@commander-js/extra-typings";
 import {
@@ -6,6 +7,7 @@ import {
   type AgentType,
   AgentTypeSchema,
   type ArtifactRef,
+  type ArtifactRow,
   answerComment,
   checkoutPullRequest,
   createGit,
@@ -40,9 +42,13 @@ import {
   AgentStatusSchema,
   callMode,
   commentRepliedEvent,
+  type DraftArtifact,
+  DraftFileSchema,
   devPluginDir,
+  FilesArtifactSchema,
   findSavedComments,
   type ISessionStore,
+  isGroupPattern,
   isOpen,
   messageText,
   openSessionStoreReadOnly,
@@ -83,6 +89,7 @@ import {
   nextStep,
   notifyThreadFromEnv,
   readStateKey,
+  registerArtifact,
   reportProgress,
   requestApproval,
   retryFailedSteps,
@@ -99,6 +106,7 @@ import {
 } from "./stage.ts";
 import { renderStatusline, toTmuxStyles } from "./statusline.ts";
 import { findProjectWorkflows, listWorkflows, runStageDirs } from "./workflow/compile.ts";
+import { listMatchingFiles, pickWrittenRow } from "./workflow/done.ts";
 import { WorkflowCompileErrorSchema, WorkflowError } from "./workflow/types.ts";
 
 const RUN_HELP = "spec name of the run, as given to init (default: $YOK_RUN_ID)";
@@ -384,6 +392,60 @@ const progressCommand = () =>
         printResult(await reportProgress(storage(), run.value, nodeRunId, text));
       }),
     );
+
+type DraftFlags = Readonly<{
+  type?: string;
+  path?: string;
+  name?: string;
+  files?: string;
+  internal?: true;
+}>;
+
+const parseDraft = ({ type, path, name, files, internal }: DraftFlags): Result<DraftArtifact> => {
+  const hasFile = type !== undefined && path !== undefined;
+  const hasGroup = name !== undefined && files !== undefined;
+  const given = [type, path, name, files].filter((flag) => flag !== undefined).length;
+  if (given !== 2 || hasFile === hasGroup) {
+    return {
+      ok: false,
+      error: "pass --type and --path for one file, or --name and --files for a group of files",
+    };
+  }
+  const mark = internal === undefined ? {} : { internal };
+  const parsed = hasFile
+    ? DraftFileSchema.safeParse({ type, path, ...mark })
+    : FilesArtifactSchema.safeParse({ type: "files", name, files, ...mark });
+  if (parsed.success) return { ok: true, value: parsed.data };
+  return { ok: false, error: parsed.error.issues.map(({ message }) => message).join("; ") };
+};
+
+const artifactCommand = () => {
+  const artifact = new Command("artifact").description("The files a running node is writing");
+  artifact
+    .command("add")
+    .description(
+      "List a file, or a group of files, on the run's page as a draft; it need not exist yet",
+    )
+    .argument("<nodeRunId>", "node run id from next")
+    .option("--type <type>", "what the file is, as done will name it, such as review")
+    .option("--path <path>", "the file, such as artifacts/review-2.md")
+    .option("--name <name>", "the group's name on the page, such as Screenshots")
+    .option("--files <pattern>", "the group's files, such as 'artifacts/shots/*'")
+    .option("--internal", "put it under Internal files")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (nodeRunId, opts) =>
+      runWorkflowCommand(async () => {
+        if (nodeRunId === "") return fail(EMPTY_NODE_RUN_ID);
+        const draft = parseDraft(opts);
+        if (!draft.ok) return fail(draft.error);
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await registerArtifact(storage(), run.value, nodeRunId, draft.value));
+      }),
+    );
+  return artifact;
+};
 
 const allowQuestionCommand = () =>
   new Command("allow-question")
@@ -1015,6 +1077,35 @@ const commentsCommand = () => {
 
 const NO_SESSIONS = "no sessions recorded";
 
+// When a file, or the newest file of a group, was last written, in ms; null when there is none.
+const readWrittenAt = async (runDir: string, path: string): Promise<number | null> => {
+  const files = isGroupPattern(path) ? await listMatchingFiles(runDir, path) : [path];
+  const found = await Promise.all(files.map((file) => stat(join(runDir, file)).catch(() => null)));
+  const times = found.flatMap((info) => (info?.isFile() ? [info.mtimeMs] : []));
+  return times.length === 0 ? null : Math.max(...times);
+};
+
+// Every link, and the one row that stands for each file or group: the row the run page shows it by. A
+// file handed over and deleted since stays; a draft nobody wrote and an empty group do not.
+const pickHistoryRows = async (
+  runDir: string,
+  rows: readonly ArtifactRow[],
+): Promise<readonly ArtifactRow[]> => {
+  const picked = await Promise.all(
+    [...Map.groupBy(rows, ({ id, path }) => path ?? id).values()].map(async (ofPath) => {
+      const path = ofPath[0]?.path ?? null;
+      if (path === null) return ofPath;
+      const writtenAt = await readWrittenAt(runDir, path);
+      if (writtenAt === null) {
+        return isGroupPattern(path) ? [] : ofPath.filter((r) => r.status !== "draft").slice(-1);
+      }
+      const row = pickWrittenRow(ofPath, writtenAt);
+      return row === undefined ? [] : [row];
+    }),
+  );
+  return picked.flat();
+};
+
 // What a chat reads first: what the run was asked, the sessions that worked on it and the chats
 // since, where its code is, and where each artifact lies on disk.
 const showHistory = async (run: RunRef) => {
@@ -1030,7 +1121,7 @@ const showHistory = async (run: RunRef) => {
     inputs: found?.inputs ?? {},
     sessions,
     folder: state?.workspace.path ?? run.cwd,
-    artifacts: artifacts.map((row) => ({
+    artifacts: (await pickHistoryRows(runDir, artifacts)).map((row) => ({
       type: row.type,
       name: row.name,
       ...(row.path === null ? { url: row.url } : { path: join(runDir, row.path) }),
@@ -1344,6 +1435,7 @@ export const orchestrateCommand = () =>
     .addCommand(approveCommand())
     .addCommand(allowQuestionCommand())
     .addCommand(progressCommand())
+    .addCommand(artifactCommand())
     .addCommand(nodeCommand())
     .addCommand(skillCommand())
     .addCommand(scriptCommand())

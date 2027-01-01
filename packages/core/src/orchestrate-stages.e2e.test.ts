@@ -259,6 +259,124 @@ describe("SC26: orchestrate next and done with stages", () => {
     ]);
   });
 
+  const listRows = async (home: string) =>
+    (await withStorage(home, (storage) => storage.artifacts.list("r-1"))).map((row) => [
+      row.type,
+      row.name,
+      row.path,
+      row.internal,
+      row.status,
+    ]);
+
+  test("a stage's plan.md is a draft from its start, stays one row when the agent registers it too, and is final once done takes it", async () => {
+    const { repo, home, step } = await stageRun("[{ artifact: plan, path: plan.md }]");
+    const { nodeRunId } = parseStep(step(["next", "--run", "feat-x"]).stdout);
+    const draft = ["plan", null, "artifacts/plan.md", false, "draft"];
+    expect(await listRows(home)).toEqual([draft]);
+
+    const before = await eventsOf(home);
+    const again = step([
+      ...["artifact", "add", nodeRunId, "--run", "feat-x"],
+      ...["--type", "plan", "--path", "artifacts/plan.md", "--internal"],
+    ]);
+    expect([again.code, again.stderr]).toEqual([0, ""]);
+    expect(await listRows(home)).toEqual([draft]);
+    expect(await eventsOf(home)).toEqual(before);
+
+    writeFileSync(join(runDirOf(repo, "feat-x"), "artifacts/plan.md"), "# d");
+    const done = (artifact: string) =>
+      step([
+        ...["done", nodeRunId, "--run", "feat-x", "--summary", "Made it.", "--output", "{}"],
+        ...["--artifact", artifact],
+      ]);
+    expect(done(fileArtifact("plan", "artifacts/gone.md")).code).toBe(1);
+    expect(await listRows(home)).toEqual([draft]);
+    expect(done(fileArtifact("plan", "artifacts/plan.md")).code).toBe(0);
+    expect(await listRows(home)).toEqual([["plan", "plan", "artifacts/plan.md", false, "final"]]);
+  });
+
+  test("artifact add registers a file and a group that are not there yet, each once, and a stage that then fails leaves them drafts", async () => {
+    const { home, step } = await stageRun();
+    const { nodeRunId } = parseStep(step(["next", "--run", "feat-x"]).stdout);
+    const add = (...flags: readonly string[]) =>
+      step(["artifact", "add", nodeRunId, "--run", "feat-x", ...flags]);
+    const file = ["--type", "review", "--path", "artifacts/rounds/review-1.md", "--internal"];
+    const added = add(...file);
+    expect([added.code, added.stderr]).toEqual([0, ""]);
+    expect(JSON.parse(added.stdout)).toEqual({
+      nodeRunId,
+      artifact: { type: "review", path: "artifacts/rounds/review-1.md", internal: true },
+    });
+    expect(add("--name", "Shots", "--files", "artifacts/shots/*").code).toBe(0);
+    expect(add(...file).code).toBe(0);
+    expect(add("--name", "Shots", "--files", "artifacts/shots/*").code).toBe(0);
+    const rows = [
+      ["review", null, "artifacts/rounds/review-1.md", true, "draft"],
+      ["files", "Shots", "artifacts/shots/*", false, "draft"],
+    ];
+    expect(await listRows(home)).toEqual(rows);
+    const registered = (await eventsOf(home)).filter(({ type }) => type === "artifact.registered");
+    expect(registered.map((event) => event.nodeRunId)).toEqual([nodeRunId, nodeRunId]);
+
+    step(["done", nodeRunId, "--run", "feat-x", "--error", "no access"]);
+    expect((await stateIn(home)).nodeRuns.make?.status).toBe("failed");
+    expect(await listRows(home)).toEqual(rows);
+  });
+
+  test("artifact add refuses a path outside artifacts/, a group with no *, a single file with one or of type files, half or both of its forms, a taken group name and a node run that is not running, and stores nothing", async () => {
+    const { home, step } = await stageRun();
+    const { nodeRunId } = parseStep(step(["next", "--run", "feat-x"]).stdout);
+    const add = (id: string, ...flags: readonly string[]) =>
+      step(["artifact", "add", id, "--run", "feat-x", ...flags]);
+    expect(add(nodeRunId, "--name", "Shots", "--files", "artifacts/shots/*").code).toBe(0);
+    const before = await eventsOf(home);
+    const refusals: readonly (readonly [readonly string[], string])[] = [
+      [["--type", "design", "--path", "design.md"], "artifacts/"],
+      [["--type", "design", "--path", "artifacts/../state.json"], "normalized"],
+      [["--name", "All", "--files", "artifacts/shots"], "*"],
+      [["--name", "All", "--files", "artifacts/*/shot.png"], "*"],
+      [["--type", "design", "--path", "artifacts/shots/*"], "group"],
+      [["--type", "files", "--path", "artifacts/design.md"], "group"],
+      [["--type", "design"], "--type and --path"],
+      [
+        ["--type", "design", "--path", "artifacts/design.md", "--name", "design"],
+        "--type and --path",
+      ],
+      [["--type", "design", "--files", "artifacts/shots/*"], "--type and --path"],
+      [[], "--type and --path"],
+      [["--name", "Shots", "--files", "artifacts/clips/*"], "Shots"],
+    ];
+    for (const [flags, message] of refusals) {
+      const refused = add(nodeRunId, ...flags);
+      expect([flags, refused.code]).toEqual([flags, 1]);
+      expect(refused.stderr).toContain(message);
+    }
+    const unknown = add("nr-nope", "--type", "design", "--path", "artifacts/design.md");
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain("nr-nope");
+    expect(await eventsOf(home)).toEqual(before);
+  });
+
+  test("artifact add refuses a running node that is not an agent step, and stores nothing", async () => {
+    const { repo, home } = await startedRun(`name: w
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: one, type: exec, runtime: sh, script: "true", input: {} }
+`);
+    const step = (...args: readonly string[]) =>
+      orchestrate(repo, home, [...args, "--run", "feat-x"]);
+    const { nodeRunId } = parseStep(step("next").stdout);
+    const before = await eventsOf(home);
+
+    const file = ["--type", "design", "--path", "artifacts/design.md"];
+    const refused = step("artifact", "add", nodeRunId, ...file);
+
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("only an agent node registers artifacts");
+    expect(await eventsOf(home)).toEqual(before);
+  });
+
   test("SC508: init copies the saved policies into state.json, and the stage and agent replies carry interaction false", async () => {
     const POLICED = `name: policed
 inputs:

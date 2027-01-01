@@ -17,7 +17,15 @@ import {
   SlugSchema,
   spawnDetached,
 } from "@yok/sdk";
-import { AgentModeSchema, devCheckout, processEnv, selfArgv, VERSION } from "@yok/sdk/internal";
+import {
+  AgentModeSchema,
+  devCheckout,
+  isGroupPattern,
+  processEnv,
+  SingleFileTypeSchema,
+  selfArgv,
+  VERSION,
+} from "@yok/sdk/internal";
 import * as z from "zod";
 import { DoctorDeclarationSchema } from "./workflow/types.ts";
 
@@ -31,8 +39,14 @@ const ArtifactDeclarationSchema = z.strictObject({
   optional: z.boolean().default(false),
 });
 
-// internal: the run page folds the file under Internal files.
+// path: the file's name under artifacts/, when the stage always gives it the same one; yok lists the
+// file from the stage's start. internal: the run page folds the file under Internal files.
 const ProducedArtifactSchema = ArtifactDeclarationSchema.extend({
+  artifact: SingleFileTypeSchema,
+  path: NonEmptyStringSchema.refine(
+    (value) => isNormalizedRelativePath(value) && !value.includes("*"),
+    "path must be one file under artifacts/, such as design.md; name a group with files",
+  ).optional(),
   internal: z.boolean().default(false),
 });
 
@@ -40,7 +54,7 @@ const ProducedArtifactSchema = ArtifactDeclarationSchema.extend({
 // pattern is under artifacts/, and its * stands for any part of a file's name, never of a folder's.
 const ProducedFilesSchema = z.strictObject({
   files: NonEmptyStringSchema.refine(
-    (value) => isNormalizedRelativePath(value) && /^[^*]*\*[^/]*$/.test(value),
+    (value) => isNormalizedRelativePath(value) && isGroupPattern(value),
     "files must be a path under artifacts/ with a * in its file name, such as phases/*",
   ),
   name: NonEmptyStringSchema,

@@ -182,10 +182,12 @@ const priorBlocks = (state: State, progressSinceCheck: boolean): number =>
 // Progress is any event after the last check except the hooks' own logs, which only observe the
 // run, agent.stuck, which this hook records as it gives up, an opened question gate, which is no
 // answer: an agent that opens it and then asks in plain text must still fail, a step's progress
-// line, which is a claim of work: an agent that only reports would be sent back forever, and yok's
-// record of a subscriber's call, which that line may start. What a subscriber stores itself counts.
+// line and the files it registers, which are claims of work: an agent that only reports would be sent
+// back forever, and yok's record of a subscriber's call, which either may start. What a subscriber
+// stores itself counts.
 const NOT_PROGRESS: ReadonlySet<string> = new Set([
   "agent.stuck",
+  "artifact.registered",
   "orchestrate.question.allowed",
   "subscriber.called",
   "workflow.node.progressed",

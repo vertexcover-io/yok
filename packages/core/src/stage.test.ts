@@ -204,6 +204,25 @@ describe("a stage's groups of files", () => {
   });
 });
 
+describe("a stage's single files", () => {
+  test.each([
+    ["design.md", true],
+    ["verification/proof-report.html", true],
+    ["../state.json", false],
+    ["/etc/passwd", false],
+    ["shots/*", false],
+    ["", false],
+  ])("path: %p is taken: %p", (path, isTaken) => {
+    const frontmatter = { ...validStage, produces: [{ artifact: "design", path }] };
+    expect(StageSchema.safeParse(frontmatter).success).toBe(isTaken);
+  });
+
+  test("the type files is refused, since it marks a group", () => {
+    const produces = [{ artifact: "files", path: "design.md" }];
+    expect(StageSchema.safeParse({ ...validStage, produces }).success).toBe(false);
+  });
+});
+
 describe("loadSkill", () => {
   test("WS26 — a skill folder whose SKILL.md names it loads with its frontmatter and references", async () => {
     const skillDir = await writeSkill("planning", validFrontmatter);

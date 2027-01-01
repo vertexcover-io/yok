@@ -1,8 +1,9 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, posix, relative } from "node:path";
-import type { ArtifactRef, FileArtifact, JsonValue, NodeRun, Result } from "@yok/sdk";
-import { findNewestArtifacts } from "@yok/sdk/internal";
+import type { ArtifactRef, ArtifactRow, FileArtifact, JsonValue, NodeRun, Result } from "@yok/sdk";
+import { type DraftArtifact, type FilesArtifact, findNewestArtifacts } from "@yok/sdk/internal";
 import * as z from "zod";
+import type { ProducedFiles } from "../stage.ts";
 import type { PlanAgentNode, PlanStage } from "./types.ts";
 import { VerifierIssueSchema } from "./verifiers.ts";
 
@@ -240,6 +241,37 @@ export const listMatchingFiles = async (
     .toSorted((a, b) => a.localeCompare(b, "en", { numeric: true }));
 };
 
+// The newest row of a file last written at WRITTEN_AT, in ms, except that a draft counts only once its
+// step has written the file: until then a loop's next pass leaves the file as the pass before it did.
+// A file written before it was registered has its draft alone. ROWS are oldest first.
+export const pickWrittenRow = <Row extends Pick<ArtifactRow, "status" | "createdAt">>(
+  rows: readonly Row[],
+  writtenAt: number,
+): Row | undefined =>
+  rows.findLast(
+    ({ status, createdAt }) => status !== "draft" || Date.parse(createdAt) <= writtenAt,
+  ) ?? rows.at(-1);
+
+const markInternal = (internal: boolean): Readonly<{ internal?: true }> =>
+  internal ? { internal: true } : {};
+
+const buildGroup = ({ files, name, internal }: ProducedFiles): FilesArtifact => ({
+  type: "files",
+  name,
+  files: `artifacts/${files}`,
+  ...markInternal(internal),
+});
+
+// What yok registers as a stage starts: each file its SKILL.md gives a path, and each group.
+export const listRegisteredArtifacts = (stage: PlanStage): DraftArtifact[] => [
+  ...stage.produces.flatMap(({ artifact, path, internal }) =>
+    path === undefined
+      ? []
+      : [{ type: artifact, path: `artifacts/${path}`, ...markInternal(internal) }],
+  ),
+  ...stage.producedFiles.map(buildGroup),
+];
+
 // What a finished node's artifacts are saved as: a file its stage calls internal, or does not name,
 // is marked so, and each group of files the stage names is added once it holds a file. A node whose
 // stage names nothing keeps every file unmarked.
@@ -257,11 +289,9 @@ export const markArtifacts = async (
     "path" in artifact && !isMain(artifact) ? { ...artifact, internal: true as const } : artifact,
   );
   const groups = await Promise.all(
-    stage.producedFiles.map(async ({ files, name, internal }) => {
-      const pattern = `artifacts/${files}`;
-      if ((await listMatchingFiles(runDir, pattern)).length === 0) return [];
-      const group = { type: "files" as const, name, files: pattern };
-      return [internal ? { ...group, internal: true as const } : group];
+    stage.producedFiles.map(async (produced) => {
+      const group = buildGroup(produced);
+      return (await listMatchingFiles(runDir, group.files)).length === 0 ? [] : [group];
     }),
   );
   return [...marked, ...groups.flat()];
