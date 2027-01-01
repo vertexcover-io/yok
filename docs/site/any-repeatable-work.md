@@ -46,6 +46,7 @@ mode: inline
 allowed-tools: [Bash, Read, Write]
 produces:
   - artifact: weekly-update
+    path: weekly-update.md
 protocols: []
 scopes: []
 ---
@@ -66,7 +67,7 @@ The input is `{ "notes": FOLDER, "audience": WHO }`. RUN is the run's name.
 4. Comments arrive as `[review]` messages. Reply to each, change the file, and end your turn
    again. An `approve` entry, or the person typing approve, is the approval.
 5. Finish the step with
-   `--artifact '{"type":"weekly-update","name":"weekly-update","path":"artifacts/weekly-update.md"}'`.
+   `--artifact '{"type":"weekly-update","path":"artifacts/weekly-update.md"}'`.
    The output is only the file's path from the repository root:
    `.yok/RUN/artifacts/weekly-update.md`.
 ```
@@ -124,7 +125,7 @@ To write for someone else, add `--input audience="the sales team"`.
 
 ## Ask for approval in any stage
 
-Parts 3 to 5 of the stage above are not about weekly updates. Copy them into any stage of yours, and change the file's name and the artifact's `type` and `name`.
+Parts 3 to 5 of the stage above are not about weekly updates. Copy them into any stage of yours, and change the file's name and the artifact's `type`.
 
 | Part | What it does |
 |---|---|

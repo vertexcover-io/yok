@@ -465,7 +465,7 @@ const stage = (id: string, name: string, extra = ""): string => `
     type: agent
     stage: stages/${name}${extra}`;
 
-const PLAN_ARTIFACT = { artifacts: [{ type: "plan", name: "plan", path: "artifacts/plan.md" }] };
+const PLAN_ARTIFACT = { artifacts: [{ type: "plan", path: "artifacts/plan.md" }] };
 
 describe("decideNext with stage and agent nodes", () => {
   test("IW13 — a stage node is handed out with its resolved input, and its reported output feeds the next node", async () => {
@@ -573,7 +573,7 @@ nodes:${stage("make", "producer", "\n    input: {}")}${stage("use", "consumer", 
     const make = expectLeaf(first.stop);
     const named = end(first.state, make.nodeRunId, "completed", {
       output: {},
-      artifacts: [{ type: "plan", name: "checkout-plan", path: "artifacts/plan.md" }],
+      artifacts: [{ type: "plan", path: "artifacts/plan.md" }],
     });
     expect(expectLeaf((await advance(plan, named)).stop).node.id).toBe("use");
   });
@@ -2369,6 +2369,53 @@ nodes:${exec("a", "\n    input: {}")}${sideBySide(exec("b", "\n    input: {}") +
     expect(stepIds((await advance(plan, current)).stop)).toEqual(["b", "c"]);
   });
 
+  test("two stages side by side each register the files their SKILL.md gives a path or pattern, right after each starts", async () => {
+    const plan = await compilePlan(`name: t
+nodes:${sideBySide(stage("b", "drafting", "\n    input: {}") + stage("c", "drafting", "\n    input: {}") + stage("d", "delegated", "\n    input: {}"))}
+`);
+    const { state, events } = await advance(plan, start(), { subagents: true });
+    expect(events.map(({ type, nodeId }) => `${type}:${nodeId}`)).toEqual([
+      "workflow.node.started:p",
+      "workflow.node.started:b",
+      "artifact.registered:b",
+      "workflow.node.started:c",
+      "artifact.registered:c",
+      "workflow.node.started:d",
+    ]);
+    const registered = events.filter(({ type }) => type === "artifact.registered");
+    expect(registered.map(({ nodeRunId }) => nodeRunId)).toEqual(
+      ["b", "c"].map((id) => findRun(state, "p", id)?.nodeRunId),
+    );
+    expect(registered[0]?.payload).toEqual({
+      artifacts: [
+        { type: "design", path: "artifacts/design.md" },
+        { type: "log", path: "artifacts/logs/log.txt", internal: true },
+        { type: "shots", path: "artifacts/shots/*", title: "Shots" },
+      ],
+      parents: ["p"],
+    });
+  });
+
+  test("a next that cannot store a stage's registered files interrupts that stage, then fails", async () => {
+    const plan = await compilePlan(`name: t
+nodes:${stage("a", "drafting", "\n    input: {}")}
+`);
+    let current = start();
+    const emit = async (state: State, event: EmitInput): Promise<State> => {
+      if (event.type === "artifact.registered") throw new Error("disk full");
+      current = apply(state, event);
+      return current;
+    };
+    const models = {
+      tiers: null,
+      switching: { current: null, pending: null, failed: null },
+      subagents: false,
+      parallel: true,
+    };
+    await expect(decideNext(plan, current, emit, models)).rejects.toThrow("disk full");
+    expect(current.nodeRuns.a?.status).toBe("interrupted");
+  });
+
   test("SC1: b and c, side by side in a parallel after the completed a, are handed out together by one next and start in that order", async () => {
     const plan = await compilePlan(`name: t
 nodes:${exec("a", "\n    input: {}")}${sideBySide(exec("b", "\n    input: {}") + stage("c", "delegated", "\n    input: {}"))}
@@ -2684,9 +2731,7 @@ describe("the shipped pr-fix workflow", () => {
       const output =
         leaf.node.id === "resolve-conflicts" ? "nothing merged." : (OUTPUTS[leaf.node.id] ?? {});
       const artifacts =
-        leaf.node.id === "design"
-          ? [{ type: "design", name: "design", path: "artifacts/design.md" }]
-          : [];
+        leaf.node.id === "design" ? [{ type: "design", path: "artifacts/design.md" }] : [];
       state = end(next.state, leaf.nodeRunId, "completed", {
         nodeType: "agent",
         output,

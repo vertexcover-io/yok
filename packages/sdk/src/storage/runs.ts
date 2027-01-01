@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, gt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, like, sql } from "drizzle-orm";
 import {
   type ArtifactRef,
   ArtifactUpdateSchema,
@@ -9,6 +9,7 @@ import {
   type Result,
   type State,
 } from "../contracts.ts";
+import { ArtifactRegisteredEvent } from "../events.ts";
 import { pullRequestRepo } from "../git.ts";
 import {
   type RunDraft,
@@ -154,10 +155,7 @@ const importRunIn = (db: Db, { run, state, events }: ImportedRun, at: string): R
       .values({ ...toRunRow(run), state, lastEventSeq: events.length })
       .run();
     for (const event of events) tx.insert(tables.events).values(toEventRow(event)).run();
-    const artifacts = toArtifactRows(run.id, state, at);
-    if (artifacts.length > 0) {
-      tx.insert(tables.artifacts).values(artifacts).onConflictDoNothing().run();
-    }
+    storeArtifacts(tx, toArtifactRows(run.id, state, at));
     return { ok: true, value: undefined };
   }, IMMEDIATE);
 
@@ -253,14 +251,71 @@ const toArtifactRows = (runId: string, state: State | null, createdAt: string) =
       runId,
       nodeRunId: nodeRun.nodeRunId,
       type: artifact.type,
-      name: artifact.name,
-      path: "path" in artifact ? artifact.path : "files" in artifact ? artifact.files : null,
+      name: "name" in artifact ? artifact.name : null,
+      title: "title" in artifact ? artifact.title : null,
+      path: "path" in artifact ? artifact.path : null,
       url: "url" in artifact ? artifact.url : null,
       metadata: getPRMetadata(artifact),
       internal: "internal" in artifact && artifact.internal === true,
+      status: "final" as const,
       createdAt,
     })),
   );
+
+// A draft row for each file or group a step registered. One the step already has is left as it is.
+const addDrafts = (db: Db, event: Event): void => {
+  if (event.type !== "artifact.registered") return;
+  const { nodeRunId, payload } = ArtifactRegisteredEvent.parse(event);
+  const rows = payload.artifacts.map(({ type, path, title, internal }) => ({
+    id: newArtifactId(),
+    runId: event.runId,
+    nodeRunId,
+    type,
+    title,
+    path,
+    internal: internal === true,
+    status: "draft" as const,
+    createdAt: event.ts,
+  }));
+  db.insert(tables.artifacts).values(rows).onConflictDoNothing().run();
+};
+
+// A file's draft becomes final in place, so the comments on it stay. It keeps the title it was
+// registered with when its step hands it over with none.
+const storeArtifacts = (db: Db, rows: ReturnType<typeof toArtifactRows>): void => {
+  if (rows.length === 0) return;
+  const { runId, nodeRunId, path, title, internal, status } = tables.artifacts;
+  db.insert(tables.artifacts)
+    .values(rows)
+    .onConflictDoUpdate({
+      target: [runId, nodeRunId, path],
+      set: {
+        type: sql`excluded.type`,
+        title: sql`coalesce(excluded.title, ${title})`,
+        internal: sql`max(excluded.internal, ${internal})`,
+        status: "final",
+      },
+      setWhere: eq(status, "draft"),
+    })
+    .onConflictDoNothing()
+    .run();
+};
+
+// The agent's own groups, which a step never hands over, are final once it completes.
+const finalizeGroups = (db: Db, { type, runId, nodeRunId }: Event): void => {
+  if (type !== "workflow.node.completed" || nodeRunId === undefined) return;
+  db.update(tables.artifacts)
+    .set({ status: "final" })
+    .where(
+      and(
+        eq(tables.artifacts.runId, runId),
+        eq(tables.artifacts.nodeRunId, nodeRunId),
+        eq(tables.artifacts.status, "draft"),
+        like(tables.artifacts.path, "%*%"),
+      ),
+    )
+    .run();
+};
 
 // Once a row is made, artifact.updated is the one writer of its metadata, and replaces it whole.
 // An event that names no row of its run throws, so the transaction stores neither.
@@ -300,10 +355,9 @@ const appendIn = (db: Db, runId: string, { event, state, expectedSeq }: AppendIn
       .set(state === null ? { lastEventSeq: event.seq } : { lastEventSeq: event.seq, state })
       .where(eq(tables.runs.id, runId))
       .run();
-    const artifacts = toArtifactRows(runId, state, event.ts);
-    if (artifacts.length > 0) {
-      tx.insert(tables.artifacts).values(artifacts).onConflictDoNothing().run();
-    }
+    addDrafts(tx, event);
+    storeArtifacts(tx, toArtifactRows(runId, state, event.ts));
+    finalizeGroups(tx, event);
     applyArtifactUpdate(tx, event);
     return { kind: "stored", event };
   }, IMMEDIATE);

@@ -21,7 +21,10 @@ export {
 export { PullRequestSettingsSchema, resolveTiers, uniqueNames } from "./config.ts";
 export {
   AgentModeSchema,
+  fromOlderArtifact,
+  isGroupPattern,
   isRunLive,
+  listFilePaths,
   type PullRequestCommits,
   PullRequestCommitsSchema,
   PullRequestRepoSchema,

@@ -19,6 +19,7 @@ consumes:
     optional: true
 produces:
   - artifact: implementation
+    path: implementation.md
 protocols: []
 scopes: []
 references:
@@ -230,7 +231,7 @@ Load `writing-style`, then write `.yok/RUN/artifacts/implementation.md`:
 - `## Guesses`: every guess the phases recorded, one line each, or `None` where every value had a
   source. qa checks each line on the built screen
 
-Finish the stage with `--artifact '{"type":"implementation","name":"implementation","path":"artifacts/implementation.md"}'` and one line as
+Finish the stage with `--artifact '{"type":"implementation","path":"artifacts/implementation.md"}'` and one line as
 the output: how many phases were built and the pushed head. `COMPLETED` means the assignment
 met its checks; it is not a verdict that the work can ship.
 

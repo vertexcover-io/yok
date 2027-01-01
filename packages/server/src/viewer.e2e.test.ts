@@ -3,9 +3,15 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { buildPlanPage, repoFiles, summarize } from "@yok/core";
-import type { IStorage, NodeRun, State, WorkflowRun } from "@yok/sdk";
+import type { IStorage, JsonValue, NodeRun, State, WorkflowRun } from "@yok/sdk";
 import { execWithTimeout, noopLogger } from "@yok/sdk";
-import { memorySessionStore, memoryStorage, openStorage, withStorage } from "@yok/sdk/internal";
+import {
+  appendRunEvent,
+  memorySessionStore,
+  memoryStorage,
+  openStorage,
+  withStorage,
+} from "@yok/sdk/internal";
 import { websocket } from "hono/bun";
 import type { Locator, Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
@@ -2531,6 +2537,68 @@ describe("viewer in a browser", () => {
       await storeRun(storage, run);
     }
   }, 30000);
+  test("a file shows as Draft with its stage as the step writes it, updates and takes a comment, and the same file is Final with that comment once the step hands it over", async () => {
+    const ref = { id: run.id, cwd, name: "demo" };
+    const emit = async (type: string, payload: Readonly<Record<string, JsonValue>>) => {
+      const node = { nodeId: "design", nodeRunId: "nr-1" };
+      const stored = await appendRunEvent(storage, ref, {
+        type,
+        source: "workflow",
+        ...node,
+        payload,
+      });
+      if (!stored.ok) throw new Error(stored.error);
+    };
+    const write = (file: string, text: string) =>
+      writeFileSync(join(runDir, "artifacts", file), text);
+    rmSync(join(runDir, "artifacts", "design.md"));
+    await storeRun(storage, run, seedState(runDir, {}));
+    await emit("workflow.node.started", { nodeType: "agent" });
+    await emit("artifact.registered", {
+      artifacts: [
+        { type: "design", path: "artifacts/design.md" },
+        { type: "notes", path: "artifacts/notes.txt", internal: true },
+      ],
+    });
+
+    await page.goto(`${url}#artifacts`);
+    await expectPage(filePage.emptyState()).toContainText("once its step writes it");
+
+    write("design.md", "# Two buttons\n\nThe first words.\n");
+    await filePage.open("design.md");
+    await filePage.reads("The first words.");
+    await expectPage(filePage.row("design.md")).toHaveText("DesignDraftdesign.md · from Design");
+    await expectPage(filePage.status()).toHaveText("Draft");
+    await expectPage(filePage.stage()).toHaveText("From Design");
+
+    write("design.md", "# Two buttons\n\nThe second words.\n");
+    await filePage.reads("The second words.");
+    await filePage.commentOnFile().click();
+    await filePage.words().fill("Why two buttons?");
+    await page.click("#sendNowBtn");
+    await agentPanel.card("Why two buttons?").waitFor();
+
+    write("notes.txt", "n");
+    await filePage.unfold("Internal files");
+    await expectPage(filePage.row("notes.txt")).toHaveText("notes.txtDraft");
+
+    await emit("artifact.approval.requested", { path: "artifacts/design.md" });
+    await expectPage(filePage.status()).toHaveText("Waiting for your approval");
+    await expectPage(filePage.row("design.md")).toContainText("Draft");
+
+    await emit("artifact.approval.granted", { path: "artifacts/design.md" });
+    await emit("workflow.node.completed", {
+      nodeType: "agent",
+      attempts: 1,
+      artifacts: [{ type: "design", path: "artifacts/design.md" }],
+    });
+    await expectPage(filePage.status()).toHaveText("Final");
+    await expectPage(filePage.row("design.md")).toHaveText(/^Designdesign\.md\s· from Design/);
+    await expectPage(agentPanel.card("Why two buttons?")).toHaveCount(1);
+    await expectPage(filePage.row("notes.txt")).toHaveText("notes.txtDraft");
+    rmSync(join(runDir, "artifacts", "notes.txt"));
+  }, 30000);
+
   test("the file list holds the files a person reads on top and the internal ones folded below, by stage and group, each fold saying how many comments wait inside", async () => {
     const step = (
       nodeRunId: string,
@@ -2551,27 +2619,48 @@ describe("viewer in a browser", () => {
       mkdirSync(dirname(join(runDir, "artifacts", file)), { recursive: true });
       writeFileSync(join(runDir, "artifacts", file), "# Words here\n\nSome words.\n");
     }
-    const group = (name: string, files: string) =>
-      ({ type: "files", name, files, internal: true }) as const;
     const state = seedState(runDir, {
       qa: step("n-3", "2026-01-01T03:00:00.000Z", [
         {
           type: "proof-report",
-          name: "proof-report",
           path: "artifacts/verification/proof-report.html",
+          title: "How it was tested",
         },
-        group("Screenshots", "artifacts/verification/screenshots/*"),
+        {
+          type: "files",
+          path: "artifacts/verification/screenshots/*",
+          title: "Screenshots",
+          internal: true,
+        },
       ]),
       design: step("n-1", "2026-01-01T01:00:00.000Z", [
-        { type: "design", name: "design", path: "artifacts/design.md" },
+        { type: "design", path: "artifacts/design.md" },
       ]),
       planning: step("n-2", "2026-01-01T02:00:00.000Z", [
-        { type: "plan", name: "plan", path: "artifacts/plan.md", internal: true },
-        { type: "plan-page", name: "plan-page", path: "artifacts/plan.html" },
-        group("Phases", "artifacts/phases/*"),
+        { type: "plan", path: "artifacts/plan.md", internal: true },
+        { type: "plan-page", path: "artifacts/plan.html" },
+        { type: "phases", path: "artifacts/phases/*", internal: true },
       ]),
     });
     await storeRun(storage, run, state);
+    for (const [nodeRunId, nodeId] of [
+      ["n-1", "design"],
+      ["n-2", "planning"],
+      ["n-3", "qa"],
+    ] as const) {
+      const started = await appendRunEvent(
+        storage,
+        { id: run.id, cwd, name: "demo" },
+        {
+          type: "workflow.node.started",
+          source: "workflow",
+          nodeId,
+          nodeRunId,
+          payload: { nodeType: "agent" },
+        },
+      );
+      if (!started.ok) throw new Error(started.error);
+    }
     const phase = await storage.artifacts.ensureForPath("r1", "artifacts/phases/phase-2.md");
     const design = await storage.artifacts.ensureForPath("r1", "artifacts/design.md");
     const say = (artifactId: string, audience: "agent" | "team") =>
@@ -2587,7 +2676,7 @@ describe("viewer in a browser", () => {
     try {
       await page.goto(`${url}#artifacts/design.md`);
       await fold("Internal files").waitFor();
-      expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files"]);
+      expect(await rows()).toEqual(["Design", "Plan", "How it was tested", "Internal files"]);
       await expectPage(list.locator(".file-btn").first().locator(".open-mark")).toHaveText(
         "1 open",
       );
@@ -2598,7 +2687,13 @@ describe("viewer in a browser", () => {
       // a short group stands open; the longer one waits to be asked for
       const phases = ["Phases", "phase-1.md", "phase-2.md"];
       const inside = ["Planning", "plan.md", ...phases, "QA", "Screenshots"];
-      expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files", ...inside]);
+      expect(await rows()).toEqual([
+        "Design",
+        "Plan",
+        "How it was tested",
+        "Internal files",
+        ...inside,
+      ]);
       await fold("Screenshots").click();
       expect((await rows()).slice(-6)).toEqual([1, 2, 3, 4, 5, 10].map((n) => `shot-${n}.png`));
 

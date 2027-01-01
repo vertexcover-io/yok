@@ -462,7 +462,7 @@ const islandOf = (data: unknown): string =>
   `<html><body><script type="application/json" id="report-data">${JSON.stringify(data)}</script></body></html>`;
 
 const verify = (
-  artifacts: { type: string; name: string; path: string }[],
+  artifacts: { type: string; path: string }[],
   output: VerifierInput["output"] = { status: "PASS" },
 ) =>
   checkDesignCoverage({
@@ -486,8 +486,8 @@ const verifyRound = (dir: string, output: VerifierInput["output"] = { status: "P
   })();
   return verify(
     [
-      { type: "design-check", name: "design-check", path: checkPath(dir) },
-      ...(hasReport ? [{ type: "proof-report", name: "proof-report", path: reportPath(dir) }] : []),
+      { type: "design-check", path: checkPath(dir) },
+      ...(hasReport ? [{ type: "proof-report", path: reportPath(dir) }] : []),
     ],
     output,
   );
@@ -536,7 +536,7 @@ describe("checkDesignCoverage", () => {
 
   test("a round with frames and no design-check artifact fails naming the file to write, and a BLOCKED round passes untouched", async () => {
     const dir = artifactsWith({ plan: PLAN, report: islandOf({ coverage: COVERAGE }) });
-    const artifacts = [{ type: "proof-report", name: "proof-report", path: reportPath(dir) }];
+    const artifacts = [{ type: "proof-report", path: reportPath(dir) }];
 
     const result = await verify(artifacts, { status: "FAIL" });
 
@@ -735,7 +735,7 @@ describe("checkDesignCoverage", () => {
           run: "r",
           nodeRunId: "nr-1",
           output: failWithBug,
-          artifacts: [{ type: "design-check", name: "design-check", path: checkPath(dir) }],
+          artifacts: [{ type: "design-check", path: checkPath(dir) }],
           args: null,
           nodeInput: null,
         },
@@ -910,7 +910,7 @@ describe("checkDesignCoverage", () => {
           run: "r",
           nodeRunId: "nr-1",
           output: { status: "FAIL" },
-          artifacts: [{ type: "design-check", name: "design-check", path: checkPath(dir) }],
+          artifacts: [{ type: "design-check", path: checkPath(dir) }],
           args: null,
           nodeInput: null,
         },
@@ -1111,9 +1111,10 @@ describe("checkDesignCoverage", () => {
       report: islandOf({ coverage: COVERAGE }),
     });
 
-    expect(
-      await verify([{ type: "proof-report", name: "proof-report", path: reportPath(dir) }]),
-    ).toEqual({ pass: true, findings: [] });
+    expect(await verify([{ type: "proof-report", path: reportPath(dir) }])).toEqual({
+      pass: true,
+      findings: [],
+    });
   });
 });
 
@@ -1179,7 +1180,7 @@ const checkShape = (
     run: "r",
     nodeRunId: "nr-1",
     output,
-    artifacts: [{ type: "proof-report", name: "proof-report", path: reportPath(dir) }],
+    artifacts: [{ type: "proof-report", path: reportPath(dir) }],
     args: null,
     nodeInput: null,
   });
@@ -1614,8 +1615,8 @@ describe("findCitationFaults", () => {
       },
     });
     const artifacts = [
-      { type: "design-check", name: "design-check", path: checkPath(dir) },
-      { type: "proof-report", name: "proof-report", path: reportPath(dir) },
+      { type: "design-check", path: checkPath(dir) },
+      { type: "proof-report", path: reportPath(dir) },
     ];
     const output = { status: "PASS", needsRule: [{ ...item, checked: [] }] };
 

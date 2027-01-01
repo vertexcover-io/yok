@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Glob } from "bun";
-import { ArtifactRefSchema } from "./contracts";
+import { FileArtifactSchema, LinkArtifactSchema } from "./contracts";
 
 // Several checks sweep the same sources, so each file is read once for the whole file.
 const texts = new Map<string, string>();
@@ -327,8 +327,9 @@ describe("source boundaries", () => {
     expect(objects.length).toBeGreaterThan(0);
     const invalid = objects.filter(
       (object) =>
-        !ArtifactRefSchema.safeParse(JSON.parse(object.replace(/[A-Z]+_URL/, "https://pr.example")))
-          .success,
+        !FileArtifactSchema.or(LinkArtifactSchema).safeParse(
+          JSON.parse(object.replace(/[A-Z]+_URL/, "https://pr.example")),
+        ).success,
     );
     expect(invalid).toEqual([]);
   });

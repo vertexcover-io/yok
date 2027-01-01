@@ -6,6 +6,7 @@ import {
   DOC_STYLES,
   isInsideDir,
   listMatchingFiles,
+  pickWrittenRow,
   renderMarkdown,
   repoFiles,
   resolveRepoPath,
@@ -20,12 +21,11 @@ import type {
   ILogger,
   IStorage,
   ITerminalHost,
-  NodeRun,
   Result,
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import { emitRunEvent, NonEmptyStringSchema, runDirOf } from "@yok/sdk";
+import { emitRunEvent, NodeStartedEvent, NonEmptyStringSchema, runDirOf } from "@yok/sdk";
 import {
   appendRunEventIf,
   type Comment,
@@ -38,6 +38,7 @@ import {
   findQuestion,
   findTriggerWait,
   type ISessionStore,
+  isGroupPattern,
   listApprovals,
   SAVED_REPLY,
   type SessionDetail,
@@ -145,17 +146,18 @@ export type FileType = "md" | "html" | "image" | "video" | "text" | "binary";
 export type ArtifactEntry = Readonly<{
   path: string;
   type: FileType;
-  // what the step called the file, such as plan-page; null on one of a group's files, and on one
-  // that waits for approval before its step hands it over
+  // what its step said it is, such as plan-page, and the title it gave it, if any: the group's own on
+  // one of a group's files. Both null on one that waits for approval and that no step registered
   kind: string | null;
-  // the group its stage put it in, such as Screenshots
+  title: string | null;
+  // the pattern of the group its stage put it in, such as artifacts/phases/*
   group: string | null;
   internal: boolean;
   // the stage that made it, or null when the run's state no longer says
   stage: string | null;
-  draft: boolean;
+  // draft until its step hands it over
+  status: "draft" | "final";
   awaitingApproval: boolean;
-  autoApproved: boolean;
 }>;
 const EXTENSIONS: Readonly<Record<Exclude<FileType, "binary">, readonly string[]>> = {
   md: [".md", ".markdown"],
@@ -256,101 +258,100 @@ export const openInEditor = ({
 const findAwaitedFiles = (state: State | null): readonly string[] =>
   state === null ? [] : listApprovals(state).map((approval) => approval.details.file);
 
-const isListable = (runDir: string, path: string): Promise<boolean> => {
+// When a file the page may list was last written, in ms, or null when there is no such file.
+const readWrittenAt = async (runDir: string, path: string): Promise<number | null> => {
   const abs = resolveArtifactPath(runDir, path);
-  return abs === null ? Promise.resolve(false) : isFile(abs);
+  if (abs === null) return null;
+  const info = await stat(abs).catch(() => null);
+  return info?.isFile() ? info.mtimeMs : null;
 };
 
-// Each node run's stage, and the stages in the order they first ran.
-const readStages = (state: State | null) => {
-  const flatten = (nodeRuns: State["nodeRuns"]): readonly (readonly [string, NodeRun])[] =>
-    Object.entries(nodeRuns).flatMap(([id, run]) => [[id, run], ...flatten(run.nodes ?? {})]);
-  const ran = flatten(state?.nodeRuns ?? {})
-    .filter(([, run]) => run.nodeType === "agent" && run.startedAt !== null)
-    .toSorted(([, a], [, b]) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
-  const names = ran.map(([id, run]) => [run.nodeRunId, run.stage ?? id] as const);
+// Each agent node run's stage, and the stages in the order they first ran. They come from the log
+// because the state keeps a loop's last pass alone.
+const readStages = (events: readonly Event[]) => {
+  const names = events.flatMap((event) => {
+    if (event.type !== "workflow.node.started") return [];
+    const { data } = NodeStartedEvent.safeParse(event);
+    if (data?.payload.nodeType !== "agent") return [];
+    return [[data.nodeRunId, data.payload.stage ?? data.nodeId] as const];
+  });
   return { byRun: new Map(names), order: [...new Set(names.map(([, stage]) => stage))] };
 };
 
-type ListedFile = Pick<ArtifactEntry, "path" | "kind" | "group" | "internal" | "stage">;
+type ListedFile = Omit<ArtifactEntry, "type" | "awaitingApproval">;
 
-// The files the run's steps handed over, the ones in a group a stage named, and the ones that wait
-// for approval, which their step hands over once they have it. Any other file on disk is left out.
-export const listArtifacts = async (
-  runDir: string,
-  state: State | null,
-  rows: readonly ArtifactRow[],
-): Promise<readonly ArtifactEntry[]> => {
-  const { byRun, order } = readStages(state);
-  const made = rows.flatMap(({ path, type, ...row }) =>
-    path === null || type === null ? [] : [{ ...row, path, type }],
+// The files the run's steps registered or handed over, the ones in a group, and the ones that wait
+// for approval. Any other file on disk is left out.
+export const listArtifacts = async ({
+  runDir,
+  state,
+  rows,
+  events,
+}: Readonly<{
+  runDir: string;
+  state: State | null;
+  rows: readonly ArtifactRow[];
+  events: readonly Event[];
+}>): Promise<readonly ArtifactEntry[]> => {
+  const { byRun, order } = readStages(events);
+  const made = rows.flatMap(({ path, type, status, ...row }) =>
+    path === null || type === null || status === null ? [] : [{ ...row, path, type, status }],
   );
-  // A loop's state holds its last pass alone, so a file of an earlier one takes the stage of the
-  // others of its type.
-  const byType = new Map(
-    made.flatMap(({ type, nodeRunId }) => {
-      const stage = byRun.get(nodeRunId ?? "");
-      return stage === undefined ? [] : [[type, stage] as const];
-    }),
-  );
-  const stageOf = ({ type, nodeRunId }: (typeof made)[number]): string | null =>
-    byRun.get(nodeRunId ?? "") ?? (type === "files" ? null : (byType.get(type) ?? null));
-  // The newest row of a path wins.
-  const handed = new Map(
-    made
-      .filter(({ type }) => type !== "files")
-      .map((row): readonly [string, ListedFile] => [
-        row.path,
-        {
-          path: row.path,
-          kind: row.type,
-          group: null,
-          internal: row.internal,
-          stage: stageOf(row),
-        },
-      ]),
-  );
-  const groups = new Map(made.filter(({ type }) => type === "files").map((row) => [row.path, row]));
-  const grouped = await Promise.all(
-    [...groups.values()].map(async (row) =>
-      (await listMatchingFiles(runDir, row.path)).map(
-        (path): ListedFile => ({
-          path,
-          kind: null,
-          group: row.name,
-          internal: row.internal,
-          stage: stageOf(row),
-        }),
-      ),
+  const listFile = async (
+    path: string,
+    ofPath: readonly (typeof made)[number][],
+  ): Promise<readonly ListedFile[]> => {
+    const writtenAt = await readWrittenAt(runDir, path);
+    const row = writtenAt === null ? undefined : pickWrittenRow(ofPath, writtenAt);
+    if (row === undefined) return [];
+    return [
+      {
+        path,
+        kind: row.type,
+        title: row.title,
+        group: isGroupPattern(row.path) ? row.path : null,
+        internal: row.internal,
+        stage: byRun.get(row.nodeRunId ?? "") ?? null,
+        status: row.status,
+      },
+    ];
+  };
+  const groupByPath = (ofGroups: boolean) => [
+    ...Map.groupBy(
+      made.filter(({ path }) => isGroupPattern(path) === ofGroups),
+      ({ path }) => path,
     ),
+  ];
+  const single = await Promise.all(
+    groupByPath(false).map(([path, ofPath]) => listFile(path, ofPath)),
   );
-  const awaited = (state === null ? [] : listApprovals(state)).map(
-    ({ details }): ListedFile => ({
-      path: details.file,
-      kind: null,
-      group: null,
-      internal: false,
-      stage: byRun.get(details.nodeRunId) ?? null,
+  const grouped = await Promise.all(
+    groupByPath(true).map(async ([pattern, ofPattern]) => {
+      const paths = await listMatchingFiles(runDir, pattern);
+      return (await Promise.all(paths.map((path) => listFile(path, ofPattern)))).flat();
     }),
   );
-  const isAwaited = new Set(awaited.map(({ path }) => path));
-  const autoApproved = new Set(state?.autoApproved ?? []);
+  const approvals = state === null ? [] : listApprovals(state);
+  const awaited = await Promise.all(
+    approvals.map(async ({ details }): Promise<readonly ListedFile[]> => {
+      if ((await readWrittenAt(runDir, details.file)) === null) return [];
+      const stage = byRun.get(details.nodeRunId) ?? null;
+      const file = { path: details.file, kind: null, title: null, group: null, internal: false };
+      return [{ ...file, stage, status: "draft" }];
+    }),
+  );
+  const isAwaited = new Set(approvals.map(({ details }) => details.file));
   const rank = ({ stage }: ListedFile): number =>
     stage === null ? order.length : order.indexOf(stage);
-  // The first of a path is kept: a file handed over by itself is not one of a group's.
-  const files = [...handed.values(), ...awaited, ...grouped.flat()]
+  // The first of a path is kept: a file with a row of its own is not one of a group's.
+  return [...single.flat(), ...awaited.flat(), ...grouped.flat()]
     .filter((file, at, all) => all.findIndex(({ path }) => path === file.path) === at)
-    .toSorted((a, b) => rank(a) - rank(b));
-  const isThere = await Promise.all(files.map(({ path }) => isListable(runDir, path)));
-  return files
-    .filter((_, at) => isThere[at])
+    .toSorted((a, b) => rank(a) - rank(b))
     .map((file) => ({
       ...file,
       type: fileType(file.path),
       internal: file.internal && !isAwaited.has(file.path),
-      draft: !handed.has(file.path) && isAwaited.has(file.path),
       awaitingApproval: isAwaited.has(file.path),
-      autoApproved: autoApproved.has(file.path),
     }));
 };
 
@@ -621,13 +622,26 @@ type CommentsBody = Readonly<{
 
 const filesBody = async (
   page: Exclude<ViewedRun, { kind: "missing" }>,
-  state: State | null,
   storage: IStorage,
+  { state, events }: Readonly<{ state: State | null; events: readonly Event[] }>,
 ): Promise<FilesBody> => {
   const run = { id: page.run.id, name: page.run.name };
   if (page.kind === "starting") return { state: "starting", run, files: [] };
   const rows = await storage.artifacts.list(run.id);
-  return { state: "ready", run, files: await listArtifacts(page.runDir, state, rows) };
+  return {
+    state: "ready",
+    run,
+    files: await listArtifacts({ runDir: page.runDir, state, rows, events }),
+  };
+};
+
+const readFilesBody = async (
+  page: Exclude<ViewedRun, { kind: "missing" }>,
+  storage: IStorage,
+): Promise<FilesBody> => {
+  const state = await readStateOrNull(storage, page.run.id);
+  const events = await storage.runs.readEvents(page.run.id);
+  return filesBody(page, storage, { state, events });
 };
 
 const stepsBody = (
@@ -801,10 +815,13 @@ const streamRun = async (
     }
     const runFiles = await readRunFiles(deps.storage, page.run);
     const agentAlive = page.kind === "ready" ? await isAgentAlive(page.run, deps.host) : null;
-    const files = await filesBody(page, runFiles.state, deps.storage);
-    await sendChanged(stream, sent, "files", files);
+    const fresh =
+      page.kind === "ready" ? await deps.storage.runs.readEvents(id, events.at(-1)?.seq) : [];
     // a run that lost its name lost its log with it
     if (page.kind === "starting") events = [];
+    if (fresh.length > 0) events = [...events, ...fresh];
+    const files = await filesBody(page, deps.storage, { state: runFiles.state, events });
+    await sendChanged(stream, sent, "files", files);
     if (page.kind === "ready") {
       const now = await fileStamps(page.runDir, files.files);
       for (const [path, stamp] of stamps === null ? [] : now) {
@@ -814,8 +831,6 @@ const streamRun = async (
       }
       stamps = now;
       const { state } = runFiles;
-      const fresh = await deps.storage.runs.readEvents(id, events.at(-1)?.seq);
-      events = fresh.length === 0 ? events : [...events, ...fresh];
       if (state !== null && rounds.seq !== state.lastEventSeq) {
         rounds = { seq: state.lastEventSeq, byLoop: readRounds(deps, id, state, events) };
       }
@@ -896,9 +911,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/files", async (c) => {
       const page = await findViewedRun(deps.storage, c.req.param("id"));
       if (page.kind === "missing") return notFound(c);
-      return c.json(
-        await filesBody(page, await readStateOrNull(deps.storage, page.run.id), deps.storage),
-      );
+      return c.json(await readFilesBody(page, deps.storage));
     })
     .get("/runs/:id/stream", async (c) => {
       const id = c.req.param("id");
@@ -920,11 +933,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       const page = await findViewedRun(deps.storage, id);
       if (page.kind !== "ready") return notFound(c);
       const relPath = c.req.query("path") ?? "";
-      const { files } = await filesBody(
-        page,
-        await readStateOrNull(deps.storage, id),
-        deps.storage,
-      );
+      const { files } = await readFilesBody(page, deps.storage);
       const entry = files.find((file) => file.path === relPath);
       return entry === undefined ? notFound(c) : fileReply(c, page, entry);
     })

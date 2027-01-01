@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ArtifactRefSchema,
   EventSchema,
   FixRequestSchema,
   ResolvedTiersSchema,
@@ -49,6 +50,41 @@ const validState = {
   nodeRuns: { plan: agentRun },
   tiers: null,
 };
+
+describe("ArtifactRefSchema", () => {
+  const LINK = { type: "pull-request", name: "app", url: "https://github.com/o/app/pull/1" };
+
+  test.each([
+    ["a file", { type: "plan", path: "artifacts/plan.md", title: "Plan", internal: true }],
+    ["a group of files", { type: "shots", path: "artifacts/shots/*", title: "Screenshots" }],
+    ["a link", LINK],
+  ])("%s reads back as it is", (_what, artifact) => {
+    expect<unknown>(ArtifactRefSchema.parse(artifact)).toEqual(artifact);
+  });
+
+  test.each([
+    [
+      "a file's name is dropped",
+      { type: "fix-result", name: "review-2", path: "artifacts/fixes/review-2.json" },
+      { type: "fix-result", path: "artifacts/fixes/review-2.json" },
+    ],
+    [
+      "a group's name becomes its title, and its files its path",
+      { type: "files", name: "Phases", files: "artifacts/phases/*", internal: true },
+      { type: "files", title: "Phases", path: "artifacts/phases/*", internal: true },
+    ],
+  ])("as an older yok stored it, %s", (_what, older, current) => {
+    expect<unknown>(ArtifactRefSchema.parse(older)).toEqual(current);
+  });
+
+  test.each([
+    ["a link with no name", { type: "pull-request", url: LINK.url }],
+    ["a * in a folder's name", { type: "plan", path: "artifacts/*/plan.md" }],
+    ["a path outside artifacts/", { type: "plan", path: "state.json" }],
+  ])("%s is refused", (_what, artifact) => {
+    expect(ArtifactRefSchema.safeParse(artifact).success).toBe(false);
+  });
+});
 
 describe("StateSchema", () => {
   test("SC505: a state.json and a registry entry saved before policies parse, and read as interaction true", () => {

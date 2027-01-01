@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import type { AnsweredQuestion, Event } from "@yok/sdk";
-import { EVENT_SCHEMAS, nodePath } from "@yok/sdk/internal";
+import { EVENT_SCHEMAS, listFilePaths, nodePath } from "@yok/sdk/internal";
 import * as z from "zod";
 import { PR_NUMBER, skipReason } from "./overview.ts";
 
@@ -286,7 +286,7 @@ const WRITERS: Writers = {
     const artifacts = payload.artifacts ?? [];
     return writeEnd(words[judge(payload.output)], around, {
       details: detail(payload.summary),
-      files: artifacts.flatMap((artifact) => ("path" in artifact ? [artifact.path] : [])),
+      files: listFilePaths(artifacts),
       links: artifacts.flatMap((artifact) =>
         "url" in artifact && artifact.url.startsWith("https://")
           ? [{ name: artifact.name, url: artifact.url }]

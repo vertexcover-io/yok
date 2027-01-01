@@ -52,6 +52,7 @@ These are lines of the run's [event log](./run-record.md).
 |---|---|
 | `workflow.started` | a run begins |
 | `workflow.node.progressed` | a running step says what it is doing, in one line: `payload.text` |
+| `artifact.registered` | yok or a step names files the step is about to write: `payload.artifacts`, each with a `type` and a `path`, which has a `*` for a group of files |
 | `workflow.node.completed` | a step finishes |
 | `workflow.completed` | a run finishes |
 | `workflow.failed` | a run fails |

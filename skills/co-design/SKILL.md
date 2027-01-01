@@ -25,6 +25,7 @@ outputs:
   module: scripts/output.ts
 produces:
   - artifact: design
+    path: design.md
 protocols: []
 scopes: []
 verifiers:
@@ -149,7 +150,7 @@ and says what the page claims, and the front matter reads `status: approved`.
 ## 4. Finish
 
 Finish the stage with
-`--artifact '{"type":"design","name":"design","path":"artifacts/design.md"}'` and this reply:
+`--artifact '{"type":"design","path":"artifacts/design.md"}'` and this reply:
 
 ```json
 {

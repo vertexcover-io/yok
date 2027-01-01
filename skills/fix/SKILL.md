@@ -228,12 +228,16 @@ are and push nothing.
 
 ## 5. Record the result and finish
 
+**List the result file on the run's page**, with `source` and `round` in the input, before you write it:
+`yok orchestrate artifact add NODE_RUN_ID --run RUN --type fix-result --path artifacts/fixes/SOURCE-ROUND.json --internal`,
+where NODE_RUN_ID is the id in the stage's `done` command.
+
 **The result file.** With `source` and `round` in the input, write `.yok/RUN/artifacts/fixes/SOURCE-ROUND.json`
 (`fixes/review-2.json`, `fixes/pr-3.json`): a JSON array with one entry per item, in the items'
 order — `{ "id", "status": "closed", "commit" }` or `{ "id", "status": "left", "reason" }`, each
 with `"decision"` when the user answered, or `"assumption"` when nobody did in time. `commit` is the one the
 item ended up in after step 4. Never overwrite another pass's file. Finish the stage with
-`--artifact '{"type":"fix-result","name":"SOURCE-ROUND","path":"artifacts/fixes/SOURCE-ROUND.json"}'`.
+`--artifact '{"type":"fix-result","path":"artifacts/fixes/SOURCE-ROUND.json"}'`.
 Without `source` and `round`, give the same per-item result in the reply.
 
 **The reply** is plain text, the first line always and the other two only when they have something to say:

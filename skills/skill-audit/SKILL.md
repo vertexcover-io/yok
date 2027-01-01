@@ -97,6 +97,10 @@ false factual claim outranks a naming nit, however many naming nits there are.
 
 ## Step 3 — write the report
 
+**In a run, list the report on the run's page before you write it:**
+`yok orchestrate artifact add NODE_RUN_ID --run RUN --type skill-audit --path artifacts/skill-audit/round-ROUND.md`,
+where NODE_RUN_ID is the id in the stage's `done` command.
+
 Findings go in two forms, one set of findings in two shapes. In a run, write them to
 `.yok/RUN/artifacts/skill-audit/round-ROUND.json` and `round-ROUND.md`, never into the skill's
 folder, and never over another pass's files. Outside a run, write `skill-audit.json` and
@@ -161,7 +165,7 @@ parts that were working.
 ## Step 4 — reply
 
 This stage never edits the skill; the fix step after it does. Finish with
-`--artifact '{"type":"skill-audit","name":"round-ROUND","path":"artifacts/skill-audit/round-ROUND.md"}'`
+`--artifact '{"type":"skill-audit","path":"artifacts/skill-audit/round-ROUND.md"}'`
 and reply:
 
 ```json

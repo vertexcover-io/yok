@@ -226,7 +226,7 @@ OUT
 | Gate | What it checks | Code |
 |---|---|---|
 | Output schema | The JSON matches the stage's declared `outputs.schema`. For this stage that is `ticket-fetcher.output.v1`, defined by the skill's own script. | [findDefaultIssues](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/workflow/done.ts) |
-| Artifacts | Every artifact the stage `produces` and did not mark optional was passed with `--artifact NAME=artifacts/FILE`, and each file really exists inside `.yok/RUN_NAME/artifacts/`. | same |
+| Artifacts | Every artifact the stage `produces` and did not mark optional was passed with `--artifact '{"type":"NAME","path":"artifacts/FILE"}'`, and each file really exists inside `.yok/RUN_NAME/artifacts/`. | same |
 | Verifiers | Each verifier the stage declares runs and reports no findings. | [verifiers.ts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/workflow/verifiers.ts) |
 
 Any gate failing means [rejectDone](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/runs.ts): the node stays open, `done` exits non-zero, and its JSON names each issue with `retryable: true`. The agent fixes the work and calls `done` again with the same node run id. The third rejection fails the node for good.
@@ -245,7 +245,7 @@ There is no message bus. Nodes talk through two things: outputs in the run's sta
 
 **Outputs.** The second node's input is <code v-pre>request: "{{ nodes.ticket-fetcher.output.task }}"</code>. When `next` reaches `create-workspace`, it reads the ticket-fetcher node run from the run's state, takes `.output.task`, and puts the string into the new card. Later nodes do the same with <code v-pre>{{ nodes.create-workspace.output }}</code>, which is the whole workspace object: layout, branch, folder, and repos.
 
-**Artifacts.** Larger things go in files. The `design` stage writes `artifacts/design.md` and passes `--artifact design=artifacts/design.md` to `done`. The `planning` stage declares that it consumes `design`, and [findConsumedArtifacts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/workflow/done.ts) picks the newest one when several completed nodes listed it. `planning` marks it `optional: true`, since a person may skip `design`. For an artifact not marked optional, such as the `factors` that `write-scenarios` consumes in the `regression` workflow, `decideStart` checks before the stage starts that some completed node listed it. If none did, `next` replies `{"kind": "blocked", "stage": "write-scenarios", "missing": ["factors"]}` and the agent stops and tells you.
+**Artifacts.** Larger things go in files. The `design` stage writes `artifacts/design.md` and passes `--artifact '{"type":"design","path":"artifacts/design.md"}'` to `done`. The `planning` stage declares that it consumes `design`, and [findConsumedArtifacts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/workflow/done.ts) picks the newest one when several completed nodes listed it. `planning` marks it `optional: true`, since a person may skip `design`. For an artifact not marked optional, such as the `factors` that `write-scenarios` consumes in the `regression` workflow, `decideStart` checks before the stage starts that some completed node listed it. If none did, `next` replies `{"kind": "blocked", "stage": "write-scenarios", "missing": ["factors"]}` and the agent stops and tells you.
 
 This is why artifacts are declared in the contract and not just written to disk. The engine can refuse to start a stage whose inputs do not exist yet.
 

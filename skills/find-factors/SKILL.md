@@ -16,6 +16,7 @@ allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob]
 tier: deep
 produces:
   - artifact: factors
+    path: factors.md
 protocols: []
 scopes: []
 ---
@@ -100,5 +101,5 @@ When no factor is ticked at approval, ask the user which to keep. Never finish w
 ## 5. Finish
 
 The stage has no output: `factors.md` is all it hands on. Finish it with
-`--artifact '{"type":"factors","name":"factors","path":"artifacts/factors.md"}'` and an empty
+`--artifact '{"type":"factors","path":"artifacts/factors.md"}'` and an empty
 output.

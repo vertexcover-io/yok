@@ -84,5 +84,5 @@ export {
   storeFiredUpdate,
   type TriggerSettings,
 } from "./trigger-wait.ts";
-export { isInsideDir, listMatchingFiles } from "./workflow/done.ts";
+export { isInsideDir, listMatchingFiles, pickWrittenRow } from "./workflow/done.ts";
 export * from "./workflow/index.ts";

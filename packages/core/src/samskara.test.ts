@@ -28,7 +28,7 @@ const recordingExec = (
   return { exec, calls };
 };
 
-const file = (path: string): ArtifactRef => ({ type: "file", name: path, path });
+const file = (path: string): ArtifactRef => ({ type: "file", path });
 
 const completed = (artifacts: readonly ArtifactRef[], session?: SessionRef): Event => ({
   schemaVersion: 1,
@@ -111,6 +111,24 @@ describe("uploadArtifacts", () => {
       },
     ]);
     expect(result).toEqual({ uploaded: 2, session: "s-1" });
+  });
+
+  test("a group of files sends nothing, and neither does one an older yok stored", async () => {
+    const { exec, calls } = recordingExec();
+    await mkdir(join(runDir, "artifacts", "phases"));
+    await writeFile(join(runDir, "artifacts", "phases", "phase-1.md"), "x");
+    const event = completed([file("artifacts/plan.md"), file("artifacts/phases/*")]);
+    const older = [{ type: "files", name: "Phases", files: "artifacts/phases/*" }];
+
+    await uploadArtifacts({ event, state: stateOf(runDir, [...CLAUDE]) }, exec);
+    await uploadArtifacts(
+      { event: { ...event, payload: { artifacts: older } }, state: stateOf(runDir, [...CLAUDE]) },
+      exec,
+    );
+
+    expect(calls.map((call) => call.args.slice(3, -2))).toEqual([
+      [join(runDir, "artifacts", "plan.md")],
+    ]);
   });
 
   test("SC404: two artifacts in verification/ send that folder once", async () => {

@@ -7,8 +7,8 @@ import { type Db, IMMEDIATE, now } from "./common.ts";
 // The same shape migration 0003 gave the rows it found: "a" and 16 hex characters.
 export const newArtifactId = (): string => `a${randomBytes(8).toString("hex")}`;
 
-// The newest row for the path, or a new one with no step: no step registers a draft or a phase
-// file, so its first comment makes its row. Runs inside the caller's transaction.
+// The newest row for the path, or a new one with no step: a file no step registered gets its row
+// from its first comment. Runs inside the caller's transaction.
 export const ensureArtifactRow = (db: Db, runId: string, path: string, at: string): ArtifactRow => {
   const newest = db
     .select()
@@ -23,10 +23,12 @@ export const ensureArtifactRow = (db: Db, runId: string, path: string, at: strin
     nodeRunId: null,
     type: null,
     name: null,
+    title: null,
     path,
     url: null,
     metadata: null,
     internal: false,
+    status: null,
     createdAt: at,
   };
   db.insert(tables.artifacts).values(row).run();

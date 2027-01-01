@@ -44,7 +44,7 @@ const pageHolding = (name: string, status: string, qaLine: string): ArtifactRef 
   const path = join(dir, name);
   const page = `---\nstatus: ${status}\nroute: full\n---\n\n# Saved cards\n\n## QA\n\n${qaLine}\n\n## Done when\n\n- Yes: not the QA line\n`;
   writeFileSync(path, page);
-  return { type: "design", name: "design", path };
+  return { type: "design", path };
 };
 
 const check = (artifacts: ArtifactRef[], output: JsonValue) =>
@@ -118,7 +118,7 @@ describe("checkApprovedPage", () => {
 
   test("a design artifact whose file is missing is refused, naming the path", async () => {
     const path = join(dir, "missing.md");
-    const result = await check([{ type: "design", name: "design", path }], { task, qa: true });
+    const result = await check([{ type: "design", path }], { task, qa: true });
 
     expect(result.findings).toEqual([{ message: "the design artifact cannot be read", path }]);
   });
