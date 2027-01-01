@@ -158,16 +158,17 @@ export const issuesOf = (runs: readonly VerifierRun[]): readonly VerifierIssue[]
 export const resolveArtifacts = (runDir: string, refs: readonly ArtifactRef[]): ArtifactRef[] =>
   refs.map((ref) => ("path" in ref ? { ...ref, path: join(runDir, ref.path) } : ref));
 
-// Keyed by type, or TYPE:NAME when the name is not the type: a file's absolute path, a link's url.
+// A file's absolute path, keyed by its type, or TYPE:PATH when its type has several; and a link's url,
+// keyed by TYPE:NAME unless its name is its type.
 export const artifactPaths = (
   runDir: string,
   refs: readonly ArtifactRef[],
 ): Record<string, string> =>
   Object.fromEntries(
-    refs.flatMap((ref) => {
-      // a group of files is no one path
-      if ("files" in ref) return [];
-      const key = ref.name === ref.type ? ref.type : `${ref.type}:${ref.name}`;
-      return [[key, "path" in ref ? join(runDir, ref.path) : ref.url]];
+    refs.map((ref) => {
+      if ("url" in ref)
+        return [ref.name === ref.type ? ref.type : `${ref.type}:${ref.name}`, ref.url];
+      const isOnly = refs.filter(({ type }) => type === ref.type).length === 1;
+      return [isOnly ? ref.type : `${ref.type}:${ref.path}`, join(runDir, ref.path)];
     }),
   );

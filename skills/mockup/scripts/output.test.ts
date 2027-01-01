@@ -50,8 +50,8 @@ const runHolding = (name: string, link: string, index: string | null): Run => {
   const report = join(dir, name, "mockup-report.md");
   writeFileSync(report, `# Mockup report\n\n## Request\n\nA search box.\n\n## Mockup\n\n${link}\n`);
   return {
-    report: { type: "mockup-report", name: "mockup-report", path: report },
-    index: { type: "design-refs", name: "design-refs", path: join(design, "INDEX.md") },
+    report: { type: "mockup-report", path: report },
+    index: { type: "design-refs", path: join(design, "INDEX.md") },
   };
 };
 
@@ -99,7 +99,7 @@ describe("checkApprovedMockup", () => {
   test("a report whose file is missing is refused, naming the path", async () => {
     const { index } = runHolding("gone-report", LINK, WHOLE_INDEX);
     const path = join(dir, "missing.md");
-    const report: ArtifactRef = { type: "mockup-report", name: "mockup-report", path };
+    const report: ArtifactRef = { type: "mockup-report", path };
 
     expect((await check([report, index], { mockup: true })).findings).toEqual([
       { message: "the mockup-report artifact cannot be read", path },

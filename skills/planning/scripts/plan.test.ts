@@ -62,7 +62,7 @@ const check = (dir: string) =>
     run: "r",
     nodeRunId: "nr-1",
     output: null,
-    artifacts: [{ type: "plan", name: "plan", path: join(dir, "plan.md") }],
+    artifacts: [{ type: "plan", path: join(dir, "plan.md") }],
     args: null,
     nodeInput: null,
   });
@@ -209,7 +209,7 @@ const checkHomes = (dir: string) =>
     run: "r",
     nodeRunId: "nr-1",
     output: null,
-    artifacts: [{ type: "plan", name: "plan", path: join(dir, "plan.md") }],
+    artifacts: [{ type: "plan", path: join(dir, "plan.md") }],
     args: null,
     nodeInput: null,
   });
@@ -396,7 +396,7 @@ const checkRoutes = (dir: string) =>
     run: "r",
     nodeRunId: "nr-1",
     output: null,
-    artifacts: [{ type: "plan", name: "plan", path: join(dir, "plan.md") }],
+    artifacts: [{ type: "plan", path: join(dir, "plan.md") }],
     args: null,
     nodeInput: null,
   });
@@ -521,7 +521,7 @@ describe("checkSpecCoverage", () => {
   const row = (id: string): string => `   | \`${id}\` | new, \`Home.swift\` | new |`;
   const checkSpec = async (phase: string, specYaml = DESIGN_SPEC) => {
     const dir = artifactsWith({ plan: `# Plan\n\n${NOT_BUILT}\n`, phase, specYaml });
-    const plan = { type: "plan", name: "plan", path: join(dir, "plan.md") };
+    const plan = { type: "plan", path: join(dir, "plan.md") };
     const at = { run: "r", nodeRunId: "nr-1", output: null, args: null, nodeInput: null };
     const { findings } = await checkSpecCoverage({ ...at, artifacts: [plan] });
     return findings.map(({ message }) => message.split(" ")[0]);
@@ -555,7 +555,7 @@ const checkIcons = (dir: string) =>
     run: "r",
     nodeRunId: "nr-1",
     output: null,
-    artifacts: [{ type: "plan", name: "plan", path: join(dir, "plan.md") }],
+    artifacts: [{ type: "plan", path: join(dir, "plan.md") }],
     args: null,
     nodeInput: null,
   });
@@ -714,7 +714,7 @@ const planInput = (planPath: string) => ({
   run: "feat-x",
   nodeRunId: "nr-planning",
   output: null,
-  artifacts: [{ type: "plan", name: "plan", path: planPath }],
+  artifacts: [{ type: "plan", path: planPath }],
   args: null,
   nodeInput: null,
 });

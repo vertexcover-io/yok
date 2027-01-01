@@ -26,12 +26,16 @@ outputs:
   module: scripts/output.ts
 produces:
   - artifact: design
+    path: design.md
   - artifact: design-refs
+    path: design/INDEX.md
     optional: true
-  - files: design/*
-    name: Mockup
-  - files: pages/*
-    name: Supporting pages
+  - artifact: mockup
+    path: design/*
+    title: Mockup
+  - artifact: pages
+    path: pages/*
+    title: Supporting pages
 protocols: []
 scopes: []
 verifiers:
@@ -169,9 +173,9 @@ ready too: close each open question with its recommended answer, as a decision t
 ## 6. Finish
 
 Finish the stage with
-`--artifact '{"type":"design","name":"design","path":"artifacts/design.md"}'`, with
-`--artifact '{"type":"design-refs","name":"design-refs","path":"artifacts/design/INDEX.md"}'`
-as well when a mockup was made, and this reply:
+`--artifact '{"type":"design","path":"artifacts/design.md"}'`, with
+`--artifact '{"type":"design-refs","path":"artifacts/design/INDEX.md"}'` as well when a mockup
+was made, and this reply:
 
 ```json
 {

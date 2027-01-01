@@ -526,6 +526,13 @@ export const filePage = {
     await page.locator("#fileList .file-btn", { hasText: path }).click();
     await filePage.isOpen(path);
   },
+  // a file's line in the list
+  row: (name: string) => page.locator("#fileList .file-btn", { hasText: name }),
+  unfold: (fold: string) => page.locator("#fileList .list-fold", { hasText: fold }).click(),
+  // where the open file stands, and the stage that made it
+  status: () => page.locator("#docBadge"),
+  stage: () => page.locator("#docStage"),
+  emptyState: () => page.locator("#docHost .empty-state"),
   // the path of the open file, under artifacts/
   path: async (): Promise<string> =>
     ((await page.locator("#docPath").textContent()) ?? "").replace(/^artifacts\//, ""),

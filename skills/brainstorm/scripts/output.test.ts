@@ -44,7 +44,7 @@ const pageHolding = (name: string, status: string, qaLine: string): ArtifactRef 
   const path = join(dir, name);
   const page = `---\nstatus: ${status}\nroute: full\n---\n\n# Saved cards\n\n## QA\n\n${qaLine}\n\n## Done when\n\n- Yes: not the QA line\n`;
   writeFileSync(path, page);
-  return { type: "design", name: "design", path };
+  return { type: "design", path };
 };
 
 const check = (artifacts: ArtifactRef[], output: JsonValue) =>
@@ -118,7 +118,7 @@ describe("checkApprovedPage", () => {
 
   test("a design artifact whose file is missing is refused, naming the path", async () => {
     const path = join(dir, "missing.md");
-    const result = await check([{ type: "design", name: "design", path }], { task, qa: true });
+    const result = await check([{ type: "design", path }], { task, qa: true });
 
     expect(result.findings).toEqual([{ message: "the design artifact cannot be read", path }]);
   });
@@ -131,7 +131,7 @@ describe("checkApprovedPage", () => {
     );
 
     expect(
-      await messagesOf([{ type: "design", name: "design", path }], { task, qa: true }),
+      await messagesOf([{ type: "design", path }], { task, qa: true }),
     ).toEqual([
       "design.md still has an Open questions section; close each question before finishing",
     ]);
@@ -143,7 +143,7 @@ describe("checkApprovedPage", () => {
     writeFileSync(join(folder, "design", "mockup.html"), "<!doctype html>");
     const path = join(folder, "design.md");
     writeFileSync(path, "---\nstatus: approved\n---\n\n# Saved cards\n\n## QA\n\nYes: a new row\n");
-    return { type: "design", name: "design", path };
+    return { type: "design", path };
   };
 
   test("a spec with a mockup beside it and no index passed is refused", async () => {
@@ -155,7 +155,7 @@ describe("checkApprovedPage", () => {
   test("a spec with a mockup beside it passes once the index is passed too", async () => {
     const spec = specWithMockup("with-refs");
     const path = join(dir, "with-refs", "design", "INDEX.md");
-    const index: ArtifactRef = { type: "design-refs", name: "design-refs", path };
+    const index: ArtifactRef = { type: "design-refs", path };
 
     expect((await check([spec, index], { task, qa: true })).pass).toBe(true);
   });

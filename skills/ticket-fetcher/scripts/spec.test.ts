@@ -354,7 +354,7 @@ describe("checkSpec", () => {
   const input = (dir: string) => ({
     run: "r",
     output: {},
-    artifacts: [{ type: "design-spec", name: "design-spec", path: join(dir, "spec.yaml") }],
+    artifacts: [{ type: "design-spec", path: join(dir, "spec.yaml") }],
   });
 
   test("a request with no design spec passes", async () => {

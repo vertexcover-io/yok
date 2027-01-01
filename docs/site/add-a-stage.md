@@ -25,6 +25,7 @@ allowed-tools: [Bash, Read, Write]
 tier: fast
 produces:
   - artifact: release-note
+    path: release-note.md
 protocols: []
 scopes: []
 ---
@@ -37,7 +38,7 @@ The input is `{ "workspace": WORKSPACE, "task": TASK }`.
 2. Write one paragraph, for customers, to `.yok/RUN_NAME/artifacts/release-note.md`, where
    `RUN_NAME` is the run's name.
 3. Finish the node with
-   `--artifact '{"type":"release-note","name":"release-note","path":"artifacts/release-note.md"}'`
+   `--artifact '{"type":"release-note","path":"artifacts/release-note.md"}'`
    and reply with one line saying what the note covers.
 ```
 
@@ -64,11 +65,27 @@ The input is `{ "workspace": WORKSPACE, "task": TASK }`.
 | `allowed-tools` | the tools it needs. Required. |
 | `protocols`, `scopes` | required, but not used yet. Write `[]`. |
 | `tier` | the kind of model it needs, `fast` or `deep` |
-| `produces`, `consumes` | the [documents](./what-counts-as-done.md#what-a-step-hands-in) it makes and needs, and which ones the page keeps under **Internal files** |
+| `produces`, `consumes` | the [documents](./what-counts-as-done.md#what-a-step-hands-in) it makes and needs, each one's file name, and which ones the page keeps under **Internal files** |
 | `verifiers` | [checks](./what-counts-as-done.md#verifiers) on its result |
 | `variables` | settings a workflow can pass in |
 | `references` | extra files the agent opens only when needed |
 | `requires` | tools the machine must have. `yok doctor` checks them. |
+
+## Show a file as it is written
+
+A person can read and comment on a document while the stage still works on it. yok shows it on the run's page as a **Draft** from the moment the file exists.
+
+- **The file always has the same name:** give it a `path` in `produces`, as `release-note` has above. The same goes for a group of files, whose `path` has a `*`.
+- **The name changes from run to run or round to round:** have the agent name it, before it writes it:
+
+  ```sh
+  yok orchestrate artifact add NODE_RUN_ID --run RUN_NAME --type review --path artifacts/review-2.md
+  yok orchestrate artifact add NODE_RUN_ID --run RUN_NAME --type screenshots --path 'artifacts/shots/*' --title Screenshots
+  ```
+
+  A `*` in the file's name takes in every such file of the folder, as one group. `--title` is what the page calls the file or the group; without it, the page uses the type. Add `--internal` to keep it under **Internal files**. Adding the same path twice changes nothing.
+
+This does not hand the file in. The stage still finishes with its `--artifact`, and only then is the file **Final**.
 
 ## Good instructions
 

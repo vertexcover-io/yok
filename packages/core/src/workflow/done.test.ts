@@ -49,7 +49,7 @@ const STAGES = {
   writer: { produces: "[{ artifact: plan }, { artifact: notes }]" },
   planner: {
     produces:
-      "[{ artifact: page }, { artifact: plan, internal: true }, { files: phases/*.md, name: Phases, internal: true }, { files: shots/*, name: Shots }]",
+      "[{ artifact: page, title: Plan }, { artifact: plan, internal: true }, { artifact: phases, path: phases/*.md, internal: true }, { artifact: shots, path: shots/*, title: Shots }]",
   },
 };
 
@@ -85,11 +85,7 @@ const runFolder = (...names: readonly string[]): string => {
   return runDir;
 };
 
-const file = (type: string, path = `artifacts/${type}.md`, name = type) => ({
-  type,
-  name,
-  path,
-});
+const file = (type: string, path = `artifacts/${type}.md`) => ({ type, path });
 
 const missingFile = (runDir: string, name: string): CompletionIssue => ({
   kind: "artifact-file",
@@ -100,15 +96,17 @@ const missingFile = (runDir: string, name: string): CompletionIssue => ({
 });
 
 describe("markArtifacts", () => {
-  test("a file its stage calls internal or does not name is marked, a link never is, and a group is added once its folder holds a matching file", async () => {
+  test("a file its stage calls internal or does not name is marked, a link never is, a file gets its stage's title unless it has one, and a group is added once its folder holds a matching file", async () => {
     const { stage } = await stageNode("planner");
     const runDir = runFolder();
     mkdirSync(join(runDir, "artifacts/phases"));
     writeFileSync(join(runDir, "artifacts/phases/notes.txt"), "x");
     const link = { type: "pull-request", name: "app", url: "https://github.com/o/r/pull/1" };
-    const handed = [file("page"), file("plan"), file("extra"), link];
+    const named = { ...file("page", "artifacts/second.md"), title: "Second" };
+    const handed = [file("page"), named, file("plan"), file("extra"), link];
     const marked: readonly ArtifactRef[] = [
-      file("page"),
+      { ...file("page"), title: "Plan" },
+      named,
       { ...file("plan"), internal: true },
       { ...file("extra"), internal: true },
       link,
@@ -120,8 +118,8 @@ describe("markArtifacts", () => {
     writeFileSync(join(runDir, "artifacts/shots/a.png"), "x");
     expect(await markArtifacts(runDir, stage, handed)).toEqual([
       ...marked,
-      { type: "files", name: "Phases", files: "artifacts/phases/*.md", internal: true },
-      { type: "files", name: "Shots", files: "artifacts/shots/*" },
+      { type: "phases", path: "artifacts/phases/*.md", internal: true },
+      { type: "shots", path: "artifacts/shots/*", title: "Shots" },
     ]);
   });
 
@@ -257,13 +255,28 @@ describe("findDefaultIssues", () => {
     ]);
   });
 
-  test("the same type and name registered twice is refused once per repeat", async () => {
+  test("a path handed over twice, or a link's type and name, is refused once per repeat, and two files of one type are not", async () => {
     const runDir = runFolder("first.md", "second.md");
-    const notes = [file("note", "artifacts/first.md"), file("note", "artifacts/second.md")];
+    const link = { type: "pull-request", name: "app", url: "https://github.com/o/app/pull/1" };
+    const handed = [
+      file("note", "artifacts/first.md"),
+      file("note", "artifacts/second.md"),
+      file("summary", "artifacts/first.md"),
+      link,
+      { ...link, url: "https://github.com/o/app/pull/2" },
+    ];
 
-    expect(await findDefaultIssues(await compileAgent(PLAIN, "ask"), null, notes, runDir)).toEqual([
-      { kind: "artifact-name", type: "note", name: "note", reason: "duplicate" },
-    ]);
+    expect(await findDefaultIssues(await compileAgent(PLAIN, "ask"), null, handed, runDir)).toEqual(
+      [
+        {
+          kind: "artifact-path",
+          path: "artifacts/first.md",
+          reason: "duplicate",
+          message: "artifacts/first.md is passed twice: pass each file once, under one type",
+        },
+        { kind: "artifact-name", type: "pull-request", name: "app", reason: "duplicate" },
+      ],
+    );
   });
 
   test("output that fails the stage's schema is reported after the artifact issues", async () => {
@@ -321,14 +334,20 @@ describe("findConsumedArtifacts", () => {
 });
 
 describe("artifactPaths", () => {
-  test("keys a file by its type, or TYPE:NAME when named otherwise, and a link by its url", () => {
+  test("keys a file by its type, or TYPE:PATH when its type has several, and a link by TYPE:NAME unless its name is its type", () => {
     const link = { type: "pull-request", name: "lydia", url: "https://github.com/o/lydia/pull/1" };
 
     expect(
-      artifactPaths("/run", [file("plan"), file("plan", "artifacts/b.md", "b"), link]),
+      artifactPaths("/run", [
+        file("plan"),
+        file("note", "artifacts/a.md"),
+        file("note", "artifacts/b.md"),
+        link,
+      ]),
     ).toEqual({
       plan: "/run/artifacts/plan.md",
-      "plan:b": "/run/artifacts/b.md",
+      "note:artifacts/a.md": "/run/artifacts/a.md",
+      "note:artifacts/b.md": "/run/artifacts/b.md",
       "pull-request:lydia": link.url,
     });
   });

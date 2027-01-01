@@ -76,7 +76,7 @@ const checkoutAsked = async (answer: Readonly<{ autoAfterMinutes?: number }>): P
 };
 
 const resultIn = (name: string, items: readonly object[]) =>
-  check([fixResult("review-2", fileHolding(name, JSON.stringify(items)))]);
+  check([fixResult(fileHolding(name, JSON.stringify(items)))]);
 
 // Round 2's fix node handed `fixes`, with its result file at the path done resolves.
 const roundResult = (
@@ -90,10 +90,10 @@ const roundResult = (
   mkdirSync(fixesDir, { recursive: true });
   const path = join(fixesDir, `${source}-2.json`);
   writeFileSync(path, JSON.stringify(items));
-  return check([fixResult(`${source}-2`, path)], { fixes, source, round: 2, ...more }, cwd);
+  return check([fixResult(path)], { fixes, source, round: 2, ...more }, cwd);
 };
 
-const fixResult = (name: string, path: string): ArtifactRef => ({ type: "fix-result", name, path });
+const fixResult = (path: string): ArtifactRef => ({ type: "fix-result", path });
 
 // A qa-2 fix node whose run has a design check naming the bug D1 on design/home.png, and one folder
 // per review pass: what frame-shots printed, and the reviewer's answers to the frame's checks.
@@ -113,7 +113,7 @@ const lookRound = (items: readonly object[], passes: readonly Pass[]) => {
   });
   const path = join(artifacts, "fixes", "qa-2.json");
   writeFileSync(path, JSON.stringify(items));
-  return check([fixResult("qa-2", path)], { fixes: "bugs.json", source: "qa", round: 2 });
+  return check([fixResult(path)], { fixes: "bugs.json", source: "qa", round: 2 });
 };
 
 const shotOn = (...devices: string[]) => ({
@@ -150,9 +150,7 @@ describe("checkFixResults", () => {
   });
 
   test("SC3: a node without source and round that names no fix-result artifact passes", async () => {
-    expect(
-      await check([{ type: "plan", name: "plan", path: join(dir, "plan.md") }], { fixes: [] }),
-    ).toEqual({
+    expect(await check([{ type: "plan", path: join(dir, "plan.md") }], { fixes: [] })).toEqual({
       pass: true,
       findings: [],
     });
@@ -160,11 +158,7 @@ describe("checkFixResults", () => {
 
   test.each([
     ["names no fix-result artifact", [], []],
-    [
-      "passes only fixes/review-1.json",
-      [fixResult("review-1", fileHolding("review-1.json", "[]"))],
-      [],
-    ],
+    ["passes only fixes/review-1.json", [fixResult(fileHolding("review-1.json", "[]"))], []],
     ["is handed fixes as a file path and names no fix-result artifact", [], "fixes-list.json"],
   ])(
     "a node with source review and round 2 that %s fails on fixes/review-2.json",
@@ -319,7 +313,7 @@ describe("checkFixResults", () => {
     ["a directory", dir, /cannot read file/],
     ["a file holding {", fileHolding("broken.json", "{"), /invalid JSON|JSON/],
   ])("SC3: %s fails with one finding naming the path, without throwing", async (_l, path, msg) => {
-    const result = await check([fixResult("qa-2", path)]);
+    const result = await check([fixResult(path)]);
 
     expect(result.findings).toEqual([{ message: expect.stringMatching(msg), path }]);
   });

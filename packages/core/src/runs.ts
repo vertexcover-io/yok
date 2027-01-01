@@ -14,6 +14,7 @@ import {
   type Event,
   type EventHandlerRefs,
   eventError,
+  type FileArtifact,
   type IAgentProvider,
   type IGit,
   type ILogger,
@@ -1223,6 +1224,40 @@ export const reportProgress = async (
   if (!stored.ok) return stored;
   if (!stored.value) return { ok: false, error: `${nodeRunId} is no longer running` };
   return { ok: true, value: { nodeRunId, text } };
+};
+
+// Lists a file, or a group of files, a running agent step is writing as a draft on the run page. One
+// the step already registered is left as it is.
+export const registerArtifact = async (
+  storage: IStorage,
+  run: RunRef,
+  nodeRunId: string,
+  artifact: FileArtifact,
+): Promise<Result<Readonly<{ nodeRunId: string; artifact: FileArtifact }>>> => {
+  const step = await loadRunningLeaf(storage, run, nodeRunId);
+  if (!step.ok) return step;
+  const { node } = step.value;
+  if (node.type !== "agent") {
+    return {
+      ok: false,
+      error: `${nodeRunId} is a node of type ${node.type}; only an agent node registers artifacts`,
+    };
+  }
+  const isRegistered = (await storage.artifacts.list(run.id)).some(
+    (row) => row.nodeRunId === nodeRunId && row.path === artifact.path,
+  );
+  if (isRegistered) return { ok: true, value: { nodeRunId, artifact } };
+  const stored = await appendWhileRunning(storage, run, nodeRunId, {
+    type: "artifact.registered",
+    source: "orchestrate",
+    nodeId: node.id,
+    nodeRunId,
+    stage: node.stage?.name,
+    payload: { artifacts: [artifact], ...buildParentsField(node.parents) },
+  });
+  if (!stored.ok) return stored;
+  if (!stored.value) return { ok: false, error: `${nodeRunId} is no longer running` };
+  return { ok: true, value: { nodeRunId, artifact } };
 };
 
 // The person typed approve in the session, so the skill records what the viewer's Approve button

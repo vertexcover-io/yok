@@ -23,6 +23,7 @@ consumes:
   - artifact: plan
 produces:
   - artifact: test-review
+    path: test-review.md
 protocols: []
 scopes: []
 references:
@@ -85,7 +86,7 @@ Load `writing-style`, then write `.yok/RUN/artifacts/test-review.md`: the pass, 
 table from the plan review, each finding, and each finding dropped with the reason.
 
 Finish the stage with
-`--artifact '{"type":"test-review","name":"test-review","path":"artifacts/test-review.md"}'`
+`--artifact '{"type":"test-review","path":"artifacts/test-review.md"}'`
 and a JSON output: `verdict` (`APPROVED` or `CHANGES_REQUESTED`), `report`
 (`artifacts/test-review.md`) and `findings`, the list from step 3. `verdict` is `APPROVED`
 exactly when `findings` is empty.

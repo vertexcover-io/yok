@@ -14,7 +14,7 @@ import {
 import { findNodeRuns, isRunLive, type ModelSwitch, nodePath } from "@yok/sdk/internal";
 import { z } from "zod";
 import { type AgentMode, own } from "../stage.ts";
-import { findConsumedArtifacts } from "./done.ts";
+import { findConsumedArtifacts, listRegisteredArtifacts } from "./done.ts";
 import {
   evaluateBoolean,
   evaluateScalar,
@@ -369,6 +369,25 @@ const recordStart = async (
   return { state: started, nodeRun };
 };
 
+// Lists the files a stage's SKILL.md names on the run page as drafts, before the stage writes them.
+const registerArtifacts = async (
+  node: Leaf,
+  nodeRunId: string,
+  walk: Walk,
+  state: State,
+): Promise<State> => {
+  const artifacts =
+    node.type === "agent" && node.stage !== undefined ? listRegisteredArtifacts(node.stage) : [];
+  if (artifacts.length === 0) return state;
+  return walk.emit(state, {
+    type: "artifact.registered",
+    source: "workflow",
+    nodeId: node.id,
+    nodeRunId,
+    payload: { artifacts, ...buildParentsField(node.parents) },
+  });
+};
+
 // Ends a container: failed with `failure` or, without one, with its first child whose failure
 // stops its scope, as needs-input when that child's was; otherwise completed with its output.
 const endContainer = async (
@@ -563,7 +582,13 @@ const executeLeaf = async (
     return { state: started.state, step: { kind: "context", node, nodeRunId }, started: [] };
   }
   const leaf: StartedLeaf = { node, nodeRunId, input, variables, runsOn };
-  return { state: started.state, step: CONTINUE, started: [leaf] };
+  try {
+    const registered = await registerArtifacts(node, nodeRunId, walk, started.state);
+    return { state: registered, step: CONTINUE, started: [leaf] };
+  } catch (error) {
+    // the leaf is already running, so the halted walk must carry it to be interrupted
+    return { state: started.state, step: { kind: "halted", error }, started: [leaf] };
+  }
 };
 
 // A switch: starts on the case whose value matches (or its default), walks that case's nodes,

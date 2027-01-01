@@ -21,10 +21,13 @@ consumes:
     optional: true
 produces:
   - artifact: design-refs
+    path: design/INDEX.md
     optional: true
-  - files: design/*
-    name: Mockup
+  - artifact: mockup
+    path: design/*
+    title: Mockup
   - artifact: mockup-report
+    path: mockup-report.md
     optional: true
     internal: true
 outputs:
@@ -130,8 +133,8 @@ the frame settles.
 choice you named at the hand-off.
 
 Finish the stage with the reply `{"mockup": true}` and both files:
-`--artifact '{"type":"mockup-report","name":"mockup-report","path":"artifacts/mockup-report.md"}'`
-and `--artifact '{"type":"design-refs","name":"design-refs","path":"artifacts/design/INDEX.md"}'`.
+`--artifact '{"type":"mockup-report","path":"artifacts/mockup-report.md"}'` and
+`--artifact '{"type":"design-refs","path":"artifacts/design/INDEX.md"}'`.
 
 ## Run by another stage
 

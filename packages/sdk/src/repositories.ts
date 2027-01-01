@@ -150,14 +150,17 @@ export interface ICommentRepository {
   importComments(runId: string, comments: readonly ImportedComment[]): Promise<void>;
 }
 
-// One row of the artifacts table: a file or link a step delivered.
+// One row of the artifacts table: a file or link a step delivered, or a file it is still writing.
 export type ArtifactRow = Readonly<{
   id: string;
   runId: string;
   nodeRunId: string | null;
   type: string | null;
+  // which link of its type it is, such as the repo of a pull request; null on a file
   name: string | null;
-  // a file, relative to the run folder; on a row of type files, a pattern such as artifacts/phases/*
+  // what the run page calls the file or group; null when its step gave it none, and on a link
+  title: string | null;
+  // a file, relative to the run folder, or a pattern for a group of them, such as artifacts/phases/*
   path: string | null;
   // or a link, such as a pull request
   url: string | null;
@@ -166,6 +169,8 @@ export type ArtifactRow = Readonly<{
   metadata: unknown;
   // the run page folds the file away
   internal: boolean;
+  // draft until the step hands the file over; null on the row a comment made
+  status: "draft" | "final" | null;
   createdAt: string;
 }>;
 
