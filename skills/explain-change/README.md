@@ -47,4 +47,4 @@ There is no page template: the agent writes each level's HTML, and the guides sa
 - `references/skim.md`, `tour.md`, `deep-dive.md`: one guide per level, loaded only when that level is written.
 - `references/page-kit.css`, `page-kit.js`: the stylesheet and page script. The stylesheet opens with a copy of `packages/core/src/tokens.css`, which a test keeps the same.
 - `references/examples/`: three short excerpts of a real page, one per level.
-- `evals/evals.json`: five evals.
+- `evals/evals.json`: six evals.
