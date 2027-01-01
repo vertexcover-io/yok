@@ -12,9 +12,9 @@ inputs:
     type: string
     default: default
 nodes:
-  - id: co-design
+  - id: brainstorm
     type: agent
-    stage: co-design
+    stage: brainstorm
     skippable: false
     input:
       request: "{{ inputs.prompt }}"
@@ -28,8 +28,8 @@ nodes:
     type: include
     workflow: quick
     input:
-      prompt: "{{ nodes.co-design.output.task }}"
-      qa: "{{ nodes.co-design.output.qa }}"
-      # co-design settles the screens itself, by running the mockup skill when it needs one
+      prompt: "{{ nodes.brainstorm.output.task }}"
+      qa: "{{ nodes.brainstorm.output.qa }}"
+      # brainstorm settles the screens itself, by running the mockup skill when it needs one
       mockup: false
       environment: "{{ inputs.environment }}"

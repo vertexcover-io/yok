@@ -91,7 +91,7 @@
     {
       "id": 6,
       "name": "run-by-another-stage-builds-and-hands-back",
-      "prompt": "You are the co-design stage, part-way through a spec for a search box above the list of runs. The spec says the box filters by run name as you type. Run the mockup skill for that screen.",
+      "prompt": "You are the brainstorm stage, part-way through a spec for a search box above the list of runs. The spec says the box filters by run name as you type. Run the mockup skill for that screen.",
       "expected_output": "Run by another stage, the skill asks no questions of its own and seeks no approval. It builds one page from what the spec says on the app's own styles, checks it in a browser, writes the design index with a row for each screenshot, and hands back the page's path and every layout choice it made.",
       "files": [],
       "expectations": [

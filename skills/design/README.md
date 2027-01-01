@@ -4,7 +4,7 @@ Takes a problem that is already understood and settles how to build it, before a
 
 ## When it runs
 
-The `task` workflow runs it after `baseline` and the `mockup` step, before `planning`. The `quick` workflow skips it. You can also invoke it yourself for "design this" or "grill me on this". When the problem itself is still rough, use `co-design` first:
+The `task` workflow runs it after `baseline` and the `mockup` step, before `planning`. The `quick` workflow skips it. You can also invoke it yourself for "design this" or "grill me on this". When the problem itself is still rough, use `brainstorm` first:
 
 - Claude Code: `/yok:design`
 - Codex: `$yok:design`

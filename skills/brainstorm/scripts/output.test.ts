@@ -5,10 +5,10 @@ import { join } from "node:path";
 import type { ArtifactRef, JsonValue } from "@yok/sdk";
 import { checkApprovedPage, schemas } from "./output.ts";
 
-const schema = schemas["co-design.output.v1"];
+const schema = schemas["brainstorm.output.v1"];
 const task = "Let a customer save a card at checkout and pay with it later.";
 
-describe("co-design.output.v1", () => {
+describe("brainstorm.output.v1", () => {
   test.each([true, false])("a task with qa %p parses", (qa) => {
     expect(schema.safeParse({ task, qa }).success).toBe(true);
   });
@@ -38,7 +38,7 @@ describe("co-design.output.v1", () => {
   });
 });
 
-const dir = mkdtempSync(join(tmpdir(), "co-design-"));
+const dir = mkdtempSync(join(tmpdir(), "brainstorm-"));
 
 const pageHolding = (name: string, status: string, qaLine: string): ArtifactRef => {
   const path = join(dir, name);

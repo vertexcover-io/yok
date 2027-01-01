@@ -8,14 +8,14 @@ import {
 } from "@yok/sdk";
 import * as z from "zod";
 
-export const CoDesignOutputSchema = z.strictObject({
+export const BrainstormOutputSchema = z.strictObject({
   // what to build as finally agreed: the later steps build from this and the approved page
   task: NonEmptyStringSchema,
   // the QA answer on the approved page: true when a user would see or do something new
   qa: z.boolean(),
 });
 
-export const schemas = { "co-design.output.v1": CoDesignOutputSchema };
+export const schemas = { "brainstorm.output.v1": BrainstormOutputSchema };
 
 const readStatus = (page: string): string | undefined => {
   const frontMatter = /^---\n([\s\S]*?)\n---/.exec(page)?.[1] ?? "";
@@ -68,8 +68,8 @@ const refuse = (finding: Finding): VerifierResult => ({ pass: false, findings: [
 
 // The page a later step builds from is the one the user approved, and qa says what its QA line says.
 export const checkApprovedPage = async (input: VerifierInput): Promise<VerifierResult> => {
-  const output = CoDesignOutputSchema.safeParse(input.output);
-  if (!output.success) return refuse({ message: "the reply is not a co-design.output.v1 object" });
+  const output = BrainstormOutputSchema.safeParse(input.output);
+  if (!output.success) return refuse({ message: "the reply is not a brainstorm.output.v1 object" });
   const path = input.artifacts.flatMap((artifact) =>
     artifact.type === "design" && "path" in artifact ? [artifact.path] : [],
   )[0];

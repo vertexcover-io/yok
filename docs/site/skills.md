@@ -40,7 +40,7 @@ Later, when someone comments on the pull request or starts the changes asked for
 | [ticket-fetcher](https://github.com/vertexcover-io/yok/blob/main/skills/ticket-fetcher/README.md) | Fetches a Linear or Asana ticket into a bundle the other stages read |
 | [mockup](https://github.com/vertexcover-io/yok/blob/main/skills/mockup/README.md) | Builds a working page of a new or changed screen on your app's own styles, holding only what you asked for, and revises it until you approve; ends at once when the task brings design frames or changes no screen |
 | [design](https://github.com/vertexcover-io/yok/blob/main/skills/design/README.md) | Reads the code, asks you the questions that shape the build, writes a one-page design you approve |
-| [co-design](https://github.com/vertexcover-io/yok/blob/main/skills/co-design/README.md) | Works a rough idea into a spec you approve: asks why, researches how others solve it, keeps one page current with a mockup or other supporting page where that helps, and asks in rounds; the `co-design` workflow then builds it |
+| [brainstorm](https://github.com/vertexcover-io/yok/blob/main/skills/brainstorm/README.md) | Works a rough idea into a spec you approve: asks why, researches how others solve it, keeps one page current with a mockup or other supporting page where that helps, and asks in rounds; the `co-design` workflow then builds it |
 | [planning](https://github.com/vertexcover-io/yok/blob/main/skills/planning/README.md) | Turns an approved design into phases, each change as a diff with its test scenarios |
 | [adr](https://github.com/vertexcover-io/yok/blob/main/skills/adr/README.md) | Records one architecture decision in `docs/adr/` and adds it to the index |
 

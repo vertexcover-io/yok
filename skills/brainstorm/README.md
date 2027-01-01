@@ -1,13 +1,13 @@
-# co-design
+# brainstorm
 
 Works a rough idea into an approved high-level spec together with the user, before anything is built: why it is worth building, how to solve it, what the user will see, what it leaves out, and how it splits when it is large.
 
 ## When it runs
 
-It is the first stage of the `co-design` workflow, whose later steps build the approved spec in the same run. You can also invoke it yourself when the idea is still rough, for "co-design this" or "let's design this together". When what to build is already known, `design` covers how to build it:
+It is the first stage of the `co-design` workflow, whose later steps build the approved spec in the same run. You can also invoke it yourself when the idea is still rough, for "brainstorm this" or "let's brainstorm". When what to build is already known, `design` covers how to build it:
 
-- Claude Code: `/yok:co-design`
-- Codex: `$yok:co-design`
+- Claude Code: `/yok:brainstorm`
+- Codex: `$yok:brainstorm`
 
 Standalone, it uses a short kebab-case topic name where a run would use the run name, and the conversation happens in the session.
 
@@ -34,7 +34,7 @@ It writes no code, creates no branch or worktree and commits nothing.
 
 - Reads: `request`, the idea in the user's words.
 - Produces: the `design` artifact at `.yok/RUN_NAME/artifacts/design.md` with `status: approved`; supporting pages under `artifacts/pages/`; and, when a mockup was made, the page under `artifacts/design/` with the `design-refs` artifact at `artifacts/design/INDEX.md`.
-- Replies with a `co-design.output.v1` object: `task`, what this run builds as finally agreed, in one or two sentences, ending with the request's `Pull request:` and `Asked in` lines when it has them; and `qa`, true when the spec's QA line says Yes.
+- Replies with a `brainstorm.output.v1` object: `task`, what this run builds as finally agreed, in one or two sentences, ending with the request's `Pull request:` and `Asked in` lines when it has them; and `qa`, true when the spec's QA line says Yes.
 - `done` runs the `approved-page` verifier, which refuses a spec that is not `status: approved`, one that still has an `Open questions` section, a `qa` that disagrees with the spec's QA line, and a mockup whose index was not passed.
 
 ## Files

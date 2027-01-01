@@ -4,7 +4,7 @@ Agrees what a new or changed screen looks like and how it behaves before the fea
 
 ## When it runs
 
-It runs before `design` in `task` and before `implement` in `quick`, and the `co-design` stage runs it when its conversation reaches the screens. You can also invoke it yourself for "mock this up" or "show me the screen first":
+It runs before `design` in `task` and before `implement` in `quick`, and the `brainstorm` stage runs it when its conversation reaches the screens. You can also invoke it yourself for "mock this up" or "show me the screen first":
 
 - Claude Code: `/yok:mockup`
 - Codex: `$yok:mockup`

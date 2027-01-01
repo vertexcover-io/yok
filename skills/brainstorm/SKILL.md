@@ -1,11 +1,11 @@
 ---
-name: co-design
+name: brainstorm
 description: >
   Work out a rough problem with the user before anyone decides how to build it: find the
   contours of the problem and, where one emerges, a high-level solution, on one spec page kept
-  current until they approve it. Use it when the idea is still rough, for "co-design this" or
-  "let's design this together"; when what to build is already known, the design skill covers
-  how. Runs as the co-design stage of the co-design workflow.
+  current until they approve it. Use it when the idea is still rough, for "brainstorm this" or
+  "let's brainstorm"; when what to build is already known, the design skill covers how. Runs as
+  the brainstorm stage of the co-design workflow.
 summary: |-
   Give the problem as the user has it, then the spec that was agreed. Add a line for each of
   the two or three decisions that most change what gets built, and say whether QA will run and
@@ -22,7 +22,7 @@ allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Ski
 tier: deep
 outputs:
   description: What to build as finally agreed, and whether the build needs QA.
-  schema: co-design.output.v1
+  schema: brainstorm.output.v1
   module: scripts/output.ts
 produces:
   - artifact: design
@@ -38,7 +38,7 @@ verifiers:
   - { id: approved-page, module: scripts/output.ts, functionName: checkApprovedPage }
 ---
 
-# Co-design
+# Brainstorm
 
 Help the user think a rough idea through to a spec they approve: why it is worth building, how
 to solve it, what the user will see, what it leaves out, and how it splits when it is large.

@@ -6,7 +6,7 @@ description: >
   that change the shape of the build, weighs approaches, and writes a one-page design.md the user
   approves in a minute: problem, approach, non-goals, the few decisions and risks that matter,
   and how the build is judged done. Runs as the pipeline's design stage; also use it
-  for "design this" or "grill me on this". When the problem itself is still rough, the co-design
+  for "design this" or "grill me on this". When the problem itself is still rough, the brainstorm
   skill comes first.
 summary: |-
   Give the problem as the user has it, then the solution that was chosen. Add a line for a

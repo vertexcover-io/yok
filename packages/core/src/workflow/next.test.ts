@@ -1771,7 +1771,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
   }>;
 
   // Walks a shipped workflow as the session would, answering each qa and code-review pass with the next
-  // verdict and review (PASS and APPROVED once they run out) and co-design with `design`, and keeps every
+  // verdict and review (PASS and APPROVED once they run out) and brainstorm with `design`, and keeps every
   // leaf it was handed. Nodes named in `failing` end failed.
   const walkShipped = async (
     plan: WorkflowPlan,
@@ -1796,7 +1796,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
         ...OUTPUTS,
         qa: VERDICTS[qa[0] ?? "PASS"] ?? null,
         "code-review": review[0] ?? APPROVED,
-        "co-design": design,
+        brainstorm: design,
       }[node.id] ?? {};
     const ended = failing.includes(node.id)
       ? end(next.state, nodeRunId, "failed", {
@@ -2345,7 +2345,7 @@ nodes:
       );
 
       expect(readIds(handed)).toEqual([
-        "co-design",
+        "brainstorm",
         "compact-after-design",
         "ticket-fetcher",
         "create-workspace",
@@ -2356,7 +2356,7 @@ nodes:
         "pr",
         "pr-update",
       ]);
-      expect(readInput(handed, "co-design")).toEqual({ request: "p" });
+      expect(readInput(handed, "brainstorm")).toEqual({ request: "p" });
       expect(readInput(handed, "ticket-fetcher")).toEqual({ request: task });
       expect(readInput(handed, "implement")).toEqual({ workspace, task: "do X" });
       expect(handed.filter(({ id }) => id === "qa")).toMatchObject(

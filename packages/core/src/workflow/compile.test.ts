@@ -1858,15 +1858,15 @@ describe("checkSkips", () => {
     expect(checkSkips(await compileWorkflow(shipped("task")), paths)).toBeUndefined();
   });
 
-  test("quick can skip pr or its qa loop, co-design can skip both inside its build, and cannot skip its co-design step", async () => {
+  test("quick can skip pr or its qa loop, co-design can skip both inside its build, and cannot skip its brainstorm step", async () => {
     const quick = await compileWorkflow(shipped("quick"));
     expect(checkSkips(quick, ["pr"])).toBeUndefined();
     expect(checkSkips(quick, ["qa-loop"])).toBeUndefined();
     const coDesign = await compileWorkflow(shipped("co-design"));
     expect(checkSkips(coDesign, ["build.pr"])).toBeUndefined();
     expect(checkSkips(coDesign, ["build.qa-loop"])).toBeUndefined();
-    expect(checkSkips(coDesign, ["co-design"])).toBe(
-      "co-design is skippable: false, so co-design cannot be skipped",
+    expect(checkSkips(coDesign, ["brainstorm"])).toBe(
+      "brainstorm is skippable: false, so brainstorm cannot be skipped",
     );
   });
 
