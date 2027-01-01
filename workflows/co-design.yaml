@@ -1,8 +1,8 @@
 name: co-design
 description: >-
   A rough idea you want to talk through before anything is built. You and the agent work it into an
-  approved design on one page, then the same run builds it: implement, review, qa when the design
-  asks for it, commit, PR.
+  approved spec on one page, with a mockup when a screen changes, then the same run builds it:
+  implement, review, qa when the spec asks for it, commit, PR.
 inputs:
   prompt:
     type: string
@@ -22,7 +22,7 @@ nodes:
   - id: compact-after-design
     type: context
     action: compact
-    prompt: "Keep the approved design, the path of its page (artifacts/design.md in the run's folder), and the run name."
+    prompt: "Keep the approved spec, the path of its page (artifacts/design.md in the run's folder), the pages it links, and the run name."
 
   - id: build
     type: include
@@ -30,4 +30,6 @@ nodes:
     input:
       prompt: "{{ nodes.co-design.output.task }}"
       qa: "{{ nodes.co-design.output.qa }}"
+      # co-design settles the screens itself, by running the mockup skill when it needs one
+      mockup: false
       environment: "{{ inputs.environment }}"

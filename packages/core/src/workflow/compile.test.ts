@@ -1513,6 +1513,7 @@ describe("the shipped task workflow", () => {
       nodes: [{ id: "baseline" }, { id: "plan", type: "group" }],
     });
     expect(planLane(plan).map((node) => node.id)).toEqual([
+      "mockup",
       "design",
       "planning",
       "learn",

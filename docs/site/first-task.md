@@ -44,8 +44,9 @@ yok run task --prompt "Limit the public API to 100 requests a minute per key"
 
 `task` takes longer, and needs you near the start:
 
-1. **Design.** The agent asks about the choices that shape the build, then shows a one-page design for you to [approve](./comment-and-approve.md).
-2. **Plan.** The same, for the step-by-step plan.
+1. **Mockup.** Only when the change adds or alters a screen and the task brings no design: the agent shows a working page of it for you to [approve](./comment-and-approve.md).
+2. **Design.** The agent asks about the choices that shape the build, then shows a one-page design for you to approve.
+3. **Plan.** The same, for the step-by-step plan.
 
 Then it builds, reviews, tests the running app and opens the pull request on its own, and stays on it until you merge.
 

@@ -1841,6 +1841,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
       { id: "ticket-fetcher", input: { request: "p" }, variables: { provider: "auto" } },
       { id: "create-workspace", input: { request: task } },
       { id: "baseline", input: {} },
+      { id: "mockup", input: { task } },
       { id: "design", input: { task } },
       { id: "planning", input: { task, workspace } },
       { id: "learn" },
@@ -1955,6 +1956,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
   });
 
   test.each([
+    [["prep.plan.mockup"], ["mockup"]],
     [["prep.plan.design"], ["design"]],
     [["prep.plan.planning"], ["planning"]],
     [
@@ -1965,7 +1967,7 @@ describe("the shipped task, quick and co-design workflows, walked to the end", (
       ["prep.plan.design", "prep.plan.planning", "qa-loop"],
       ["design", "planning", "qa"],
     ],
-    [["prep"], ["baseline", "design", "planning", "learn", "compact-after-planning"]],
+    [["prep"], ["baseline", "mockup", "design", "planning", "learn", "compact-after-planning"]],
   ])(
     "a task run that skips %j hands out every other stage, implement with the task, and completes",
     async (skips, left) => {
@@ -2153,7 +2155,9 @@ nodes:
     expect(stepIds(opened.stop)).toEqual(["baseline"]);
     expect(findRun(opened.state, "prep", "plan")?.status).toBe("running");
 
-    const designing = await finish(opened);
+    const mocking = await finish(opened);
+    expect(stepIds(mocking.stop)).toEqual(["mockup"]);
+    const designing = await finish(mocking);
     expect(stepIds(designing.stop)).toEqual(["design"]);
     const compacting = await finish(await finish(await finish(designing)));
     expect(expectContext(compacting.stop).node.id).toBe("compact-after-planning");
@@ -2195,6 +2199,7 @@ nodes:
       "ticket-fetcher",
       "create-workspace",
       "baseline",
+      "mockup",
       "design",
       "planning",
       "learn",
@@ -2231,6 +2236,7 @@ nodes:
     expect(readIds(handed)).toEqual([
       "ticket-fetcher",
       "create-workspace",
+      "mockup",
       "implement",
       "code-review",
       "compact-before-fix",
@@ -2240,6 +2246,7 @@ nodes:
       "pr",
       "pr-update",
     ]);
+    expect(readInput(handed, "mockup")).toEqual({ task: "do X" });
     expect(readInput(handed, "implement")).toEqual({ workspace, task: "do X" });
     expect(readInput(handed, "fix")).toEqual({
       workspace,
@@ -2260,7 +2267,7 @@ nodes:
       { review: [CHANGES_REQUESTED], qa: ["FAIL", "PASS"] },
     );
 
-    expect(readIds(handed).slice(3)).toEqual([
+    expect(readIds(handed).slice(4)).toEqual([
       "code-review",
       "compact-before-fix",
       "fix",
@@ -2286,6 +2293,41 @@ nodes:
     });
     expect(readInput(handed, "pr")).toEqual({ workspace, task: "do X", qa: VERDICTS.PASS ?? null });
     expect(stop).toEqual({ kind: "finished", status: "completed" });
+  });
+
+  test.each([
+    ["task", "prep.plan.mockup", { prompt: "p" }],
+    ["quick", "mockup", { prompt: "p" }],
+  ])("%s takes --skip %s and then hands out no mockup", async (name, path, inputs) => {
+    const plan = await compileWorkflow(join(WORKFLOWS, `${name}.yaml`));
+    const design = { task: "do X", qa: false };
+    const { stop, handed } = await walkShipped(
+      plan,
+      { ...start(inputs), skips: [path] },
+      { design },
+    );
+
+    expect(checkSkips(plan, [path])).toBeUndefined();
+    expect(readIds(handed)).not.toContain("mockup");
+    expect(stop).toEqual({ kind: "finished", status: "completed" });
+  });
+
+  test("quick with mockup off hands out no mockup, and implement follows create-workspace", async () => {
+    const { state, handed } = await walkShipped(
+      await compileWorkflow(join(WORKFLOWS, "quick.yaml")),
+      start({ prompt: "p", mockup: false }),
+      {},
+    );
+
+    expect(readIds(handed).slice(0, 3)).toEqual([
+      "ticket-fetcher",
+      "create-workspace",
+      "implement",
+    ]);
+    expect(findRun(state, "mockup")).toMatchObject({
+      status: "skipped",
+      output: { reason: "when-false" },
+    });
   });
 
   test.each([

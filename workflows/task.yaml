@@ -2,8 +2,8 @@ name: task
 description: >-
   A change that needs a design, a plan and QA in the running app. The full pipeline, for a change
   that needs decisions, touches more than one part, or must be verified in the running app:
-  baseline, design, plan, implement, review, qa, commit, PR, then stay on the PR until it is
-  merged.
+  baseline, a mockup when a screen changes, design, plan, implement, review, qa, commit, PR, then
+  stay on the PR until it is merged.
 inputs:
   prompt:
     type: string
@@ -47,6 +47,14 @@ nodes:
       - id: plan
         type: group
         nodes:
+          # Ends at once when the task brings design frames or changes no screen. Leave it out of
+          # one run with `--skip prep.plan.mockup`.
+          - id: mockup
+            type: agent
+            stage: mockup
+            input:
+              task: "{{ inputs.task }}"
+
           - id: design
             type: agent
             stage: design
