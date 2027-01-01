@@ -1,70 +1,58 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import { runDirOf, type SavedPolicies, StateSchema, type WorkflowRun } from "@yok/sdk";
 import {
-  ERROR_MESSAGE_LIMIT,
-  EventSchema,
-  type JsonValue,
-  runDirOf,
-  StateSchema,
-  SubscriberCalledEvent,
-  type WorkflowRun,
-} from "@yok/sdk";
-import { openSessionStore, withStorage } from "@yok/sdk/internal";
-import * as z from "zod";
+  createState,
+  isStillRunning,
+  openSessionStore,
+  processEnv,
+  type StoredDraft,
+  withStorage,
+} from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
+import { unwrap } from "./agents/common.ts";
+import { agentAdapters } from "./agents/index.ts";
+import { finishStep, nextStep, retryFailedSteps } from "./runs.ts";
 import {
+  CLI,
   configuredRepo,
+  type Env,
+  endRuns,
   eventsOf,
   fileArtifact,
   initializedRun,
+  onlyStep,
   orchestrate,
+  orchestrateAsync,
   parseStep,
   readRuns,
   STAGE_SKILLS,
   STAGES_WORKFLOW,
+  type StartedRun,
   savedRun,
   seedRuns,
+  seedState,
   stageSkills,
-  startedRun,
+  startRun,
   stateIn,
   tempDir,
   tempRepo,
   waitFor,
+  withContext,
 } from "./test-orchestrate.ts";
 import type { ListedWorkflow } from "./workflow/compile.ts";
 
+// The tests that need a real yok process: what only a process shows (exit codes, flag refusals,
+// stdin, environment, a corrupt or shared yok.db) and, per command, one pass of every flag through
+// the command line. What a command does is tested on its function, in orchestrate*.test.ts.
+
+afterEach(endRuns);
+
 describe("SC26: orchestrate init", () => {
-  test("SC921: init in a session the server started from a Slack thread keeps the thread's channel C1 and requester U7 in the run's state", async () => {
-    const repo = tempRepo();
-    const home = tempDir();
-    await seedRuns(home, [savedRun(repo)]);
-
-    const init = orchestrate(repo, home, ["init", "fix-login"], {
-      YOK_RUN_ID: "r-1",
-      YOK_SLACK_THREAD: "100.1",
-      SLACK_CHANNEL_ID: "C1",
-      SLACK_MEMBER_ID: "U7",
-    });
-
-    expect(init.code).toBe(0);
-    expect((await stateIn(home)).notification).toEqual({
-      provider: "slack",
-      threadId: "100.1",
-      channel: "C1",
-      user: "U7",
-    });
-  });
-
   test("SC24: init with no --run-id and no YOK_RUN_ID exits 1 with the no-run message", async () => {
     const init = orchestrate(tempRepo(), tempDir(), ["init", "fix-login"]);
 
@@ -104,7 +92,7 @@ describe("runs kept in yok.db", () => {
 
     const init = run(["init", "feat-x", "--run-id", "r-1"]);
     const handed = run(["next", "--run", "feat-x"]);
-    const exec = run(["exec", parseStep(handed.stdout).nodeRunId, "--run", "feat-x"]);
+    const exec = run(["exec", parseStep(handed.stdout).nodeRunId, "--run-id", "r-1"]);
     const finished = run(["next", "--run", "feat-x"]);
 
     expect([init.code, handed.code, exec.code, finished.code]).toEqual([0, 0, 0, 0]);
@@ -139,6 +127,8 @@ describe("SC26: orchestrate emit", () => {
       "custom.review.note",
       "--run",
       "feat-x",
+      "--run-id",
+      "r-1",
       "--source",
       "review-skill",
       "--payload",
@@ -166,43 +156,6 @@ describe("SC26: orchestrate emit", () => {
       id: "note-1",
     });
     expect((await eventsOf(home)).at(-1)).toEqual(printed);
-  });
-
-  test("SC28: emit to a name no run has exits 1 naming it", async () => {
-    const repo = tempRepo();
-
-    const emit = orchestrate(repo, tempDir(), [
-      "emit",
-      "custom.x.y",
-      "--run",
-      "ghost",
-      "--source",
-      "x",
-    ]);
-
-    expect(emit.code).toBe(1);
-    expect(emit.stderr).toContain('no run named "ghost"');
-  });
-
-  test("SC519: emit policy.applied with a valid payload exits 1 as engine-written and stores nothing", async () => {
-    const repo = tempRepo();
-    const home = tempDir();
-    await initializedRun(home, repo);
-    const before = await eventsOf(home);
-    const payload = { policy: "interaction", effect: "auto-approved", path: "artifacts/design.md" };
-    const attempted = orchestrate(repo, home, [
-      "emit",
-      "policy.applied",
-      "--run",
-      "feat-x",
-      "--source",
-      "design",
-      "--payload",
-      JSON.stringify(payload),
-    ]);
-    expect(attempted.code).not.toBe(0);
-    expect(attempted.stderr).toContain("policy.applied is written only by the engine");
-    expect(await eventsOf(home)).toEqual(before);
   });
 
   test.each([
@@ -335,7 +288,7 @@ describe("SC26: orchestrate skill", () => {
   });
 
   test("inside a run, skill ref review.x reads the project skill the run's workflow names review", async () => {
-    const { repo, home } = await startedRun(
+    const { repo, home } = await startRun(
       "name: r\nnodes:\n  - { id: check, type: agent, stage: stages/review, input: {} }\n",
       undefined,
       {},
@@ -353,111 +306,6 @@ describe("SC26: orchestrate skill", () => {
     expect(run.stderr).toBe("");
     expect(run.stdout).toBe("review x\n");
   });
-});
-
-const STEPS = `name: steps
-inputs:
-  prompt: { type: string, required: true }
-nodes:
-  - id: a
-    type: exec
-    runtime: sh
-    script: printf '{"n":1}'
-    output: { zodSchema: Json }
-    input: {}
-  - id: w
-    type: wait
-    durationMs: 10
-    input: "{{ nodes.a.output }}"
-  - id: b
-    type: exec
-    runtime: sh
-    script: cat
-    input: "{{ nodes.w.output }}"
-`;
-
-describe("a wait step with trigger: pull-request", () => {
-  const PR = { type: "pull-request", name: "api", url: "https://github.com/o/r/pull/1" };
-  const MERGE_WAIT = `name: merge-wait
-nodes:
-  - { id: open, type: agent, prompt: Open the pull request., input: null }
-  - { id: pr-update, type: wait, trigger: pull-request }
-  - id: after
-    type: exec
-    runtime: sh
-    script: cat
-    input: "{{ nodes.pr-update.output }}"
-`;
-
-  // The run's first step ended listing the given artifacts, and next handed out the wait step.
-  const atTheWait = async (config: object, artifacts: readonly object[]) => {
-    const { repo, home } = await startedRun(MERGE_WAIT, config, { inputs: {} });
-    const run = (args: readonly string[]) => orchestrate(repo, home, [...args, "--run", "feat-x"]);
-    const { nodeRunId } = parseStep(run(["next"]).stdout);
-    const listed = artifacts.flatMap((ref) => ["--artifact", JSON.stringify(ref)]);
-    const done = run(["done", nodeRunId, "--summary", "Opened it.", "--output", "ok", ...listed]);
-    expect(done.stderr).toBe("");
-    const wait = parseStep(run(["next"]).stdout);
-    const waitingEvents = async () =>
-      (await eventsOf(home)).filter((event) => event.type === "workflow.trigger.waiting");
-    return { home, run, wait, waitingEvents };
-  };
-
-  test("SC9002: exec returns at once with status waiting and exit 0, stores one waiting event with both settings however often it runs, and blocks the run on the trigger", async () => {
-    const { home, run, wait, waitingEvents } = await atTheWait({}, [PR]);
-
-    const first = run(["exec", wait.nodeRunId]);
-    const second = run(["exec", wait.nodeRunId]);
-
-    expect([first.code, second.code]).toEqual([0, 0]);
-    expect(JSON.parse(first.stdout)).toEqual({
-      nodeRunId: wait.nodeRunId,
-      nodeId: "pr-update",
-      status: "waiting",
-      attempts: 1,
-    });
-    expect(second.stdout).toBe(first.stdout);
-    expect(await waitingEvents()).toMatchObject([
-      {
-        id: `trigger-waiting:${wait.nodeRunId}`,
-        nodeId: "pr-update",
-        nodeRunId: wait.nodeRunId,
-        payload: { trigger: "pull-request", checkEveryMs: 120_000, waitAfterCommentMs: 300_000 },
-      },
-    ]);
-    const state = await stateIn(home);
-    expect(state.status).toBe("blocked");
-    expect(state.blockers).toMatchObject([
-      {
-        reason: "trigger",
-        node: "pr-update",
-        details: { trigger: "pull-request", nodeRunId: wait.nodeRunId },
-      },
-    ]);
-    expect(state.nodeRuns["pr-update"]?.status).toBe("running");
-  });
-
-  test.each([
-    ["no pull request", {}, []],
-    ["gitHost: bitbucket", { gitHost: "bitbucket" }, [PR]],
-  ])(
-    "SC9003: with %s the wait step completes at once with state none, storing no waiting event, and the run goes on",
-    async (_name, config, artifacts) => {
-      const { home, run, wait, waitingEvents } = await atTheWait(config, artifacts);
-
-      const exec = run(["exec", wait.nodeRunId]);
-
-      expect(exec.code).toBe(0);
-      expect(JSON.parse(exec.stdout).status).toBe("completed");
-      expect((await stateIn(home)).nodeRuns["pr-update"]?.output).toEqual({
-        state: "none",
-        prs: [],
-        items: [],
-      });
-      expect(await waitingEvents()).toEqual([]);
-      expect(parseStep(run(["next"]).stdout).nodeId).toBe("after");
-    },
-  );
 });
 
 const WORKTREE_CONFIG = {
@@ -510,25 +358,8 @@ describe("reading a run through orchestrate get, sessions and events", () => {
   const OK_WORKFLOW =
     'name: ok\nnodes:\n  - { id: a, type: exec, input: null, runtime: sh, script: "true" }\n';
 
-  test("SC407: get workspace.repositories.REPO.git.startSha prints the repo's HEAD at init as a JSON string", async () => {
-    const { repo, home } = await startedRun(OK_WORKFLOW);
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
-    const [repoId] = Object.keys((await stateIn(home)).workspace?.repositories ?? {});
-
-    const got = orchestrate(repo, home, [
-      "get",
-      `workspace.repositories.${repoId}.git.startSha`,
-      "--run",
-      "feat-x",
-    ]);
-
-    expect(got.code).toBe(0);
-    expect(got.stdout.trim().startsWith('"')).toBe(true);
-    expect(JSON.parse(got.stdout)).toBe(head);
-  });
-
   test("SC408: get with no key prints the whole state of running run feat-x", async () => {
-    const { repo, home } = await startedRun(OK_WORKFLOW);
+    const { repo, home } = await startRun(OK_WORKFLOW);
 
     const got = orchestrate(repo, home, ["get", "--run", "feat-x"]);
 
@@ -538,7 +369,7 @@ describe("reading a run through orchestrate get, sessions and events", () => {
   });
 
   test("SC409: get workspace.nope exits 1 with one stderr line naming the key and prints nothing", async () => {
-    const { repo, home } = await startedRun(OK_WORKFLOW);
+    const { repo, home } = await startRun(OK_WORKFLOW);
 
     const got = orchestrate(repo, home, ["get", "workspace.nope", "--run", "feat-x"]);
 
@@ -550,7 +381,7 @@ describe("reading a run through orchestrate get, sessions and events", () => {
   });
 
   test("SC410: sessions lists claude s1 then codex s2 in link order, with s1 linked twice listed once", async () => {
-    const { repo, home } = await startedRun(OK_WORKFLOW);
+    const { repo, home } = await startRun(OK_WORKFLOW);
     const link = (agent: string, sessionId: string) =>
       orchestrate(repo, home, [
         "link-session",
@@ -578,31 +409,8 @@ describe("reading a run through orchestrate get, sessions and events", () => {
     ]);
   });
 
-  test("SC411: events lists every stored event oldest first, from workflow.started to the emitted custom.test.note", async () => {
-    const { repo, home } = await startedRun(OK_WORKFLOW);
-    const emit = orchestrate(repo, home, [
-      "emit",
-      "custom.test.note",
-      "--source",
-      "test",
-      "--payload",
-      '{"n":1}',
-      "--run",
-      "feat-x",
-    ]);
-    expect(emit.code).toBe(0);
-
-    const listed = orchestrate(repo, home, ["events", "--run", "feat-x"]);
-
-    expect(listed.code).toBe(0);
-    const events = z.array(EventSchema).parse(JSON.parse(listed.stdout));
-    expect(events.map((event) => event.seq)).toEqual(events.map((_, index) => index + 1));
-    expect(events[0]?.type).toBe("workflow.started");
-    expect(events.at(-1)).toMatchObject({ type: "custom.test.note", payload: { n: 1 } });
-  });
-
   test("SC412: events by --run, by --run-id from outside the repo and by $YOK_RUN_ID print the same run, and naming none exits 1", async () => {
-    const { repo, home } = await startedRun(OK_WORKFLOW);
+    const { repo, home } = await startRun(OK_WORKFLOW);
 
     const byName = orchestrate(repo, home, ["events", "--run", "feat-x"]);
     const byId = orchestrate(tempDir(), home, ["events", "--run-id", "r-1"]);
@@ -637,7 +445,7 @@ describe("orchestrate history", () => {
   });
 
   const seedHistory = async () => {
-    const { repo, home } = await startedRun(OK_WORKFLOW, undefined, {
+    const { repo, home } = await startRun(OK_WORKFLOW, undefined, {
       inputs: { task: "add login" },
     });
     expect(
@@ -696,50 +504,6 @@ describe("orchestrate history", () => {
     expect(body.artifacts).toEqual([
       { type: "pull-request", name: "pr", url: PR },
       { type: null, title: null, path: join(runDirOf(repo, "feat-x"), "artifacts", "design.md") },
-    ]);
-  });
-
-  test("show lists each file once, by the row the run page shows: a draft once it is written, a final one even when it is gone, and a group while it holds a file", async () => {
-    const { repo, home } = await seedHistory();
-    const artifacts = join(runDirOf(repo, "feat-x"), "artifacts");
-    mkdirSync(join(artifacts, "shots"), { recursive: true });
-    const written = new Date("2026-01-02T01:00:00.000Z");
-    for (const name of ["plan.md", "note[1].md", "review.md", "shots/a.png"]) {
-      writeFileSync(join(artifacts, name), "x");
-      utimesSync(join(artifacts, name), written, written);
-    }
-    const before = "2026-01-02T00:00:00.000Z";
-    const after = "2026-01-02T02:00:00.000Z";
-    const db = new Database(join(home, "yok.db"));
-    const rows = [
-      ["n-1", "plan", "plan.md", "draft", before],
-      ["n-1", "note", "note[1].md", "draft", before],
-      ["n-1", "notes", "unwritten.md", "draft", before],
-      ["n-1", "report", "deleted.md", "final", before],
-      ["n-1", "files", "shots/*", "final", before],
-      ["n-1", "files", "videos/*", "final", before],
-      ["n-1", "review", "review.md", "final", before],
-      ["n-2", "second-review", "review.md", "draft", after],
-    ] as const;
-    for (const [index, [nodeRunId, type, name, status, createdAt]] of rows.entries())
-      db.run(
-        "INSERT INTO artifacts (id, run_id, node_run_id, type, path, status, created_at) VALUES (?, 'r-1', ?, ?, ?, ?, ?)",
-        [`a-${index}`, nodeRunId, type, `artifacts/${name}`, status, createdAt],
-      );
-    db.close();
-
-    const shown = orchestrate(tempDir(), home, ["history", "show", "--run-id", "r-1"]);
-
-    const listed: readonly { type: string | null; path?: string }[] = JSON.parse(
-      shown.stdout,
-    ).artifacts;
-    const added = listed.filter(({ type }) => rows.some((row) => row[1] === type));
-    expect(added.map(({ type, path }) => [type, path])).toEqual([
-      ["plan", join(artifacts, "plan.md")],
-      ["note", join(artifacts, "note[1].md")],
-      ["report", join(artifacts, "deleted.md")],
-      ["files", join(artifacts, "shots/*")],
-      ["review", join(artifacts, "review.md")],
     ]);
   });
 
@@ -834,400 +598,6 @@ describe("SC26: picking the run", () => {
   });
 });
 
-describe("SC26: orchestrate next and exec", () => {
-  test("IW10 — next and exec, called in turn, take an exec, wait and exec workflow from init to finished", async () => {
-    const { repo, home } = await startedRun(STEPS);
-    const handedOut = ["a", "w", "b"].map((nodeId) => {
-      const next = orchestrate(repo, home, ["next", "--run", "feat-x"]);
-      expect(next.code).toBe(0);
-      const reply = parseStep(next.stdout);
-      expect(reply).toEqual({
-        kind: "exec",
-        nodeRunId: expect.stringMatching(/^nr-[0-9a-f]{16}$/),
-        nodeId,
-        mode: "inline",
-        command: `yok orchestrate exec ${reply.nodeRunId} --run feat-x`,
-      });
-      const exec = orchestrate(repo, home, ["exec", reply.nodeRunId, "--run", "feat-x"]);
-      expect(exec.code).toBe(0);
-      expect(JSON.parse(exec.stdout)).toEqual({
-        nodeRunId: reply.nodeRunId,
-        nodeId,
-        status: "completed",
-        attempts: 1,
-      });
-      return reply.nodeRunId;
-    });
-
-    const last = orchestrate(repo, home, ["next", "--run", "feat-x"]);
-    expect(parseStep(last.stdout)).toEqual({ kind: "finished", status: "completed" });
-    const state = await stateIn(home);
-    expect(state).toMatchObject({ runId: "r-1", runName: "feat-x", status: "completed" });
-    expect(state.nodeRuns.w?.nodeRunId).toBe(handedOut[1]);
-    expect(state.nodeRuns.w?.output).toEqual({ n: 1 });
-    expect(state.nodeRuns.b).toMatchObject({ nodeType: "exec", output: '{"n":1}' });
-    expect(state.nodeRuns.b).not.toHaveProperty("process");
-    const ended = (await eventsOf(home)).find(
-      (event) => event.nodeRunId === handedOut[2] && event.type === "workflow.node.completed",
-    );
-    expect(ended?.payload).toMatchObject({
-      output: '{"n":1}',
-      process: { stdout: '{"n":1}', stderr: "", exitCode: 0 },
-    });
-  });
-
-  test("SC17: orchestrate skip adds a stage that has not started and next skips it; a started stage, an unknown one and an ended run are refused", async () => {
-    const node = (id: string) =>
-      `  - { id: ${id}, type: exec, runtime: sh, script: "true", input: {} }`;
-    const { repo, home } = await startedRun(
-      ["name: three", "nodes:", node("first"), node("second"), node("third"), ""].join("\n"),
-      undefined,
-      { inputs: {} },
-    );
-    const run = (args: readonly string[]) => orchestrate(repo, home, args);
-    const handOutAndExec = (nodeId: string) => {
-      const next = run(["next", "--run", "feat-x"]);
-      expect(next.stderr).toBe("");
-      const reply = parseStep(next.stdout);
-      expect(reply.nodeId).toBe(nodeId);
-      return reply.nodeRunId;
-    };
-    const firstRunId = handOutAndExec("first");
-
-    const skip = run(["skip", "third", "--run", "feat-x"]);
-    expect(skip.code).toBe(0);
-    expect(JSON.parse(skip.stdout)).toEqual({ skips: ["third"] });
-
-    const started = run(["skip", "first", "--run", "feat-x"]);
-    expect(started.code).toBe(1);
-    expect(started.stderr).toContain("first has already started");
-
-    const unknown = run(["skip", "nope", "--run", "feat-x"]);
-    expect(unknown.code).toBe(1);
-    expect(unknown.stderr).toContain('three has no stage "nope"');
-
-    expect(run(["exec", firstRunId, "--run", "feat-x"]).code).toBe(0);
-    expect(run(["exec", handOutAndExec("second"), "--run", "feat-x"]).code).toBe(0);
-    const finished = run(["next", "--run", "feat-x"]);
-    expect(parseStep(finished.stdout)).toEqual({ kind: "finished", status: "completed" });
-    expect((await stateIn(home)).nodeRuns.third).toMatchObject({
-      status: "skipped",
-      output: { reason: "user-skipped", proof: { path: "third" } },
-    });
-
-    const ended = run(["skip", "third", "--run", "feat-x"]);
-    expect(ended.code).toBe(1);
-    expect(ended.stderr).toContain("only a run still going takes a skip");
-  });
-
-  test("orchestrate skip on a run started with interaction: false is refused, since no person is there to ask for it", async () => {
-    const { repo, home } = await startedRun(
-      'name: one\nnodes:\n  - { id: only, type: exec, runtime: sh, script: "true", input: {} }\n',
-      undefined,
-      {
-        inputs: {},
-        policies: {
-          values: { interaction: false, learning: true, questionTimeout: 0 },
-          sources: {},
-        },
-      },
-    );
-
-    const skip = orchestrate(repo, home, ["skip", "only", "--run", "feat-x"]);
-
-    expect(skip.code).toBe(1);
-    expect(skip.stderr).toContain("a mid-run skip needs a person watching the run");
-    expect((await stateIn(home)).skips ?? []).toEqual([]);
-  });
-
-  const execAll = (repo: string, home: string, count: number) =>
-    Array.from({ length: count }, () => {
-      const reply = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
-      const exec = orchestrate(repo, home, ["exec", reply.nodeRunId, "--run", "feat-x"]);
-      expect(exec.stderr).toBe("");
-      expect(exec.code).toBe(0);
-      return reply.nodeId;
-    });
-
-  test("SC87: a runtime: bun exec node runs through yok orchestrate script from a file in the run's scripts folder, reused for the same text", async () => {
-    const node = (id: string, extra = "") => `  - id: ${id}
-    type: exec
-    runtime: bun
-    output: { zodSchema: Json }
-    input: { id: ${id} }${extra}
-    script: |
-      import { appendFileSync } from "node:fs";
-      const input = await Bun.stdin.json();
-      appendFileSync(process.cwd() + "/argv.txt", process.argv[1] + "\\n");
-      process.stdout.write(JSON.stringify({ n: 1, seen: Object.keys(input).length }));
-`;
-    const { repo, home } = await startedRun(
-      `name: steps\ninputs:\n  prompt: { type: string, required: true }\nnodes:\n${node("a")}${node("b")}`,
-    );
-
-    expect(execAll(repo, home, 2)).toEqual(["a", "b"]);
-
-    const state = await stateIn(home);
-    expect(state.nodeRuns.a?.output).toEqual({ n: 1, seen: 1 });
-    const [first, second] = readFileSync(join(repo, "argv.txt"), "utf8").trim().split("\n");
-    expect(first).toStartWith(`${join(runDirOf(repo, "feat-x"), "scripts")}/`);
-    expect(first).toEndWith(".ts");
-    expect(second).toBe(first);
-  });
-
-  test("SC96: an inline bun script outside the checkout imports @yok/sdk and zod with no node_modules", async () => {
-    const { repo, home } = await startedRun(`name: steps
-inputs:
-  prompt: { type: string, required: true }
-nodes:
-  - id: a
-    type: exec
-    runtime: bun
-    input: {}
-    script: |
-      import { NonEmptyStringSchema } from "@yok/sdk";
-      import { z } from "zod";
-      NonEmptyStringSchema.parse("x");
-      z.string().parse("y");
-      process.stdout.write("ok");
-`);
-    expect(existsSync(join(repo, "node_modules"))).toBe(false);
-
-    expect(execAll(repo, home, 1)).toEqual(["a"]);
-
-    expect((await stateIn(home)).nodeRuns.a).toMatchObject({ status: "completed", output: "ok" });
-  });
-
-  test("IW11 — a script that keeps failing is retried as configured, exec exits 1, and the run ends failed", async () => {
-    const { repo, home } = await startedRun(`name: steps
-inputs:
-  prompt: { type: string, required: true }
-nodes:
-  - id: a
-    type: exec
-    runtime: sh
-    script: exit 3
-    retry: { maxAttempts: 2 }
-    input: {}
-`);
-    const reply = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
-    const exec = orchestrate(repo, home, ["exec", reply.nodeRunId, "--run", "feat-x"]);
-    expect(exec.code).toBe(1);
-    expect(JSON.parse(exec.stdout)).toMatchObject({
-      status: "failed",
-      attempts: 2,
-      error: { kind: "exit" },
-    });
-    expect(JSON.parse(exec.stdout).error).not.toHaveProperty("stack");
-    const failed = (await eventsOf(home)).find((event) => event.type === "workflow.node.failed");
-    expect(failed?.payload).toMatchObject({ process: { stdout: "", stderr: "", exitCode: 3 } });
-    expect(failed?.payload).not.toHaveProperty("output");
-    expect((await stateIn(home)).nodeRuns.a?.output).toEqual({
-      kind: "exit",
-      message: `${reply.nodeRunId} exited with code 3`,
-    });
-    const next = orchestrate(repo, home, ["next", "--run", "feat-x"]);
-    expect(parseStep(next.stdout)).toEqual({ kind: "finished", status: "failed" });
-  });
-
-  test("IW12 — exec refuses a node run that already ended or does not exist, recording only the refused calls", async () => {
-    const { repo, home } = await startedRun(STEPS);
-    const reply = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
-    orchestrate(repo, home, ["exec", reply.nodeRunId, "--run", "feat-x"]);
-    const before = (await eventsOf(home)).length;
-    const stateBefore = await stateIn(home);
-
-    const again = orchestrate(repo, home, ["exec", reply.nodeRunId, "--run", "feat-x"]);
-    expect(again.code).toBe(1);
-    expect(again.stderr).toContain(reply.nodeRunId);
-    const unknown = orchestrate(repo, home, ["exec", "nr-00000000", "--run", "feat-x"]);
-    expect(unknown.code).toBe(1);
-    expect(unknown.stderr).toContain("nr-00000000");
-    const added = (await eventsOf(home)).slice(before);
-    expect(added.map((event) => event.payload)).toEqual([
-      {
-        input: { nodeRunId: reply.nodeRunId },
-        output: { kind: "error", message: again.stderr.trim() },
-      },
-      {
-        input: { nodeRunId: "nr-00000000" },
-        output: { kind: "error", message: unknown.stderr.trim() },
-      },
-    ]);
-    expect(added.map((event) => event.type)).toEqual(["orchestrate.exec", "orchestrate.exec"]);
-    expect(await stateIn(home)).toEqual({ ...stateBefore, lastEventSeq: before + 2 });
-  });
-});
-
-const PARALLEL = `name: parallel
-inputs:
-  prompt: { type: string, required: true }
-nodes:
-  - { id: a, type: exec, runtime: sh, script: printf a, input: {} }
-  - id: p
-    type: parallel
-    nodes:
-      - { id: b, type: exec, runtime: sh, script: printf b, input: {} }
-      - { id: c, type: exec, runtime: sh, script: printf c, input: {} }
-`;
-
-describe("orchestrate next with parallel nodes", () => {
-  test("SC15: once a is done, next prints b and c as one steps list in the background; after b's exec, next prints waiting on c", async () => {
-    const { repo, home } = await startedRun(PARALLEL);
-    const next = () => orchestrate(repo, home, ["next", "--run", "feat-x"]);
-    const a = parseStep(next().stdout);
-    expect(orchestrate(repo, home, ["exec", a.nodeRunId, "--run", "feat-x"]).code).toBe(0);
-
-    const both = next();
-    expect(both.code).toBe(0);
-    const reply = JSON.parse(both.stdout);
-    const handOut = (nodeId: string) => ({
-      kind: "exec",
-      nodeRunId: expect.stringMatching(/^nr-[0-9a-f]{16}$/),
-      nodeId,
-      mode: "background",
-      command: expect.stringMatching(/^yok orchestrate exec nr-[0-9a-f]{16} --run feat-x$/),
-    });
-    expect(reply).toEqual({ kind: "steps", steps: [handOut("b"), handOut("c")] });
-    const [b, c] = reply.steps;
-
-    const exec = orchestrate(repo, home, ["exec", b.nodeRunId, "--run", "feat-x"]);
-    expect(JSON.parse(exec.stdout)).toMatchObject({ nodeId: "b", status: "completed" });
-    const completed = (await eventsOf(home))
-      .filter((event) => event.type === "workflow.node.completed")
-      .map((event) => event.nodeId);
-    expect(completed).toEqual(["a", "b"]);
-    expect((await stateIn(home)).nodeRuns.p?.nodes?.c?.status).toBe("running");
-    expect(JSON.parse(next().stdout)).toEqual({
-      kind: "waiting",
-      running: [{ nodeRunId: c.nodeRunId, nodeId: "c" }],
-    });
-  });
-});
-
-describe("SC26: subscribers", () => {
-  test("SC116: a config subscriber on workflow.node.completed fires when done completes a node", async () => {
-    const skills = stageSkills();
-    const { repo, home } = await startedRun(STAGES_WORKFLOW, {
-      subscribers: { "workflow.node.completed": [{ name: "touch", command: "cat > fired.json" }] },
-    });
-    const step = (args: readonly string[]) =>
-      orchestrate(repo, home, args, { YOK_SKILLS_DIR: skills });
-    const make = parseStep(step(["next", "--run", "feat-x"]).stdout);
-    writeFileSync(join(runDirOf(repo, "feat-x"), "artifacts", "plan.md"), "plan\n");
-
-    const done = step([
-      ...[
-        "done",
-        make.nodeRunId,
-        "--run",
-        "feat-x",
-        "--summary",
-        "Did the work.",
-        "--output",
-        "{}",
-      ],
-      ...["--artifact", fileArtifact("plan", "artifacts/plan.md")],
-    ]);
-
-    expect(done.code).toBe(0);
-    const fired = JSON.parse(readFileSync(join(repo, "fired.json"), "utf8"));
-    expect(fired.event).toMatchObject({ type: "workflow.node.completed", nodeId: "make" });
-    expect(fired.state).toMatchObject({ runName: "feat-x", lastEventSeq: fired.event.seq });
-    const calls = (await eventsOf(home)).filter((event) => event.type === "subscriber.called");
-    expect(calls.map((call) => call.payload)).toMatchObject([
-      { subscriber: "touch", eventId: fired.event.id, status: "ok" },
-    ]);
-  });
-});
-
-describe("the session a completed node ran in", () => {
-  test("SC407: done on a node that ran in claude session s1 names s1 in its workflow.node.completed event", async () => {
-    const sessions = [{ agent: "claude" as const, sessionId: "s1" }];
-    const { repo, home } = await startedRun(STAGES_WORKFLOW, undefined, { sessions });
-    const step = (args: readonly string[]) =>
-      orchestrate(repo, home, args, { YOK_SKILLS_DIR: STAGE_SKILLS });
-    const make = parseStep(step(["next", "--run", "feat-x"]).stdout);
-    writeFileSync(join(runDirOf(repo, "feat-x"), "artifacts", "plan.md"), "plan\n");
-
-    step([
-      ...["done", make.nodeRunId, "--run", "feat-x", "--summary", "Did the work."],
-      ...["--output", "{}", "--artifact", fileArtifact("plan", "artifacts/plan.md")],
-    ]);
-
-    const completed = (await eventsOf(home)).find(
-      (event) => event.type === "workflow.node.completed",
-    );
-    expect(completed?.payload).toMatchObject({ session: { agent: "claude", sessionId: "s1" } });
-  }, 30_000);
-});
-
-const SWITCH_TO_CHILD = `name: picks
-inputs:
-  prompt: { type: string, required: true }
-nodes:
-  - id: decide
-    type: switch
-    expression: "{{ inputs.prompt }}"
-    input: {}
-    cases:
-      - id: hello
-        value: hi
-        nodes:
-          - { id: sub, type: include, workflow: child.yaml, input: {} }
-`;
-
-const CHILD = `name: child
-inputs:
-  word: { type: string, default: hi }
-nodes:
-  - { id: say, type: exec, runtime: sh, script: cat, input: "{{ inputs.word }}" }
-`;
-
-describe("SC26: orchestrate next and exec with containers", () => {
-  test("an exec node with a summary template posts, fills it from its output, and one without stays quiet", async () => {
-    const { repo, home } = await startedRun(`name: lint
-inputs:
-  prompt: { type: string, required: true }
-nodes:
-  - id: lint
-    type: exec
-    runtime: sh
-    script: printf '{"errors":2}'
-    output: { zodSchema: Json }
-    summary: "Lint found {{ nodes.lint.output.errors }} errors"
-    input: {}
-  - { id: tidy, type: exec, runtime: sh, script: "true", input: {} }
-`);
-    for (const nodeId of ["lint", "tidy"]) {
-      const reply = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
-      expect(reply).toMatchObject({ kind: "exec", nodeId });
-      orchestrate(repo, home, ["exec", reply.nodeRunId, "--run", "feat-x"]);
-    }
-    const nodes = (await stateIn(home)).nodeRuns;
-    expect(nodes.lint).toMatchObject({ notify: true, summary: "Lint found 2 errors" });
-    expect(nodes.tidy).toMatchObject({ notify: false });
-    expect(nodes.tidy).not.toHaveProperty("summary");
-  });
-
-  test("IW28 — next and exec run a step of a workflow included in a switch's case, and its output becomes the include's and the switch's", async () => {
-    const { repo, home } = await startedRun(
-      SWITCH_TO_CHILD,
-      undefined,
-      {},
-      { files: { "child.yaml": CHILD } },
-    );
-    const say = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
-    expect(say).toMatchObject({ kind: "exec", nodeId: "say" });
-    const exec = orchestrate(repo, home, ["exec", say.nodeRunId, "--run", "feat-x"]);
-    expect(JSON.parse(exec.stdout)).toMatchObject({ nodeId: "say", status: "completed" });
-    const last = orchestrate(repo, home, ["next", "--run", "feat-x"]);
-    expect(parseStep(last.stdout)).toEqual({ kind: "finished", status: "completed" });
-    const { decide } = (await stateIn(home)).nodeRuns;
-    expect(decide).toMatchObject({ output: '"hi"', nodes: { sub: { output: '"hi"' } } });
-  });
-});
-
 const ONE_EXEC = `name: one
 inputs:
   prompt: { type: string, required: true }
@@ -1235,176 +605,9 @@ nodes:
   - { id: a, type: exec, runtime: sh, script: printf done, input: {} }
 `;
 
-const AGENT = `name: asked
-inputs:
-  prompt: { type: string, required: true }
-nodes:
-  - { id: ask, type: agent, prompt: check it, input: {} }
-`;
-
-const callsOf = async (home: string) =>
-  (await eventsOf(home))
-    .filter((event) => event.type.startsWith("orchestrate."))
-    .map(({ type, source, payload }) => ({ type, source, payload }));
-
-const call = (type: string, input: JsonValue, output: JsonValue, status?: string) => ({
-  type: `orchestrate.${type}`,
-  source: "orchestrate",
-  payload: { input, output, ...(status === undefined ? {} : { status }) },
-});
-
 describe("SC26: orchestrate call log", () => {
-  test("OL1 — next and exec each log their input and whole reply, after the engine events the call recorded", async () => {
-    const { repo, home } = await startedRun(ONE_EXEC);
-    const step = (args: readonly string[]) => JSON.parse(orchestrate(repo, home, args).stdout);
-
-    const handed = step(["next", "--run", "feat-x"]);
-    const [exec] = handed.steps;
-    const report = step(["exec", exec.nodeRunId, "--run", "feat-x"]);
-    const finished = step(["next", "--run", "feat-x"]);
-
-    expect(exec).toMatchObject({ kind: "exec", nodeId: "a" });
-    expect(finished).toEqual({ kind: "finished", status: "completed" });
-    expect(await callsOf(home)).toEqual([
-      call("next", {}, handed),
-      call("exec", { nodeRunId: exec.nodeRunId }, report),
-      call("next", {}, finished),
-    ]);
-    expect((await eventsOf(home)).map((event) => event.type)).toEqual([
-      "workflow.started",
-      "workflow.node.started",
-      "orchestrate.next",
-      "workflow.node.completed",
-      "orchestrate.exec",
-      "workflow.completed",
-      "orchestrate.next",
-    ]);
-  });
-
-  test("OL2 — a stage reply, a refused done, a completed done and the next stage are logged", async () => {
-    const run = await startedRun(STAGES_WORKFLOW);
-    const env = { YOK_SKILLS_DIR: stageSkills() };
-    const step = (args: readonly string[]) => orchestrate(run.repo, run.home, args, env);
-    const handed = JSON.parse(step(["next", "--run", "feat-x"]).stdout);
-    const [stage] = handed.steps;
-    const done = ["done", stage.nodeRunId, "--run", "feat-x"];
-
-    const refused = step([
-      ...done,
-      "--summary",
-      "Did the work.",
-      "--output",
-      '{"ok":true}',
-      "--artifact",
-      fileArtifact("plan", "artifacts/plan.md"),
-    ]);
-    writeFileSync(join(runDirOf(run.repo, "feat-x"), "artifacts", "plan.md"), "plan\n");
-    const report = JSON.parse(
-      step([
-        ...done,
-        "--summary",
-        "Did the work.",
-        "--output",
-        '{"ok":true}',
-        "--artifact",
-        fileArtifact("plan", "artifacts/plan.md"),
-      ]).stdout,
-    );
-    const handedNext = JSON.parse(step(["next", "--run", "feat-x"]).stdout);
-    const [following] = handedNext.steps;
-
-    expect(refused.code).toBe(1);
-    expect(stage).toMatchObject({ kind: "stage", nodeId: "make" });
-    expect(following).toMatchObject({ kind: "stage", nodeId: "use" });
-    const artifacts = [{ type: "plan", path: "artifacts/plan.md" }];
-    expect(await callsOf(run.home)).toEqual([
-      call("next", {}, handed),
-      call(
-        "done",
-        { nodeRunId: stage.nodeRunId, output: '{"ok":true}', summary: "Did the work.", artifacts },
-        { kind: "error", message: refused.stderr.trim().slice(0, ERROR_MESSAGE_LIMIT) },
-        "rejected",
-      ),
-      call(
-        "done",
-        { nodeRunId: stage.nodeRunId, output: '{"ok":true}', summary: "Did the work.", artifacts },
-        report,
-        "completed",
-      ),
-      call("next", {}, handedNext),
-    ]);
-  });
-
-  test("OL3 — an agent reply and a done --error log the error as the agent reported it", async () => {
-    const { repo, home } = await startedRun(AGENT);
-    const handed = JSON.parse(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
-    const [agent] = handed.steps;
-    const failed = orchestrate(repo, home, [
-      "done",
-      agent.nodeRunId,
-      "--run",
-      "feat-x",
-      "--error",
-      "could not",
-    ]);
-
-    expect(agent).toMatchObject({ kind: "agent", prompt: "check it" });
-    expect(await callsOf(home)).toEqual([
-      call("next", {}, handed),
-      call(
-        "done",
-        { nodeRunId: agent.nodeRunId, error: "could not", artifacts: [] },
-        JSON.parse(failed.stdout),
-        "failed",
-      ),
-    ]);
-  });
-
-  test("OL4 — a next that throws logs the error with its stack, fails as before, and leaves state.json alone but for lastEventSeq", async () => {
-    const { repo, home } = await startedRun(ONE_EXEC);
-    writeFileSync(join(runDirOf(repo, "feat-x"), "workflow.yaml"), "name: one\nnodes: 3\n");
-    const before = await stateIn(home);
-
-    const next = orchestrate(repo, home, ["next", "--run", "feat-x"]);
-
-    expect(next.code).toBe(1);
-    expect(next.stdout).toBe("");
-    expect(await callsOf(home)).toEqual([
-      call(
-        "next",
-        {},
-        {
-          kind: "error",
-          message: expect.stringContaining("nodes: Invalid input"),
-          stack: expect.stringContaining("workflow/compile.ts"),
-        },
-      ),
-    ]);
-    expect(await stateIn(home)).toEqual({ ...before, lastEventSeq: before.lastEventSeq + 1 });
-  });
-
-  test("OL5 — a next refused over a config broken after init is logged", async () => {
-    const { repo, home } = await startedRun(ONE_EXEC, {});
-    writeFileSync(join(repo, "orchestrate.config.json"), "{");
-
-    const next = orchestrate(repo, home, ["next", "--run", "feat-x"]);
-
-    expect(next.code).toBe(1);
-    expect(next.stderr).toContain("orchestrate.config.json: invalid YAML");
-    expect(await callsOf(home)).toEqual([
-      call(
-        "next",
-        {},
-        {
-          kind: "error",
-          message: expect.stringContaining("orchestrate.config.json: invalid YAML"),
-        },
-      ),
-    ]);
-  });
-
   test("OL6 — exec and done refuse an empty node run id before touching the run", async () => {
-    const { repo, home } = await startedRun(ONE_EXEC);
+    const { repo, home } = await startRun(ONE_EXEC);
     const before = (await eventsOf(home)).length;
 
     const exec = orchestrate(repo, home, ["exec", "", "--run", "feat-x"]);
@@ -1424,6 +627,34 @@ describe("SC26: orchestrate call log", () => {
       expect(refused.stderr.trim()).toBe("nodeRunId must not be empty");
     }
     expect(await eventsOf(home)).toHaveLength(before);
+  });
+});
+
+describe("flags that reach a real process once", () => {
+  test("skip, get and sessions take the run by --run-id, and an exec whose script fails prints its report and exits 1", async () => {
+    const node = (id: string, script: string) =>
+      `  - { id: ${id}, type: exec, runtime: sh, script: "${script}", input: {} }`;
+    const { repo, home } = await startRun(
+      ["name: two", "nodes:", node("first", "exit 3"), node("second", "true"), ""].join("\n"),
+      undefined,
+      { inputs: {} },
+    );
+    const outside = tempDir();
+    const byId = (args: readonly string[]) =>
+      orchestrate(outside, home, [...args, "--run-id", "r-1"]);
+
+    const skip = byId(["skip", "second"]);
+    const skips = byId(["get", "skips"]);
+    const sessions = byId(["sessions"]);
+    const first = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
+    const exec = byId(["exec", first.nodeRunId]);
+
+    expect([skip.code, skips.code, sessions.code]).toEqual([0, 0, 0]);
+    expect(JSON.parse(skip.stdout)).toEqual({ skips: ["second"] });
+    expect(JSON.parse(skips.stdout)).toEqual(["second"]);
+    expect(JSON.parse(sessions.stdout)).toEqual([]);
+    expect(exec.code).toBe(1);
+    expect(JSON.parse(exec.stdout)).toMatchObject({ nodeId: "first", status: "failed" });
   });
 });
 
@@ -1452,52 +683,6 @@ describe("orchestrate workflows", () => {
       expect(workflow.workflow).toBe(workflow.name);
       expect(workflow.path.endsWith(join("workflows", `${workflow.name}.yaml`))).toBe(true);
     }
-  });
-
-  test("lists the project's workflows from the config's workflowPath after the shipped ones, run by their path", async () => {
-    const repo = configuredRepo({ workflowPath: "flows" });
-    mkdirSync(join(repo, "flows"));
-    writeFileSync(
-      join(repo, "flows", "nightly.yaml"),
-      "name: nightly\ndescription: Nightly checks.\nnodes:\n  - id: a\n    type: exec\n    runtime: sh\n    script: 'true'\n    input: null\n",
-    );
-    writeFileSync(join(repo, "flows", "notes.md"), "not a workflow\n");
-
-    const workflows = list(repo);
-
-    expect(workflows.map((workflow) => workflow.name)).toEqual([
-      "co-design",
-      "create-skill",
-      "pr-fix",
-      "quick",
-      "regression",
-      "setup-codex",
-      "setup",
-      "task",
-      "nightly",
-    ]);
-    expect(workflows.at(-1)).toEqual({
-      name: "nightly",
-      description: "Nightly checks.",
-      workflow: "flows/nightly.yaml",
-      path: join(repo, "flows", "nightly.yaml"),
-      steps: 1,
-      required: [],
-    });
-  });
-
-  test("a broken workflow file is left out and named on stderr, while a workflowPath that is gone fails the command", () => {
-    const repo = configuredRepo({ workflowPath: "flows" });
-    const gone = orchestrate(repo, tempDir(), ["workflows"]);
-    expect([gone.code, gone.stdout]).toEqual([1, ""]);
-    expect(gone.stderr).toContain(`workflowPath ${join(repo, "flows")} does not exist`);
-
-    mkdirSync(join(repo, "flows"));
-    writeFileSync(join(repo, "flows", "broken.yaml"), "name: [broken\n");
-    const listed = orchestrate(repo, tempDir(), ["workflows"]);
-    expect(listed.code).toBe(0);
-    expect(listed.stdout).not.toContain("broken");
-    expect(listed.stderr).toContain("broken.yaml is left out: ");
   });
 });
 
@@ -1542,6 +727,48 @@ describe("orchestrate pr", () => {
       base: "main",
       head,
     });
+  });
+
+  test("pr find, open and edit hand gh the head, base, title, body and draft flag they were given", () => {
+    const bin = tempDir();
+    const log = join(bin, "calls.log");
+    const body = join(bin, "body.md");
+    const script = [
+      "#!/bin/sh",
+      `echo "$*" >> '${log}'`,
+      `for arg in "$@"; do [ "$previous" = --body-file ] && cp "$arg" '${body}'; previous=$arg; done`,
+      `case "$2" in list) echo '[]' ;; create) echo https://github.com/o/r/pull/7 ;;`,
+      `*) cat <<'JSON'\n${JSON.stringify(ghPr("0123456789abcdef0123456789abcdef01234567"))}\nJSON\n;; esac`,
+    ].join("\n");
+    writeFileSync(join(bin, "gh"), script, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const repo = configuredRepo({});
+    const pr = (args: readonly string[], input = "") =>
+      orchestrate(repo, tempDir(), ["pr", ...args], env, input);
+
+    const found = pr(["find", "--head", "feat"]);
+    const opened = pr(
+      ["open", "--head", "feat", "--base", "main", "--title", "Add a", "--body", "-", "--draft"],
+      "From stdin.",
+    );
+    const opening = readFileSync(body, "utf8");
+    const edited = pr(["edit", "7", "--title", "Add b", "--body", "Typed."]);
+    const bare = pr(["edit", "7"]);
+
+    expect([found.stderr, opened.stderr, edited.stderr]).toEqual(["", "", ""]);
+    expect(JSON.parse(found.stdout)).toBeNull();
+    expect(JSON.parse(opened.stdout)).toMatchObject({ action: "created", pr: { number: 7 } });
+    expect(opening).toContain("From stdin.");
+    expect(JSON.parse(edited.stdout)).toMatchObject({ number: 7 });
+    expect(readFileSync(body, "utf8")).toContain("Typed.");
+    const calls = readFileSync(log, "utf8");
+    expect(calls).toContain("pr list --head feat ");
+    expect(calls).toMatch(
+      /pr create --head feat --base main --title Add a --body-file \S+ --draft/,
+    );
+    expect(calls).toMatch(/pr edit --title Add b --body-file \S+ -- 7/);
+    expect(bare.code).toBe(1);
+    expect(bare.stderr).toContain("pr edit needs --title, --body or both");
   });
 
   test("SC7: pr view on a Bitbucket project with no token says Bitbucket isn't connected, with no token text", () => {
@@ -1733,4 +960,1186 @@ describe("orchestrate pr", () => {
     expect(refused.code).toBe(1);
     expect(existsSync(emptyPosted)).toBe(false);
   });
+});
+
+const handOutStageStep = async ({ storage, run }: StartedRun) =>
+  onlyStep(unwrap(await nextStep(storage, run, agentAdapters)));
+
+describe("SC26: orchestrate done, check, node show and artifact add from the command line", () => {
+  const stageRun = async (
+    produces?: string,
+    config?: object,
+    files: Readonly<Record<string, string>> = {},
+  ) => {
+    const skills = stageSkills(produces);
+    const run = await startRun(STAGES_WORKFLOW, config, {}, { files });
+    const env = { YOK_SKILLS_DIR: skills };
+    const step = (args: readonly string[]) => orchestrate(run.repo, run.home, args, env);
+    return { ...run, skills, step };
+  };
+
+  test("done saves a stage's internal mark and its group of files with what the agent hands in, and refuses a mark from the agent", async () => {
+    const { repo, home, step } = await stageRun(
+      "[{ artifact: plan, internal: true }, { artifact: phases, path: phases/*, title: Phases, internal: true }]",
+    );
+    const next = parseStep(step(["next", "--run", "feat-x"]).stdout);
+    const runDir = join(repo, ".yok", "feat-x");
+    mkdirSync(join(runDir, "artifacts", "phases"), { recursive: true });
+    writeFileSync(join(runDir, "artifacts", "plan.md"), "# p");
+    writeFileSync(join(runDir, "artifacts", "phases", "phase-1.md"), "# 1");
+    const done = (artifact: object) =>
+      step([
+        ...["done", next.nodeRunId, "--run", "feat-x", "--summary", "Made it.", "--output", "{}"],
+        ...["--artifact", JSON.stringify(artifact)],
+      ]);
+    const plan = { type: "plan", path: "artifacts/plan.md" };
+    expect(done({ ...plan, internal: true }).code).toBe(1);
+    // an agent that began under v0.0.33 still names the file
+    expect(done({ ...plan, name: "plan" }).code).toBe(0);
+    const run = (await stateIn(home)).nodeRuns.make;
+    expect(run?.artifacts).toEqual([
+      { ...plan, internal: true },
+      { type: "phases", path: "artifacts/phases/*", title: "Phases", internal: true },
+    ]);
+  });
+
+  test("artifact add refuses a path outside artifacts/, a * in a folder's name, a missing type or path and a node run that is not running, and stores nothing", async () => {
+    const { home, step } = await stageRun();
+    const { nodeRunId } = parseStep(step(["next", "--run", "feat-x"]).stdout);
+    const add = (id: string, ...flags: readonly string[]) =>
+      step(["artifact", "add", id, "--run", "feat-x", ...flags]);
+    const before = await eventsOf(home);
+    const refusals: readonly (readonly [readonly string[], string])[] = [
+      [["--type", "design", "--path", "design.md"], "artifacts/"],
+      [["--type", "design", "--path", "artifacts/../state.json"], "normalized"],
+      [["--type", "shots", "--path", "artifacts/*/shot.png"], "*"],
+      [["--type", "design"], "--path"],
+      [["--path", "artifacts/design.md"], "--type"],
+    ];
+    for (const [flags, message] of refusals) {
+      const refused = add(nodeRunId, ...flags);
+      expect([flags, refused.code]).toEqual([flags, 1]);
+      expect(refused.stderr).toContain(message);
+    }
+    const unknown = add("nr-nope", "--type", "design", "--path", "artifacts/design.md");
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain("nr-nope");
+    expect(await eventsOf(home)).toEqual(before);
+  });
+
+  test("init returns a typed compile error for a workflow with a broken output schema and makes no run folder", async () => {
+    const repo = tempRepo();
+    const home = tempDir();
+    const workflowPath = join(repo, "broken.yaml");
+    writeFileSync(
+      workflowPath,
+      `name: broken\nnodes:\n  - id: ask\n    type: agent\n    prompt: Ask\n    input: null\n    output: { module: ./missing-schema.ts, zodSchema: answer }\n`,
+    );
+    await seedRuns(home, [savedRun(repo, { workflowPath })]);
+
+    const init = orchestrate(repo, home, ["init", "feat-x", "--run-id", "r-1"]);
+
+    expect(init.code).toBe(1);
+    expect(JSON.parse(init.stderr)).toMatchObject({
+      kind: "compile",
+      retryable: false,
+      code: "missing-module",
+    });
+    expect(existsSync(runDirOf(repo, "feat-x"))).toBe(false);
+  });
+
+  test("concurrent done calls record exactly one completion", async () => {
+    const { repo, home, skills, step } = await stageRun();
+    const reply = parseStep(step(["next", "--run", "feat-x"]).stdout);
+    writeFileSync(join(runDirOf(repo, "feat-x"), "artifacts", "plan.md"), "plan\n");
+    const args = [
+      "done",
+      reply.nodeRunId,
+      "--run",
+      "feat-x",
+      "--summary",
+      "Did the work.",
+      "--output",
+      '{"ok":true}',
+      "--artifact",
+      fileArtifact("plan", "artifacts/plan.md"),
+    ];
+    const results = await Promise.all([
+      orchestrateAsync(repo, home, args, { YOK_SKILLS_DIR: skills }),
+      orchestrateAsync(repo, home, args, { YOK_SKILLS_DIR: skills }),
+    ]);
+    expect(results.map((result) => result.code).sort()).toEqual([0, 1]);
+    const rejected = results.find((result) => result.code === 1);
+    expect(JSON.parse(rejected?.stderr ?? "")).toMatchObject({
+      kind: "not-running",
+      retryable: false,
+      nodeRunId: reply.nodeRunId,
+    });
+    expect(
+      (await eventsOf(home)).filter((event) => event.type === "workflow.node.completed"),
+    ).toHaveLength(1);
+  });
+
+  test("IW30 — done reads --output - and --error - from stdin, keeping quotes and $(…) as plain text", async () => {
+    const { repo, home, skills } = await stageRun();
+    const env = { YOK_SKILLS_DIR: skills };
+    const next = () => parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"], env).stdout);
+    const make = next();
+    const output = '{"note":"can\'t stop; $(touch PWNED)"}';
+    mkdirSync(join(runDirOf(repo, "feat-x"), "artifacts"), { recursive: true });
+    writeFileSync(join(runDirOf(repo, "feat-x"), "artifacts/plan.md"), "plan\n");
+    const artifact = ["--artifact", fileArtifact("plan", "artifacts/plan.md")];
+    const doneArgs = [
+      "done",
+      make.nodeRunId,
+      "--run",
+      "feat-x",
+      "--summary",
+      "Did the work.",
+      "--output",
+      "-",
+      ...artifact,
+    ];
+    const done = orchestrate(repo, home, doneArgs, env, output);
+    expect(done.code).toBe(0);
+    expect((await stateIn(home)).nodeRuns.make?.output).toEqual({
+      note: "can't stop; $(touch PWNED)",
+    });
+
+    const use = next();
+    const reason = "couldn't read the plan; `rm -rf x`\n";
+    const failed = orchestrate(
+      repo,
+      home,
+      ["done", use.nodeRunId, "--run-id", "r-1", "--error", "-"],
+      env,
+      reason,
+    );
+    expect(failed.code).toBe(1);
+    expect((await stateIn(home)).nodeRuns.use?.output).toEqual({
+      kind: "exception",
+      message: reason.trim(),
+    });
+    expect(existsSync(join(repo, "PWNED"))).toBe(false);
+  });
+
+  test("IW20 — done refuses bad flags before touching the run, and done --error fails the node", async () => {
+    const { home, step } = await stageRun();
+    const reply = parseStep(step(["next", "--run", "feat-x"]).stdout);
+    const done = ["done", reply.nodeRunId, "--run", "feat-x"];
+    const before = (await eventsOf(home)).length;
+    const refusals = [
+      {
+        flags: ["--summary", "Did the work.", "--output", "{}", "--error", "no"],
+        names: ["--output", "--error"],
+      },
+      { flags: [], names: ["--output", "--error"] },
+      { flags: ["--error", "x", "--artifact", "plan"], names: ["--artifact", "plan"] },
+      { flags: ["--error", "x", "--artifact", "artifacts/plan.md"], names: ["--artifact"] },
+    ];
+    for (const { flags, names } of refusals) {
+      const refused = step([...done, ...flags]);
+      expect(refused.code).toBe(1);
+      expect(JSON.parse(refused.stderr)).toMatchObject({ kind: "input", retryable: true });
+      for (const name of names) expect(refused.stderr).toContain(name);
+    }
+    expect(await eventsOf(home)).toHaveLength(before);
+
+    const wrongCommand = step(["exec", reply.nodeRunId, "--run", "feat-x"]);
+    expect(wrongCommand.code).toBe(1);
+    expect(wrongCommand.stderr).toContain(reply.nodeRunId);
+
+    const failed = step([...done, "--error", "could not"]);
+    expect(failed.code).toBe(1);
+    expect(JSON.parse(failed.stdout)).toMatchObject({
+      status: "failed",
+      error: { message: "could not" },
+    });
+  });
+
+  test("check takes --run, --run-id, --output, --summary and --artifact, prints the faults each one has and exits 1", async () => {
+    const started = await startRun(STAGES_WORKFLOW);
+    const make = await handOutStageStep(started);
+
+    const checked = orchestrate(started.repo, started.home, [
+      ...["check", make.nodeRunId, "--run", "feat-x", "--run-id", "r-1"],
+      ...["--output", "[]", "--summary", '{"not":"prose"}'],
+      ...["--artifact", fileArtifact("plan", "artifacts/gone.md")],
+    ]);
+
+    expect(checked.code).toBe(1);
+    expect(JSON.parse(checked.stdout)).toMatchObject({
+      ok: false,
+      issues: [
+        {
+          kind: "artifact-file",
+          path: join(runDirOf(started.repo, "feat-x"), "artifacts/gone.md"),
+          reason: "missing",
+        },
+        { kind: "output-schema" },
+        { kind: "summary", reason: "not-prose" },
+      ],
+    });
+  });
+
+  test("node show takes --run, --run-id and --node-run, and exits 1 on a node run the run is not running", async () => {
+    const started = await startRun(STAGES_WORKFLOW);
+    const make = await handOutStageStep(started);
+    const show = (...args: readonly string[]) =>
+      orchestrate(started.repo, started.home, ["node", "show", ...args]);
+
+    const shown = show("--run-id", "r-1", "--node-run", make.nodeRunId);
+    const unknown = show("--run", "feat-x", "--node-run", "nr-nope");
+
+    expect(shown.code).toBe(0);
+    expect(JSON.parse(shown.stdout)).toMatchObject({
+      nodeRunId: make.nodeRunId,
+      nodeId: "make",
+      stage: "producer",
+    });
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain("nr-nope");
+  });
+
+  test("artifact add takes --run, --run-id, --type, --path, --title and --internal, and lists the group as a draft", async () => {
+    const started = await startRun(STAGES_WORKFLOW);
+    const make = await handOutStageStep(started);
+
+    const added = orchestrate(started.repo, started.home, [
+      ...["artifact", "add", make.nodeRunId, "--run", "feat-x", "--run-id", "r-1"],
+      ...["--type", "shots", "--path", "artifacts/shots/*", "--title", "Shots", "--internal"],
+    ]);
+
+    expect([added.code, added.stderr]).toEqual([0, ""]);
+    const artifact = { type: "shots", path: "artifacts/shots/*", title: "Shots", internal: true };
+    expect(JSON.parse(added.stdout)).toEqual({ nodeRunId: make.nodeRunId, artifact });
+    const rows = await started.storage.artifacts.list("r-1");
+    expect(rows.filter((row) => row.type === "shots")).toEqual([
+      expect.objectContaining({ ...artifact, status: "draft" }),
+    ]);
+  });
+});
+
+describe("SC26: orchestrate statusline", () => {
+  const runWithRunningNode = async () => {
+    const repo = tempRepo();
+    const home = tempDir();
+    await seedRuns(home, [savedRun(repo)]);
+    const dir = runDirOf(repo, "feat-x");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "workflow.yaml"),
+      "name: ok\nnodes:\n  - id: design\n    type: agent\n    input: {}\n    prompt: do it\n  - id: plan\n    type: agent\n    input: {}\n    prompt: do it\n",
+    );
+    const design = {
+      nodeRunId: "nr-1",
+      nodeType: "agent" as const,
+      status: "running" as const,
+      startedAt: new Date().toISOString(),
+      completedAt: null,
+      artifacts: [],
+    };
+    const state = await createState({
+      runId: "r-1",
+      runDir: dir,
+      version: "0.0.0",
+      eventHandlers: {},
+    });
+    const seeded = await seedState(home, "r-1", "feat-x", { ...state, nodeRuns: { design } });
+    if (!seeded.ok) throw new Error(seeded.error);
+    return { repo, home };
+  };
+
+  test("SC9: prints the run and its running node from Claude's stdin, and exits 0", async () => {
+    const { repo, home } = await runWithRunningNode();
+    const stdin = JSON.stringify({ model: { display_name: "Opus" } });
+
+    const result = orchestrate(repo, home, ["statusline"], { YOK_RUN_ID: "r-1" }, stdin);
+
+    expect(result.code).toBe(0);
+    expect(stripVTControlCharacters(result.stdout)).toMatch(
+      /^yok feat-x ▸ design \[░░░░░░░░░░\] 0\/2 · \d+s · Opus\n$/,
+    );
+  });
+
+  test("SC14, SC17: --run-id prints the running node of that run with empty stdin and no YOK_RUN_ID, in tmux styles", async () => {
+    const { repo, home } = await runWithRunningNode();
+
+    const result = orchestrate(repo, home, ["statusline", "--run-id", "r-1"], {}, "");
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).not.toContain("\x1b");
+    expect(result.stdout).toMatch(
+      /^yok feat-x ▸ #\[fg=green\]design#\[default\] \[░░░░░░░░░░\] 0\/2 · \d+s\n$/,
+    );
+  });
+
+  test.each([
+    ["with YOK_RUN_ID unset it prints nothing", {}, false, ""],
+    ["a corrupt yok.db prints the starting line", { YOK_RUN_ID: "r-1" }, true, "yok · starting\n"],
+  ])("SC9: %s and exits 0", async (_case, env, corrupt, stdout) => {
+    const { repo, home } = await runWithRunningNode();
+    if (corrupt) {
+      rmSync(join(home, "yok.db-wal"), { force: true });
+      writeFileSync(join(home, "yok.db"), "corrupt");
+    }
+
+    const result = orchestrate(repo, home, ["statusline"], env, "{}");
+
+    expect(result).toMatchObject({ code: 0, stdout });
+  });
+});
+
+describe("SC26: orchestrate comments", () => {
+  test("SC323 (SC27): the agent lists open comments and replies from the command line, on a run that also has a chat session, and an unknown id or status exits 1", async () => {
+    const repo = tempRepo();
+    const home = tempDir();
+    await initializedRun(home, repo);
+    const lines: [number, number] = [14, 16];
+    const anchor = { quote: "one file", before: "a", after: "b", lines };
+    await withStorage(home, async (storage) => {
+      const { id } = await storage.artifacts.ensureForPath("r-1", "artifacts/design.md");
+      const base: StoredDraft = {
+        artifactId: id,
+        audience: "agent",
+        kind: "comment",
+        text: "Why?",
+        anchor,
+      };
+      const added = await storage.comments.add("r-1", [base, base], { runState: "running" });
+      await storage.comments.markDelivered("r-1", added.slice(0, 1));
+      await storage.comments.reply("r-1", "c2", { status: "answered", text: "Because." });
+      await storage.runs.linkSession("r-1", { agent: "claude", sessionId: "q1", mode: "chat" });
+    });
+    const ids = (stdout: string): string[] =>
+      JSON.parse(stdout).comments.map((c: { id: string }) => c.id);
+
+    const open = orchestrate(repo, home, ["comments", "list", "--run", "feat-x"]);
+    const all = orchestrate(repo, home, ["comments", "list", "--run", "feat-x", "--all"]);
+    const reply = orchestrate(
+      repo,
+      home,
+      ["comments", "reply", "--run", "feat-x", "--id", "c1", "--status", "changed", "--text", "-"],
+      {},
+      "Bundled it.\n",
+    );
+    const missing = orchestrate(repo, home, [
+      "comments",
+      "reply",
+      "--run",
+      "feat-x",
+      "--id",
+      "c9",
+      "--status",
+      "answered",
+      "--text",
+      "x",
+    ]);
+    const badStatus = orchestrate(repo, home, [
+      "comments",
+      "reply",
+      "--run",
+      "feat-x",
+      "--id",
+      "c1",
+      "--status",
+      "maybe",
+      "--text",
+      "x",
+    ]);
+
+    expect([ids(open.stdout), ids(all.stdout)]).toEqual([["c1"], ["c1", "c2"]]);
+    expect(reply.code).toBe(0);
+    expect(JSON.parse(reply.stdout)).toMatchObject({ id: "c1", status: "changed" });
+    const replied = (await eventsOf(home)).filter((e) => e.type === "artifact.comment.replied");
+    expect(replied.map((e) => e.payload)).toEqual([
+      {
+        id: "c1",
+        by: "agent",
+        status: "changed",
+        text: "Bundled it.",
+        file: "artifacts/design.md",
+        anchor,
+        platform: "yok",
+        audience: "agent",
+        sessions: [],
+      },
+    ]);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("c9");
+    expect(badStatus.code).toBe(1);
+  });
+
+  test("SC9415: the agent lists only agent comments, and its reply's event names the run's sessions", async () => {
+    const repo = tempRepo();
+    const home = tempDir();
+    const sessions = [{ agent: "claude" as const, sessionId: "s1" }];
+    await seedRuns(home, [savedRun(repo, { name: "feat-x", sessions })]);
+    mkdirSync(runDirOf(repo, "feat-x"), { recursive: true });
+    await withStorage(home, async (storage) => {
+      const { id } = await storage.artifacts.ensureForPath("r-1", "artifacts/design.md");
+      const note = { artifactId: id, kind: "global", text: "x" } as const;
+      await storage.comments.add(
+        "r-1",
+        [
+          { ...note, audience: "team" },
+          { ...note, audience: "agent" },
+        ],
+        { runState: "running" },
+      );
+    });
+
+    const listed = orchestrate(repo, home, ["comments", "list", "--run-id", "r-1", "--all"]);
+    const reply = orchestrate(
+      repo,
+      home,
+      ["comments", "reply", "--run-id", "r-1", "--id", "c2", "--status", "answered", "--text", "-"],
+      {},
+      "Done.\n",
+    );
+
+    expect(JSON.parse(listed.stdout).comments.map((c: { id: string }) => c.id)).toEqual(["c2"]);
+    expect(reply.code).toBe(0);
+    const replied = (await eventsOf(home)).filter((e) => e.type === "artifact.comment.replied");
+    expect(replied.map((e) => e.payload)).toEqual([
+      expect.objectContaining({ id: "c2", platform: "yok", audience: "agent", sessions }),
+    ]);
+  });
+});
+
+describe("SC26: orchestrate resume and retry from the command line", () => {
+  test("resume takes --run and --run-id and prints the step it interrupted", async () => {
+    const started = await startRun(STAGES_WORKFLOW);
+    const make = await handOutStageStep(started);
+
+    const resumed = orchestrate(started.repo, started.home, [
+      ...["resume", "--run", "feat-x", "--run-id", "r-1"],
+    ]);
+
+    expect(resumed.code).toBe(0);
+    expect(JSON.parse(resumed.stdout)).toEqual({
+      interrupted: [{ nodeRunId: make.nodeRunId, nodeId: "make" }],
+    });
+  });
+
+  test("retry takes --run and --run-id, exits 1 on a needs-input failure and reopens it with --answered", async () => {
+    const policies: SavedPolicies = {
+      values: { interaction: false, learning: true, questionTimeout: 0 },
+      sources: { interaction: "cli" },
+    };
+    const started = await startRun(
+      `name: asks
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: ask, type: agent, prompt: pick a database, input: {} }
+`,
+      undefined,
+      { policies },
+    );
+    const { repo, home, storage, run } = started;
+    const ask = await handOutStageStep(started);
+    await finishStep(storage, run, ask.nodeRunId, { error: "Which database?" }, []);
+    await nextStep(storage, run, agentAdapters);
+
+    const refused = orchestrate(repo, home, ["retry", "--run", "feat-x"]);
+    const retried = orchestrate(repo, home, ["retry", "--run-id", "r-1", "--answered"]);
+
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("Which database?");
+    expect(refused.stderr).toContain("--answered");
+    expect(retried.code).toBe(0);
+    expect(JSON.parse(retried.stdout)).toEqual({
+      retried: [{ nodeRunId: ask.nodeRunId, nodeId: "ask" }],
+    });
+  });
+
+  // Hands out each step with next and runs it with exec until next reports the run finished.
+  const driveToEnd = (repo: string, home: string) => {
+    for (;;) {
+      const step = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
+      if (step.kind === "finished") return;
+      orchestrate(repo, home, ["exec", step.nodeRunId, "--run", "feat-x"]);
+    }
+  };
+
+  test("retry refuses while the run's agent session is still alive, and reopens the run once that session is gone", async () => {
+    const socket = `yok-e2e-${crypto.randomUUID()}`;
+    const tmux = (...args: string[]) =>
+      execFileSync("tmux", ["-L", socket, "-f", "/dev/null", ...args], { encoding: "utf8" });
+    const { repo, home } = await startRun(
+      `name: two
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: two, type: exec, runtime: sh, script: "exit 1", input: {} }
+`,
+      undefined,
+      { terminal: "agent-x" },
+    );
+    driveToEnd(repo, home);
+    tmux("new-session", "-d", "-s", "agent-x", "--", "sleep", "60");
+    try {
+      const env = { YOK_TMUX_SOCKET: socket };
+      const refused = orchestrate(repo, home, ["retry", "--run", "feat-x"], env);
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain("run feat-x still has its agent session");
+      expect((await stateIn(home)).status).toBe("failed");
+
+      tmux("kill-session", "-t", "agent-x");
+      expect(orchestrate(repo, home, ["retry", "--run", "feat-x"], env).code).toBe(0);
+      expect((await stateIn(home)).status).toBe("running");
+    } finally {
+      killTmuxServer(socket);
+    }
+  });
+});
+
+describe("a qa round refused at its hand-off", () => {
+  test("is offered to the retried node with fresh tries, until a done is accepted", async () => {
+    const env = { YOK_SKILLS_DIR: join(import.meta.dir, "../../../skills") };
+    const started = await startRun(
+      "name: t\nnodes:\n  - { id: qa, type: agent, stage: qa, input: { round: 1 } }\n",
+      undefined,
+      { inputs: {} },
+      { env },
+    );
+    const { repo, home, storage, run } = started;
+    const round = (args: readonly string[], input = "") =>
+      JSON.parse(
+        orchestrate(
+          repo,
+          home,
+          ["skill", "run", "qa.round", ...args, "--round", "1", "--run", "feat-x"],
+          env,
+          input,
+        ).stdout,
+      );
+    const bug = { id: "01", summary: "s", trigger: "t", hint: "h", askUser: false };
+    const outputWith = (bugs: readonly object[]) =>
+      JSON.stringify({ status: "FAIL", reason: "it's broken", report: null, gaps: [], bugs });
+    const refused = outputWith([{ ...bug, file: "" }]);
+    const done = (nodeRunId: string, output: string) =>
+      finishStep(storage, run, nodeRunId, { output, summary: "It failed." }, []);
+    const first = (await handOutStageStep(started)).nodeRunId;
+
+    round(["save", "--summary", "It failed."], refused);
+    for (const _ of [1, 2, 3]) await done(first, refused);
+    await nextStep(storage, run, agentAdapters);
+    expect((await retryFailedSteps(storage, run, false)).ok).toBe(true);
+    const again = (await handOutStageStep(started)).nodeRunId;
+
+    expect(round(["saved"])).toMatchObject({
+      resume: true,
+      round: 1,
+      output: JSON.parse(refused),
+      summary: "It failed.",
+    });
+    expect(await done(again, refused)).toMatchObject({ ok: false, error: { kind: "validation" } });
+    expect(await done(again, outputWith([bug]))).toMatchObject({
+      ok: true,
+      value: { status: "completed" },
+    });
+    expect(round(["saved"])).toMatchObject({ resume: false });
+  });
+});
+
+const HOOKS_ONE_AGENT = `name: one
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - id: plan
+    type: agent
+    prompt: plan it
+    input: {}
+`;
+
+const HOOKS_TIERED = `name: tiered
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: think, type: agent, stage: thinker, input: {} }
+`;
+
+const HOOK_RUN_ENV = { YOK_RUN_ID: "r-1" };
+
+type SpawnedRun = Readonly<{ repo: string; home: string }>;
+
+// A run whose claude session s1 was handed node plan by next and has not run done.
+const spawnOpenNodeRun = async () => {
+  const run = await startRun(HOOKS_ONE_AGENT);
+  const link = ["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "s1"];
+  expect(orchestrate(run.repo, run.home, link).code).toBe(0);
+  const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
+  expect(next).toMatchObject({ kind: "agent", nodeId: "plan" });
+  return run;
+};
+
+const spawnStopHook = (
+  run: SpawnedRun,
+  input = JSON.stringify({ session_id: "s1", stop_hook_active: false }),
+  env: Env = HOOK_RUN_ENV,
+) =>
+  orchestrate(
+    run.repo,
+    run.home,
+    ["hook", "stop", "--agent", "claude", "--handler", "continue-workflow"],
+    env,
+    input,
+  );
+
+describe("SC26: orchestrate hook stop", () => {
+  test("SC23 — a yok.db that cannot be opened lets the turn end", async () => {
+    const run = await spawnOpenNodeRun();
+    rmSync(join(run.home, "yok.db-wal"), { force: true });
+    writeFileSync(join(run.home, "yok.db"), "corrupt");
+
+    expect(spawnStopHook(run)).toMatchObject({ code: 0, stdout: "" });
+  });
+
+  describe("orchestrate await-approval", () => {
+    const awaitingRun = async () => {
+      const run = await spawnOpenNodeRun();
+      mkdirSync(join(runDirOf(run.repo, "feat-x"), "artifacts"), { recursive: true });
+      writeFileSync(join(runDirOf(run.repo, "feat-x"), "artifacts", "design.md"), "# Design\n");
+      const nodeRunId = (await stateIn(run.home)).nodeRuns.plan?.nodeRunId ?? "";
+      return { ...run, nodeRunId };
+    };
+    const awaitApproval = (
+      run: SpawnedRun,
+      nodeRunId: string,
+      file: string,
+      pick: readonly string[] = ["--run", "feat-x"],
+    ) => orchestrate(run.repo, run.home, ["await-approval", nodeRunId, ...pick, "--file", file]);
+    const approvalRequests = async (home: string) =>
+      (await eventsOf(home)).filter((event) => event.type === "artifact.approval.requested");
+
+    test("SC316: approve, run when the person types approve, records the approval, puts the run back to running, and the next stop is no longer let through", async () => {
+      const run = await awaitingRun();
+      awaitApproval(run, run.nodeRunId, "artifacts/design.md");
+      const waiting = await stateIn(run.home);
+      expect(waiting.status).toBe("blocked");
+      expect(waiting.blockers).toMatchObject([
+        {
+          reason: "approval",
+          node: "plan",
+          details: { nodeRunId: run.nodeRunId, file: "artifacts/design.md" },
+        },
+      ]);
+      const approve = (file: string) =>
+        orchestrate(run.repo, run.home, [
+          "approve",
+          run.nodeRunId,
+          "--run",
+          "feat-x",
+          "--file",
+          file,
+        ]);
+
+      const wrongFile = approve("artifacts/plan.md");
+      const reply = approve("artifacts/design.md");
+
+      expect(wrongFile.code).toBe(1);
+      expect(wrongFile.stderr).toContain("artifacts/plan.md");
+      expect(reply.code).toBe(0);
+      expect(JSON.parse(reply.stdout)).toEqual({
+        nodeRunId: run.nodeRunId,
+        path: "artifacts/design.md",
+      });
+      const state = await stateIn(run.home);
+      expect(state.status).toBe("running");
+      expect(state.blockers).toEqual([]);
+      expect(
+        (await eventsOf(run.home)).filter((event) => event.type === "artifact.approval.granted"),
+      ).toEqual([
+        expect.objectContaining({
+          nodeRunId: run.nodeRunId,
+          payload: { path: "artifacts/design.md" },
+        }),
+      ]);
+      spawnStopHook(run);
+      expect((await eventsOf(run.home)).at(-1)).toMatchObject({
+        type: "hooks.stop.called",
+        payload: { decision: "continue", reason: "node-not-done" },
+      });
+    });
+
+    const writePlan = (repo: string, title: string) => {
+      const artifacts = join(runDirOf(repo, "feat-x"), "artifacts");
+      mkdirSync(join(artifacts, "phases"), { recursive: true });
+      writeFileSync(join(artifacts, "plan.md"), `# ${title}\n`);
+      writeFileSync(join(artifacts, "phases", "phase-1.md"), "# Phase 1: Export\n");
+    };
+    const pageTitle = (repo: string) =>
+      readFileSync(join(runDirOf(repo, "feat-x"), "artifacts", "plan.html"), "utf8").match(
+        /<title>(.*)<\/title>/,
+      )?.[1];
+
+    test("SC712: await-approval on artifacts/plan.html builds the page from the current plan.md each time it is asked", async () => {
+      const run = await awaitingRun();
+      writePlan(run.repo, "Plan: Export");
+
+      const first = awaitApproval(run, run.nodeRunId, "artifacts/plan.html");
+
+      expect(first.code).toBe(0);
+      expect(JSON.parse(first.stdout)).toEqual({
+        nodeRunId: run.nodeRunId,
+        path: "artifacts/plan.html",
+      });
+      expect(pageTitle(run.repo)).toBe("Plan: Export");
+      expect(await approvalRequests(run.home)).toEqual([
+        expect.objectContaining({ payload: { path: "artifacts/plan.html" } }),
+      ]);
+
+      writePlan(run.repo, "Plan: Export v2");
+      const byId = awaitApproval(run, run.nodeRunId, "artifacts/plan.html", ["--run-id", "r-1"]);
+      expect(byId.code).toBe(0);
+      expect(pageTitle(run.repo)).toBe("Plan: Export v2");
+    });
+  });
+});
+
+describe("SC26: orchestrate hook pre-tool-use", () => {
+  const preToolUse = (
+    run: SpawnedRun,
+    toolName: string,
+    toolInput: Record<string, unknown>,
+    handler = "record-guard",
+  ) =>
+    orchestrate(
+      run.repo,
+      run.home,
+      ["hook", "pre-tool-use", "--agent", "claude", "--handler", handler],
+      HOOK_RUN_ENV,
+      JSON.stringify({
+        session_id: "s1",
+        tool_name: toolName,
+        tool_input: toolInput,
+        cwd: run.repo,
+      }),
+    );
+
+  test("SC144: after the real stop-failure hook blocks the run on an agent error, a Bash call through the real record-resumed hook puts the run's state back to running with no blocker", async () => {
+    const run = await spawnOpenNodeRun();
+    expect((await readRuns(run.home))["r-1"]?.sessions).toEqual([
+      { agent: "claude", sessionId: "s1" },
+    ]);
+    const failed = orchestrate(
+      run.repo,
+      run.home,
+      ["hook", "stop-failure", "--agent", "claude", "--handler", "record-agent-error"],
+      HOOK_RUN_ENV,
+      JSON.stringify({ session_id: "s1", error: "authentication_failed" }),
+    );
+    expect(failed).toMatchObject({ code: 0, stdout: "" });
+    expect(await stateIn(run.home)).toMatchObject({
+      status: "blocked",
+      blockers: [{ reason: "agent-error", node: "plan" }],
+    });
+
+    const result = preToolUse(run, "Bash", { command: "bun test" }, "record-resumed");
+
+    expect(result).toMatchObject({ code: 0, stdout: "" });
+    expect((await eventsOf(run.home)).at(-1)).toMatchObject({
+      type: "agent.resumed",
+      payload: { agent: "claude", sessionId: "s1", reason: "agent-error", tool: "Bash" },
+    });
+    const state = await stateIn(run.home);
+    expect(state.status).toBe("running");
+    expect(state.blockers).toEqual([]);
+  });
+
+  test("SC5: outside a run, record-guard still denies rm of yok.db and stop allows, with no yok.db created in the yok home", () => {
+    const run = { repo: tempDir(), home: tempDir() };
+
+    const denied = orchestrate(
+      run.repo,
+      run.home,
+      ["hook", "pre-tool-use", "--agent", "claude", "--handler", "record-guard"],
+      {},
+      JSON.stringify({
+        session_id: "s1",
+        tool_name: "Bash",
+        tool_input: { command: `rm ${run.home}/yok.db` },
+        cwd: run.repo,
+      }),
+    );
+    const stopped = spawnStopHook(
+      run,
+      JSON.stringify({ session_id: "s1", stop_hook_active: false }),
+      {},
+    );
+
+    expect(JSON.parse(denied.stdout).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: expect.stringContaining(
+        "Change a run only through `yok orchestrate`",
+      ),
+    });
+    expect(stopped).toMatchObject({ code: 0, stdout: "" });
+    expect(existsSync(join(run.home, "yok.db"))).toBe(false);
+  });
+});
+
+describe("answering a question on Overview: the hook's own process", () => {
+  test("SC11: the waiting hook is gone within 3 seconds of a SIGKILL of the process that started it", async () => {
+    const run = await startRun(HOOKS_ONE_AGENT);
+    const link = ["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "s1"];
+    expect(orchestrate(run.repo, run.home, link).code).toBe(0);
+    const input = JSON.stringify({
+      session_id: "s1",
+      tool_name: "AskUserQuestion",
+      tool_use_id: "tu-1",
+      tool_input: { questions: [{ question: "Ship it?", options: [{ label: "Yes" }] }] },
+      cwd: run.repo,
+    });
+    const hook = (event: string, handler: string) =>
+      ["hook", event, "--agent", "claude", "--handler", handler] as const;
+    const env = { YOK_RUN_ID: "r-1" };
+    const notice = hook("pre-tool-use", "question-notice");
+    expect(orchestrate(run.repo, run.home, notice, env, input).code).toBe(0);
+
+    const asked = join(tempDir(), "asked.json");
+    writeFileSync(asked, input);
+    // a shell in the agent's place, with the hook as its direct child
+    const agent = Bun.spawn(
+      [
+        "sh",
+        "-c",
+        '"$@" < "$ASKED" & wait',
+        "sh",
+        ...["bun", "--no-env-file", CLI, "orchestrate"],
+        ...hook("permission-request", "answer-wait"),
+      ],
+      {
+        cwd: run.repo,
+        env: { ...processEnv(), YOK_HOME: run.home, ...env, ASKED: asked },
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    );
+    const readPid = async (): Promise<number | undefined> => {
+      const [blocker] = (await stateIn(run.home)).blockers;
+      return blocker?.reason === "question" ? blocker.details.waiting?.pid : undefined;
+    };
+    await waitFor(async () => (await readPid()) !== undefined);
+    const pid = (await readPid()) ?? 0;
+    const isHookAlive = () => isStillRunning(pid, Date.now());
+    try {
+      expect(isHookAlive()).toBe(true);
+      agent.kill("SIGKILL");
+      await agent.exited;
+
+      await waitFor(() => !isHookAlive(), 3000);
+    } finally {
+      if (isHookAlive()) process.kill(pid, "SIGKILL");
+    }
+  }, 30_000);
+});
+
+describe("orchestrate progress", () => {
+  test("--file and --link are each taken more than once, the run is picked by --run, by --run-id and by $YOK_RUN_ID, and a link with no name or not https exits 1, saying what it must look like", async () => {
+    const run = await startRun(HOOKS_ONE_AGENT);
+    const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
+    const progress = (
+      flags: readonly string[],
+      pick: readonly string[] = ["--run", "feat-x"],
+      env: Env = {},
+    ) =>
+      orchestrate(
+        run.repo,
+        run.home,
+        ["progress", next.nodeRunId, "Report written", ...pick, ...flags],
+        env,
+      );
+
+    const reported = progress([
+      ...["--file", "artifacts/a.md", "--file", "artifacts/b.md"],
+      ...["--link", "Preview=https://x.dev/?a=1", "--link", "PR=https://github.com/a/b/pull/7"],
+    ]);
+    const refused = [
+      progress(["--file", "/etc/hosts"]),
+      progress(["--link", "https://x.dev"], ["--run-id", "r-1"]),
+      progress(["--link", "app=http://localhost:3000"], [], HOOK_RUN_ENV),
+    ];
+
+    const stored = {
+      text: "Report written",
+      files: ["artifacts/a.md", "artifacts/b.md"],
+      links: [
+        { name: "Preview", url: "https://x.dev/?a=1" },
+        { name: "PR", url: "https://github.com/a/b/pull/7" },
+      ],
+    };
+    expect(JSON.parse(reported.stdout)).toEqual({ nodeRunId: next.nodeRunId, ...stored });
+    expect(refused.map(({ code }) => code)).toEqual([1, 1, 1]);
+    expect(refused[0]?.stderr).toContain("inside artifacts/");
+    expect(refused[1]?.stderr).toContain("NAME=URL");
+    expect(refused[2]?.stderr).toContain("https");
+    const events = (await eventsOf(run.home)).filter(
+      (event) => event.type === "workflow.node.progressed",
+    );
+    expect(events.map((event) => event.payload)).toEqual([stored]);
+  });
+});
+
+describe("allow-question: with interaction off, a step asks the person once", () => {
+  const FIX_STEP = `name: fixer
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - id: fix
+    type: agent
+    prompt: fix every item; item 03 needs the person to decide
+    input: {}
+`;
+  const policies: SavedPolicies = {
+    values: { interaction: false, learning: true, questionTimeout: 0 },
+    sources: { interaction: "cli" },
+  };
+
+  test("SC8: at a fix step with one askUser item, allow-question lets the question through, the run blocks on it, and the answer leaves it running with the gate closed", async () => {
+    const run = await startRun(FIX_STEP, undefined, { policies });
+    const link = ["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "s1"];
+    expect(orchestrate(run.repo, run.home, link).code).toBe(0);
+    const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
+    expect(next).toMatchObject({ kind: "agent", nodeId: "fix" });
+    const question = "03: keep the old login route for the mobile app?";
+    const toolInput = {
+      questions: [{ question, header: "03", options: [{ label: "Keep" }, { label: "Drop" }] }],
+    };
+    const call = { session_id: "s1", tool_name: "AskUserQuestion", tool_use_id: "tu-1" };
+    const hook = (event: string, handler: string, input: Record<string, unknown>) =>
+      orchestrate(
+        run.repo,
+        run.home,
+        ["hook", event, "--agent", "claude", "--handler", handler],
+        HOOK_RUN_ENV,
+        JSON.stringify({ ...call, ...input }),
+      );
+    const asked = { tool_input: toolInput, cwd: run.repo };
+    const refused = hook("pre-tool-use", "question-guard", asked);
+    expect(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecisionReason).toContain(
+      "yok orchestrate allow-question --run feat-x --reason TEXT",
+    );
+
+    const allowed = orchestrate(run.repo, run.home, [
+      "allow-question",
+      "--run",
+      "feat-x",
+      "--reason",
+      "askUser: 03",
+    ]);
+
+    expect(allowed.code).toBe(0);
+    expect(JSON.parse(allowed.stdout)).toEqual({
+      nodeRunId: next.nodeRunId,
+      reason: "askUser: 03",
+    });
+    expect(hook("pre-tool-use", "question-guard", asked)).toMatchObject({ code: 0, stdout: "" });
+    expect(hook("pre-tool-use", "question-notice", asked).code).toBe(0);
+    expect(await stateIn(run.home)).toMatchObject({
+      status: "blocked",
+      blockers: [{ reason: "question", node: "fix" }],
+      questionAllowed: { nodeRunId: next.nodeRunId, reason: "askUser: 03" },
+    });
+
+    const answered = hook("post-tool-use", "answer-notice", {
+      tool_input: toolInput,
+      tool_response: { answers: { [question]: "Keep" } },
+    });
+
+    expect(answered.code).toBe(0);
+    const state = await stateIn(run.home);
+    expect(state.status).toBe("running");
+    expect(state.blockers).toEqual([]);
+    expect(state).not.toHaveProperty("questionAllowed");
+  });
+});
+
+describe("orchestrate model", () => {
+  test("outside tmux, the helper for a requested switch and the session it names records that switch as failed: not inside tmux", async () => {
+    const env = { YOK_SKILLS_DIR: stageSkills(), TMUX: undefined, TMUX_PANE: undefined };
+    const tiers = {
+      default: "fast",
+      models: { fast: { model: "sonnet-x" }, deep: { model: "opus-x" } },
+    };
+    const run = await startRun(HOOKS_TIERED, undefined, { tiers }, { env });
+    const link = ["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "A"];
+    expect(orchestrate(run.repo, run.home, link, env).code).toBe(0);
+    expect(
+      parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"], env).stdout),
+    ).toEqual({ kind: "model", nodeId: "think", model: "opus-x" });
+    const modelEvents = async () =>
+      (await eventsOf(run.home)).filter((event) => event.type.startsWith("workflow.model."));
+    const [requested] = await modelEvents();
+    const seq = String(requested?.seq ?? 0);
+
+    const unlinked = ["model", seq, "--run-id", "r-1", "--session-id", "unlinked"];
+    expect(orchestrate(run.repo, run.home, unlinked, env).code).toBe(0);
+    expect(await modelEvents()).toHaveLength(1);
+    const helper = ["model", seq, "--run", "feat-x", "--session-id", "A"];
+    expect(orchestrate(run.repo, run.home, helper, env).code).toBe(0);
+
+    expect((await modelEvents()).at(-1)?.payload).toEqual({
+      requestSeq: requested?.seq ?? 0,
+      node: "think",
+      model: "opus-x",
+      applied: false,
+      reason: "not inside tmux",
+    });
+  });
+});
+
+const HOOKS_FAKE_AGENT = join(import.meta.dir, "agents", "fixtures", "fake-agent.ts");
+
+const HOOKS_RESUME_LINE = "/yok:orchestrate --resume feat-x";
+
+// The fake agent's records in OUT. A last line it is still writing is left for the next read.
+const readAgentRecords = (out: string): Array<Record<string, unknown>> => {
+  if (!existsSync(out)) return [];
+  const text = readFileSync(out, "utf8");
+  return text
+    .slice(0, text.lastIndexOf("\n") + 1)
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line));
+};
+
+// A run whose agent is the fake agent in a private tmux pane, on session A; ENV goes to every call.
+const runInPane = async (
+  source: string,
+  socket: string,
+  overrides: Partial<WorkflowRun> = {},
+  env: Env = {},
+) => {
+  const run = await startRun(source, undefined, overrides, {
+    env: { YOK_SKILLS_DIR: STAGE_SKILLS, ...env },
+  });
+  const out = join(tempDir(), "agent.jsonl");
+  const tmux = (...args: string[]) =>
+    execFileSync("tmux", ["-L", socket, "-f", "/dev/null", ...args], { encoding: "utf8" });
+  tmux(
+    ...["new-session", "-d", "-s", "agent", "-x", "200", "-y", "50", "-c", run.repo],
+    ...["-e", `FAKE_AGENT_OUT=${out}`, "--", "bun", HOOKS_FAKE_AGENT],
+  );
+  const socketPath = tmux("display-message", "-p", "-t", "agent", "#{socket_path}").trim();
+  const pane = tmux("display-message", "-p", "-t", "agent", "#{pane_id}").trim();
+  const inPane = {
+    TMUX: `${socketPath},1,0`,
+    TMUX_PANE: pane,
+    YOK_CLAUDE_BIN: HOOKS_FAKE_AGENT,
+  };
+  const step = (args: readonly string[], extra: Env = {}, input = "") =>
+    orchestrate(run.repo, run.home, args, { YOK_RUN_ID: "r-1", ...env, ...extra }, input);
+  const next = () => parseStep(step(["next", "--run", "feat-x"]).stdout);
+  const records = () => readAgentRecords(out);
+  const typed = () =>
+    records()
+      .map((record) => record.line)
+      .filter((line): line is string => typeof line === "string");
+  const launches = () => records().filter((record) => Array.isArray(record.argv));
+
+  expect(
+    step(["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "A"]).code,
+  ).toBe(0);
+  await waitFor(() => launches().length === 1);
+  await Bun.sleep(300);
+  const stop = () =>
+    step(
+      ["hook", "stop", "--agent", "claude", "--handler", "continue-workflow"],
+      inPane,
+      JSON.stringify({ session_id: "A" }),
+    );
+  // What Claude does once a new session starts: run its SessionStart hook.
+  const sessionStart = (sessionId: string, source: string) =>
+    step(
+      ["hook", "session-start", "--agent", "claude", "--handler", "link-session"],
+      inPane,
+      JSON.stringify({ session_id: sessionId, source }),
+    );
+  return { run, step, next, stop, sessionStart, typed, launches };
+};
+
+describe("SC26: context node through a real tmux pane", () => {
+  test("new: the helper restarts the agent in its pane on a new session, whose SessionStart completes the node", async () => {
+    const socket = `yok-e2e-${crypto.randomUUID()}`;
+    const saved = {
+      permissionMode: "auto" as const,
+      systemPrompt: { mode: "append" as const, text: "Answer in French.\n" },
+      mcpServers: { mytool: { command: "npx", args: ["-y", "my-mcp-server"] } },
+    };
+    const contextOutput = async (home: string) =>
+      (await eventsOf(home)).find(
+        (event) => event.type === "workflow.node.completed" && event.nodeId === "fresh",
+      )?.payload;
+    try {
+      const flow = await runInPane(withContext("action: new"), socket, saved);
+      const first = flow.next();
+      const done = ["done", first.nodeRunId, "--run", "feat-x", "--summary", "Did the work."];
+      expect(flow.step([...done, "--output", "{}"]).code).toBe(0);
+      expect(flow.next()).toMatchObject({ kind: "context", action: "new", nodeId: "fresh" });
+
+      expect(flow.stop()).toMatchObject({ code: 0, stdout: "" });
+      await waitFor(() => flow.launches().length === 2);
+
+      const argv = flow.launches()[1]?.argv as string[];
+      const sessionId = argv[argv.indexOf("--session-id") + 1] ?? "";
+      expect(argv.at(-1)).toBe(HOOKS_RESUME_LINE);
+      expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("auto");
+      expect(argv[argv.indexOf("--append-system-prompt") + 1]).toBe(saved.systemPrompt.text);
+      const mcp = argv.find((arg) => arg.startsWith("--mcp-config=")) ?? "";
+      expect(Object.keys(JSON.parse(mcp.slice("--mcp-config=".length)).mcpServers)).toEqual([
+        "mytool",
+      ]);
+      expect(await contextOutput(flow.run.home)).toBeUndefined();
+      expect(flow.sessionStart(sessionId, "startup")).toMatchObject({ code: 0, stdout: "" });
+      expect(flow.launches()[1]?.runId).toBe("r-1");
+      expect(flow.typed()).toEqual([]);
+      expect((await stateIn(flow.run.home)).activeSessions).toEqual([
+        { agent: "claude", sessionId },
+      ]);
+      expect(await contextOutput(flow.run.home)).toMatchObject({
+        output: { action: "new", applied: true, sessionId },
+      });
+      expect(flow.next()).toMatchObject({ kind: "agent", nodeId: "second" });
+    } finally {
+      killTmuxServer(socket);
+    }
+  }, 30_000);
+});
+
+describe("SC26: the stop that ends a run's finishing turn closes its tmux pane", () => {
+  const sessionGone = (socket: string) =>
+    spawnSync("tmux", ["-L", socket, "has-session", "-t", "agent"]).status !== 0;
+
+  // A finished run whose registered terminal is the fake agent's tmux session.
+  const finishedRun = async (socket: string) => {
+    const flow = await runInPane(
+      HOOKS_ONE_AGENT,
+      socket,
+      { terminal: "agent" },
+      { YOK_TMUX_SOCKET: socket },
+    );
+    const plan = flow.next();
+    const done = ["done", plan.nodeRunId, "--run", "feat-x", "--summary", "Planned."];
+    expect(flow.step([...done, "--output", "{}"]).code).toBe(0);
+    expect(flow.next()).toMatchObject({ kind: "finished", status: "completed" });
+    return flow;
+  };
+
+  test("SC811: the next that ends the run closes nothing; the finishing session's stop then kills the run's terminal at once, with nothing typed", async () => {
+    const socket = `yok-e2e-${crypto.randomUUID()}`;
+    try {
+      const flow = await finishedRun(socket);
+      expect(sessionGone(socket)).toBe(false);
+
+      flow.stop();
+
+      expect(sessionGone(socket)).toBe(true);
+      expect(flow.typed()).toEqual([]);
+    } finally {
+      killTmuxServer(socket);
+    }
+  }, 30_000);
 });

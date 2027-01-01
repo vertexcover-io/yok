@@ -400,6 +400,15 @@ describe("initializeRun", () => {
     );
   });
 
+  test("SC16: a run started with --skip a has a in its first state, so next skips it", async () => {
+    const { init } = await savedRun({ skips: ["a"] });
+
+    const result = await init("fix-login");
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.value.state.skips).toEqual(["a"]);
+  });
+
   test("a run whose checkout has no config records a null path, rooted at the checkout", async () => {
     const { cwd, init } = await savedRun();
 

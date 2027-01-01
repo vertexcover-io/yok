@@ -169,7 +169,7 @@ describe("tmuxHost against a real tmux", () => {
   test("SC2: create passes argv and env through to the child untouched", async () => {
     const { host } = makeTerminal();
     const outFile = join(mkdtempSync(join(tmpdir(), "fake-out-")), "out.jsonl");
-    const weird = 'a "b" $c;d';
+    const weird = 'a "b" $c;d\nit\'s `e`\n';
 
     const pane = await created(host, {
       name: `s-${randomUUID()}`,

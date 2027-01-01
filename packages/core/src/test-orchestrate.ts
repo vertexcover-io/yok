@@ -1,10 +1,22 @@
-import { expect } from "bun:test";
+import { expect, mock, spyOn } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { runDirOf, type State, type WorkflowRun } from "@yok/sdk";
-import { processEnv, withStorage } from "@yok/sdk/internal";
+import {
+  type AgentType,
+  createGit,
+  type IStorage,
+  noopLogger,
+  type RunRef,
+  runDirOf,
+  type State,
+  type WorkflowRun,
+} from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
+import { openStorage, processEnv, withStorage } from "@yok/sdk/internal";
+import { agentAdapters, HOOK_AGENTS } from "./agents/index.ts";
+import { initializeRun, notifyThreadFromEnv, type StepReply } from "./runs.ts";
 import { DEMO_STAGES, type DemoStage, writeStages } from "./workflow/test-stages.ts";
 
 export const CLI = join(import.meta.dir, "..", "..", "cli", "src", "index.ts");
@@ -178,11 +190,54 @@ export const configuredRepo = (config: object): string => {
   return root;
 };
 
-// A run named feat-x in a fresh repo, started from SOURCE the way `yok run` + init leave it.
-// init compiles the workflow, so env must name the skills folder its stages come from, stages
-// holds the project stages it names under stages/ and files what else it reads (schema modules,
-// included workflows, extensions), by path in the repo.
-export const startedRun = async (
+// The environment code in this process and the processes it starts read: the real one with HOME
+// as the yok home and VALUES laid over it, until endRuns.
+export const useEnv = (home: string, values: Env = {}): void => {
+  // restored first, so the values of an earlier call in the same test are not carried over
+  mock.restore();
+  const real = processEnv();
+  spyOn(sdkInternal, "processEnv").mockReturnValue({ ...real, YOK_HOME: home, ...values });
+};
+
+const openedStorages: IStorage[] = [];
+
+// HOME's yok.db, kept open until endRuns.
+export const openHome = (home: string): IStorage => {
+  const storage = openStorage(home);
+  openedStorages.push(storage);
+  return storage;
+};
+
+// For afterEach in a file that calls useEnv, openHome or startRun.
+export const endRuns = async (): Promise<void> => {
+  mock.restore();
+  await Promise.all(openedStorages.splice(0).map((storage) => storage.close()));
+};
+
+const MODEL_SWITCH_AGENTS: ReadonlySet<AgentType> = new Set(
+  HOOK_AGENTS.filter((agent) => agentAdapters[agent].contextSteps),
+);
+
+// What `orchestrate init NAME --run-id RUN_ID` does, in this process.
+export const initRun = (storage: IStorage, runId: string, name: string) =>
+  initializeRun({
+    storage,
+    runId,
+    name,
+    git: createGit(),
+    log: noopLogger,
+    modelSwitchAgents: MODEL_SWITCH_AGENTS,
+    notifyThread: notifyThreadFromEnv(),
+  });
+
+export type StartedRun = Readonly<{ repo: string; home: string; storage: IStorage; run: RunRef }>;
+
+// A run named feat-x in a fresh repo, started from SOURCE the way `yok run` + init leave it, with
+// init run in this process. The run's yok.db stays open as storage, and env is what this process
+// and the processes it starts read until endRuns. init compiles the workflow, so env must name the
+// skills folder its stages come from, stages holds the project stages it names under stages/ and
+// files what else it reads (schema modules, included workflows, extensions), by path in the repo.
+export const startRun = async (
   source: string,
   config?: object,
   overrides: Partial<WorkflowRun> = {},
@@ -195,7 +250,7 @@ export const startedRun = async (
     files?: Readonly<Record<string, string>>;
     stages?: Readonly<Record<string, DemoStage>>;
   }> = {},
-): Promise<Readonly<{ repo: string; home: string }>> => {
+): Promise<StartedRun> => {
   const repo = config === undefined ? tempRepo() : configuredRepo(config);
   const home = tempDir();
   const workflowPath = join(repo, "steps.yaml");
@@ -206,9 +261,20 @@ export const startedRun = async (
     writeFileSync(join(repo, path), text);
   }
   await seedRuns(home, [savedRun(repo, { workflowPath, ...overrides })]);
-  const init = orchestrate(repo, home, ["init", "feat-x", "--run-id", "r-1"], env);
-  if (init.code !== 0) throw new Error(init.stderr);
-  return { repo, home };
+  useEnv(home, env);
+  const storage = openHome(home);
+  const init = await initRun(storage, "r-1", "feat-x");
+  if (!init.ok) throw new Error(init.error);
+  return { repo, home, storage, run: { id: "r-1", cwd: repo, name: "feat-x" } };
+};
+
+// The one step a next reply hands out.
+export const onlyStep = (reply: StepReply) => {
+  if (reply.kind !== "steps") throw new Error(`next handed out no step: ${JSON.stringify(reply)}`);
+  expect(reply.steps).toHaveLength(1);
+  const [step] = reply.steps;
+  if (step === undefined) throw new Error("next handed out no step");
+  return step;
 };
 
 // A skills folder holding the producer and consumer demo stages, for YOK_SKILLS_DIR.
