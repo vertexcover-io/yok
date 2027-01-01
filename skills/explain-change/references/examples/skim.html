@@ -1,0 +1,77 @@
+<!-- An excerpt, cut short: the skim of one real change of 57 files. The second drawing, three of the
+     five status chips and six of the eight chapters are left out. -->
+<h1>A page comment reaches the agent at once, even behind a menu</h1>
+<div class="row">
+<span class="chip info">Merged</span>
+<a class="chip warn reported" href="#open-items">3 findings open, plus 7 low, as reported</a>
+<span class="counts" data-files="57" data-added="3695" data-removed="322"></span>
+</div>
+<nav class="levels" aria-label="Level of detail">
+<button data-show="skim">Skim</button>
+<button data-show="tour">Tour</button>
+<button data-show="deep-dive">Deep-dive</button>
+</nav>
+
+<section id="at-a-glance" data-level="skim">
+<h2>At a glance</h2>
+<p class="why"><span class="label">Why</span> A comment from the run's page was typed into the agent's terminal, so it waited while a menu was open or the input box held text.</p>
+<div class="grid">
+<figure>
+<span class="label">Before</span>
+<div class="flow">
+<div class="box"><b>Run page</b>comment, status sent</div>
+<div class="box"><b>yok server</b>types into an empty input box, else retries every 2 s</div>
+<div class="box new"><b>Inbox socket</b>not there</div>
+<div class="box"><b>Agent's terminal</b>a menu or a draft keeps the comment out</div>
+</div>
+<figcaption>yok typed the comment, and only into an empty input box with no menu open.</figcaption>
+</figure>
+<!-- After: the same four boxes in the same places, "yok server" and "Inbox socket" lit. -->
+</div>
+<div class="grid">
+<div>
+<h3>What changes for people</h3>
+<ul>
+<li><span class="chip ok">Gain</span> text in Claude's or pi's input box no longer holds a comment back</li>
+<li><span class="chip ok">Gain</span> a comment's card says why it waits behind a menu</li>
+<li><span class="chip bad">Loss</span> when yok has to type, always for Codex, it erases the draft in the input box</li>
+<li><span class="chip info">Changed decision</span> yok may press Escape in a menu, which ADR 0005 had ruled out</li>
+</ul>
+</div>
+<div>
+<h3>Status</h3>
+<div class="row">
+<a class="chip warn reported" href="#not-verified">QA: 16 of 22, not run again, as reported</a>
+<a class="chip bad reported" href="#open-items">Findings open: 1 high, 1 medium, 1 from QA, as reported</a>
+</div>
+<h3>Where the code is</h3>
+<div class="bar" role="img" aria-label="Added lines: product code 757, tests 2873, docs and generated 65">
+<span style="flex-grow: 757"></span><span style="flex-grow: 2873"></span><span style="flex-grow: 65"></span>
+</div>
+<p class="muted">Product code 757, tests 2,873, docs and generated 65. The code to read with care is 436 lines, in chapters 2 and 4.</p>
+</div>
+</div>
+</section>
+
+<section id="chapters">
+<h2>Chapters, in the order the change flows</h2>
+<section class="chapter" id="chapter-1" data-effort="normal read">
+<header>
+<span class="number">1</span>
+<h3>Learn the inbox</h3>
+<span class="chip">normal read</span>
+<span class="counts" data-files="14" data-added="344" data-removed="15"></span>
+</header>
+<p>Each session reports the socket it listens on when it starts, and yok stores it.</p>
+</section>
+<section class="chapter" id="chapter-2" data-effort="read with care">
+<header>
+<span class="number">2</span>
+<h3>One way to send</h3>
+<span class="chip">read with care</span>
+<span class="counts" data-files="6" data-added="98" data-removed="25"></span>
+</header>
+<p>Every agent gets one sendMessage: write a line to the socket, or clear the input box and type.</p>
+</section>
+<!-- Chapters 3 to 8 follow, the last one "Mechanical": 5 files, effort skim. -->
+</section>

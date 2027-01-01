@@ -60,6 +60,7 @@ Later, when someone comments on the pull request or starts the changes asked for
 |---|---|
 | [baseline](https://github.com/vertexcover-io/yok/blob/main/skills/baseline/README.md) | Records the project's checks before any code changes |
 | [code-review](https://github.com/vertexcover-io/yok/blob/main/skills/code-review/README.md) | Five reviewer personas read a diff; in a run a separate fix pass repairs and they re-check it |
+| [explain-change](https://github.com/vertexcover-io/yok/blob/main/skills/explain-change/README.md) | Writes one page that explains a pull request, branch or diff to a reviewer at three levels of detail, and updates it after new commits |
 | [qa](https://github.com/vertexcover-io/yok/blob/main/skills/qa/README.md) | Drives the feature, films the proof, writes the proof report |
 | [test-audit](https://github.com/vertexcover-io/yok/blob/main/skills/test-audit/README.md) | Finds broken, flaky, slow and redundant tests, then proposes and applies a cleanup plan |
 | [run-tests](https://github.com/vertexcover-io/yok/blob/main/skills/run-tests/README.md) | Runs each repo's suite three times and once with coverage |

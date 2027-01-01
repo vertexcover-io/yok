@@ -1,0 +1,69 @@
+<!-- An excerpt, cut short: the step-through, one decision and one open item from the tour of one
+     real change. Two of the three branches and most steps are left out. -->
+<section id="how-it-works" data-level="tour">
+<h2>How it works: one comment, step by step</h2>
+<div class="stepper" data-example>
+<div class="branches">
+<button data-branch="cancel">Claude: the comment drops the topic</button>
+<button data-branch="wait">Claude: an unrelated comment</button>
+</div>
+<figure>
+<div class="flow">
+<div class="box" data-box="page"><b>Run page</b><a href="#chapter-6">chapter 6</a></div>
+<div class="box" data-box="server"><b>yok server</b><a href="#chapter-3">chapter 3</a></div>
+<div class="box" data-box="socket"><b>Inbox socket</b><a href="#chapter-2">chapter 2</a></div>
+<div class="box" data-box="terminal"><b>Agent's terminal</b><a href="#chapter-2">chapter 2</a></div>
+<div class="box" data-box="model"><b>Fast model</b><a href="#chapter-4">chapter 4</a></div>
+</div>
+<figcaption>Each box names the chapter that implements it.</figcaption>
+</figure>
+<ol class="steps" data-branch="cancel">
+<li data-lit="page">A person writes "Stop, we're dropping caching" on the run's page. yok stores it as comment c1 with the status <code>sent</code>.</li>
+<li data-lit="server"><code>deliverComments</code> builds the message and takes the socket path the session reported when it started: <code>/tmp/cc-socks/1.sock</code>.</li>
+<li data-lit="socket"><code>sendMessage</code> writes one line of JSON to that socket and answers <code>sent</code>. c1 is marked delivered. Nothing was typed.</li>
+<li data-lit="terminal">Claude still shows "Redis or Postgres for the cache?". <code>readScreen</code> finds no input box, so something covers it.</li>
+<li data-lit="model">The fast model gets the screen and the comment as JSON. It answers: a menu is open, these 9 lines are it, <code>cancel</code>.</li>
+<li data-lit="terminal page">Code checks the 9 lines have not changed and presses Escape once. The menu is gone within 3 seconds, and Claude reads c1.</li>
+</ol>
+<ol class="steps" data-branch="wait">
+<li data-lit="page">A person writes "Rename this button" on the run's page. yok stores it as comment c1 with the status <code>sent</code>.</li>
+<li data-lit="model">The fast model answers: a menu is open, <code>wait</code>. Its reason: "The comment is about a button, not the cache."</li>
+<li data-lit="page">No key is pressed. The card reads "Waiting: The comment is about a button, not the cache."</li>
+</ol>
+</div>
+
+<h3>Decisions</h3>
+<div class="scroll">
+<table>
+<thead><tr><th>Decision</th><th>Why</th><th>What was rejected</th></tr></thead>
+<tbody>
+<tr>
+<td data-label="Decision">Send a comment to the session's inbox socket. Type it only for Codex, for a socket that fails, and for a Claude session that bypasses permission prompts.</td>
+<td data-label="Why">A menu or a draft no longer keeps the comment out, and the draft stays.</td>
+<td data-label="What was rejected">Codex's own message channel, its app-server, which Codex marks experimental.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="open-items" data-level="tour">
+<h2>Open items, as reported</h2>
+<div class="finding" id="finding-bypass">
+<div class="row"><span class="chip bad">High</span><h3>A comment can be dropped in a Claude session that bypasses permission prompts through the person's own settings</h3></div>
+<dl>
+<dt>Where</dt>
+<dd><code>delivery.ts:103</code> and <code>claude.ts:148</code>. Touches <a href="#chapter-3">chapter 3</a> and <a href="#chapter-4">chapter 4</a>.</dd>
+<dt>What goes wrong, for whom</dt>
+<dd>A person whose own Claude settings turn bypass on, and who comments while a menu is open, has the comment written to the socket, where Claude holds it. The page shows it as delivered and never tries again.</dd>
+<dt>Smallest fix</dt>
+<dd>Not small, by the review: yok has to learn the mode the session really has, from somewhere other than the screen.</dd>
+<dt>Who confirmed it</dt>
+<dd>The reviewer ran it against stand-ins: <code>sendMessage</code> with a question on screen and a test socket, and the socket got the line. Nobody checked on a real Claude that the message is dropped.</dd>
+</dl>
+</div>
+<details>
+<summary>7 low findings</summary>
+<p>…</p>
+</details>
+</section>
