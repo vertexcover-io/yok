@@ -3,7 +3,8 @@ import type { DoctorReport } from "@yok/core";
 import type { Blocker, PRCheck, PRStatus } from "@yok/sdk";
 import type { SessionSummary } from "@yok/sdk/internal";
 import type { RunPullRequest, RunStatus, RunSummary, Step } from "./overview.ts";
-import type { RepoChanges } from "./worktree-changes.ts";
+import type { CodePlace } from "./pr-threads.ts";
+import type { PullDrift, RepoChanges } from "./worktree-changes.ts";
 
 export const RUN_STATUS_WORDS: Readonly<Record<RunStatus, string>> = {
   starting: "starting",
@@ -1199,6 +1200,137 @@ export const listTreeFiles = <T>({ folders, files }: FileTree<T>): readonly T[] 
   ...folders.flatMap(listTreeFiles),
   ...files,
 ];
+
+// What a person looks for in a repository's code. isExact: capitals count; isRegex: a pattern.
+export type CodeQuery = Readonly<{ text: string; isExact: boolean; isRegex: boolean }>;
+
+// The paths that hold TEXT, whatever its capitals: the changed files first, then those whose own
+// name holds it, not only their folder's.
+export const findPaths = (
+  paths: readonly string[],
+  text: string,
+  changed: ReadonlySet<string>,
+): readonly string[] => {
+  const wanted = text.toLowerCase();
+  const rank = (path: string): number =>
+    (changed.has(path) ? 0 : 2) +
+    (path
+      .slice(path.lastIndexOf("/") + 1)
+      .toLowerCase()
+      .includes(wanted)
+      ? 0
+      : 1);
+  return paths
+    .filter((path) => path.toLowerCase().includes(wanted))
+    .toSorted((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+};
+
+// The pattern that marks the found words on the page, or null for one that only git's own regular
+// expressions know: its lines show unmarked.
+const readPattern = ({ text, isExact, isRegex }: CodeQuery): RegExp | null => {
+  try {
+    return new RegExp(isRegex ? text : RegExp.escape(text), isExact ? "g" : "gi");
+  } catch {
+    return null;
+  }
+};
+
+type FoundPiece = Readonly<{ text: string; isFound: boolean }>;
+
+// TEXT in pieces, each what was looked for or what stands between.
+export const markWords = (text: string, query: CodeQuery): readonly FoundPiece[] => {
+  const pattern = readPattern(query);
+  const finds =
+    pattern === null ? [] : [...text.matchAll(pattern)].filter(([found]) => found !== "");
+  const ends = [0, ...finds.map((find) => find.index + find[0].length)];
+  return [
+    ...finds.flatMap((find, at) => [
+      { text: text.slice(ends[at], find.index), isFound: false },
+      { text: find[0], isFound: true },
+    ]),
+    { text: text.slice(ends.at(-1)), isFound: false },
+  ].filter((piece) => piece.text !== "");
+};
+
+const LEAD = 12;
+
+// A found line for the narrow list: without its indent, and one whose first find is far along starts
+// a little before it.
+export const splitFound = (line: string, query: CodeQuery): readonly FoundPiece[] => {
+  const pattern = readPattern(query);
+  const bare = line.trim();
+  const first = pattern === null ? -1 : bare.search(pattern);
+  return markWords(first > LEAD * 2 ? `…${bare.slice(first - LEAD)}` : bare, query);
+};
+
+// The commits that are on GitHub, from the newest pushed one down. COMMITS come newest first.
+export const listPushed = (
+  commits: readonly Readonly<{ sha: string }>[],
+  pushed: string | null,
+): ReadonlySet<string> => {
+  const newest = commits.findIndex(({ sha }) => sha === pushed);
+  return new Set(newest === -1 ? [] : commits.slice(newest).map(({ sha }) => sha));
+};
+
+// Which lines of each side a block of changes holds, and where the patch keeps them among all the
+// lines it has of that side.
+export type PatchHunk = Readonly<
+  Record<`${"addition" | "deletion"}${"Start" | "Count" | "LineIndex"}`, number>
+>;
+type PatchLines = Readonly<{
+  // the patch alone, and not yet the two whole files
+  isPartial: boolean;
+  hunks: readonly PatchHunk[];
+  additionLines: readonly string[];
+  deletionLines: readonly string[];
+}>;
+
+const readSide = (hunk: PatchHunk, side: CodePlace["side"]) =>
+  side === "old"
+    ? { start: hunk.deletionStart, count: hunk.deletionCount, at: hunk.deletionLineIndex }
+    : { start: hunk.additionStart, count: hunk.additionCount, at: hunk.additionLineIndex };
+
+const readLine = (diff: PatchLines, side: CodePlace["side"], line: number): string | undefined => {
+  const lines = side === "old" ? diff.deletionLines : diff.additionLines;
+  if (!diff.isPartial) return lines[line - 1];
+  const held = diff.hunks
+    .map((hunk) => readSide(hunk, side))
+    .find(({ start, count }) => line >= start && line < start + count);
+  return held && lines[held.at + line - held.start];
+};
+
+// The picked lines as they read on screen, null for one that a folded part of the changes holds. SHOWN
+// is a file's text, or its changes. The server refuses the lines when the code has changed since.
+export const readPicked = (
+  { side, startLine, line }: CodePlace,
+  shown: string | PatchLines | undefined,
+): readonly (string | null)[] => {
+  if (line === null) return [];
+  const first = startLine ?? line;
+  const lines = typeof shown === "string" ? shown.split("\n") : null;
+  return Array.from({ length: line - first + 1 }, (_, index) => {
+    const at = first + index;
+    const text = typeof shown === "object" ? readLine(shown, side, at) : lines?.[at - 1];
+    return text?.replace(/\r?\n?$/, "") ?? null;
+  });
+};
+
+// GitHub takes a comment on the lines of a change, in a file that is there as it is here. hunks: the
+// file's changes, null for a file without any. moves: null when nothing is known of the pull request.
+export const isOnGitHub = (
+  { path, side, startLine, line }: CodePlace,
+  {
+    hunks,
+    moves,
+  }: Readonly<{ hunks: readonly PatchHunk[] | null; moves: PullDrift["moves"] | null }>,
+): boolean => {
+  if (hunks === null || moves === null) return false;
+  if (moves.some(([from, { path: to }]) => from === path || to === path)) return false;
+  if (line === null) return true;
+  return hunks
+    .map((hunk) => readSide(hunk, side))
+    .some(({ start, count }) => (startLine ?? line) >= start && line < start + count);
+};
 
 const ICONS = {
   arrow: '<path d="M6 9l6 6 6-6"/>',

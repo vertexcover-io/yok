@@ -263,7 +263,8 @@ export type ComposerParts = Readonly<{
   refusal: string | null;
   // what happens to a comment for the agent now, or null before the run is read
   use: string | null;
-  team: Readonly<{ placeholder: string; send: string }>;
+  // null where the team cannot be written to, which leaves the agent
+  team: Readonly<{ placeholder: string; send: string }> | null;
   post: (audience: Audience, text: string) => Promise<Posted>;
   // the comment is stored and the box is gone
   sent: (audience: Audience, id: string) => unknown;
@@ -324,7 +325,13 @@ export const openComposer = (parts: ComposerParts): void => {
   const form = el(
     "form",
     "composer",
-    el("div", "composer-head", title, el("span", "hint", "To"), audiences),
+    el(
+      "div",
+      "composer-head",
+      title,
+      el("span", "hint", parts.team === null ? "To the agent" : "To"),
+      ...(parts.team === null ? [] : [audiences]),
+    ),
     ...(refusal === null ? [use] : [off]),
     ...(parts.quote === null ? [] : [quote]),
     text,
@@ -335,17 +342,20 @@ export const openComposer = (parts: ComposerParts): void => {
   form.setAttribute("aria-labelledby", title.id);
 
   const showAudience = (): void => {
-    const isForTeam = toTeam.checked;
-    form.classList.toggle("to-team", isForTeam);
-    form.classList.toggle("to-agent", !isForTeam);
-    use.hidden = isForTeam;
-    text.placeholder = isForTeam ? parts.team.placeholder : "Ask or tell the agent…";
-    send.textContent = isForTeam ? parts.team.send : "Send ⌘↵";
+    const team = toTeam.checked ? parts.team : null;
+    form.classList.toggle("to-team", team !== null);
+    form.classList.toggle("to-agent", team === null);
+    use.hidden = team !== null;
+    text.placeholder = team?.placeholder ?? "Ask or tell the agent…";
+    send.textContent = team?.send ?? "Send ⌘↵";
   };
   toAgent.disabled = refusal !== null;
   // the line in the box shows the reason's last clause; this has it whole
   if (toAgent.parentElement !== null) toAgent.parentElement.title = refusal ?? "";
-  (refusal === null ? toAgent : toTeam).checked = true;
+  (refusal === null || parts.team === null ? toAgent : toTeam).checked = true;
+  const isShut = refusal !== null && parts.team === null;
+  send.disabled = isShut;
+  text.disabled = isShut;
   showAudience();
   audiences.onchange = () => {
     showAudience();
@@ -353,7 +363,8 @@ export const openComposer = (parts: ComposerParts): void => {
   };
 
   const close = (): void => {
-    if (send.disabled) return;
+    // the comment is on its way
+    if (cancel.disabled) return;
     closeOpenComposer = null;
     form.remove();
     parts.closed?.();
