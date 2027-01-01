@@ -36,7 +36,8 @@
       "!packages/cli/src/sdk-types.json",
       "!packages/sdk/src/migrations",
       "!packages/server/src/generated",
-      "!!.worktrees"
+      "!!.worktrees",
+      "!!.claude/worktrees"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
