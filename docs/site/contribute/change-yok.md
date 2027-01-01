@@ -59,7 +59,7 @@ Every action a skill takes is a subcommand of `yok orchestrate`. Not a server ro
 1. Put the logic in [packages/core/src/runs.ts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/runs.ts) or a sibling, as a plain function that takes a `RunRef` and returns a `Result`.
 2. Add the command in [packages/core/src/orchestrate.ts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/orchestrate.ts). Take the run with `--run NAME` or `--run-id ID`, falling back to `$YOK_RUN_ID`, the way the others do. Print one JSON reply.
 3. If the action changes the run, it must do so by appending an event, never by writing the run's state itself.
-4. Test it in `orchestrate.e2e.test.ts`, which runs the real command against a temporary repo and home.
+4. Test the function in `orchestrate.test.ts` or a sibling, on a run that `startRun` starts in the test process. Add one test to `orchestrate.e2e.test.ts` that runs the real command with every flag once.
 5. Tell the agent about it in [skills/orchestrate/SKILL.md](https://github.com/vertexcover-io/yok/blob/main/skills/orchestrate/SKILL.md) if the agent is meant to call it.
 
 ## Add a command a person types

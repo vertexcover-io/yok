@@ -59,10 +59,16 @@ import {
   workflowSessions,
 } from "@yok/sdk/internal";
 import { unwrap } from "./agents/common.ts";
-import { agentAdapters, agentProvider, findSessionAgent, HOOK_AGENTS } from "./agents/index.ts";
+import {
+  agentAdapters,
+  agentProvider,
+  findSessionAgent,
+  HOOK_AGENTS,
+  type HookAgent,
+} from "./agents/index.ts";
 import { currentTerminal, yokTerminalHost } from "./agents/tmux.ts";
 import { runAutoResume } from "./auto-resume.ts";
-import { runContextStep, runModelStep } from "./context-step.ts";
+import { type HelperLaunch, runContextStep, runModelStep } from "./context-step.ts";
 import { findEnvRun } from "./hooks/common.ts";
 import { permissionRequestHandlers } from "./hooks/permission-request.ts";
 import { postToolUseHandlers } from "./hooks/post-tool-use.ts";
@@ -787,6 +793,68 @@ type HookSpec<H> = Readonly<{
   ) => ((stdin: string, deps: HookDeps, handler: H) => Promise<string>) | undefined;
 }>;
 
+export const HOOKS = {
+  stop: {
+    name: "stop",
+    description: "Decide whether the agent may end its turn",
+    handlers: stopHandlers,
+    answer: (adapter: AgentAdapter) => adapter.stop,
+  },
+  sessionStart: {
+    name: "session-start",
+    description: "Link a newly started agent session to its run",
+    handlers: sessionStartHandlers,
+    answer: (adapter: AgentAdapter) => adapter.sessionStart,
+  },
+  preToolUse: {
+    name: "pre-tool-use",
+    description: "Decide whether the agent may make a tool call",
+    handlers: preToolUseHandlers,
+    answer: (adapter: AgentAdapter) => adapter.preToolUse,
+  },
+  stopFailure: {
+    name: "stop-failure",
+    description: "Log a turn an API error ended, and wait out a usage limit",
+    handlers: stopFailureHandlers,
+    answer: (adapter: AgentAdapter) => adapter.stopFailure,
+  },
+  postToolUse: {
+    name: "post-tool-use",
+    description: "Record what a tool call returned, such as the person's answers",
+    handlers: postToolUseHandlers,
+    answer: (adapter: AgentAdapter) => adapter.postToolUse,
+  },
+  permissionRequest: {
+    name: "permission-request",
+    description: "Wait beside the agent's question for an answer sent to yok",
+    handlers: permissionRequestHandlers,
+    answer: (adapter: AgentAdapter) => adapter.permissionRequest,
+  },
+} as const;
+
+// What AGENT's hook call is answered with, in that agent's own format. An unknown handler and any
+// failure, such as a yok.db that cannot open, answer with nothing: an error here must never trap a
+// session.
+export const answerHook = async <H>(
+  spec: HookSpec<H>,
+  agent: HookAgent,
+  handlerName: string,
+  stdin: string,
+  deps: HookDeps,
+): Promise<string> => {
+  const answer = spec.answer(agentAdapters[agent]);
+  const handler = Object.hasOwn(spec.handlers, handlerName)
+    ? spec.handlers[handlerName]
+    : undefined;
+  if (answer === undefined || handler === undefined) return "";
+  return Promise.resolve()
+    .then(() => answer(stdin, deps, handler))
+    .catch((error: unknown) => {
+      deps.log.error({ err: error }, `hook ${spec.name} failed`);
+      return "";
+    });
+};
+
 // Always exits 0: an error here must never trap a session.
 const addHookCommand = <H>(hook: Command, spec: HookSpec<H>): void => {
   hook
@@ -799,29 +867,16 @@ const addHookCommand = <H>(hook: Command, spec: HookSpec<H>): void => {
     )
     .requiredOption("--handler <name>", `one of: ${Object.keys(spec.handlers).join(", ")}`)
     .action(async (opts) => {
-      const answer = spec.answer(agentAdapters[opts.agent]);
-      const handler = Object.hasOwn(spec.handlers, opts.handler)
-        ? spec.handlers[opts.handler]
-        : undefined;
-      if (answer === undefined || handler === undefined) return;
+      if (!Object.hasOwn(spec.handlers, opts.handler)) return;
+      // a getter, so a hook outside a yok run never opens yok.db
+      const deps: HookDeps = {
+        get storage() {
+          return storage();
+        },
+        log,
+      };
       const stdin = await Bun.stdin.text();
-      // A yok.db that cannot open, like any other failure here, must not trap the session.
-      const reply = await Promise.resolve()
-        .then(() => {
-          // a getter, so a hook outside a yok run never opens yok.db
-          const deps: HookDeps = {
-            get storage() {
-              return storage();
-            },
-            log,
-          };
-          return answer(stdin, deps, handler);
-        })
-        .catch((error: unknown) => {
-          log.error({ err: error }, `hook ${spec.name} failed`);
-          return "";
-        });
-      process.stdout.write(reply);
+      process.stdout.write(await answerHook(spec, opts.agent, opts.handler, stdin, deps));
     });
 };
 
@@ -829,42 +884,12 @@ const hookCommand = () => {
   const hook = new Command("hook").description(
     "Answer an agent's hook call with the named handler, in that agent's own format",
   );
-  addHookCommand(hook, {
-    name: "stop",
-    description: "Decide whether the agent may end its turn",
-    handlers: stopHandlers,
-    answer: (adapter) => adapter.stop,
-  });
-  addHookCommand(hook, {
-    name: "session-start",
-    description: "Link a newly started agent session to its run",
-    handlers: sessionStartHandlers,
-    answer: (adapter) => adapter.sessionStart,
-  });
-  addHookCommand(hook, {
-    name: "pre-tool-use",
-    description: "Decide whether the agent may make a tool call",
-    handlers: preToolUseHandlers,
-    answer: (adapter) => adapter.preToolUse,
-  });
-  addHookCommand(hook, {
-    name: "stop-failure",
-    description: "Log a turn an API error ended, and wait out a usage limit",
-    handlers: stopFailureHandlers,
-    answer: (adapter) => adapter.stopFailure,
-  });
-  addHookCommand(hook, {
-    name: "post-tool-use",
-    description: "Record what a tool call returned, such as the person's answers",
-    handlers: postToolUseHandlers,
-    answer: (adapter) => adapter.postToolUse,
-  });
-  addHookCommand(hook, {
-    name: "permission-request",
-    description: "Wait beside the agent's question for an answer sent to yok",
-    handlers: permissionRequestHandlers,
-    answer: (adapter) => adapter.permissionRequest,
-  });
+  addHookCommand(hook, HOOKS.stop);
+  addHookCommand(hook, HOOKS.sessionStart);
+  addHookCommand(hook, HOOKS.preToolUse);
+  addHookCommand(hook, HOOKS.stopFailure);
+  addHookCommand(hook, HOOKS.postToolUse);
+  addHookCommand(hook, HOOKS.permissionRequest);
   return hook;
 };
 
@@ -903,6 +928,20 @@ const sessionProvider = (
 
 type HelperFlags = RunFlags & Readonly<{ sessionId: string }>;
 
+// How a helper launches the agent again: in the run's folder, with what the run saved when it
+// started, never what its workflow or config files say now.
+export const buildHelperLaunch = (run: RunRef, linked: WorkflowRun | undefined): HelperLaunch => {
+  const { permissionMode, systemPrompt, mcpServers } = linked ?? {};
+  return {
+    cwd: run.cwd,
+    orchestrateArgv: orchestrateArgv(),
+    pluginDir: devPluginDir(),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
+    ...(systemPrompt === undefined ? {} : { systemPrompt }),
+    ...(mcpServers === undefined ? {} : { mcpServers }),
+  };
+};
+
 // What a helper a hook starts works with: its run, a log file in the run's folder, the provider of
 // the session the hook ran for, when the run linked it, and how to launch it. Undefined with no run.
 const loadHelper = async (flags: HelperFlags, service: string, file: string) => {
@@ -915,16 +954,7 @@ const loadHelper = async (flags: HelperFlags, service: string, file: string) => 
   const log = helperLogger(run, service, file);
   const linked = await storage().runs.findRun(run.id);
   const provider = sessionProvider(linked, flags.sessionId, log);
-  const { permissionMode, systemPrompt, mcpServers } = linked ?? {};
-  const launch = {
-    cwd: run.cwd,
-    orchestrateArgv: orchestrateArgv(),
-    pluginDir: devPluginDir(),
-    ...(permissionMode === undefined ? {} : { permissionMode }),
-    ...(systemPrompt === undefined ? {} : { systemPrompt }),
-    ...(mcpServers === undefined ? {} : { mcpServers }),
-  };
-  return { run, log, provider, launch };
+  return { run, log, provider, launch: buildHelperLaunch(run, linked) };
 };
 
 // loadHelper for a helper that cannot act without the session's provider.
@@ -1028,6 +1058,34 @@ const autoResumeCommand = () =>
       }).catch((error: unknown) => log.error({ err: error }, "auto-resume threw"));
     });
 
+type AgentReply = Readonly<{
+  id: string;
+  status: (typeof AgentStatusSchema.options)[number];
+  text: string;
+}>;
+
+// Stores the run's agent's reply to a comment and records it in the run's event log. A question
+// answered on a saved change leaves the change to be started, so the comment stays requested.
+export const replyToComment = async (storage: IStorage, run: RunRef, reply: AgentReply) => {
+  const { id, status, text } = reply;
+  const isStillSaved =
+    status === "answered" && findSavedComments(await storage.runs.readEvents(run.id)).has(id);
+  const asked = (await storage.comments.list(run.id)).find((comment) => comment.id === id);
+  const isListed = isStillSaved && asked?.resolvedAt === undefined && text.trim() !== "";
+  const replied = await storage.comments.reply(run.id, id, {
+    status: isStillSaved ? "requested" : status,
+    text: isListed ? `${text.trim()}\n\n${STILL_SAVED_REPLY}` : text,
+  });
+  if (!replied.ok) return replied;
+  const sessions = (await storage.runs.findRun(run.id))?.sessions ?? [];
+  const logged = await emitRunEvent(
+    run,
+    commentRepliedEvent("orchestrate", replied.value, workflowSessions(sessions)),
+    storage,
+  );
+  return logged.ok ? replied : logged;
+};
+
 const commentsCommand = () => {
   const comments = new Command("comments").description("Review comments from the viewer on a run");
   comments
@@ -1057,29 +1115,11 @@ const commentsCommand = () => {
     )
     .requiredOption("--text <text>", "the reply; - reads stdin")
     .action(async (opts) => {
-      const picked = await requireRun(runInputFromFlags(opts));
-      if (!picked.ok) return fail(picked.error);
-      const run = picked.value;
+      const run = await requireRun(runInputFromFlags(opts));
+      if (!run.ok) return fail(run.error);
+      const { id, status } = opts;
       const text = await readValue(opts.text);
-      // a question answered on a saved change leaves the change to be started
-      const isStillSaved =
-        opts.status === "answered" &&
-        findSavedComments(await storage().runs.readEvents(run.id)).has(opts.id);
-      const asked = (await storage().comments.list(run.id)).find(({ id }) => id === opts.id);
-      const isListed = isStillSaved && asked?.resolvedAt === undefined && text.trim() !== "";
-      const replied = await storage().comments.reply(run.id, opts.id, {
-        status: isStillSaved ? "requested" : opts.status,
-        text: isListed ? `${text.trim()}\n\n${STILL_SAVED_REPLY}` : text,
-      });
-      if (!replied.ok) return fail(replied.error);
-      const sessions = (await storage().runs.findRun(run.id))?.sessions ?? [];
-      const logged = await emitRunEvent(
-        run,
-        commentRepliedEvent("orchestrate", replied.value, workflowSessions(sessions)),
-        storage(),
-      );
-      if (!logged.ok) return fail(logged.error);
-      printJson(replied.value);
+      printResult(await replyToComment(storage(), run.value, { id, status, text }));
     });
   return comments;
 };
@@ -1117,12 +1157,12 @@ const pickHistoryRows = async (
 
 // What a chat reads first: what the run was asked, the sessions that worked on it and the chats
 // since, where its code is, and where each artifact lies on disk.
-const showHistory = async (run: RunRef) => {
+export const showHistory = async (storage: IStorage, run: RunRef) => {
   const [found, state, sessions, artifacts] = await Promise.all([
-    storage().runs.findRun(run.id),
-    readState(run, storage()),
-    readRunSessions(run, storage()),
-    storage().artifacts.list(run.id),
+    storage.runs.findRun(run.id),
+    readState(run, storage),
+    readRunSessions(run, storage),
+    storage.artifacts.list(run.id),
   ]);
   const runDir = runDirOf(run.cwd, run.name);
   return {
@@ -1174,7 +1214,7 @@ const historyCommand = () => {
     .action(async (opts) => {
       const run = await requireRun(runInputFromFlags(opts));
       if (!run.ok) return fail(run.error);
-      printJson(await showHistory(run.value));
+      printJson(await showHistory(storage(), run.value));
     });
   history
     .command("search")
