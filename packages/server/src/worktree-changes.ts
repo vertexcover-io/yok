@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Exec, ILogger, Repository } from "@yok/sdk";
 import { execWithTimeout } from "@yok/sdk";
+import type { PullRequestCommits } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { hasRunEnded, readStateOrNull } from "./delivery.ts";
+import { type Changes, readChanges as readMoves } from "./follow-lines.ts";
 import type { LiveStream } from "./live-stream.ts";
 import { findViewedRun, type ReadyRun, requireReadyRun } from "./overview.ts";
 import {
@@ -22,6 +24,20 @@ import {
 } from "./pull-request-rows.ts";
 import type { ViewerDeps } from "./viewer.ts";
 
+// How the code here stands to its pull request.
+export type PullDrift = Readonly<{
+  // the pull request's newest commit, as it was last fetched
+  head: string;
+  // the newest commit that is both here and on GitHub
+  pushed: string;
+  // how many of the pull request's commits are not here
+  behind: number;
+  // the files the run or the pull request changed that are not on GitHub as they are here
+  notPushed: readonly string[];
+  // each file that differs from HEAD by its name there, with how its lines moved: a Changes map
+  moves: readonly (readonly [string, NonNullable<ReturnType<Changes["get"]>>])[];
+}>;
+
 export type RepoChanges = Readonly<{
   // the repository's key in the run's workspace
   repo: string;
@@ -29,11 +45,20 @@ export type RepoChanges = Readonly<{
   remote: string | null;
   branch: string;
   base: string;
-  // the worktree's folder is not there any more
+  // the commit the patch starts from, and the one it ends at: null for the files on disk. Both are
+  // null when there is no patch.
+  mergeBase: string | null;
+  head: string | null;
+  // the worktree's folder is not there any more, nor a pull request's commits in its place
   gone: boolean;
+  pull: PullDrift | null;
+  // git could not compare the code here with its pull request, so nothing is known of what is pushed
+  pullUnread: boolean;
   // why git could not read the changes, or null
   error: string | null;
   files: readonly PullRequestFile[];
+  // how many lines each of the files has now; a deleted one is not in it
+  lineCounts: Readonly<Record<string, number>>;
   patch: string;
   // the branch's own, the newest first
   commits: readonly Commit[];
@@ -73,7 +98,10 @@ const listEmptyRepositories = async (git: Exec, folder: string): Promise<readonl
 // Git works on a copy of the index in a temporary folder: `add -N` lists new files there, and the
 // refresh git diff does is written there too. The worktree's own index is only read. The copy keeps
 // the index's time, which git compares with a file's to tell an edit made just after it was written.
-const withIndexCopy = async <T>(folder: string, read: (git: Exec) => Promise<T>): Promise<T> => {
+export const withIndexCopy = async <T>(
+  folder: string,
+  read: (git: Exec, env: Readonly<Record<string, string>>) => Promise<T>,
+): Promise<T> => {
   const temp = await mkdtemp(join(tmpdir(), COPY_PREFIX));
   try {
     const copy = join(temp, "index");
@@ -82,16 +110,26 @@ const withIndexCopy = async <T>(folder: string, read: (git: Exec) => Promise<T>)
     const { atime, mtime } = await stat(index);
     await copyFile(index, copy);
     await utimes(copy, atime, mtime);
-    const git = execWithTimeout(GIT_TIMEOUT_MS, { ...GIT_ENV, GIT_INDEX_FILE: copy });
+    const env = { ...GIT_ENV, GIT_INDEX_FILE: copy };
+    const git = execWithTimeout(GIT_TIMEOUT_MS, env);
     const skipped = (await listEmptyRepositories(git, folder)).map(
       (path) => `:(exclude,literal)${path}`,
     );
     await runGit(git, folder, ["add", "--intent-to-add", "--", ".", ...skipped]);
-    return await read(git);
+    return await read(git, env);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
 };
+
+// Where the code of a run's repository is: its worktree, or with that gone the last commits of its pull
+// request, which the project's own checkout holds. commit is null for the files on disk.
+export type CodeHere = Readonly<{
+  folder: string;
+  commit: string | null;
+  mergeBase: string;
+  pull: PullRequestCommits | null;
+}>;
 
 // Where the branch left its base, as a pull request would diff it; the commit the workspace started
 // from when the base is not on origin.
@@ -103,9 +141,28 @@ const findBase = async (
   return found.code === 0 ? found.stdout.trim() : startSha;
 };
 
+// Once a merge commit has brought the branch into its base, git finds HEAD itself as the place where
+// it left. The pull request still knows the place, as long as HEAD is one of its commits.
+const findWorktreeBase = async (
+  folder: string,
+  at: Repository["git"],
+  pull: PullRequestCommits | null,
+): Promise<string> => {
+  const base = await findBase(folder, at);
+  if (pull === null || base === pull.mergeBase) return base;
+  const isAncestor = async (older: string, newer: string): Promise<boolean> =>
+    (await plainGit("git", ["merge-base", "--is-ancestor", older, newer], folder)).code === 0;
+  const found = await Promise.all([
+    isAncestor("HEAD", base),
+    isAncestor(pull.mergeBase, "HEAD"),
+    isAncestor("HEAD", pull.head),
+  ]);
+  return found.every(Boolean) ? pull.mergeBase : base;
+};
+
 // The prefixes are named because a person's git config can change them, and the page reads them.
 // What a run left uncommitted inside a submodule is no change of this repository's.
-const DIFF = [
+export const DIFF = [
   "diff",
   "--no-color",
   "--no-ext-diff",
@@ -128,54 +185,193 @@ const classifyFolder = async (path: string): Promise<"worktree" | "checkout" | "
   return isLinked ? "worktree" : "checkout";
 };
 
-const readPatch = (
-  path: string,
-  at: Repository["git"],
-): Promise<Pick<RepoChanges, "files" | "patch" | "commits" | "uncommitted">> =>
-  withIndexCopy(path, async (git) => {
-    const base = await findBase(path, at);
+// A repository the run works on in the project's own folder, a linked worktree or not, is no worktree
+// of the run's, and may hold a person's own edits.
+const findCode = async (
+  { path, git: at }: Repository,
+  stored: StoredPullRequest | undefined,
+  cwd: string,
+): Promise<CodeHere | null> => {
+  const commits = stored?.commits ?? null;
+  const isWorktree = (await classifyFolder(path)) === "worktree";
+  if (isWorktree && (await realpath(path)) !== (await realpath(cwd).catch(() => null))) {
+    const mergeBase = await findWorktreeBase(path, at, commits);
+    return { folder: path, commit: null, mergeBase, pull: commits };
+  }
+  if (commits === null || !(await isFolder(stored?.entry.folder ?? ""))) return null;
+  return {
+    folder: stored?.entry.folder ?? "",
+    commit: commits.head,
+    mergeBase: commits.mergeBase,
+    pull: commits,
+  };
+};
+
+// Reads with a git that sees the files on disk as its index has them, new ones included; a commit
+// needs no index.
+export const withCode = <T>(
+  { folder, commit }: CodeHere,
+  read: (git: Exec, range: (from: string) => readonly string[]) => Promise<T>,
+): Promise<T> =>
+  commit === null
+    ? withIndexCopy(folder, (git) => read(git, (from) => [from]))
+    : read(plainGit, (from) => [from, commit]);
+
+// The names of moved lines are read, so a person's git config must not quote or rename them.
+export const MOVES = ["-c", "core.quotePath=false", ...DIFF, "-U0"] as const;
+
+const readDrift = async (
+  git: Exec,
+  { folder, mergeBase }: CodeHere,
+  { branch }: Repository["git"],
+  pull: PullRequestCommits,
+): Promise<PullDrift> => {
+  const { head } = pull;
+  // the agent's own push moves these, long before the page asks GitHub again
+  const refs = await Promise.all(
+    ["@{upstream}", `origin/${branch}`].map((ref) =>
+      git("git", ["rev-parse", "--verify", "--quiet", ref], folder),
+    ),
+  );
+  const onGitHub = refs.flatMap(({ code, stdout }) => (code === 0 ? [stdout.trim()] : []));
+  const found = await runGit(git, folder, ["merge-base", "HEAD", head, ...onGitHub]);
+  const pushed = found.trim();
+  const list = async (...range: readonly string[]): Promise<readonly string[]> =>
+    (await runGit(git, folder, [...DIFF, "--name-only", "-z", ...range]))
+      .split("\0")
+      .filter((name) => name !== "");
+  const [behind, sincePush, sinceHead, here, inPull, moves] = await Promise.all([
+    // a commit that a rebase made again here is not missing
+    runGit(git, folder, ["rev-list", "--count", "--cherry-pick", "--right-only", `HEAD...${head}`]),
+    list(pushed),
+    list(head),
+    // under both names: a rename taken back leaves only the old one in the list since the push
+    list("--no-renames", mergeBase),
+    list("--no-renames", pull.mergeBase, head),
+    runGit(git, folder, [...MOVES, head]),
+  ]);
+  // A teammate's push is no work of this run's, nor is what main brought in with a merge or a rebase.
+  const isDifferent = new Set(sinceHead);
+  const isOurs = new Set([...here, ...inPull]);
+  return {
+    head,
+    pushed,
+    behind: Number(behind),
+    notPushed: sincePush.filter((name) => isDifferent.has(name) && isOurs.has(name)),
+    moves: [...readMoves(moves)],
+  };
+};
+
+type CodeRead = Pick<
+  RepoChanges,
+  | "mergeBase"
+  | "head"
+  | "files"
+  | "lineCounts"
+  | "patch"
+  | "commits"
+  | "uncommitted"
+  | "pull"
+  | "pullUnread"
+>;
+
+// git's own name for a tree with nothing in it: beside it, every line of a file is an added one.
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+const countLines = async (
+  git: Exec,
+  folder: string,
+  { files, head }: Readonly<{ files: readonly PullRequestFile[]; head: string | null }>,
+): Promise<RepoChanges["lineCounts"]> => {
+  if (files.length === 0) return {};
+  const range = head === null ? [EMPTY_TREE] : [EMPTY_TREE, head];
+  const paths = files.map(({ path }) => `:(top,literal)${path}`);
+  const shown = await runGit(git, folder, [...DIFF, "--numstat", "-z", ...range, "--", ...paths]);
+  return Object.fromEntries(parseNumstat(shown).map(({ path, additions }) => [path, additions]));
+};
+
+const readCommitted = async ({ folder, mergeBase }: CodeHere, head: string): Promise<CodeRead> => {
+  const range = [mergeBase, head];
+  const [patch, numstat, commits] = await Promise.all([
+    runGit(plainGit, folder, [...DIFF, ...range]),
+    runGit(plainGit, folder, [...DIFF, "--numstat", "-z", ...range]),
+    readCommits(folder, { base: mergeBase, head }),
+  ]);
+  const pull = { head, pushed: head, behind: 0, notPushed: [], moves: [] };
+  const files = parseNumstat(numstat);
+  const lineCounts = await countLines(plainGit, folder, { files, head });
+  const read = { mergeBase, head, files, lineCounts, patch, commits, pull };
+  return { ...read, uncommitted: 0, pullUnread: false };
+};
+
+const readOnDisk = (code: CodeHere, at: Repository["git"], log: ILogger): Promise<CodeRead> =>
+  withIndexCopy(code.folder, async (git) => {
+    const { folder: path, mergeBase: base, pull: stored } = code;
     const commits = await readCommits(path, { base, head: "HEAD" });
-    const [patch, numstat, sinceHead] = await Promise.all([
+    const [patch, numstat, pull, sinceHead] = await Promise.all([
       runGit(git, path, [...DIFF, base]),
       runGit(git, path, [...DIFF, "--numstat", "-z", base]),
+      // git may have dropped a teammate's commit that no branch here holds
+      stored === null
+        ? null
+        : readDrift(git, code, at, stored).catch((error: unknown) => {
+            log.warn({ err: error, path }, "a worktree was not compared with its pull request");
+            return null;
+          }),
       // with no commit of its own the branch is still at its base, whose diff says it already
       commits.length === 0 ? null : runGit(git, path, [...DIFF, "--numstat", "-z", "HEAD"]),
     ]);
     const files = parseNumstat(numstat);
     const uncommitted = sinceHead === null ? files.length : parseNumstat(sinceHead).length;
-    return { files, patch, commits, uncommitted };
+    const pullUnread = stored !== null && pull === null;
+    const lineCounts = await countLines(git, path, { files, head: null });
+    const read = { mergeBase: base, head: null, files, lineCounts, patch, commits, pull };
+    return { ...read, uncommitted, pullUnread };
   });
 
-// Null for a repository the run works on in the project's own folder, a linked worktree or not: that
-// is no worktree of the run's, and may hold a person's own edits.
+// changes: null for a repository with no code of the run's to show, nor one that is gone. code: null
+// when there is none to read, or git could not read it.
 const readChanges = async (
   repo: string,
-  { path, repo: remote, git: at }: Repository,
-  { cwd, log }: Readonly<{ cwd: string; log: ILogger }>,
-): Promise<RepoChanges | null> => {
+  repository: Repository,
+  {
+    stored,
+    cwd,
+    log,
+  }: Readonly<{ stored: StoredPullRequest | undefined; cwd: string; log: ILogger }>,
+): Promise<Readonly<{ changes: RepoChanges | null; code: CodeHere | null }>> => {
+  const { path, repo: remote, git: at } = repository;
   const about = {
     repo,
     remote: remote ?? null,
     branch: at.branch,
     base: at.baseBranch,
+    mergeBase: null,
+    head: null,
     gone: false,
+    pull: null,
+    pullUnread: false,
     error: null,
     files: [],
+    lineCounts: {},
     patch: "",
     commits: [],
     uncommitted: 0,
   };
   try {
-    const kind = await classifyFolder(path);
-    if (kind === "checkout") return null;
-    if (kind === "gone") return { ...about, gone: true };
-    if ((await realpath(path)) === (await realpath(cwd).catch(() => null))) return null;
-    return { ...about, ...(await readPatch(path, at)) };
+    const code = await findCode(repository, stored, cwd);
+    if (code === null) {
+      const isGone = (await classifyFolder(path)) === "gone";
+      return { changes: isGone ? { ...about, gone: true } : null, code };
+    }
+    const read =
+      code.commit === null ? readOnDisk(code, at, log) : readCommitted(code, code.commit);
+    return { changes: { ...about, ...(await read) }, code };
   } catch (error) {
     log.warn({ err: error, path }, "a repository's changes were not read");
     const message = error instanceof Error ? error.message : String(error);
     // git names the index's copy, whose folder is another on each read and would change the ETag
-    return { ...about, error: message.replace(COPY_FOLDER, "") };
+    return { changes: { ...about, error: message.replace(COPY_FOLDER, "") }, code: null };
   }
 };
 
@@ -224,7 +420,11 @@ const inspectRun = async ({ storage }: ChangesDeps, { run }: ReadyRun) => {
   return { isOver, repositories, stamp: JSON.stringify([isOver, repositories, pulls]) };
 };
 
-type ChangesSnapshot = Readonly<{ body: string; summary: ChangesSummary }>;
+type CodeByRepo = ReadonlyMap<string, CodeHere>;
+type ChangesSnapshot = Readonly<{ body: string; summary: ChangesSummary; code: CodeByRepo }>;
+
+const mapCode = (found: readonly (readonly [string, CodeHere | null])[]): CodeByRepo =>
+  new Map(found.flatMap(([repo, code]) => (code === null ? [] : [[repo, code] as const])));
 
 const buildSnapshot = async (
   deps: ChangesDeps,
@@ -233,13 +433,15 @@ const buildSnapshot = async (
 ): Promise<ChangesSnapshot> => {
   const { log } = deps;
   const { cwd } = page.run;
-  const [found, stored] = await Promise.all([
-    Promise.all(
-      Object.entries(repositories).map(([repo, at]) => readChanges(repo, at, { cwd, log })),
-    ),
-    listStoredPullRequests(deps, page),
-  ]);
-  const read = found.filter((changes) => changes !== null);
+  const stored = await listStoredPullRequests(deps, page);
+  const pullOf = new Map(stored.map((pull) => [pull.entry.repo, pull]));
+  const found = await Promise.all(
+    Object.entries(repositories).map(async ([repo, at]) => ({
+      repo,
+      ...(await readChanges(repo, at, { stored: pullOf.get(repo), cwd, log })),
+    })),
+  );
+  const read = found.flatMap(({ changes }) => (changes === null ? [] : [changes]));
   const summaries = await Promise.all(
     Object.entries(repositories).map(async ([repo, at]): Promise<RepoSummary | null> => {
       const changes = read.find((item) => item.repo === repo);
@@ -247,7 +449,9 @@ const buildSnapshot = async (
       if (changes === undefined && pull === undefined) return null;
       const { gone = false, error = null, files = [] } = changes ?? {};
       const isRead = changes !== undefined && !gone && error === null;
-      const inPull = pull === undefined ? null : await countPullRequest(pull, at, { isRead, log });
+      const isOnDisk = isRead && changes.head === null;
+      const inPull =
+        pull === undefined ? null : await countPullRequest(pull, at, { isRead: isOnDisk, log });
       return {
         repo,
         remote: at.repo ?? null,
@@ -261,7 +465,8 @@ const buildSnapshot = async (
   );
   const body = JSON.stringify({ repos: read });
   const etag = `"${Bun.hash(body).toString(16)}"`;
-  return { body, summary: { etag, repos: summaries.filter((repo) => repo !== null) } };
+  const code = mapCode(found.map(({ repo, code }) => [repo, code]));
+  return { body, summary: { etag, repos: summaries.filter((repo) => repo !== null) }, code };
 };
 
 // What the streams open on one run share: the latest snapshot, the refresh in flight, and the one
@@ -295,7 +500,12 @@ const evictIfUnused = (id: string): void => {
   if (openStreams === 0 && inFlight === null && queued === null) cacheByRun.delete(id);
 };
 
-// The refresh in flight, else a new one: a run never has two at once.
+const hasSameSummary = (a: ChangesSnapshot, b: ChangesSnapshot): boolean =>
+  JSON.stringify(a.summary) === JSON.stringify(b.summary);
+
+// The refresh in flight, else a new one: a run never has two at once. A reading that finds nothing
+// new keeps the snapshot, so a stream that holds an older one knows that a page may have read others
+// since, even when the code is back as it was.
 const refreshSnapshot = (deps: ChangesDeps, page: ReadyRun): Promise<ChangesSnapshot> => {
   const { id } = page.run;
   const cache = findCache(id);
@@ -303,7 +513,8 @@ const refreshSnapshot = (deps: ChangesDeps, page: ReadyRun): Promise<ChangesSnap
     const startedAt = performance.now();
     const { stamp, repositories } = await inspectRun(deps, page);
     cache.lastRefresh = { startedAt, stamp };
-    cache.snapshot = await buildSnapshot(deps, page, repositories);
+    const next = await buildSnapshot(deps, page, repositories);
+    if (cache.snapshot === null || !hasSameSummary(cache.snapshot, next)) cache.snapshot = next;
     return cache.snapshot;
   };
   cache.inFlight ??= refresh().finally(() => {
@@ -355,7 +566,7 @@ export const streamChanges = async (
   } = deps;
   const cache = findCache(id);
   cache.openStreams += 1;
-  let sent: string | null = null;
+  let sent: ChangesSnapshot | null = null;
   while (!stream.isClosed() && !stopping.aborted) {
     try {
       const page = await findViewedRun(storage, id);
@@ -365,13 +576,46 @@ export const streamChanges = async (
     } catch (error) {
       log.warn({ err: error, runId: id }, "a run's changes were not read");
     }
-    const json = cache.snapshot === null ? null : JSON.stringify(cache.snapshot.summary);
-    if (json !== null && json !== sent) await stream.send("changes", json);
-    sent = json;
+    const { snapshot } = cache;
+    if (snapshot !== null && snapshot !== sent) {
+      await stream.send("changes", JSON.stringify(snapshot.summary));
+    }
+    sent = snapshot;
     await Bun.sleep(pollMs);
   }
   cache.openStreams -= 1;
   evictIfUnused(id);
+};
+
+// Where the code of each of a run's repositories is now.
+export const locateCode = async (
+  { storage }: Pick<ChangesDeps, "storage">,
+  page: ReadyRun,
+): Promise<CodeByRepo> => {
+  const [stored, state] = await Promise.all([
+    listStoredPullRequests({ storage }, page),
+    readStateOrNull(storage, page.run.id),
+  ]);
+  const found = await Promise.all(
+    Object.entries(state?.workspace.repositories ?? {}).map(async ([repo, repository]) => {
+      const pull = stored.find(({ entry }) => entry.repo === repo);
+      return [repo, await findCode(repository, pull, page.run.cwd).catch(() => null)] as const;
+    }),
+  );
+  return mapCode(found);
+};
+
+export type LocatedCode = Readonly<{ code: CodeByRepo; state: string }>;
+
+// The same, from the reading the open pages share, with a name for its state that changes with it. With
+// no such reading the code is located anew, under a name of its own. The stream asks every second.
+export const locateShownCode = async (
+  deps: Pick<ChangesDeps, "storage">,
+  page: ReadyRun,
+): Promise<LocatedCode> => {
+  const snapshot = cacheByRun.get(page.run.id)?.snapshot ?? null;
+  if (snapshot !== null) return { code: snapshot.code, state: snapshot.summary.etag };
+  return { code: await locateCode(deps, page), state: crypto.randomUUID() };
 };
 
 // createRoot (server.ts) puts hostGuard and requireCaller in front of this route. A request with
