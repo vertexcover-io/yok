@@ -130,9 +130,7 @@ describe("checkApprovedPage", () => {
       "---\nstatus: approved\n---\n\n# Saved cards\n\n## Open questions\n\n- Q1: one card or many?\n\n## QA\n\nYes: a new row\n",
     );
 
-    expect(
-      await messagesOf([{ type: "design", path }], { task, qa: true }),
-    ).toEqual([
+    expect(await messagesOf([{ type: "design", path }], { task, qa: true })).toEqual([
       "design.md still has an Open questions section; close each question before finishing",
     ]);
   });
