@@ -14,8 +14,6 @@ import {
   PolicyLayerSchema,
   type ProcessRecord,
   ProcessRecordSchema,
-  type Samskara,
-  SamskaraSchema,
   SubscribersSchema,
   SystemPromptSettingSchema,
   type TiersConfig,
@@ -336,7 +334,6 @@ export const WorkflowSchema = z.strictObject({
   inputs: z.record(NodeIdSchema, InputDeclarationSchema).default({}),
   subscribers: SubscribersSchema,
   notifier: NotifierSchema.optional(),
-  samskara: SamskaraSchema.optional(),
   // the cron schedule `yok trigger add` registers; only the top workflow's applies
   trigger: TriggerBlockSchema.optional(),
   nodes: z.array(NodeSchema).min(1),
@@ -503,8 +500,6 @@ export type WorkflowPlan = Readonly<{
   doctor: readonly DoctorDeclaration[];
   // the workflow's own block; pickNotifier weighs it against the config's
   notifier: Notifier | undefined;
-  // the workflow's own block; it replaces the config's whole
-  samskara: Samskara | undefined;
   trigger: TriggerBlock | undefined;
   nodes: readonly PlanNode[];
 }>;

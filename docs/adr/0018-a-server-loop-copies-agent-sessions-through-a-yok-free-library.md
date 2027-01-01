@@ -9,7 +9,7 @@ tags: [harness-server, agent-sessions]
 
 ## Context and Problem Statement
 
-yok must copy each run's agent conversation from the agent's own log files while the run goes on, without slowing the run, and Samskara reads the same logs with the same parsers.
+yok must copy each run's agent conversation from the agent's own log files while the run goes on, without slowing the run.
 
 ## Considered Options
 
@@ -20,7 +20,7 @@ yok must copy each run's agent conversation from the agent's own log files while
 
 ## Decision Outcome
 
-Chosen: the server loop with a yok-free library, because it is the only option where the agent does no extra work per turn and no line written between hooks is missed, where file-system differences between macOS and Linux do not drop changes, and where Samskara can import the same parsers unchanged since the library holds no database, timers, network or yok import.
+Chosen: the server loop with a yok-free library, because it is the only option where the agent does no extra work per turn and no line written between hooks is missed, where file-system differences between macOS and Linux do not drop changes, and where another program can import the same parsers unchanged since the library holds no database, timers, network or yok import.
 
 ## Consequences
 

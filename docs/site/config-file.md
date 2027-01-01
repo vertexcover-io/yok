@@ -43,7 +43,6 @@ packages:
 | [`systemPrompt`](./agent-settings.md#change-the-system-prompt) | standing instructions for the agent |
 | [`mcpServers`](./agent-settings.md#give-the-agent-mcp-servers) | extra tools for the agent |
 | `doctor` | your own check command, added to `yok doctor` |
-| `samskara` | `{ enabled: true }` uploads each step's documents to Samskara |
 | `eventHandlers` | functions that store your own values in a run's state |
 
 ## packages

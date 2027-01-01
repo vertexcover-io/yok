@@ -85,7 +85,7 @@ const conversationDetailsSchema = z
   .strict();
 
 /**
- * What a tool *did*, in samskara's own vocabulary, beside `input`/`output` which is what the tool
+ * What a tool *did*, in this library's own vocabulary, beside `input`/`output` which is what the tool
  * *said* in the agent's own words. Each reader maps its agent's tool names into these kinds, so no
  * consumer needs to know that a shell is `Bash` in one agent and `bash` in another. The union is closed
  * and every member strict: it grows by kind of effect, never by an agent's key.
