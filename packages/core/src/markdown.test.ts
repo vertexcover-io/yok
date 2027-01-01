@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { renderHostMarkdown, renderMarkdown } from "./markdown.ts";
+import { renderHostMarkdown, renderMarkdown, renderRepoMarkdown } from "./markdown.ts";
 
 describe("SC701 (regression): renderMarkdown", () => {
   test("SC1: each block carries the source lines it came from, and raw HTML is escaped", () => {
@@ -273,5 +273,40 @@ describe("renderHostMarkdown", () => {
     expect(renderHostMarkdown("```ts\nconst a = 1;\n```\n")).toContain(
       '<code class="language-ts">',
     );
+  });
+
+  test("a page of half a megabyte with tags and comments that never close is drawn at once, and the comment hides what follows it, as on GitHub", () => {
+    const startedAt = performance.now();
+    expect(renderHostMarkdown(`<div>\n${"<a ".repeat(170_000)}`)).toStartWith("<div>\n&lt;a ");
+    expect(renderHostMarkdown(`<div>\n${"<!--".repeat(130_000)}`)).toBe("<div>\n");
+    expect(performance.now() - startedAt).toBeLessThan(2000);
+  });
+});
+
+describe("renderRepoMarkdown", () => {
+  test("a picture written as HTML keeps an address inside the repository, and one on another scheme or host stays text, as in a comment", () => {
+    const source = '<img src="./shot.png" width="300">';
+    expect(renderRepoMarkdown(source)).toContain('<img src="./shot.png">');
+    expect(renderRepoMarkdown('<p><img src="/docs/a.png"></p>')).toContain(
+      '<img src="/docs/a.png">',
+    );
+    expect(renderHostMarkdown(source)).toContain("&lt;img");
+    for (const src of [
+      "javascript:alert(1)",
+      " java\tscript:x",
+      "data:image/png,x",
+      "http://a.example/b.png",
+      "//a.example/b.png",
+    ]) {
+      expect(renderRepoMarkdown(`<img src="${src}">`)).toContain("&lt;img");
+    }
+  });
+
+  test("the settings at the top of a file show as code, and a rule later in it, or first with no settings under it, stays a rule", () => {
+    const html = renderRepoMarkdown("---\nname: cards\n---\n\n# Cards\n\n---\n\nEnd\n");
+    expect(html).toMatch(/^<pre><code.*name.*cards[\s\S]*<\/code><\/pre>\n<h1>Cards<\/h1>\n<hr>/);
+    expect(renderRepoMarkdown("---\r\na: 1\r\n---\r\n# A\r\n")).toContain("<h1>A</h1>");
+    expect(renderRepoMarkdown("---\n\nText\n\n---\n")).toBe("<hr>\n<p>Text</p>\n<hr>\n");
+    expect(renderHostMarkdown("---\nname: cards\n---\n")).toContain("<h2>");
   });
 });

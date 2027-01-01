@@ -26,6 +26,14 @@ import {
   sendPost,
 } from "./comment-card.ts";
 import { conflictFix, findGoingFix, GOING_STATUSES } from "./conflict-fix.ts";
+import {
+  drawPreview,
+  findPreview,
+  listSides,
+  opensOnPreview,
+  type PreviewedFile,
+  type PreviewKind,
+} from "./file-preview.ts";
 import { GITHUB_ONLY } from "./github-only.ts";
 import type { RunPullRequest, RunSummary } from "./overview.ts";
 import {
@@ -92,10 +100,17 @@ registerCustomTheme("github-light", () => import("@shikijs/themes/github-light")
 registerCustomTheme("github-dark", () => import("@shikijs/themes/github-dark"));
 
 type DiffStyle = "split" | "unified";
-// One file's part of a patch.
-type FilePatch = Readonly<{ text: string; isBinary: boolean; fileDiff: FileDiffMetadata }>;
+// One file's part of a patch. kind: how the file looks, null when its lines are all there is to see
+type FilePatch = Readonly<{
+  text: string;
+  isBinary: boolean;
+  kind: PreviewKind | null;
+  fileDiff: FileDiffMetadata;
+}>;
 type CodeInstance = VirtualizedFileDiff<ThreadAnnotation["metadata"]>;
-type DrawnFile = FilePatch & Readonly<{ instance: CodeInstance; box: HTMLElement }>;
+// preview: where the file shows as it looks, under its header
+type DrawnFile = FilePatch &
+  Readonly<{ instance: CodeInstance; box: HTMLElement; preview: HTMLElement }>;
 
 // The code on screen, a pull request's or a worktree's: its FileDiff per path, and what the person
 // folded and opened.
@@ -105,8 +120,13 @@ type CodeView = {
   // draws only the lines near the window: a big pull request has hundreds of thousands of nodes
   readonly virtualizer: Virtualizer;
   readonly closed: Set<string>;
+  // the files shown as they look, in place of their changed lines
+  readonly previewed: Set<string>;
+  // the files whose Preview or Raw the person pressed
+  readonly chosen: Set<string>;
   readonly foldedFolders: Set<string>;
   readonly annotate: (path: string) => ThreadAnnotation[];
+  readonly urlAt: PreviewedFile["urlAt"];
   openPath: string | null;
   diffStyle: DiffStyle;
 };
@@ -361,6 +381,7 @@ const openTreeFile = (view: CodeView, path: string): void => {
 // Brings a line, or with none its file, on screen. The library counts where a line it has not drawn
 // stands, and follows it while the lines around it take their real heights.
 const showLine = (view: CodeView, path: string, at: CodeLine | null, shown: () => void): void => {
+  if (at !== null) view.previewed.delete(path);
   setOpen(view, path, true);
   const file = view.files.get(path);
   if (file === undefined) {
@@ -432,32 +453,56 @@ const inListOrder = (
   return patches.toSorted((a, b) => placeOf(a) - placeOf(b));
 };
 
+// git's mode for a link, whose one line is the path it leads to, whatever its name ends with
+const LINK = /^(?:(?:new|deleted) file mode|index \S+) 120000$/m;
+
 // Every line inside a hunk opens with git's own mark, so only a file's first line starts this way.
 const splitPatch = (patch: string): readonly FilePatch[] =>
   patch.split(/(?<=\n)(?=diff --git )/).flatMap((text) =>
     parsePatchFiles(text).flatMap(({ files }) =>
-      files.map((fileDiff) => ({
-        text,
-        isBinary: /^Binary files .* differ$/m.test(text) && fileDiff.hunks.length === 0,
-        fileDiff: withKnownLanguage(fileDiff),
-      })),
+      files.map((fileDiff) => {
+        const isBinary = /^Binary files .* differ$/m.test(text) && fileDiff.hunks.length === 0;
+        const kind = LINK.test(text) ? null : findPreview(fileDiff.name, isBinary);
+        return { text, isBinary, kind, fileDiff: withKnownLanguage(fileDiff) };
+      }),
     ),
   );
+
+// the part of a patch each preview was drawn from
+const previewedFrom = new WeakMap<HTMLElement, string>();
+
+const updatePreview = (view: CodeView, path: string): void => {
+  const drawn = view.files.get(path);
+  if (drawn === undefined) return;
+  const { preview, text, kind, fileDiff } = drawn;
+  preview.hidden = kind === null || view.closed.has(path) || !view.previewed.has(path);
+  if (preview.hidden || kind === null || previewedFrom.get(preview) === text) return;
+  previewedFrom.set(preview, text);
+  const sides = listSides(kind, fileDiff.type);
+  void drawPreview(preview, { path, kind, sides, urlAt: view.urlAt });
+};
 
 const redraw = (view: CodeView, path: string): void => {
   const drawn = view.files.get(path);
   if (drawn === undefined) return;
-  const collapsed = view.closed.has(path);
+  const lineAnnotations = view.annotate(path);
+  const hasComments = lineAnnotations.length > 0 && drawn.fileDiff.hunks.length > 0;
+  if (hasComments && !view.chosen.has(path)) view.previewed.delete(path);
+  const collapsed = view.closed.has(path) || view.previewed.has(path);
   drawn.instance.setOptions({ ...drawn.instance.options, diffStyle: view.diffStyle, collapsed });
   drawn.instance.render({
     fileDiff: drawn.fileDiff,
     containerWrapper: drawn.box,
     forceRender: true,
-    lineAnnotations: view.annotate(path),
+    lineAnnotations,
   });
+  updatePreview(view, path);
 };
 
 const setOpen = (view: CodeView, path: string, open: boolean): void => {
+  const preview = view.files.get(path)?.preview;
+  // a person who opens a file whose preview failed has it read again
+  if (open && preview?.dataset.failed !== undefined) previewedFrom.delete(preview);
   if (open) view.closed.delete(path);
   else view.closed.add(path);
   redraw(view, path);
@@ -476,7 +521,38 @@ const describeChange = ({ type, prevName }: FileDiffMetadata): string => {
 const countLines = ({ hunks }: FileDiffMetadata, side: "additionLines" | "deletionLines"): number =>
   hunks.reduce((sum, hunk) => sum + hunk[side], 0);
 
-// A file's header, which folds the file: its whole path, what changed, and BESIDE at the right end.
+// Nothing to pick for a file with no preview, or with no lines.
+const viewButtons = (view: CodeView, diff: FileDiffMetadata): readonly HTMLElement[] => {
+  const { name, hunks } = diff;
+  if (view.files.get(name)?.kind === null || hunks.length === 0) return [];
+  const isPreviewed = view.previewed.has(name);
+  const buttons = (["Preview", "Raw"] as const).map((label) => {
+    const button = el("button", "button btn file-view", label);
+    button.type = "button";
+    button.dataset.key = label;
+    button.setAttribute("aria-pressed", String(isPreviewed === (label === "Preview")));
+    button.onclick = () => {
+      const box = button.closest(".diffbox");
+      const header = button.closest(".file-header");
+      if (box === null || header === null) return;
+      const isDeep = header.getBoundingClientRect().top > box.getBoundingClientRect().top + 2;
+      view.chosen.add(name);
+      if (label === "Preview") view.previewed.add(name);
+      else view.previewed.delete(name);
+      setOpen(view, name, true);
+      // the two are not one length, so a press from deep inside one shows the other from its top
+      if (isDeep) box.scrollIntoView();
+    };
+    return button;
+  });
+  const group = el("div", "segmented", ...buttons);
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", `How ${name} shows`);
+  return [group];
+};
+
+// A file's header, which folds the file: its whole path, what changed, and at the right end how it
+// shows and BESIDE.
 const fileHeader = (
   view: CodeView,
   diff: FileDiffMetadata,
@@ -490,6 +566,7 @@ const fileHeader = (
     el("code", "", diff.name),
   );
   fold.type = "button";
+  fold.dataset.key = "fold";
   fold.setAttribute("aria-expanded", String(open));
   const label = `${open ? "Collapse" : "Expand"} ${diff.name}${diff.type === "new" ? ", new file" : ""}`;
   fold.setAttribute("aria-label", label);
@@ -506,14 +583,28 @@ const fileHeader = (
   const about = el("span", "file-about", fold, counts);
   if (change !== "") about.append(el("span", "hint", change));
   if (view.files.get(diff.name)?.isBinary) about.append(el("span", "hint", "Binary file"));
-  const header = el("div", "file-header", about);
-  if (beside !== null) header.append(beside);
+  const tools = [...viewButtons(view, diff), ...(beside === null ? [] : [beside])];
+  const header = el("div", "file-header", about, el("div", "file-tools", ...tools));
+  // the library puts this header in the place of the last one, and the focus would go with that
+  const last = view.files.get(diff.name)?.box.querySelector(".file-header");
+  const key = last?.querySelector<HTMLElement>(":focus")?.dataset.key;
+  if (key !== undefined) {
+    const again = [...header.querySelectorAll("button")].find(({ dataset }) => dataset.key === key);
+    queueMicrotask(() => again?.focus({ preventScroll: true }));
+  }
   return header;
 };
 
+type PullRequestPlace = Readonly<{ runId: string; entry: PullRequestEntry }>;
+
+const committedFileUrl = (
+  { runId, entry }: PullRequestPlace,
+  commit: string,
+  path: string,
+): string => `${pullRequestPath(runId, entry.repo)}/file?${new URLSearchParams({ commit, path })}`;
+
 const readFileAt = async (tab: Tab, commit: string, path: string): Promise<string> => {
-  const query = new URLSearchParams({ commit, path });
-  const res = await fetchSignedIn(`${pullRequestPath(tab.runId, tab.entry.repo)}/file?${query}`);
+  const res = await fetchSignedIn(committedFileUrl(tab, commit, path));
   if (!res.ok) throw new Error(`${path} at ${commit.slice(0, 7)}: ${await res.text()}`);
   return res.text();
 };
@@ -553,6 +644,7 @@ const CODE_CSS = `:host { --diffs-bg: var(--bg); --diffs-gap-style: none; }
   & [data-line-type=change-deletion] [data-line-number-content] { grid-column: 1; }
   & [data-line] { padding-inline: 18px 0; }
 }
+[data-diffs-header][data-sticky] { top: var(--code-top, 0px); }
 [data-separator=metadata] { height: auto; background: none; }
 [data-gutter] [data-separator-wrapper], [data-additions] [data-separator-wrapper] { display: none; }
 :is([data-unified], [data-deletions]) [data-content] [data-separator-wrapper] {
@@ -632,10 +724,13 @@ const drawFile = (
 ): HTMLElement => {
   const { name } = file.fileDiff;
   const box = el("section", "diffbox");
+  const preview = el("div", "file-preview");
+  if (opensOnPreview(file.kind, file.fileDiff.hunks.length > 0)) view.previewed.add(name);
   const options: FileDiffOptions<ThreadAnnotation["metadata"], undefined> = {
     theme: THEME,
     themeType: "system",
     diffStyle: view.diffStyle,
+    collapsed: view.previewed.has(name),
     stickyHeader: true,
     overflow: "wrap",
     diffIndicators: "classic",
@@ -654,12 +749,14 @@ const drawFile = (
     CODE_METRICS,
     colourWorkers(),
   );
-  view.files.set(name, { ...file, instance, box });
+  view.files.set(name, { ...file, instance, box, preview });
   instance.render({
     fileDiff: file.fileDiff,
     containerWrapper: box,
     lineAnnotations: view.annotate(name),
   });
+  box.append(preview);
+  updatePreview(view, name);
   return box;
 };
 
@@ -705,13 +802,15 @@ const describePlace = (place: CodePlace): string => {
   return `${place.path}, ${lines}${place.side === "old" ? " (before the change)" : ""}`;
 };
 
-// The picked lines as they read on their side of the diff, kept in the post's event.
 // A renamed file's old side is read under its old name: the new one is not at the merge base.
+const findOldPath = ({ files }: PullRequestView, path: string): string =>
+  files.find((file) => file.path === path)?.oldPath ?? path;
+
+// The picked lines as they read on their side of the diff, kept in the post's event.
 const readSnippet = async (tab: Tab, place: CodePlace): Promise<string> => {
   const commit = place.side === "new" ? tab.shown.head : tab.shown.mergeBase;
   if (place.line === null || commit === null) return "";
-  const renamed = tab.shown.files.find((file) => file.path === place.path)?.oldPath;
-  const path = place.side === "old" ? (renamed ?? place.path) : place.path;
+  const path = place.side === "old" ? findOldPath(tab.shown, place.path) : place.path;
   const text = await readFileAt(tab, commit, path).catch(() => "");
   return text
     .split("\n")
@@ -875,6 +974,7 @@ const followSelectedText = (tab: Tab, path: string, box: HTMLElement): void => {
 const commentOnFileButton = (tab: Tab, path: string): HTMLButtonElement => {
   const button = el("button", "button btn file-comment", "Comment on file");
   button.type = "button";
+  button.dataset.key = "comment";
   button.onclick = () => commentOnCode(tab, { path, side: "new", startLine: null, line: null });
   return button;
 };
@@ -1822,13 +1922,19 @@ const drawBody = ({ descriptionHtml, pr }: PullRequestView): readonly HTMLElemen
   return [about, body];
 };
 
-const newCodeView = (root: HTMLElement, annotate: CodeView["annotate"]): CodeView => ({
+const newCodeView = (
+  root: HTMLElement,
+  { annotate, urlAt }: Pick<CodeView, "annotate" | "urlAt">,
+): CodeView => ({
   root,
   files: new Map(),
   virtualizer: new Virtualizer(),
   closed: new Set(),
+  previewed: new Set(),
+  chosen: new Set(),
   foldedFolders: new Set(),
   annotate,
+  urlAt,
   openPath: null,
   diffStyle: readDiffStyle(),
 });
@@ -1855,7 +1961,13 @@ const drawPullRequest = (
     },
     showCode: () => showTab(root, "code"),
   });
-  const view = newCodeView(root, (path) => annotateLines(threads, path));
+  const view = newCodeView(root, {
+    annotate: (path) => annotateLines(threads, path),
+    urlAt: (path, side) =>
+      side === "new"
+        ? committedFileUrl({ runId, entry }, shown.head, path)
+        : committedFileUrl({ runId, entry }, shown.mergeBase ?? "", findOldPath(shown, path)),
+  });
   const tab: Tab = Object.assign(view, {
     runId,
     entry,
@@ -2008,22 +2120,37 @@ const updateFiles = (
 ): void => {
   const files = inListOrder(splitPatch(patch), listed);
   const kept = new Set(files.map(({ fileDiff }) => fileDiff.name));
+  const pictures = (): string => {
+    const shown = [...view.files.values()].filter(({ kind }) => kind === "image");
+    return shown.map(({ text }) => text).join("");
+  };
+  const before = pictures();
   for (const [path, { instance, box }] of view.files) {
     if (kept.has(path)) continue;
     instance.cleanUp();
     box.remove();
     view.files.delete(path);
     view.closed.delete(path);
+    view.previewed.delete(path);
   }
   for (const [at, file] of files.entries()) {
     const path = file.fileDiff.name;
     const drawn = view.files.get(path);
     if (drawn !== undefined && drawn.text !== file.text) {
       view.files.set(path, { ...drawn, ...file });
+      if (file.kind === null) view.previewed.delete(path);
+      else if (file.fileDiff.hunks.length === 0) view.previewed.add(path);
       redraw(view, path);
     }
     const box = drawn?.box ?? drawFile(view, file);
     if (diffs.children[at] !== box) diffs.insertBefore(box, diffs.children[at] ?? null);
+  }
+  if (pictures() === before) return;
+  // a document may show one of them
+  for (const [path, { kind, preview }] of view.files) {
+    if (kind !== "markdown") continue;
+    previewedFrom.delete(preview);
+    updatePreview(view, path);
   }
 };
 
@@ -2049,7 +2176,7 @@ const showChanges = (page: Mounted, shown: RepoChanges): void => {
     return;
   }
   if (layout === null || code === null) {
-    drawChanges(root, detail, shown);
+    drawChanges(page, shown);
     return;
   }
   const bar = detail.querySelector<HTMLElement>(".pr-bar");
@@ -2062,10 +2189,19 @@ const showChanges = (page: Mounted, shown: RepoChanges): void => {
   if (list) updateCommits(list, { ...shown, pr: null });
 };
 
-const drawChanges = (root: HTMLElement, detail: HTMLElement, shown: RepoChanges): void => {
+const drawChanges = ({ root, detail, runId }: Mounted, shown: RepoChanges): void => {
   const { repo, files, patch } = shown;
   cleanUp();
-  const view = newCodeView(root, () => []);
+  const view: CodeView = newCodeView(root, {
+    annotate: () => [],
+    urlAt: (path, side) => {
+      // the browser keeps a picture by its address, so an edited file needs another one: git's
+      // "index OLD..NEW" line names what the file holds
+      const version = /^index (\S+)/m.exec(view.files.get(path)?.text ?? "")?.[1] ?? "";
+      const query = new URLSearchParams({ path, side, v: version });
+      return `/runs/${encodeURIComponent(runId)}/changes/${encodeURIComponent(repo)}/file?${query}`;
+    },
+  });
   code = view;
   const tree = el("nav", "pr-files", ...drawFiles(view, files));
   tree.setAttribute("aria-label", "Files changed");

@@ -399,15 +399,25 @@ export const openComposer = (parts: ComposerParts): void => {
 };
 
 // Markdown the server rendered with HTML off. A template parses it inert, so nothing loads: a link
-// that is not https becomes its text, and a picture becomes a link to it, since the page makes no
+// that is not https becomes what it holds, and a picture becomes a link to it, since the page makes no
 // request off the yok server for what a person wrote. A picture inside a link becomes its words, so
 // the link still goes where it pointed. A diagram is drawn, unless it names a picture.
-export const drawMarkdown = (html: string): DocumentFragment => {
+// findOwnImage gives the address yok itself serves a picture at, or null; that one is shown.
+export const drawMarkdown = (
+  html: string,
+  findOwnImage: (src: string) => string | null = () => null,
+): DocumentFragment => {
   const template = el("template");
   template.innerHTML = html;
   for (const image of template.content.querySelectorAll("img")) {
     const src = image.getAttribute("src");
     const words = image.getAttribute("alt") || src || "";
+    const own = findOwnImage(src ?? "");
+    if (own !== null) {
+      image.addEventListener("error", () => image.replaceWith(words));
+      image.src = own;
+      continue;
+    }
     const linked = isHttps(src) && image.closest("a") === null;
     image.replaceWith(linked ? Object.assign(el("a", "", words), { href: src }) : words);
   }
@@ -416,7 +426,7 @@ export const drawMarkdown = (html: string): DocumentFragment => {
       Object.assign(link, { target: "_blank", rel: "noreferrer" });
       continue;
     }
-    link.replaceWith(link.textContent ?? "");
+    link.replaceWith(...link.childNodes);
   }
   drawDiagrams(template.content, "anyone");
   return template.content;

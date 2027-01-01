@@ -24,6 +24,7 @@ import {
   fakeHost,
   fakePullRequests,
   git,
+  gitOrigin,
   seedPullRequestRun,
   seedRun,
   writeTree,
@@ -611,6 +612,51 @@ describe("GET /runs/:id/pull-requests/:repo/file", () => {
       cases.map(async ([name, commit, path]) => [name, await status(commit, path)]),
     );
     expect(answered).toEqual(cases.map(([name, , , code]) => [name, code]));
+  });
+});
+
+describe("a picture in a pull request", () => {
+  const BEFORE = new Uint8Array([0x89, 0x50, 0xff, 0x00, 0x01]);
+  const AFTER = new Uint8Array([0x89, 0x50, 0xfe, 0x00, 0x02]);
+
+  const openPictures = async () => {
+    const origin = gitOrigin(
+      "alpha",
+      { "a.png": BEFORE, "same.png": BEFORE, "b.md": "b\n" },
+      { "a.png": AFTER },
+    );
+    const storage = memoryStorage();
+    await storeRun(storage, "r-1", { alpha: origin.clone }, [["alpha", ALPHA_URL]]);
+    const app = buildApp(storage, () => fakePullRequests([alphaPr(origin.featSha)]));
+    await app.request("/runs/r-1/pull-requests/alpha");
+    const read = (commit: string, path: string, headers: Record<string, string> = {}) => {
+      const query = new URLSearchParams({ commit, path });
+      return app.request(`/runs/r-1/pull-requests/alpha/file?${query}`, { headers });
+    };
+    return { origin, read };
+  };
+
+  test("its bytes are read unchanged at the base and at the head, and so are those of one the pull request left alone, which a document may show", async () => {
+    const { origin, read } = await openPictures();
+    const readBytes = async (commit: string, path: string) => {
+      const res = await read(commit, path);
+      return [res.headers.get("content-type"), new Uint8Array(await res.arrayBuffer())];
+    };
+    expect(await readBytes(origin.mainSha, "a.png")).toEqual(["image/png", BEFORE]);
+    expect(await readBytes(origin.featSha, "a.png")).toEqual(["image/png", AFTER]);
+    expect(await readBytes(origin.featSha, "same.png")).toEqual(["image/png", BEFORE]);
+    expect((await read(origin.featSha, "none.png")).status).toBe(404);
+    expect((await read(origin.featSha, "b.md")).status).toBe(404);
+  });
+
+  test("a part of it is sent alone, one past its end is refused, and one the browser holds is not sent again", async () => {
+    const { origin, read } = await openPictures();
+    const part = await read(origin.featSha, "a.png", { range: "bytes=1-2" });
+    expect([part.status, part.headers.get("content-range")]).toEqual([206, "bytes 1-2/5"]);
+    expect(new Uint8Array(await part.arrayBuffer())).toEqual(AFTER.slice(1, 3));
+    expect((await read(origin.featSha, "a.png", { range: "bytes=5-" })).status).toBe(416);
+    const etag = part.headers.get("etag") ?? "";
+    expect((await read(origin.featSha, "a.png", { "if-none-match": etag })).status).toBe(304);
   });
 });
 

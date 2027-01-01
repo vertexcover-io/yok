@@ -874,8 +874,31 @@ button.folder:hover { color: var(--fg); }
 .file-fold { min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 0; border: 0; background: none; color: var(--fg); text-align: left; }
 .file-fold code { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
 .fold-arrow { color: var(--faint); font-size: 12px; }
-.file-comment { position: relative; min-height: 32px; padding: 0 10px; border-color: var(--line); font-size: 14px; font-weight: 400; }
-.file-comment::after { content: ""; position: absolute; inset: -6px 0; }
+.file-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+:is(.file-comment, .file-view) { position: relative; min-height: 32px; padding: 0 10px; border-color: var(--line); font-size: 14px; font-weight: 400; }
+.file-view { color: var(--muted); }
+.file-view[aria-pressed="true"] { background: var(--panel-2); color: var(--fg); }
+.file-view + .file-view { margin-left: -1px; }
+.file-preview { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 20px; padding: 16px; }
+.file-preview[hidden] { display: none; }
+/* the library keeps a header over the lines it draws, and a preview has none of those */
+.diffbox:has(> .file-preview:not([hidden])) > diffs-container { position: sticky; top: var(--code-top, 0px); z-index: 2; }
+.file-preview figure { flex: 1 1 240px; min-width: 0; margin: 0; }
+.file-preview figcaption { margin-bottom: 6px; }
+.file-preview :is(img, video) { max-width: 100%; max-height: 70vh; border: 1px solid var(--line); border-radius: 2px; }
+.file-preview iframe { width: 100%; height: 70vh; border: 1px solid var(--line); }
+.file-preview .doc { flex: 1; min-width: 0; max-width: 740px; padding: 0; }
+/* a wide table scrolls by itself, with its words whole */
+.file-preview .doc table { display: block; overflow-x: auto; overflow-wrap: normal; }
+.json-tree { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; line-height: 1.7; font-variant-ligatures: none; overflow-wrap: anywhere; }
+.json-tree summary { cursor: pointer; }
+.json-tree .hint { font-size: inherit; }
+.json-inside { padding-left: 18px; }
+/* where a part that opens has its arrow */
+.json-leaf { padding-left: 14px; }
+.json-key { color: var(--info); }
+.json-value[data-type="string"] { color: var(--ok); }
+:is(.file-comment, .file-view)::after { content: ""; position: absolute; inset: -6px 0; }
 .segmented { display: inline-flex; }
 .segmented .icon-btn:last-child { margin-left: -1px; }
 .icon-btn { padding: 0 8px; color: var(--muted); }
@@ -922,9 +945,10 @@ button.folder:hover { color: var(--fg); }
   .doc-head { position: static; }
   .files, .doc-pane, .sessions-pane, .ses-rail, .pr-files, .pr-body { max-height: none; }
   /* a box that could scroll would keep the header and the pager to itself */
-  .pr-pane[data-tab="commits"] .pr-body { overflow: visible; }
+  .pr-pane:is([data-tab="code"], [data-tab="commits"]) .pr-body { --code-top: var(--bar-h); overflow: visible; }
   /* the bar is a few pixels less than --bar-h: no row shows between the two */
-  .commits-head { top: var(--bar-h); box-shadow: 0 -4px var(--bg); }
+  .commits-head { top: var(--bar-h); }
+  :is(.commits-head, .file-header) { box-shadow: 0 -4px var(--bg); }
   .pr-commits .pager { bottom: calc(var(--menu-h) + var(--comments-h)); flex-wrap: wrap; justify-content: flex-start; gap: 6px 12px; }
   .terminal-pane { height: max(420px, calc(100vh - 230px)); }
 }
@@ -943,7 +967,7 @@ button.folder:hover { color: var(--fg); }
   .ses-calls tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 2px 12px; padding: 9px 16px; border-bottom: 1px solid var(--line); }
   .ses-calls td, .ses-calls td:first-child { padding: 0; border: 0; }
   .ses-calls :is(td.ses-sum, td.ses-because) { grid-column: 1 / -1; order: 1; width: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-  .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .pr-split .button { min-height: 44px; }
+  .tab, .btn:not(.file-comment, .file-view), .ses-stab, .pr-tab, .reply-ways .button, .pr-split .button { min-height: 44px; }
   .pr-split .pr-merge-arrow { width: 44px; }
   .pr-commits .pager span { flex: 1 0 100%; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }

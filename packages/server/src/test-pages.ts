@@ -698,6 +698,18 @@ export const codeTab = {
       }),
   line: (path: string, words: string) =>
     codeTab.code(path).locator("[data-line]", { hasText: words }).first(),
+  // a file as it looks rather than as its lines, and the button that picks one of the two
+  preview: (path: string) => codeTab.code(path).locator(".file-preview"),
+  view: (path: string, as: "Preview" | "Raw") =>
+    codeTab.code(path).getByRole("button", { name: as, exact: true }),
+  // how wide each picture of a file's preview is in itself: 0 for one that did not load
+  pictureWidths: (path: string) =>
+    codeTab
+      .preview(path)
+      .locator("img")
+      .evaluateAll((found) =>
+        found.map((image) => (image instanceof HTMLImageElement ? image.naturalWidth : -1)),
+      ),
   scrollTo: (top: number) =>
     page.locator(".pr-body").evaluate((code, y) => code.scrollTo(0, y), top),
   scrollTop: () => page.locator(".pr-body").evaluate((code) => code.scrollTop),

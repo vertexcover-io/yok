@@ -38,9 +38,11 @@ export {
 export {
   colorFile,
   DOC_STYLES,
+  MAX_SOURCE_BYTES,
   type RepoFiles,
   renderHostMarkdown,
   renderMarkdown,
+  renderRepoMarkdown,
   repoFiles,
   resolveRepoPath,
   TOKENS,

@@ -94,6 +94,8 @@ The comments panel stands beside every tab: your comments and the agent's answer
 
 **Code** shows every change in the run's own copy of your code, while the agent makes it, one repository at a time. yok looks for new changes every 30 seconds while the run's page is open; press **Refresh** to see them at once. You can only read the code here. To ask for something else, [tell the agent](./ask-for-changes.md#while-it-is-building).
 
+Pictures, videos, sound and PDFs show as they look. A picture or video that changed stands beside what it was before. A Markdown, JSON or SVG file has two buttons on its header: **Preview** shows the finished page, a tree you can open and close, or the picture, and **Raw** shows the changed lines. Markdown and JSON open on **Raw**, where you can comment on a line of a pull request; so does an SVG with comments on its lines. A file kept in Git LFS says so, as yok does not open it. Any other file that is not text has a **Download** link.
+
 **Commits**, beside the code, lists the commits of the run's branch, the newest first, 20 to a page. An arrow marks a commit with more to its message: press it to read the rest. The button beside a commit's id copies the whole id. Until there is a pull request, a line on top says how many changed files are not committed yet.
 
 Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, commits, checks and comments, and a button to merge it. Each commit with more to its message then also has a link to GitHub. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request.

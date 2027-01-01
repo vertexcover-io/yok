@@ -14,6 +14,7 @@ import { appendRunEvent, type PullRequestCommits, personEnv } from "@yok/sdk/int
 import { type Context, Hono } from "hono";
 import * as z from "zod";
 import type { Vars } from "./api.ts";
+import { findCommittedFile, isPicture, replyWithFile } from "./file-reply.ts";
 import { GITHUB_ONLY } from "./github-only.ts";
 import { type ReadyRun, requireReadyRun } from "./overview.ts";
 import {
@@ -457,16 +458,18 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       if (pin === null || ![pin.mergeBase, pin.head].includes(commit) || path === "") {
         return c.text("not found", 404);
       }
-      // and only the files the diff touches: the new path at the head, the old one at the base
+      // and only the files the diff touches, the new path at the head and the old one at the base,
+      // and the pictures beside them, which a document may show
       const range = [pin.mergeBase, pin.head];
       const files = parseNumstat(
         await runGit(deps.gitExec, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
       );
       const atCommit = (f: PullRequestFile) =>
         commit === pin.head ? f.path : (f.oldPath ?? f.path);
-      if (!files.some((f) => atCommit(f) === path)) return c.text("not found", 404);
-      const shown = await deps.gitExec("git", ["show", `${commit}:${path}`], found.entry.folder);
-      return shown.code === 0 ? c.text(shown.stdout) : c.text("not found", 404);
+      const isReadable = isPicture(path) || files.some((f) => atCommit(f) === path);
+      if (!isReadable) return c.text("not found", 404);
+      const file = await findCommittedFile(found.entry.folder, commit, path);
+      return file === null ? c.text("not found", 404) : replyWithFile(c, path, file);
     })
     .get("/runs/:id/pull-requests/:repo/checks", async (c) => {
       const found = await findPullRequest(c, deps);

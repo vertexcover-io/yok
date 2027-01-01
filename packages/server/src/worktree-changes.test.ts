@@ -355,6 +355,172 @@ describe("GET /runs/:id/changes", () => {
   });
 });
 
+describe("GET /runs/:id/changes/:repo/file", () => {
+  // bytes that are no UTF-8, which reading them as text would change
+  const BEFORE = new Uint8Array([0x89, 0x50, 0xff, 0x00, 0x01]);
+  const AFTER = new Uint8Array([0x89, 0x50, 0xfe, 0x00, 0x02, 0x03]);
+
+  const fileReader = async (path: string) => {
+    const app = await appOver({ alpha: path });
+    return (query: Readonly<Record<string, string>>, headers: Record<string, string> = {}) =>
+      app.request(`/runs/r-1/changes/alpha/file?${new URLSearchParams(query)}`, { headers });
+  };
+  const bytesOf = async (res: Response) => [res.status, new Uint8Array(await res.arrayBuffer())];
+
+  test("a changed picture's bytes are read as they are in the worktree and as they were at its base, a renamed one's under its old path", async () => {
+    const { clone } = gitOrigin("pictures", { "a.png": BEFORE, "old.png": AFTER }, { "x.md": "x" });
+    const worktree = join(clone, ".worktrees", "r-1");
+    git(clone, "worktree", "add", "-q", "-b", "work", worktree, "origin/main");
+    writeTree(worktree, { "a.png": AFTER });
+    git(worktree, "mv", "old.png", "new.png");
+    const read = await fileReader(worktree);
+
+    const now = await read({ path: "a.png", side: "new" });
+    expect(now.headers.get("content-type")).toBe("image/png");
+    expect(await bytesOf(now)).toEqual([200, AFTER]);
+    expect(await bytesOf(await read({ path: "a.png", side: "old" }))).toEqual([200, BEFORE]);
+    expect(await bytesOf(await read({ path: "new.png", side: "old" }))).toEqual([200, AFTER]);
+  });
+
+  test("only what the changes hold is read: no unchanged file, no ignored one, no link's target, no side a file is not on and no path out of the worktree", async () => {
+    const { worktree } = checkoutWithWorktree("only-changed");
+    writeTree(worktree, { "secret.log": "ignored\n", "new.ts": "new\n", "gone.md": null });
+    symlinkSync("secret.log", join(worktree, "link.txt"));
+    const read = await fileReader(worktree);
+    const cases = [
+      [{ path: "new.ts", side: "new" }, 200],
+      [{ path: "gone.md", side: "old" }, 200],
+      [{ path: "gone.md", side: "new" }, 404],
+      [{ path: "new.ts", side: "old" }, 404],
+      [{ path: "src/edited.ts", side: "new" }, 404],
+      [{ path: "secret.log", side: "new" }, 404],
+      [{ path: "link.txt", side: "new" }, 404],
+      [{ path: "../../gone.md", side: "new" }, 404],
+      [{ path: "new.ts", side: "both" }, 404],
+    ] as const;
+    const answered = await Promise.all(
+      cases.map(async ([query]) => [query, (await read(query)).status]),
+    );
+    expect(answered).toEqual(cases.map(([query, status]) => [query, status]));
+  });
+
+  test("a player that asks for part of a video gets that part, and one past its end is refused", async () => {
+    const { worktree } = checkoutWithWorktree("video");
+    writeTree(worktree, { "demo.mp4": "0123456789" });
+    const read = await fileReader(worktree);
+    const part = async (range: string) => {
+      const res = await read({ path: "demo.mp4", side: "new" }, { range });
+      return [res.status, res.headers.get("content-range"), await res.text()];
+    };
+    expect(await part("bytes=2-4")).toEqual([206, "bytes 2-4/10", "234"]);
+    expect(await part("bytes=7-")).toEqual([206, "bytes 7-9/10", "789"]);
+    expect(await part("bytes=-2")).toEqual([206, "bytes 8-9/10", "89"]);
+    expect(await part("bytes=10-")).toEqual([416, "bytes */10", ""]);
+  });
+
+  test("each kind of file says what it is, a page and any other text come as plain text, and only a PDF comes without the rule that stops scripts, which its reader needs", async () => {
+    const { worktree } = checkoutWithWorktree("kinds");
+    const kinds = [
+      ["card.pdf", "application/pdf", null],
+      ["ring.mp3", "audio/mpeg", "sandbox"],
+      ["logo.svg", "image/svg+xml", "sandbox"],
+      ["page.html", "text/plain; charset=utf-8", "sandbox"],
+      ["page.xhtml", "text/plain; charset=utf-8", "sandbox"],
+      ["cards.json", "text/plain; charset=utf-8", "sandbox"],
+    ] as const;
+    writeTree(worktree, Object.fromEntries(kinds.map(([path]) => [path, "<script>1</script>"])));
+    const read = await fileReader(worktree);
+    const answered = await Promise.all(
+      kinds.map(async ([path]) => {
+        const { headers } = await read({ path, side: "new" });
+        expect(headers.get("x-content-type-options")).toBe("nosniff");
+        return [path, headers.get("content-type"), headers.get("content-security-policy")];
+      }),
+    );
+    expect(answered).toEqual(kinds.map((kind) => [...kind]));
+  });
+
+  test("Markdown comes as HTML with its scripts as text, and a file too long to draw is refused", async () => {
+    const { worktree } = checkoutWithWorktree("markdown");
+    writeTree(worktree, {
+      "notes.md": "# Notes\n\n<script>alert(1)</script>\n",
+      "long.md": "a".repeat(2_000_001),
+    });
+    const read = await fileReader(worktree);
+    const notes = await (await read({ path: "notes.md", side: "new", as: "html" })).text();
+    expect(notes).toContain("<h1>Notes</h1>");
+    expect(notes).not.toContain("<script>");
+    expect((await read({ path: "long.md", side: "new", as: "html" })).status).toBe(413);
+    expect((await read({ path: "long.md", side: "new" })).status).toBe(200);
+  });
+
+  test("a picture the changes left alone is read too, for a document that shows it: only one git tracks, and never through a link", async () => {
+    const { clone } = gitOrigin(
+      "tracked",
+      { "docs/shot.png": BEFORE, "docs/guide.md": "one\n", ".gitignore": "private/\n" },
+      { "x.md": "x" },
+    );
+    const worktree = join(clone, ".worktrees", "r-1");
+    git(clone, "worktree", "add", "-q", "-b", "work", worktree, "origin/main");
+    writeTree(worktree, { "docs/guide.md": "two\n", "private/shot.png": AFTER });
+    const read = await fileReader(worktree);
+    const status = async (path: string, side: string) => (await read({ path, side })).status;
+    expect(await bytesOf(await read({ path: "docs/shot.png", side: "new" }))).toEqual([
+      200,
+      BEFORE,
+    ]);
+    expect(await bytesOf(await read({ path: "docs/shot.png", side: "old" }))).toEqual([
+      200,
+      BEFORE,
+    ]);
+    expect(await status(".gitignore", "new")).toBe(404);
+    expect(await status("private/shot.png", "new")).toBe(404);
+    expect(await status("../../docs/shot.png", "new")).toBe(404);
+    expect(await status("docs/*.png", "new")).toBe(404);
+
+    rmSync(join(worktree, "docs"), { recursive: true });
+    symlinkSync("private", join(worktree, "docs"));
+    expect(await status("docs/shot.png", "new")).toBe(404);
+  });
+
+  test("a changed file is not read once a folder on its way is a link, while a worktree reached through one and a name with an accent are", async () => {
+    const { worktree } = checkoutWithWorktree("linked-folder");
+    writeTree(worktree, { "private.log/edited.ts": "ignored\n", "src/edited.ts": "changed\n" });
+    writeTree(worktree, { "cafe\u0301.md": "changed\n" });
+    const reached = join(tempDir("link"), "worktree");
+    symlinkSync(worktree, reached);
+    const app = await appOver({ alpha: reached });
+    const [changes] = await readRepos(await app.request("/runs/r-1/changes"));
+    const accented = changes?.files.find(({ path }) => path.startsWith("caf"))?.path ?? "";
+    const read = await fileReader(reached);
+    expect((await read({ path: accented, side: "new" })).status).toBe(200);
+    expect((await read({ path: "src/edited.ts", side: "new" })).status).toBe(200);
+
+    rmSync(join(worktree, "src"), { recursive: true });
+    symlinkSync("private.log", join(worktree, "src"));
+    expect((await read({ path: "src/edited.ts", side: "new" })).status).toBe(404);
+  });
+
+  test("a file the browser holds is not sent again until it changes", async () => {
+    const { worktree } = checkoutWithWorktree("kept");
+    writeTree(worktree, { "shot.png": AFTER, "gone.md": null });
+    const read = await fileReader(worktree);
+    for (const query of [
+      { path: "shot.png", side: "new" },
+      { path: "gone.md", side: "old" },
+    ]) {
+      const etag = (await read(query)).headers.get("etag") ?? "";
+      expect(etag).not.toBe("");
+      // compressing an answer marks its tag as weak
+      expect((await read(query, { "if-none-match": `W/${etag}` })).status).toBe(304);
+    }
+    const etag = (await read({ path: "shot.png", side: "new" })).headers.get("etag") ?? "";
+    writeTree(worktree, { "shot.png": new Uint8Array([1]) });
+    const again = await read({ path: "shot.png", side: "new" }, { "if-none-match": etag });
+    expect(await bytesOf(again)).toEqual([200, new Uint8Array([1])]);
+  });
+});
+
 describe("the changes event of a run's stream", () => {
   const EVERY_MS = 400;
 

@@ -1,10 +1,11 @@
-import { copyFile, mkdtemp, realpath, rm, stat, utimes } from "node:fs/promises";
+import { copyFile, lstat, mkdtemp, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Exec, ILogger, Repository } from "@yok/sdk";
 import { execWithTimeout } from "@yok/sdk";
 import { Hono } from "hono";
 import { hasRunEnded, readStateOrNull } from "./delivery.ts";
+import { type FoundFile, findCommittedFile, isPicture, replyWithFile } from "./file-reply.ts";
 import type { LiveStream } from "./live-stream.ts";
 import { findViewedRun, type ReadyRun, requireReadyRun } from "./overview.ts";
 import {
@@ -224,7 +225,13 @@ const inspectRun = async ({ storage }: ChangesDeps, { run }: ReadyRun) => {
   return { isOver, repositories, stamp: JSON.stringify([isOver, repositories, pulls]) };
 };
 
-type ChangesSnapshot = Readonly<{ body: string; summary: ChangesSummary }>;
+type ChangesSnapshot = Readonly<{
+  body: string;
+  repos: readonly RepoChanges[];
+  // those the run worked on when this was read, by their key
+  repositories: Readonly<Record<string, Repository>>;
+  summary: ChangesSummary;
+}>;
 
 const buildSnapshot = async (
   deps: ChangesDeps,
@@ -261,7 +268,8 @@ const buildSnapshot = async (
   );
   const body = JSON.stringify({ repos: read });
   const etag = `"${Bun.hash(body).toString(16)}"`;
-  return { body, summary: { etag, repos: summaries.filter((repo) => repo !== null) } };
+  const summary = { etag, repos: summaries.filter((repo) => repo !== null) };
+  return { body, repos: read, repositories, summary };
 };
 
 // What the streams open on one run share: the latest snapshot, the refresh in flight, and the one
@@ -374,7 +382,35 @@ export const streamChanges = async (
   evictIfUnused(id);
 };
 
-// createRoot (server.ts) puts hostGuard and requireCaller in front of this route. A request with
+// PATH as the worktree holds it now. No link on the way is followed: it may lead to a file the
+// changes do not hold, such as one git ignores.
+const findWorktreeFile = async (folder: string, path: string): Promise<FoundFile | null> => {
+  const names = path.split("/");
+  const steps = names.map((_, at) => join(folder, ...names.slice(0, at + 1)));
+  const infos = await Promise.all(steps.map((step) => lstat(step).catch(() => null)));
+  const file = infos.at(-1);
+  if (!file?.isFile() || !infos.slice(0, -1).every((info) => info?.isDirectory())) return null;
+  const { size, mtimeMs } = file;
+  return { abs: join(folder, path), size, etag: `"${size}-${mtimeMs}"` };
+};
+
+const isTracked = async (folder: string, path: string): Promise<boolean> => {
+  const asked = ["--literal-pathspecs", "ls-files", "-z", "--", path];
+  const shown = await plainGit("git", asked, folder);
+  return shown.stdout === `${path}\0`;
+};
+
+const findChangedFile = async (
+  { path: folder, git: at }: Repository,
+  { path, oldPath }: Pick<PullRequestFile, "path" | "oldPath">,
+  side: string | undefined,
+): Promise<FoundFile | null> => {
+  if (side === "new") return findWorktreeFile(folder, path);
+  if (side !== "old") return null;
+  return findCommittedFile(folder, await findBase(folder, at), oldPath ?? path);
+};
+
+// createRoot (server.ts) puts hostGuard and requireCaller in front of these routes. A request with
 // "cache-control: no-cache" reads git; any other may get the snapshot the open streams share.
 export const changesRoutes = (deps: ChangesDeps) =>
   new Hono()
@@ -393,4 +429,26 @@ export const changesRoutes = (deps: ChangesDeps) =>
       const { etag } = summary;
       if (c.req.header("if-none-match") === etag) return c.body(null, 304, { etag });
       return c.body(body, 200, { etag, "content-type": "application/json" });
+    })
+    // PATH is the file's path in the changes, on either side. Only what they hold is readable here,
+    // and the pictures git tracks beside it.
+    .get("/runs/:id/changes/:repo/file", async (c) => {
+      const page = await requireReadyRun(c, deps);
+      if (page instanceof Response) return page;
+      const { repos, repositories } = await getCachedSnapshot(deps, page);
+      const repo = c.req.param("repo");
+      const path = c.req.query("path") ?? "";
+      const at = repositories[repo];
+      const changes = repos.find((item) => item.repo === repo);
+      if (changes === undefined || at === undefined) return c.text("not found", 404);
+      const changed = changes.files.find((file) => file.path === path);
+      const isReadable =
+        changed !== undefined || (isPicture(path) && (await isTracked(at.path, path)));
+      if (!isReadable) return c.text("not found", 404);
+      const file = await findChangedFile(
+        at,
+        changed ?? { path, oldPath: null },
+        c.req.query("side"),
+      );
+      return file === null ? c.text("not found", 404) : replyWithFile(c, path, file);
     });
