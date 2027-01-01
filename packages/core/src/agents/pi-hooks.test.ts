@@ -8,7 +8,7 @@ import * as sdkInternal from "@yok/sdk/internal";
 import { memoryStorage } from "@yok/sdk/internal";
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import { questionGuard, questionNotice, recordGuard } from "../hooks/pre-tool-use.ts";
-import { linkSession } from "../hooks/session-start.ts";
+import { linkSession, remindProgress } from "../hooks/session-start.ts";
 import { continueWorkflow } from "../hooks/stop.ts";
 import { initializeRun, nextStep } from "../runs.ts";
 import { agentAdapters } from "./index.ts";
@@ -144,6 +144,30 @@ describe("piAdapter.sessionStart", () => {
     const starts = events.filter((e) => e.type === "hooks.session-start.called");
     expect(starts.map((e) => e.payload)).toMatchObject([{ source: "startup" }]);
   });
+});
+
+describe("a compacted session", () => {
+  const added = {
+    hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: "Report" },
+  };
+
+  test.each([
+    ["claude", added],
+    ["codex", added],
+    ["pi", { context: "Report" }],
+  ] as const)(
+    "%s is handed the reminder in the form it reads, and nothing when there is none",
+    async (agent, reply) => {
+      const adapter = agentAdapters[agent];
+      const stdin = JSON.stringify({ session_id: "s1", source: "compact" });
+      const remind = (text: string | undefined) => ({ ...remindProgress, run: async () => text });
+
+      const told = await adapter.sessionStart?.(stdin, deps, remind("Report"));
+
+      expect(JSON.parse(told ?? "")).toEqual(reply);
+      expect(await adapter.sessionStart?.(stdin, deps, remind(undefined))).toBe("");
+    },
+  );
 });
 
 describe("piAdapter.preToolUse", () => {

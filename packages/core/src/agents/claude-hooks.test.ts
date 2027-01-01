@@ -200,7 +200,14 @@ describe("claudeSettings", () => {
     expect(claudeSettings(["/usr/bin/bun", "/opt/it's here/orchestrate.ts"])).toEqual({
       statusLine: { type: "command", command: `${argv} 'statusline'`, refreshInterval: 5 },
       hooks: {
-        SessionStart: [{ hooks: [entry("session-start", "link-session")] }],
+        SessionStart: [
+          {
+            hooks: [
+              entry("session-start", "link-session"),
+              entry("session-start", "remind-progress"),
+            ],
+          },
+        ],
         Stop: [{ hooks: [entry("stop", "continue-workflow"), entry("stop", "offer-learn")] }],
         StopFailure: [
           { matcher: "rate_limit", hooks: [entry("stop-failure", "resume-after-limit")] },

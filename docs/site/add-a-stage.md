@@ -93,12 +93,22 @@ This does not hand the file in. The stage still finishes with its `--artifact`, 
 - **Say what the input is,** and exactly what to reply at the end.
 - **Say what not to do,** where a careful person might still go wrong.
 
-In a long stage, have the agent say how far it is:
+- **Add a `## Progress` section** that names the moments of this stage to report, such as each finished part. People follow the run by these lines.
+
+You only name the moments. Every stage is already told how to report, with this command:
 
 ```sh
-yok orchestrate progress NODE_RUN_ID "Read 40 of 120 files" --run RUN_NAME
+yok orchestrate progress NODE_RUN_ID "Read 40 of 120 files" --run RUN_NAME --file artifacts/notes.md --link "Source=https://example.com/report"
 ```
 
-`NODE_RUN_ID` is the id in the step's `done` command. The text is one line, up to 200 characters, in plain words with no `"`, `$` or backtick, and goes in the run's [event log](./run-record.md). Ask for a few lines a person waiting would care about, not one per command. If the command fails, the step goes on.
+`NODE_RUN_ID` is the id in the step's `done` command. The text is one line, up to 200 characters, in plain words with no `"`, `$` or backtick, and goes in the run's [event log](./run-record.md). `--file` names a file in the run's `artifacts/` folder and `--link` an https page. Leave them out, or give each more than once. **Activity** shows the line with a button for each file and link, and a closed box shows the latest line.
+
+Every stage is also told to report these, so leave them out of your section:
+
+- a command likely to take over 2 minutes, as it starts and when it ends
+- a file worth reading now, once it is written
+- a change of course, such as a part left out, with the reason
+
+It never reports once per command. If a report fails, the step goes on.
 
 To make a stage wait for a person's approval, copy [the three approval steps](./any-repeatable-work.md#ask-for-approval-in-any-stage) from the weekly update's stage.

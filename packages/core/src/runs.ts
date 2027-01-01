@@ -59,6 +59,7 @@ import {
   foldModelSwitch,
   isRunLive,
   nodePath,
+  type ProgressAttachments,
   type PullRequestUpdate,
   processEnv,
   type StepOutcome,
@@ -1196,13 +1197,14 @@ export const requestApproval = async (
   return stored.ok ? { ok: true, value: { nodeRunId, path } } : stored;
 };
 
-// Records one line saying what a running agent step is doing.
+// Records one line saying what a running agent step is doing, with the files and links it names.
 export const reportProgress = async (
   storage: IStorage,
   run: RunRef,
   nodeRunId: string,
   line: string,
-): Promise<Result<Readonly<{ nodeRunId: string; text: string }>>> => {
+  attached: ProgressAttachments = {},
+): Promise<Result<Readonly<{ nodeRunId: string; text: string }> & ProgressAttachments>> => {
   const step = await loadRunningLeaf(storage, run, nodeRunId);
   if (!step.ok) return step;
   const { node } = step.value;
@@ -1219,11 +1221,11 @@ export const reportProgress = async (
     nodeId: node.id,
     nodeRunId,
     stage: node.stage?.name,
-    payload: { text, ...buildParentsField(node.parents) },
+    payload: { text, ...attached, ...buildParentsField(node.parents) },
   });
   if (!stored.ok) return stored;
   if (!stored.value) return { ok: false, error: `${nodeRunId} is no longer running` };
-  return { ok: true, value: { nodeRunId, text } };
+  return { ok: true, value: { nodeRunId, text, ...attached } };
 };
 
 // Lists a file, or a group of files, a running agent step is writing as a draft on the run page. One
@@ -1779,7 +1781,7 @@ export const orchestrateLine = ({
   run,
   nodeRunId,
 }: Readonly<{
-  verb: "next" | "exec" | "done" | "allow-question";
+  verb: "next" | "exec" | "done" | "allow-question" | "progress";
   run: RunRef;
   nodeRunId?: string;
 }>): string =>

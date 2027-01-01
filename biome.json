@@ -11,8 +11,10 @@
       "skills/retro/**",
       "skills/fix/**",
       "!skills/fix/evals",
-      "skills/co-design/**",
-      "!skills/co-design/evals",
+      "skills/brainstorm/**",
+      "!skills/brainstorm/evals",
+      "skills/mockup/**",
+      "!skills/mockup/evals",
       "skills/code-review/**",
       "!skills/code-review/references",
       "!skills/code-review/evals",
@@ -37,7 +39,8 @@
       "!packages/cli/src/sdk-types.json",
       "!packages/sdk/src/migrations",
       "!packages/server/src/generated",
-      "!!.worktrees"
+      "!!.worktrees",
+      "!!.claude/worktrees"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

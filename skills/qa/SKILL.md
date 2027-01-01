@@ -263,6 +263,17 @@ deletes. **Name every scenario `NN_SLUG` before capturing anything**, and every 
 as that section's naming rules say. A frame is `NN_SLUG__SS_STEP.png`; Step 6 groups a recording's frames on that
 `__`, so the slug carries single underscores only.
 
+## Progress
+
+In a run, report at these moments of this stage. The orchestrate skill says how, and names the moments every step
+reports.
+
+- **The app is up** (Step 1), or why it is not.
+- **Each flow passes or fails**: its name and the result. For flows one test run walks together, report them
+  once its results are in.
+- **Each bug is found**: what goes wrong, in a few words.
+- **The e2e tests start** (Step 1b or Step 5), **and their result**: how many passed and failed.
+
 ## Step 0 — Read the Saved Round, Then the Run Log
 
 Each round is a fresh agent. Two files in the run folder carry what the agent before it left: the **saved

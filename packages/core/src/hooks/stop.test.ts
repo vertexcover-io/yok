@@ -838,6 +838,11 @@ describe("runStopHook", () => {
           kind: "command" as const,
           command: "yok orchestrate progress plan 'Still going' --run feat-x 2>&1 || true",
         },
+        {
+          kind: "command" as const,
+          command:
+            'yok orchestrate progress plan "Plan written" --file artifacts/plan.md --link "PR #7=https://github.com/a/b/pull/7" --run feat-x',
+        },
       ],
     },
   ])(

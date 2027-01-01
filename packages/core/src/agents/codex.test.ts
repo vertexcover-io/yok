@@ -45,7 +45,7 @@ describe("codexArgs", () => {
     for (const override of overrides) expect(override).toContain("--agent");
     expect(overrides.join("\n")).toContain("'codex'");
     expect(overrides[0]).toBe(
-      `hooks.SessionStart=[{hooks = [{type = "command", command = "'/b' '/o.ts' 'hook' 'session-start' '--agent' 'codex' '--handler' 'link-session'", timeout = 30}]}]`,
+      `hooks.SessionStart=[{hooks = [{type = "command", command = "'/b' '/o.ts' 'hook' 'session-start' '--agent' 'codex' '--handler' 'link-session'", timeout = 30}, {type = "command", command = "'/b' '/o.ts' 'hook' 'session-start' '--agent' 'codex' '--handler' 'remind-progress'", timeout = 30}]}]`,
     );
     expect(overrides[2]).toContain(`matcher = "Bash|shell|exec_command|local_shell|apply_patch"`);
     expect(overrides[2]).toContain("'record-guard'");

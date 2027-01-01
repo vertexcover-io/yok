@@ -64,11 +64,19 @@ Below that are its tabs:
 | Tab | What it shows |
 |---|---|
 | **Overview** | the step the run is on, how long ago the agent last did something, the step that ended last, and what the run changed in each repository, which leaves out what a pull request held before the run. Press a repository to see its code. Once the run is over, it shows what came of it, or why it stopped. Below are its prompt, its branch and [worktree](./what-a-run-can-touch.md), who started it and what it cost. Press the button beside the branch or the worktree to copy it. A worktree that was deleted is crossed out. |
-| **Activity** | the run's story, live. Each step is a box with its time and summary, and a loop has one for each round. Press a box to see what happened in it: what the agent said of its progress, questions and answers, comments, model changes, usage limits, and work yok sent back. The steps still to come stand at the end. |
+| **Activity** | the run's story, live. Each step is a box with its time and summary, and a loop has one for each round. Press a box to see what happened in it: what the agent said of its progress, questions and answers, comments, model changes, usage limits, and work yok sent back. The steps still to come stand at the end. [See below](#read-the-activity). |
 | **Terminal** | the agent's own screen, while its session is open |
 | **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md). One shows as a **Draft** while its step still writes it. The main ones are on top; **Internal files** holds the rest, by step. **1 open** marks a file with a comment that waits for an answer. |
 | **Sessions** | everything the agent said and did, each agent in a colour of its own, and what each session cost. A subagent's report stands where it came back. Tick **Tool calls and system lines** to see those too, or search for a word in all of it. **Shorten all** leaves the first lines of each message. |
 | **Code** | the code. [See below](#watch-the-code). |
+
+### Read the activity
+
+- **Now** stands on top while the agent's session is open: the last thing the agent said and, for Claude, the command it runs, when the agent described it. It is read from the agent's log as it happens and is not kept, so it goes when the run ends or waits for its merge.
+- **A closed box** of a step at work shows the last progress the agent reported, and how long ago.
+- **The colours:** green is a start or an end, red is something that failed, was cut off or is stuck, and everything else has the colour of the text. A review that asked for changes ended, so it is green.
+- **Amber** means the run needs you: "Waiting for your answer" or "Waiting for your approval", and for how long. It goes once you act. A comment on a document that waits for approval counts too: the amber comes back when the agent has dealt with it and still needs your approval.
+- **Show more** opens the rest of a long comment or reply.
 
 ### Answer the agent's question
 

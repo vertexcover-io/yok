@@ -72,6 +72,7 @@ export {
   NodeIteratedEvent,
   NodeStartedEvent,
   nodePath,
+  type ProgressAttachments,
   type PullRequestItem,
   type PullRequestUpdate,
   PullRequestUpdateSchema,
@@ -136,6 +137,7 @@ export { belongsTo } from "./runs.ts";
 export type {
   ISessionStore,
   SessionDetail,
+  SessionLatest,
   SessionLog,
   SessionMatch,
   SessionRowsInput,

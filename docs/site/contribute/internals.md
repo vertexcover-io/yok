@@ -93,6 +93,7 @@ A point in the agent's own session where it calls out and waits for an answer. Y
 | Hook | Handler | What it does |
 |---|---|---|
 | SessionStart | `link-session` | records the session id on the run |
+| SessionStart | `remind-progress` | after a compaction, tells the agent again when to report progress |
 | Stop | `continue-workflow` | sends the agent back when it ends a turn with work owed, unless the open node waits for approval; closes the terminal when the run has finished or waits on a trigger |
 | StopFailure | `resume-after-limit`, `record-agent-error` | on a usage limit, or an API error that may pass (`server_error`, `unknown`), pauses and resumes the run; otherwise records the error |
 | PreToolUse | `record-guard`, `record-resumed`, `bash-antipatterns`, `question-notice` | refuses writes to the run's records, records `agent.resumed` for the main agent's Bash call or file edit on a run blocked on anything but an approval or a trigger, flags risky shell, records a question being asked |
