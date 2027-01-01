@@ -12,7 +12,6 @@ import {
   loadConfigFile,
   type Notifier,
   resolveTiers,
-  type Samskara,
 } from "./config.ts";
 
 const exampleYaml = `version: 2
@@ -450,37 +449,23 @@ subscribers:
     expect(subscribers).toEqual({ "workflow.started": [entry] });
   });
 
-  test.each([
-    ["SC202", "notifier", "notifier", "workflow.started"],
-    ["SC402", "samskara", "samskara upload", "workflow.node.completed"],
-  ])(
-    "%s: a project subscriber named %s is refused as the built-in %s's name",
-    (_sc, name, builtIn, event) => {
-      const subscribers = { [event]: [{ name, command: "true" }] };
+  test("SC202: a project subscriber named notifier is refused as the built-in notifier's name", () => {
+    const subscribers = { "workflow.started": [{ name: "notifier", command: "true" }] };
 
-      expect(errorOf({ version: 2, subscribers })).toContain(
-        `"${name}" is the built-in ${builtIn}'s name`,
-      );
-    },
-  );
+    expect(errorOf({ version: 2, subscribers })).toContain(
+      `"notifier" is the built-in notifier's name`,
+    );
+  });
 });
 
-describe("notifier and samskara", () => {
-  test.each<
-    [string, "notifier" | "samskara", string, object | undefined, Notifier | Samskara | undefined]
-  >([
-    ["SC201", "notifier", "an empty block", {}, { enabled: true, type: "slack" }],
-    ["SC201", "notifier", "enabled: false", { enabled: false }, { enabled: false, type: "slack" }],
-    ["SC201", "notifier", "no block", undefined, undefined],
-    ["SC401", "samskara", "an empty block", {}, { enabled: true }],
-    ["SC401", "samskara", "enabled: false", { enabled: false }, { enabled: false }],
-    ["SC401", "samskara", "no block", undefined, undefined],
-  ])(
-    "%s: %s with %s loads as the block it turns on or off",
-    (_sc, field, _label, block, expected) => {
-      expect(ConfigSchema.parse({ version: 2, [field]: block })[field]).toEqual(expected);
-    },
-  );
+describe("notifier", () => {
+  test.each<[string, object | undefined, Notifier | undefined]>([
+    ["an empty block", {}, { enabled: true, type: "slack" }],
+    ["enabled: false", { enabled: false }, { enabled: false, type: "slack" }],
+    ["no block", undefined, undefined],
+  ])("SC201: %s loads as the block it turns on or off", (_label, notifier, expected) => {
+    expect(ConfigSchema.parse({ version: 2, notifier }).notifier).toEqual(expected);
+  });
 });
 
 describe("loadConfig", () => {

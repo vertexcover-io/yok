@@ -371,8 +371,8 @@ type ThreadRead = Readonly<{
 const keyOf = (pointer: { readonly turnId: string; readonly itemId: string }): string =>
   JSON.stringify([pointer.turnId, pointer.itemId]);
 
-// The items after the cursor's end, and those it left pending that have now finished. Ported from
-// Samskara's buildTrack; storage skips an item already stored, so reading one twice is harmless.
+// The items after the cursor's end, and those it left pending that have now finished.
+// Storage skips an item already stored, so reading one twice is harmless.
 const threadRecords = (
   history: CodexHistory,
   sessionId: string,

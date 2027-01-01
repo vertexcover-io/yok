@@ -26,8 +26,6 @@ read all of them right, in 4 to 8 seconds, in the background.
 - 33 of 34 passed after fixes found by the run. The remaining one was a false positive the skill
   proposed (a one-off sandbox setup issue) that the user rejected; the rejection and its reason were
   logged, which is the signal this logging exists for.
-- 24 of 24 runs that logged an event reached Samskara: row stored, fields matching the JSONL,
-  linked to the session's project, and the evidence messages covering the exchange.
 - Occurrence was not exercised in the final run: in both runs the agent read the existing learning
   and did not repeat the mistake. It passed in earlier rounds.
 
@@ -68,10 +66,6 @@ run-two-passes and viewer-comment.
   a new correction is not exercised yet.
 - viewer-comment: the correction arrived as the viewer's `[review]` message on the plan, and the
   stage logged it with that message as the evidence.
-- Samskara (`samskara-check.mjs`) on viewer-comment, run-two-passes (logged through
-  `yok orchestrate skill run`) and shared-list-edited (logged with `node`, outside a run): 3 of 3
-  stored, fields matching the JSONL, linked to the session's project, and the evidence messages
-  covering the exchange.
 
 The first round of this run exposed two defects, both fixed before the numbers above: SKILL.md
 told the agent to run the scripts from the skill's folder, so events went to the plugin's repo; and
@@ -121,8 +115,8 @@ own) and passed on the second.
 
 ## Not measured yet
 
-- Real sessions. These are scripted users in one dummy repo; the Learn events page in Samskara
-  shows the real accept and reject rates once people use it.
+- Real sessions. These are scripted users in one dummy repo, so the real
+  accept and reject rates are not known.
 - A real `yok run`: the stage starting after the plan is approved, a comment sent from the viewer
   through the server, and the run moving on to implement after the stage's `done`.
 - Codex sessions, whose transcripts the candidates script does not read.
