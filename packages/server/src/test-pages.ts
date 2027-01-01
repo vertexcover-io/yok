@@ -77,6 +77,32 @@ export const homePage = {
   },
 };
 
+// How bright a picture is, from 0 for black to 255 for white: in its middle, and at its darkest and
+// lightest points.
+export const readTones = (
+  picture: Buffer,
+): Promise<{ middle: number; darkest: number; lightest: number }> =>
+  page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const drawn = canvas.getContext("2d");
+    if (drawn === null) throw new Error("the browser gave no canvas to read the picture on");
+    drawn.drawImage(image, 0, 0);
+    const [middle = 0] = drawn.getImageData(image.width / 2, image.height / 2, 1, 1).data;
+    const reds = drawn
+      .getImageData(0, 0, image.width, image.height)
+      .data.filter((_, at) => at % 4 === 0);
+    return {
+      middle,
+      darkest: reds.reduce((a, b) => Math.min(a, b), 255),
+      lightest: reds.reduce((a, b) => Math.max(a, b), 0),
+    };
+  }, picture.toString("base64"));
+
 // Light and dark, the same on every page. An action takes the tab it happens in.
 export const colours = {
   // the menu's button, by the mode a press of it gives
@@ -89,19 +115,8 @@ export const colours = {
     }),
   // the colour a person sees low in the frame, under the words of a short file
   seenInFrame: async (): Promise<string> => {
-    const png = (await page.locator("#htmlFrame").screenshot()).toString("base64");
-    return page.evaluate(async (data) => {
-      const image = new Image();
-      image.src = `data:image/png;base64,${data}`;
-      await image.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = image.width;
-      canvas.height = image.height;
-      const drawn = canvas.getContext("2d");
-      drawn?.drawImage(image, 0, 0);
-      const [red = 0] = drawn?.getImageData(image.width / 2, image.height / 2, 1, 1).data ?? [];
-      return red > 127 ? "light" : "dark";
-    }, png);
+    const { middle } = await readTones(await page.locator("#htmlFrame").screenshot());
+    return middle > 127 ? "light" : "dark";
   },
   // the same for the file open in a frame on Artifacts
   inFrame: (): Promise<string> =>

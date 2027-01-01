@@ -47,6 +47,7 @@ import {
   until,
   waitFor,
 } from "./test-browser.ts";
+import { colours, readTones } from "./test-pages.ts";
 import { viewerRoutes } from "./viewer.ts";
 
 openBrowser();
@@ -86,6 +87,15 @@ describe("terminal tab in a browser", () => {
     await until(`${screen}.includes("pane-ready") && ${stateHidden}`, 20_000);
     await waitFor(() => clientCount(session) === 1);
   };
+
+  // Draws OUTPUT in the terminal as if tmux had sent it. What tmux itself sends from then on is
+  // dropped, so it cannot draw over it.
+  const drawAsTmux = (output: string): Promise<unknown> =>
+    evaluate(`new Promise((done) => {
+      const t = window.yokTerminal;
+      t.write = () => {};
+      Object.getPrototypeOf(t).write.call(t, ${JSON.stringify(output)}, () => done(true));
+    })`);
 
   // A live pane SESSION that prints pane-ready, and run ID named NAME whose terminal it is.
   const startSession = async (session: string, id: string, name: string): Promise<void> => {
@@ -380,6 +390,157 @@ describe("terminal tab in a browser", () => {
     const narrow = await sameWidth();
 
     expect(narrow).toBeLessThan(wide);
+  }, 60000);
+
+  test("on a light page the terminal is light and white text in it still reads; Dark mode turns the open terminal dark without attaching again, and so does the computer's setting", async () => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await openTerminal();
+    tmux(
+      "send-keys",
+      "-t",
+      `=${pane}:`,
+      "printf '\\e[38;2;255;255;255mwhite-%s\\e[0m\\n' words",
+      "Enter",
+    );
+    await until(`${screen}.split("\\n").includes("white-words")`, 10_000);
+    const client = tmux("list-clients", "-t", `=${pane}:`, "-F", "#{client_pid}").stdout;
+    // the padding around the cells, empty cells, and the words
+    const looks = async (): Promise<string> => {
+      const areas = (await evaluate(`(() => {
+        const host = document.querySelector('#termHost').getBoundingClientRect();
+        const cells = document.querySelector('#termHost .xterm-screen').getBoundingClientRect();
+        const width = cells.width / window.yokTerminal.cols;
+        const height = cells.height / window.yokTerminal.rows;
+        const y = cells.y + ${screen}.split("\\n").indexOf("white-words") * height;
+        return [
+          { x: host.x + 2, y: host.y + 2, width: 8, height: 8 },
+          { x: cells.x + 20 * width, y, width: 5 * width, height },
+          { x: cells.x, y, width: 11 * width, height },
+        ];
+      })()`)) as ReadonlyArray<{ x: number; y: number; width: number; height: number }>;
+      const [edge, empty, words] = await Promise.all(
+        areas.map(async (clip) => readTones(await page.screenshot({ clip }))),
+      );
+      if (!edge || !empty || !words) throw new Error("the terminal is not drawn");
+      const mode = (tone: number): string => (tone > 127 ? "light" : "dark");
+      const reads = words.lightest - words.darkest > 100;
+      return `${mode(edge.middle)} edge, ${mode(empty.middle)} cells, words ${reads ? "read" : "lost"}`;
+    };
+    const LIGHT = "light edge, light cells, words read";
+    const DARK = "dark edge, dark cells, words read";
+
+    await becomes(looks, LIGHT);
+    await colours.button("Dark").click();
+    await becomes(looks, DARK);
+    await colours.button("Light").click();
+    await becomes(looks, LIGHT);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await becomes(looks, DARK);
+
+    expect(tmux("list-clients", "-t", `=${pane}:`, "-F", "#{client_pid}").stdout).toBe(client);
+  }, 60000);
+
+  // xterm.js corrects the contrast of words but not of drawn lines and blocks.
+  test("on a light page, blocks in ANSI white and bright white show, and black words on those colours read", async () => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await openTerminal();
+    const shows = async (row: number): Promise<boolean> => {
+      const clip = (await evaluate(`(() => {
+        const cells = document.querySelector('#termHost .xterm-screen').getBoundingClientRect();
+        const width = cells.width / window.yokTerminal.cols;
+        const height = cells.height / window.yokTerminal.rows;
+        return { x: cells.x, y: cells.y + ${row} * height + 2, width: 8 * width, height: height - 4 };
+      })()`)) as { x: number; y: number; width: number; height: number };
+      const { darkest, lightest } = await readTones(await page.screenshot({ clip }));
+      return lightest - darkest > 100;
+    };
+
+    const rows = [
+      "\x1b[37m████\x1b[0m",
+      "\x1b[97m████\x1b[0m",
+      "\x1b[30;47mHHHHHHHH\x1b[0m",
+      "\x1b[30;107mHHHHHHHH\x1b[0m",
+    ];
+    await drawAsTmux(`\x1b[2J\x1b[H${rows.join("\r\n")}`);
+
+    const looks = async (): Promise<Record<string, boolean>> => ({
+      whiteBlocks: await shows(0),
+      brightWhiteBlocks: await shows(1),
+      wordsOnWhite: await shows(2),
+      wordsOnBrightWhite: await shows(3),
+    });
+    await becomes(looks, {
+      whiteBlocks: true,
+      brightWhiteBlocks: true,
+      wordsOnWhite: true,
+      wordsOnBrightWhite: true,
+    });
+  }, 60000);
+
+  test.each(["light", "dark"] as const)(
+    "without WebGL, the letter under a block cursor reads on a %s page",
+    async (colorScheme) => {
+      await page.emulateMedia({ colorScheme });
+      await page.goto(url);
+      await evaluate(`(() => {
+        const get = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+          return kind === "webgl2" ? null : get.call(this, kind, ...rest);
+        };
+        return true;
+      })()`);
+      await until("!document.querySelector('#tabTerminal').hidden", 10_000);
+      await page.click("#tabTerminal");
+      await until(`${screen}.includes("pane-ready") && ${stateHidden}`, 20_000);
+
+      // a block cursor that does not blink, moved back onto the letter
+      await drawAsTmux("\x1b[2 q\x1b[2J\x1b[HH\b");
+      const cursor = page.locator("#termHost .xterm-cursor-block:not(.xterm-cursor-blink)");
+      await expectPage(cursor).toHaveText("H");
+
+      const box = await cursor.boundingBox();
+      if (box === null) throw new Error("the cursor is not drawn");
+      // inside its edges, which share pixels with the page around it
+      const clip = { x: box.x + 1, y: box.y + 1, width: box.width - 2, height: box.height - 2 };
+      const { darkest, lightest } = await readTones(await page.screenshot({ clip }));
+      expect(lightest - darkest).toBeGreaterThan(100);
+    },
+    60000,
+  );
+
+  // The notices are kept back: a tmux too old for them would type them into the shared pane.
+  test("a change of the page's mode is told to tmux once tmux asks for it, and not after tmux stops asking", async () => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await openTerminal();
+    await evaluate(`(() => {
+      window.notices = [];
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        const { type, data: keys } = JSON.parse(data);
+        if (type === "input" && keys.startsWith("\\x1b[?997;")) return void window.notices.push(keys.slice(1));
+        return send.call(this, data);
+      };
+      return true;
+    })()`);
+    const switchBothWays = async (): Promise<void> => {
+      await colours.button("Dark").click();
+      await colours.button("Light").click();
+      await colours.button("Dark").waitFor();
+    };
+
+    const notices = (): Promise<unknown> => evaluate("window.notices");
+
+    await drawAsTmux("\x1b[?2031l");
+    await switchBothWays();
+    await becomes(notices, []);
+
+    await drawAsTmux("\x1b[?2031h");
+    await switchBothWays();
+    await becomes(notices, ["[?997;1n", "[?997;2n"]);
+
+    await drawAsTmux("\x1b[?2031l");
+    await switchBothWays();
+    await becomes(notices, ["[?997;1n", "[?997;2n"]);
   }, 60000);
 
   test("SC16: Ctrl-\\ detaches to a Reattach button, and Reattach comes back", async () => {
