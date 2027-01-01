@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
   type Finding,
   NonEmptyStringSchema,
@@ -43,6 +44,26 @@ const findQaFault = (page: string, qa: boolean): Finding[] => {
   return [{ message }];
 };
 
+const findOpenFault = (page: string): Finding[] => {
+  if (!/^## Open questions[ \t]*$/m.test(page)) return [];
+  const message =
+    "design.md still has an Open questions section; close each question before finishing";
+  return [{ message }];
+};
+
+// A mockup made for this spec sits beside it, and the stages after this one find its frames through the index.
+const findIndexFault = async (
+  path: string,
+  artifacts: VerifierInput["artifacts"],
+): Promise<Finding[]> => {
+  const hasMockup = await access(join(dirname(path), "design", "mockup.html")).then(
+    () => true,
+    () => false,
+  );
+  if (!hasMockup || artifacts.some((artifact) => artifact.type === "design-refs")) return [];
+  return [{ message: "a mockup was made; pass its index with --artifact, type design-refs" }];
+};
+
 const refuse = (finding: Finding): VerifierResult => ({ pass: false, findings: [finding] });
 
 // The page a later step builds from is the one the user approved, and qa says what its QA line says.
@@ -57,6 +78,11 @@ export const checkApprovedPage = async (input: VerifierInput): Promise<VerifierR
   }
   const page = await readFile(path, "utf8").catch(() => undefined);
   if (page === undefined) return refuse({ message: "the design artifact cannot be read", path });
-  const findings = [...findStatusFault(page), ...findQaFault(page, output.data.qa)];
+  const findings = [
+    ...findStatusFault(page),
+    ...findOpenFault(page),
+    ...findQaFault(page, output.data.qa),
+    ...(await findIndexFault(path, input.artifacts)),
+  ];
   return { pass: findings.length === 0, findings };
 };

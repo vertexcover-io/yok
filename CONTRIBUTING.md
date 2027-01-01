@@ -55,9 +55,9 @@ Use `yok-dev` on this repo to build changes to yok. Run it from the root of your
 yok-dev run task --prompt "Describe the change, or paste a Linear ticket URL"
 ```
 
-- **`task`** runs the full pipeline: design, plan, implement, review, QA with proof, commit and PR. Use it for features and anything that needs thought first.
-- **`quick`** skips baseline, design and planning, and runs QA only with `--input qa=true`. Use it for small, well-understood changes such as a bug fix with a clear cause or a docs edit.
-- **`co-design`** talks a rough idea into a design you approve, then builds it with `quick`, with QA when the design asks for it.
+- **`task`** runs the full pipeline: mockup when a screen changes, design, plan, implement, review, QA with proof, commit and PR. Use it for features and anything that needs thought first.
+- **`quick`** skips baseline, design and planning, mocks up a changed screen unless you pass `--input mockup=false`, and runs QA only with `--input qa=true`. Use it for small, well-understood changes such as a bug fix with a clear cause or a docs edit.
+- **`co-design`** talks a rough idea into a spec you approve, with a mockup when a screen changes, then builds it with `quick`, with QA when the design asks for it.
 - **`regression`** writes regression tests for a flow that already works: you pick the factors, approve the scenarios, and get a PR with the tests.
 
 ```bash

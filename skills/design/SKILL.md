@@ -1,11 +1,13 @@
 ---
 name: design
 description: >
-  Understand what to build before anyone plans how. Reads the code, grills the user on the forks
+  Take a problem that is already understood and work out how to build it, before anyone plans
+  the steps. Reads the code, grills the user on the forks
   that change the shape of the build, weighs approaches, and writes a one-page design.md the user
   approves in a minute: problem, approach, non-goals, the few decisions and risks that matter,
   and how the build is judged done. Runs as the pipeline's design stage; also use it
-  for "design this", "grill me on this", "help me think this through".
+  for "design this" or "grill me on this". When the problem itself is still rough, the co-design
+  skill comes first.
 summary: |-
   Give the problem as the user has it, then the solution that was chosen. Add a line for a
   decision the person made or left open. Leave out file and function names.

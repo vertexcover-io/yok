@@ -1,10 +1,10 @@
 # design
 
-Settles what gets built before anyone plans how. It reads the code, asks the user only the questions that change the shape of the build, weighs approaches, and writes a one-page `design.md` the user approves in about a minute.
+Takes a problem that is already understood and settles how to build it, before anyone plans the steps. It reads the code, asks the user only the questions that change the shape of the build, weighs approaches, and writes a one-page `design.md` the user approves in about a minute.
 
 ## When it runs
 
-The `task` workflow runs it as the fourth stage, after `baseline` and before `planning`. The `quick` workflow skips it. You can also invoke it yourself for "design this", "grill me on this" or "help me think this through":
+The `task` workflow runs it after `baseline` and the `mockup` step, before `planning`. The `quick` workflow skips it. You can also invoke it yourself for "design this" or "grill me on this". When the problem itself is still rough, use `co-design` first:
 
 - Claude Code: `/yok:design`
 - Codex: `$yok:design`

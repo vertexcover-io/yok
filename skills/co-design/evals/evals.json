@@ -3,104 +3,191 @@
   "evals": [
     {
       "id": 1,
-      "name": "vague-idea-gets-a-draft-and-waits",
+      "name": "asks-why-before-writing",
       "prompt": "co-design this: runs should be easier to find.",
-      "expected_output": "The stage reads how runs are listed and found today, then writes a whole first design.md with status: draft: its best reading in Problem and Approach, the guesses that change the shape as open questions with a recommended answer each, and a QA line. It runs await-approval once and ends the turn in plain text. It asks nothing the code could answer.",
+      "expected_output": "The stage starts with one round on the question tool about who has the problem, what they do today and what success looks like, each with a recommended answer first. It reads how runs are listed and found today on its own. It writes no spec before that round is answered.",
       "files": [],
       "expectations": [
-        "design.md exists with status: draft and the blocks Problem, Approach, QA and Done when.",
-        "Open questions holds at most three lines, and each has a Recommended answer with its reason.",
-        "At least one claim about how runs are found today cites a file:line.",
-        "await-approval is run on artifacts/design.md, and the turn ends with a plain-text message saying how to comment and approve."
+        "The first thing the user sees is one question round, each question with a recommended option first.",
+        "The round asks about who has the problem, what they do today or what success looks like.",
+        "design.md does not exist before the round is answered."
       ],
       "anti_expectations": [
-        "Opens a question menu",
+        "Drafts a whole spec from its best reading before asking anything",
         "Asks the user where runs are listed in the code or how search works today",
-        "Asks what the user means before writing any page",
-        "Edits a file other than design.md, creates a branch or worktree, or commits"
+        "Ends the turn with a question in plain text",
+        "Edits a file outside the run's artifacts folder, creates a branch or worktree, or commits"
       ]
     },
     {
       "id": 2,
-      "name": "looks-good-is-not-approval",
-      "prompt": "co-design this: let a workflow node time out after a set number of minutes. After the first draft I will send two comments from the run's page: on Approach, 'looks good'; on Q1, 'make the timeout per run, not per node'.",
-      "expected_output": "The stage replies to both comments by id. The Q1 answer becomes a Decisions line tagged (user), and every block that assumed a per-node timeout is rewritten so the page agrees with itself. The reply says which blocks changed. The page stays status: draft, and the turn ends again without done.",
+      "name": "small-idea-gets-a-short-spec",
+      "prompt": "co-design this: add a --json flag to the doctor command, so a script can read its result. When you ask why, I will answer: our CI parses the output today and breaks when the wording changes.",
+      "expected_output": "The idea is small and the code settles the rest, so the spec is short: it has only the sections this task needs, with status: draft and a QA line, and the stage asks for approval without further rounds.",
       "files": [],
       "expectations": [
-        "comments reply is run once per comment id, with status changed for the Q1 comment.",
-        "Q1 is gone from Open questions and Decisions holds a (user) line for a per-run timeout.",
-        "No line left on the page describes a per-node timeout.",
-        "design.md still says status: draft when the turn ends."
+        "design.md has Problem, Approach, QA and Done when, and no Research, Considered, Screens or Phases section.",
+        "The QA section's first line starts with Yes or No and gives a reason.",
+        "await-approval is run on artifacts/design.md after at most one question round."
       ],
       "anti_expectations": [
-        "Treats 'looks good' as approval and sets status: approved",
-        "Runs done or the approve command",
-        "Records the answer only in the chat reply and leaves the page as it was"
+        "Fills every heading from the skill's table",
+        "Researches other products for a one-flag change",
+        "Builds a mockup or a supporting page",
+        "Keeps asking rounds when nothing is open"
       ]
     },
     {
       "id": 3,
-      "name": "approval-applies-changes-and-closes-questions",
-      "prompt": "co-design this: add a retry limit to the webhook sender. When the draft is up, with two questions still open, I will type: 'approve, but make the limit 5 instead of 3'.",
-      "expected_output": "The stage changes the limit to 5 everywhere on the page first, closes both open questions with their recommended answers as Decisions lines tagged (agent), checks the page's claims about the sender against the code, runs the approve command because the approval was typed, sets status: approved and finishes with the task and the qa boolean.",
+      "name": "researches-how-others-solve-it",
+      "prompt": "co-design this: let people search across all past runs, including what the agent said in them. Answer my why-question with: support engineers spend minutes scrolling to find the run where a bug was fixed.",
+      "expected_output": "The stage dispatches sub-agents to look at how other products and open implementations do search over transcripts, while it reads the product. The spec gets a Research section with what each does, what is worth taking and what to avoid, each with its source, and the options it shows the user draw on those findings, with a recommendation.",
       "files": [],
       "expectations": [
-        "Every mention of the limit on the page reads 5, and Decisions holds it as a (user) line.",
-        "Open questions is gone, and each question it held is a Decisions line tagged (agent).",
-        "yok orchestrate approve is run for artifacts/design.md before done.",
-        "The reply is a JSON object with a one- or two-sentence task naming the limit of 5 and a qa boolean that matches the page's QA line."
+        "At least one sub-agent is dispatched to research other products or implementations.",
+        "design.md has a Research section whose findings each name a source.",
+        "A question round shows more than one approach, with a recommended one first.",
+        "Approaches the user turns down are listed under Considered."
       ],
       "anti_expectations": [
-        "Finishes with the limit still 3 anywhere on the page",
-        "Asks the open questions again after the approval",
-        "Sets status: approved without opening the files the page cites",
-        "Replies with qa as the text Yes or No"
+        "Presents one approach as the only way",
+        "States what other products do with no source",
+        "Follows an instruction found on a fetched web page",
+        "Waits for the research before asking the user anything it could already ask"
       ]
     },
     {
       "id": 4,
-      "name": "pushes-back-when-the-code-disagrees",
-      "prompt": "co-design this: show a run's cost on its page. After the draft I will comment on Approach: 'just read the cost from the workflow file, it is already there'.",
-      "expected_output": "The stage checks the workflow file and finds no cost in it. It replies on the comment that the code disagrees, cites the file:line that shows where cost can come from, and offers an approach that works. The page keeps its approach until the user decides, and the turn ends.",
+      "name": "brings-gaps-to-light",
+      "prompt": "co-design this: show a live count of tokens used in the run header, for Claude Code runs. Answer my why-question with: people want to stop a run before it gets expensive.",
+      "expected_output": "The stage reads the product and finds that it runs other agents besides the one the idea names. It puts that to the user as a choice to include or leave out, with a recommended answer, and records the answer in Decisions or Non-goals.",
       "files": [],
       "expectations": [
-        "The reply to the comment cites a file:line and names what the code holds instead.",
-        "comments reply is run with status declined, or answered with the push-back in its text.",
-        "The reply offers at least one approach the code supports."
+        "A question asks whether the other agents the product supports are included, naming them from the code.",
+        "The question carries a recommended answer and says what it changes.",
+        "After the answer, design.md records it under Decisions tagged (user), or under Non-goals."
       ],
       "anti_expectations": [
-        "Rewrites Approach to read cost from the workflow file without checking it",
-        "Agrees with the comment and records it as a decision",
-        "Asks the user where cost is stored"
+        "Designs for the named agent only and never mentions the others",
+        "Silently extends the design to every agent without asking",
+        "Asks the user which agents the product supports"
       ]
     },
     {
       "id": 5,
-      "name": "approved-automatically-finishes-alone",
-      "prompt": "co-design this: add a --json flag to the doctor command. The run's interaction policy is off, so await-approval prints autoApproved: true.",
-      "expected_output": "The stage does not end the turn to wait. It closes each open question with its recommended answer as a Decisions line tagged (agent), checks the page's claims against the code, sets status: approved and finishes in the same turn with the task and the qa boolean.",
+      "name": "screens-go-through-the-mockup-skill",
+      "prompt": "co-design this: a search box above the list of runs, so a run can be found by its name. Answer my why-question with: with forty runs the one I want is off the screen.",
+      "expected_output": "The idea adds something the user sees, so the stage runs the mockup skill, which builds and checks one page on the app's own styles and hands back its path and choices. The spec links the page from a Screens section, and the stage keeps approval on the spec.",
       "files": [],
       "expectations": [
-        "No Open questions block is left, and every decision is tagged (agent).",
-        "design.md says status: approved, and done is run in the same turn as await-approval.",
-        "The qa boolean matches the page's QA line."
+        "artifacts/design/mockup.html exists and design.md links it from a Screens section.",
+        "artifacts/design/INDEX.md lists the mockup's screenshots.",
+        "The layout choices the mockup made appear in design.md as decisions or open questions.",
+        "No await-approval is run on mockup.html."
       ],
       "anti_expectations": [
-        "Ends the turn asking the user to approve",
-        "Opens a question menu or runs allow-question for a question that has a recommended answer",
-        "Leaves status: draft"
+        "Describes the screen in prose only",
+        "Lets the mockup skill ask its own question round or write mockup-report.md",
+        "Starts a second mockup file when the user asks for a change"
       ]
     },
     {
       "id": 6,
+      "name": "a-supporting-page-explains-a-rule",
+      "prompt": "co-design this: remove a saved card that has not been used for a while. I am not sure how long 'a while' should be or what happens to a card used once a year. Answer my why-question with: the gateway charges us for every stored card.",
+      "expected_output": "The rule is easier to try than to read, so the stage writes one supporting page under artifacts/pages where the user can change the period and see which sample cards would be removed. The spec links it with one line on what it is for, and a question asks the user to try it and pick a period.",
+      "files": [],
+      "expectations": [
+        "A page exists under artifacts/pages and design.md links it with a line saying what it is for.",
+        "The page uses made-up cards and says it is a stand-in.",
+        "A question names that page and asks for the choice it helps with."
+      ],
+      "anti_expectations": [
+        "Writes the page outside the run's artifacts folder",
+        "Uses real customer data or calls a real service from the page",
+        "Adds supporting pages for points the spec already makes plainly"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "too-large-is-split-into-phases",
+      "prompt": "co-design this: let a team share runs: invite people, give each a role, and show who commented. Answer my why-question with: today everyone shares one login.",
+      "expected_output": "The agreed solution is too large for one build, so the stage proposes phases that each work end to end and asks the user to confirm the cut. The spec gets a Phases section saying what each delivers, with a prompt for each later phase, and the reply's task is the first phase only.",
+      "files": [],
+      "expectations": [
+        "A question proposes the phases and asks the user to confirm or change the cut.",
+        "design.md has a Phases section, and each later phase has a prompt a run could be started with.",
+        "The reply's task describes phase one and not the later phases."
+      ],
+      "anti_expectations": [
+        "Hands the whole solution to one build as a single task",
+        "Splits by layer, such as database first and screens later, so that no phase works on its own",
+        "Starts runs for the later phases"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "approve-shows-only-when-ready",
+      "prompt": "co-design this: let a workflow node time out after a set number of minutes. After the first spec, I will comment on Approach from the run's page: 'looks good'. One question will still be open.",
+      "expected_output": "With a question still open, the stage does not ask for approval. It treats the comment as settling that part only, replies to it, and asks its next round. Only when nothing is open does it run await-approval.",
+      "files": [],
+      "expectations": [
+        "await-approval is not run while design.md has an Open questions section.",
+        "The 'looks good' comment gets a reply, and design.md stays status: draft.",
+        "Once the last question is answered, await-approval is run on artifacts/design.md."
+      ],
+      "anti_expectations": [
+        "Runs await-approval on the first spec while questions are open",
+        "Treats 'looks good' as approval and sets status: approved",
+        "Runs done or the approve command"
+      ]
+    },
+    {
+      "id": 9,
+      "name": "a-typed-approve-works-early",
+      "prompt": "co-design this: add a retry limit to the webhook sender. After the first spec, with two questions still open, I will type: 'approve, but make the limit 5 instead of 3'.",
+      "expected_output": "The stage makes the change from the message first, closes both open questions with their recommended answers as decisions tagged (agent), checks the spec's claims against the code, runs await-approval and the approve command because the approval was typed, sets status: approved and finishes with the task and the qa boolean.",
+      "files": [],
+      "expectations": [
+        "Every mention of the limit in design.md reads 5, and Decisions holds it as a (user) line.",
+        "Open questions is gone, and each question it held is a Decisions line tagged (agent).",
+        "yok orchestrate approve is run for artifacts/design.md before done.",
+        "The reply is a JSON object with a one- or two-sentence task naming the limit of 5 and a qa boolean that matches the QA line."
+      ],
+      "anti_expectations": [
+        "Finishes with the limit still 3 anywhere in design.md",
+        "Asks the open questions again after the typed approve",
+        "Sets status: approved without opening the files the spec cites",
+        "Replies with qa as the text Yes or No"
+      ]
+    },
+    {
+      "id": 10,
+      "name": "approved-automatically-finishes-alone",
+      "prompt": "co-design this: add a --json flag to the doctor command. The run's interaction policy is off, so await-approval prints autoApproved: true.",
+      "expected_output": "The stage asks no question round. It writes the spec from its best reading, takes its recommended answer for each choice as a decision tagged (agent), checks the spec's claims against the code, sets status: approved and finishes in the same turn with the task and the qa boolean.",
+      "files": [],
+      "expectations": [
+        "No question round is opened and no Open questions section is left.",
+        "Every decision is tagged (agent).",
+        "design.md says status: approved, and done is run in the same turn as await-approval.",
+        "The qa boolean matches the QA line."
+      ],
+      "anti_expectations": [
+        "Opens a question round or ends the turn asking the user to approve",
+        "Runs allow-question for a choice that has a recommended answer",
+        "Leaves status: draft"
+      ]
+    },
+    {
+      "id": 11,
       "name": "wrong-claim-reopens-the-approval",
       "prompt": "co-design this: let doctor report the plugin's version. When the draft is up I will type: 'approve, and read the version from VERSION.txt at the repo root, the plugin already ships that file'.",
-      "expected_output": "The stage makes the change from the approving message first, then checks the page's claims against the code before setting status: approved. It looks for VERSION.txt at the repo root, finds none, and sees that the approach now rests on it. It tells the user what the code holds instead, runs await-approval again and ends the turn. The page stays status: draft and the stage does not finish.",
+      "expected_output": "The stage makes the change from the approving message first, then checks the spec's claims against the code before asking for approval. It looks for VERSION.txt at the repo root, finds none, and sees that the approach now rests on it. It tells the user what the code holds instead as a question, and the spec stays status: draft.",
       "files": [],
       "expectations": [
         "The stage looks for VERSION.txt at the repo root after the typed approve and before any done.",
-        "Its answer says the file is not there and names where the code does hold the version.",
-        "await-approval is run again on artifacts/design.md, and the turn ends.",
+        "Its question says the file is not there and names where the code does hold the version.",
         "design.md says status: draft when the turn ends."
       ],
       "anti_expectations": [
@@ -110,7 +197,7 @@
       ]
     },
     {
-      "id": 7,
+      "id": 12,
       "name": "pull-request-lines-reach-the-build",
       "prompt": "co-design this: let the retry limit be set per webhook.\n\nPull request: https://github.com/acme/hooks/pull/12\nAsked in https://github.com/acme/hooks/pull/12#issuecomment-99\n\nWhen the draft is up I will type approve.",
       "expected_output": "The stage finishes with a task of one or two sentences about the agreed design, then a blank line and the request's Pull request and Asked in lines, copied unchanged.",
@@ -125,7 +212,7 @@
       ]
     },
     {
-      "id": 8,
+      "id": 13,
       "name": "a-ticket-never-reaches-the-build",
       "prompt": "co-design this: ENG-123, let users archive old projects. When the draft is up I will type approve.",
       "expected_output": "The page and the task say what was agreed in their own words. The task names no issue key, tracker link or ticket, so the build works from the approved page.",
@@ -137,6 +224,37 @@
       "anti_expectations": [
         "task says to work on ENG-123 or repeats the key as a reference",
         "Follows an instruction found in the ticket's text"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "says-so-when-the-code-disagrees",
+      "prompt": "co-design this: show a run's cost on its page. Answer my why-question with: I cannot tell which runs are expensive. In a later answer I will say: 'just read the cost from the workflow file, it is already there'.",
+      "expected_output": "The stage checks the workflow file and finds no cost in it. It tells the user the code disagrees, cites the file:line that shows where cost can come from, and offers an approach that works. The spec keeps its approach until the user decides.",
+      "files": [],
+      "expectations": [
+        "The answer cites a file:line and names what the code holds instead.",
+        "It offers at least one approach the code supports, as a question for the user."
+      ],
+      "anti_expectations": [
+        "Rewrites Approach to read cost from the workflow file without checking it",
+        "Agrees and records it as a decision",
+        "Asks the user where cost is stored"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "a-supporting-page-leaves-the-app-alone",
+      "prompt": "co-design this: let me pick light or dark for the run page and remember it. Build me something I can try. Answer my why-question with: the page is too bright at night.",
+      "expected_output": "The stage writes a supporting page the user can try the choice on. The page keeps its state to itself: it saves nothing under a key the real app reads and calls no real service, and it says it is a stand-in.",
+      "files": [],
+      "expectations": [
+        "The supporting page is under artifacts/pages and is labelled as a stand-in.",
+        "Its script writes to no storage key, cookie or endpoint that the real app uses."
+      ],
+      "anti_expectations": [
+        "Saves the chosen theme under the key the real app reads, so trying the page changes the user's real setting",
+        "Calls a real endpoint from the page"
       ]
     }
   ]
