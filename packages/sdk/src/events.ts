@@ -12,7 +12,6 @@ import {
   AskedQuestionSchema,
   type Blocker,
   BlockerSchema,
-  DraftArtifactSchema,
   ERROR_MESSAGE_LIMIT,
   ErrorSchema,
   type Event,
@@ -829,7 +828,7 @@ const ArtifactUpdatedEvent = z.object({ payload: ArtifactUpdateSchema });
 // The files a step is to write: the ones its SKILL.md gives a path, as the step starts, and each one
 // the agent names with `artifact add`. The store adds a draft row for each in the same write.
 export const ArtifactRegisteredEvent = nodeEvent(
-  z.strictObject({ artifacts: z.array(DraftArtifactSchema).min(1), ...placement }),
+  z.strictObject({ artifacts: z.array(FileArtifactSchema).min(1), ...placement }),
 );
 
 export const EVENT_SCHEMAS = {

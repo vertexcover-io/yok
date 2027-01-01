@@ -21,17 +21,14 @@ export {
 export { PullRequestSettingsSchema, resolveTiers, uniqueNames } from "./config.ts";
 export {
   AgentModeSchema,
-  type DraftArtifact,
-  DraftFileSchema,
-  type FilesArtifact,
-  FilesArtifactSchema,
+  fromOlderArtifact,
   isGroupPattern,
   isRunLive,
+  listFilePaths,
   type PullRequestCommits,
   PullRequestCommitsSchema,
   PullRequestRepoSchema,
   pickTierModel,
-  SingleFileTypeSchema,
   type TriggerKind,
   TriggerKindSchema,
 } from "./contracts.ts";

@@ -174,7 +174,8 @@ const rowOf = (
   runId: "r-1",
   nodeRunId: null,
   type,
-  name: type,
+  name: null,
+  title: null,
   path,
   url: null,
   metadata: null,
@@ -226,15 +227,17 @@ describe("listArtifacts", () => {
     put(runDir, "artifacts/qa/report.html", "r");
     put(runDir, "artifacts/qa/a.mp4", "v");
     const events = startInOrder(["n-1", "plan", "planning"], ["n-2", "qa"]);
-    const group = (path: string, name: string, nodeRunId: string) =>
-      rowOf(path, "files", { name, nodeRunId, internal: true });
+    const group = (path: string, title: string, nodeRunId: string) =>
+      rowOf(path, "files", { title, nodeRunId, internal: true });
     const rows = [
       group("artifacts/qa/*", "Everything", "n-2"),
       rowOf("artifacts/qa/report.html", "proof-report", { nodeRunId: "n-2" }),
       group("artifacts/phases/*", "Phases", "n-1"),
     ];
     const files = await listArtifacts({ runDir, state: null, rows, events });
-    expect(files.map((f) => [f.path, f.stage, f.group, f.internal])).toEqual([
+    expect(
+      files.map((f) => [f.path, f.stage, f.group === null ? null : f.title, f.internal]),
+    ).toEqual([
       ["artifacts/phases/phase-1.md", "planning", "Phases", true],
       ["artifacts/phases/phase-2.md", "planning", "Phases", true],
       ["artifacts/phases/phase-10.md", "planning", "Phases", true],
@@ -261,9 +264,9 @@ describe("listArtifacts", () => {
       state: seedState(runDir, { review }),
       rows: [
         rowOf("artifacts/review.md", "review", { nodeRunId: "n-1", internal: true }),
-        rowOf("artifacts/notes/*", "files", { name: "Notes", nodeRunId: "n-1" }),
+        rowOf("artifacts/notes/*", "files", { title: "Notes", nodeRunId: "n-1" }),
         rowOf("artifacts/fix-1.json", "fix-result", { nodeRunId: "n-2" }),
-        rowOf("artifacts/logs/*", "files", { name: "Logs", nodeRunId: "n-2" }),
+        rowOf("artifacts/logs/*", "files", { title: "Logs", nodeRunId: "n-2" }),
         rowOf("artifacts/review.md", "review", { nodeRunId: "n-3" }),
       ],
       events: startInOrder(["n-1", "review"], ["n-2", "fix"], ["n-3", "review"]),
@@ -310,26 +313,38 @@ describe("listArtifacts", () => {
     ]);
   });
 
-  test("a file a step registered is listed as a draft with its stage once it is on disk, in its usual place, and so are the files of its group", async () => {
+  test("a file a step registered is listed as a draft with its title and stage once it is on disk, in its usual place, and so are the files of its groups, with the group's type and title", async () => {
     const runDir = tempDir("list-drafts");
-    for (const file of ["design.md", "log.txt", "shots/a.png", "plan.md"])
+    for (const file of ["design.md", "log.txt", "shots/a.png", "clips/a.mp4", "plan.md"])
       put(runDir, `artifacts/${file}`, "x");
     const events = startInOrder(["n-1", "design"], ["n-2", "planning"]);
     const draft = (path: string, type: string, extra: Partial<ArtifactRow> = {}) =>
-      rowOf(path, type, { name: null, nodeRunId: "n-2", status: "draft", ...extra });
+      rowOf(path, type, { nodeRunId: "n-2", status: "draft", ...extra });
     const rows = [
       rowOf("artifacts/design.md", "design", { nodeRunId: "n-1" }),
-      draft("artifacts/plan.md", "plan"),
+      draft("artifacts/plan.md", "plan", { title: "The plan" }),
       draft("artifacts/plan.html", "plan-page"),
       draft("artifacts/log.txt", "log", { internal: true }),
-      draft("artifacts/shots/*", "files", { name: "Shots" }),
+      draft("artifacts/shots/*", "qa-shots", { title: "Shots" }),
+      draft("artifacts/clips/*", "qa-clips"),
     ];
     const files = await listArtifacts({ runDir, state: null, rows, events });
-    expect(files.map((f) => [f.path, f.kind, f.group, f.stage, f.internal, f.status])).toEqual([
-      ["artifacts/design.md", "design", null, "design", false, "final"],
-      ["artifacts/plan.md", "plan", null, "planning", false, "draft"],
-      ["artifacts/log.txt", "log", null, "planning", true, "draft"],
-      ["artifacts/shots/a.png", null, "Shots", "planning", false, "draft"],
+    expect(
+      files.map((f) => [f.path, f.kind, f.title, f.group, f.stage, f.internal, f.status]),
+    ).toEqual([
+      ["artifacts/design.md", "design", null, null, "design", false, "final"],
+      ["artifacts/plan.md", "plan", "The plan", null, "planning", false, "draft"],
+      ["artifacts/log.txt", "log", null, null, "planning", true, "draft"],
+      [
+        "artifacts/shots/a.png",
+        "qa-shots",
+        "Shots",
+        "artifacts/shots/*",
+        "planning",
+        false,
+        "draft",
+      ],
+      ["artifacts/clips/a.mp4", "qa-clips", null, "artifacts/clips/*", "planning", false, "draft"],
     ]);
   });
 
@@ -351,7 +366,7 @@ describe("listArtifacts", () => {
       ].map(([path = "", type = ""]) =>
         rowOf(path, type, {
           nodeRunId: `n-${pass}`,
-          name: "Shots",
+          title: "Shots",
           status,
           createdAt: `2026-01-01T0${pass}:00:00.000Z`,
         }),
@@ -365,8 +380,8 @@ describe("listArtifacts", () => {
         f.status,
       ]);
     const shots = [
-      ["artifacts/shots/a.png", "review", "Shots", "final"],
-      ["artifacts/shots/b.png", "review", "Shots", "draft"],
+      ["artifacts/shots/a.png", "review", "artifacts/shots/*", "final"],
+      ["artifacts/shots/b.png", "review", "artifacts/shots/*", "draft"],
     ];
     expect(await list()).toEqual([["artifacts/review.md", "review", null, "final"], ...shots]);
 

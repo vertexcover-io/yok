@@ -28,8 +28,9 @@ produces:
     internal: true
   - artifact: plan-page
     path: plan.html
-  - files: phases/*
-    name: Phases
+  - artifact: phases
+    path: phases/*
+    title: Phases
     internal: true
 protocols: []
 scopes: []
@@ -447,8 +448,8 @@ Then ask for approval:
 ## Step 7 — Finish
 
 The stage has no output: the plan files are all it hands on. Finish it with
-`--artifact '{"type":"plan","name":"plan","path":"artifacts/plan.md"}'`,
-`--artifact '{"type":"plan-page","name":"plan-page","path":"artifacts/plan.html"}'` and an
+`--artifact '{"type":"plan","path":"artifacts/plan.md"}'`,
+`--artifact '{"type":"plan-page","path":"artifacts/plan.html"}'` and an
 empty output.
 
 ## Rationalizations

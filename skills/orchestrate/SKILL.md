@@ -101,9 +101,10 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
      A file the skill writes shows on the run's page before `done` once it is registered. yok
      registers the ones with a fixed name as the node starts. For one whose name is known only
      now, run `yok orchestrate artifact add NODE_RUN_ID --run NAME --type TYPE --path artifacts/FILE`
-     before you write it, or with `--name GROUP --files 'artifacts/FOLDER/*'` for a folder's
-     files; `--internal` keeps it under Internal files. It hands nothing over: `done` still needs
-     its `--artifact`. When the command fails, carry on with the work.
+     before you write it. `--path 'artifacts/FOLDER/*'` registers a folder's files as one group,
+     `--title TITLE` is what the page calls the file or group, and `--internal` keeps it under
+     Internal files. It hands nothing over: `done` still needs the file's `--artifact`. When the
+     command fails, carry on with the work.
 
      When the skill is done, run the reply's `done`
      command with `--output -`, `--summary`, and one `--artifact` for each artifact the skill
@@ -112,7 +113,7 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
 
      ```bash
      yok orchestrate done NODE_RUN_ID --run NAME --summary "Chose two buttons for the header." \
-       --artifact '{"type":"design","name":"design","path":"artifacts/design.md"}' \
+       --artifact '{"type":"design","path":"artifacts/design.md"}' \
        --output - <<'OUT'
      { "the": "skill's output" }
      OUT
@@ -129,10 +130,11 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
      uses. `done` refuses a summary over 10 lines or 700 characters. Pass it in double quotes, line
      breaks included, with no `"`, `$` or backtick inside.
      Each `--artifact` is one JSON object in single
-     quotes: a file the skill wrote, `{"type":"TYPE","name":"NAME","path":"artifacts/PATH"}`, or
+     quotes: a file the skill wrote, `{"type":"TYPE","path":"artifacts/PATH"}`, or
      a link, `{"type":"TYPE","name":"NAME","url":"https://…"}`. `type` says what it is, in
-     lowercase words joined by `-`; `name` says which one, and is the type again when there is
-     only one.
+     lowercase words joined by `-`. A file may have a `title`, which is what the page calls it; pass
+     each file once. A link's `name` says which one it is, and is the type again when there is only
+     one.
 
      If the skill could not finish, pass `--error -` instead, with the reason in the heredoc.
      Always pass the output in the quoted heredoc (`<<'OUT'`), never inside `'…'` on the command line:

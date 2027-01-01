@@ -174,8 +174,8 @@ this skill and the provider's reference list.
    paths: a design file by its `design/` path from step 7, every other file by its `ticket/`
    path. If the body itself holds a line of three backticks, fence the block with more backticks
    than any run in the body. Register the artifact by finishing the stage with
-   `--artifact '{"type":"ticket","name":"ticket","path":"artifacts/ticket/ticket.json"}'`.
+   `--artifact '{"type":"ticket","path":"artifacts/ticket/ticket.json"}'`.
    When step 7 printed an `index`, also register
-   `--artifact '{"type":"design-refs","name":"design-refs","path":"artifacts/design/INDEX.md"}'`
+   `--artifact '{"type":"design-refs","path":"artifacts/design/INDEX.md"}'`
    and list `INDEX.md` among the task's files. When step 9 wrote a spec, register it as the reference
    says and list `design/spec.yaml` too.

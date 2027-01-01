@@ -320,7 +320,7 @@ verdict stays `CHANGES_REQUESTED`. The run carries on.
 In a run, push as the Push section of `yok orchestrate skill ref implement.working-instructions`
 says: Step 1 may have made a WIP commit.
 
-In a run, finish the stage with `--artifact '{"type":"review","name":"review","path":"artifacts/review.md"}'` and this JSON as the
+In a run, finish the stage with `--artifact '{"type":"review","path":"artifacts/review.md"}'` and this JSON as the
 output, checked against `review.output.v1` in `scripts/review.ts`. `verdict` comes first;
 `findings[]` is the fix list the workflow hands the fix stage, so write each `summary`, `trigger`
 and `hint` to stand on its own, without the report beside it:

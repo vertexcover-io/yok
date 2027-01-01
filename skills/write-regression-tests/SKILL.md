@@ -137,6 +137,6 @@ Load `writing-style`, then write `implementation.md`:
 - per repo, the branch and the pushed head.
 
 Finish the stage with
-`--artifact '{"type":"implementation","name":"implementation","path":"artifacts/implementation.md"}'`
+`--artifact '{"type":"implementation","path":"artifacts/implementation.md"}'`
 and one line as the output: how many scenarios got a new test, or with `fixes` how many findings
 were fixed, and the pushed head.

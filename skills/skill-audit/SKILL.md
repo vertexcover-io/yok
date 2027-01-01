@@ -165,7 +165,7 @@ parts that were working.
 ## Step 4 — reply
 
 This stage never edits the skill; the fix step after it does. Finish with
-`--artifact '{"type":"skill-audit","name":"round-ROUND","path":"artifacts/skill-audit/round-ROUND.md"}'`
+`--artifact '{"type":"skill-audit","path":"artifacts/skill-audit/round-ROUND.md"}'`
 and reply:
 
 ```json

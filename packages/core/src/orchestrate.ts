@@ -42,11 +42,9 @@ import {
   AgentStatusSchema,
   callMode,
   commentRepliedEvent,
-  type DraftArtifact,
-  DraftFileSchema,
   devPluginDir,
-  FilesArtifactSchema,
   findSavedComments,
+  fromOlderArtifact,
   type ISessionStore,
   isGroupPattern,
   isOpen,
@@ -393,32 +391,6 @@ const progressCommand = () =>
       }),
     );
 
-type DraftFlags = Readonly<{
-  type?: string;
-  path?: string;
-  name?: string;
-  files?: string;
-  internal?: true;
-}>;
-
-const parseDraft = ({ type, path, name, files, internal }: DraftFlags): Result<DraftArtifact> => {
-  const hasFile = type !== undefined && path !== undefined;
-  const hasGroup = name !== undefined && files !== undefined;
-  const given = [type, path, name, files].filter((flag) => flag !== undefined).length;
-  if (given !== 2 || hasFile === hasGroup) {
-    return {
-      ok: false,
-      error: "pass --type and --path for one file, or --name and --files for a group of files",
-    };
-  }
-  const mark = internal === undefined ? {} : { internal };
-  const parsed = hasFile
-    ? DraftFileSchema.safeParse({ type, path, ...mark })
-    : FilesArtifactSchema.safeParse({ type: "files", name, files, ...mark });
-  if (parsed.success) return { ok: true, value: parsed.data };
-  return { ok: false, error: parsed.error.issues.map(({ message }) => message).join("; ") };
-};
-
 const artifactCommand = () => {
   const artifact = new Command("artifact").description("The files a running node is writing");
   artifact
@@ -427,21 +399,31 @@ const artifactCommand = () => {
       "List a file, or a group of files, on the run's page as a draft; it need not exist yet",
     )
     .argument("<nodeRunId>", "node run id from next")
-    .option("--type <type>", "what the file is, as done will name it, such as review")
-    .option("--path <path>", "the file, such as artifacts/review-2.md")
-    .option("--name <name>", "the group's name on the page, such as Screenshots")
-    .option("--files <pattern>", "the group's files, such as 'artifacts/shots/*'")
+    .requiredOption("--type <type>", "what it is, such as review; for a file, the type done gets")
+    .requiredOption(
+      "--path <path>",
+      "the file, such as artifacts/review-2.md, or a group's files, such as 'artifacts/shots/*'",
+    )
+    .option("--title <title>", "what the page calls it, such as Screenshots")
     .option("--internal", "put it under Internal files")
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)
     .action(async (nodeRunId, opts) =>
       runWorkflowCommand(async () => {
         if (nodeRunId === "") return fail(EMPTY_NODE_RUN_ID);
-        const draft = parseDraft(opts);
-        if (!draft.ok) return fail(draft.error);
+        const { type, path, title, internal } = opts;
+        const draft = FileArtifactSchema.safeParse({
+          type,
+          path,
+          ...(title === undefined ? {} : { title }),
+          ...(internal === undefined ? {} : { internal }),
+        });
+        if (!draft.success) {
+          return fail(draft.error.issues.map(({ message }) => message).join("; "));
+        }
         const run = await requireRun(runInputFromFlags(opts));
         if (!run.ok) return fail(run.error);
-        printResult(await registerArtifact(storage(), run.value, nodeRunId, draft.value));
+        printResult(await registerArtifact(storage(), run.value, nodeRunId, draft.data));
       }),
     );
   return artifact;
@@ -466,14 +448,14 @@ const allowQuestionCommand = () =>
 const collect = (value: string, acc: readonly string[]): string[] => [...acc, value];
 
 const ARTIFACT_SHAPE =
-  '{"type":"TYPE","name":"NAME","path":"artifacts/PATH"} or {"type":"TYPE","name":"NAME","url":"https://…"}';
+  '{"type":"TYPE","path":"artifacts/PATH"} or {"type":"TYPE","name":"NAME","url":"https://…"}';
 
 // Whether a file is internal, and which files are a group, is for the stage to say.
-const HandedFileSchema = FileArtifactSchema.omit({ internal: true });
+const HandedArtifactSchema = FileArtifactSchema.omit({ internal: true }).or(LinkArtifactSchema);
 
 const parseArtifact = (text: string): ArtifactRef | undefined => {
   try {
-    return HandedFileSchema.or(LinkArtifactSchema).safeParse(JSON.parse(text)).data;
+    return HandedArtifactSchema.safeParse(fromOlderArtifact(JSON.parse(text))).data;
   } catch {
     return undefined;
   }
@@ -1123,8 +1105,9 @@ const showHistory = async (run: RunRef) => {
     folder: state?.workspace.path ?? run.cwd,
     artifacts: (await pickHistoryRows(runDir, artifacts)).map((row) => ({
       type: row.type,
-      name: row.name,
-      ...(row.path === null ? { url: row.url } : { path: join(runDir, row.path) }),
+      ...(row.path === null
+        ? { name: row.name, url: row.url }
+        : { title: row.title, path: join(runDir, row.path) }),
     })),
   };
 };

@@ -37,7 +37,7 @@ is the run's name.
    `yok orchestrate artifact add NODE_RUN_ID --run RUN_NAME --type draft --path artifacts/drafts/NAME.md`,
    where NODE_RUN_ID is the id in the stage's `done` command.
 4. Write the draft to `.yok/RUN_NAME/artifacts/drafts/NAME.md`.
-5. Finish the node with `--artifact '{"type":"draft","name":"NAME","path":"artifacts/drafts/NAME.md"}'`, and reply with:
+5. Finish the node with `--artifact '{"type":"draft","path":"artifacts/drafts/NAME.md"}'`, and reply with:
 
    ```json
    { "draft": "artifacts/drafts/NAME.md" }

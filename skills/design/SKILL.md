@@ -227,7 +227,7 @@ directly; it is unresolved, not badly worded.
 
 Set `status: approved` in `design.md`'s front matter and delete `design-tree.md`. Finish the
 stage with
-`--artifact '{"type":"design","name":"design","path":"artifacts/design.md"}'` and an empty
+`--artifact '{"type":"design","path":"artifacts/design.md"}'` and an empty
 output: `design.md` is all it hands on.
 
 ## Rationalizations

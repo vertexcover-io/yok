@@ -146,4 +146,4 @@ to keep. Never finish with none.
 ## 5. Finish
 
 The stage has no output: `plan.md` is all it hands on. Finish it with
-`--artifact '{"type":"plan","name":"plan","path":"artifacts/plan.md"}'` and an empty output.
+`--artifact '{"type":"plan","path":"artifacts/plan.md"}'` and an empty output.

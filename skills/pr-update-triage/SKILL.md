@@ -190,7 +190,7 @@ that yok does not do that here.
     `yok orchestrate artifact add NODE_RUN_ID --run RUN --type pr-round --path artifacts/pr-rounds/ROUND.json --internal`,
     then write the `pr-update-triage.output.v1` object to
     `.yok/RUN/artifacts/pr-rounds/ROUND.json`. Finish the stage with that object as the output,
-    `--artifact '{"type":"pr-round","name":"ROUND","path":"artifacts/pr-rounds/ROUND.json"}'` and,
+    `--artifact '{"type":"pr-round","path":"artifacts/pr-rounds/ROUND.json"}'` and,
     when there is a draft,
-    `--artifact '{"type":"pr-draft","name":"ROUND","path":"artifacts/pr-rounds/ROUND-draft.md"}'`.
+    `--artifact '{"type":"pr-draft","path":"artifacts/pr-rounds/ROUND-draft.md"}'`.
     Register no `pull-request` artifact: the run already has its own, and a newer one hides it.

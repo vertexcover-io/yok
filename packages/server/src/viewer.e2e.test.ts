@@ -2590,7 +2590,7 @@ describe("viewer in a browser", () => {
     await emit("workflow.node.completed", {
       nodeType: "agent",
       attempts: 1,
-      artifacts: [{ type: "design", name: "design", path: "artifacts/design.md" }],
+      artifacts: [{ type: "design", path: "artifacts/design.md" }],
     });
     await expectPage(filePage.status()).toHaveText("Final");
     await expectPage(filePage.row("design.md")).toHaveText(/^Designdesign\.md\s· from Design/);
@@ -2619,24 +2619,27 @@ describe("viewer in a browser", () => {
       mkdirSync(dirname(join(runDir, "artifacts", file)), { recursive: true });
       writeFileSync(join(runDir, "artifacts", file), "# Words here\n\nSome words.\n");
     }
-    const group = (name: string, files: string) =>
-      ({ type: "files", name, files, internal: true }) as const;
     const state = seedState(runDir, {
       qa: step("n-3", "2026-01-01T03:00:00.000Z", [
         {
           type: "proof-report",
-          name: "proof-report",
           path: "artifacts/verification/proof-report.html",
+          title: "How it was tested",
         },
-        group("Screenshots", "artifacts/verification/screenshots/*"),
+        {
+          type: "files",
+          path: "artifacts/verification/screenshots/*",
+          title: "Screenshots",
+          internal: true,
+        },
       ]),
       design: step("n-1", "2026-01-01T01:00:00.000Z", [
-        { type: "design", name: "design", path: "artifacts/design.md" },
+        { type: "design", path: "artifacts/design.md" },
       ]),
       planning: step("n-2", "2026-01-01T02:00:00.000Z", [
-        { type: "plan", name: "plan", path: "artifacts/plan.md", internal: true },
-        { type: "plan-page", name: "plan-page", path: "artifacts/plan.html" },
-        group("Phases", "artifacts/phases/*"),
+        { type: "plan", path: "artifacts/plan.md", internal: true },
+        { type: "plan-page", path: "artifacts/plan.html" },
+        { type: "phases", path: "artifacts/phases/*", internal: true },
       ]),
     });
     await storeRun(storage, run, state);
@@ -2673,7 +2676,7 @@ describe("viewer in a browser", () => {
     try {
       await page.goto(`${url}#artifacts/design.md`);
       await fold("Internal files").waitFor();
-      expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files"]);
+      expect(await rows()).toEqual(["Design", "Plan", "How it was tested", "Internal files"]);
       await expectPage(list.locator(".file-btn").first().locator(".open-mark")).toHaveText(
         "1 open",
       );
@@ -2684,7 +2687,13 @@ describe("viewer in a browser", () => {
       // a short group stands open; the longer one waits to be asked for
       const phases = ["Phases", "phase-1.md", "phase-2.md"];
       const inside = ["Planning", "plan.md", ...phases, "QA", "Screenshots"];
-      expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files", ...inside]);
+      expect(await rows()).toEqual([
+        "Design",
+        "Plan",
+        "How it was tested",
+        "Internal files",
+        ...inside,
+      ]);
       await fold("Screenshots").click();
       expect((await rows()).slice(-6)).toEqual([1, 2, 3, 4, 5, 10].map((n) => `shot-${n}.png`));
 

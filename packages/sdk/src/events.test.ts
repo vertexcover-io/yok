@@ -2069,7 +2069,7 @@ describe("artifact.registered", () => {
   test("a file and a group are stored with their node run and change no state", async () => {
     const { run, storage } = await storedRun(seed);
     const file = { type: "design", path: "artifacts/design.md", internal: true };
-    const group = { type: "files", name: "Shots", files: "artifacts/shots/*" };
+    const group = { type: "screenshots", path: "artifacts/shots/*", title: "Shots" };
 
     for (const artifact of [file, group]) {
       expect((await appendRunEvent(storage, run, registered(artifact))).ok).toBe(true);
@@ -2084,9 +2084,8 @@ describe("artifact.registered", () => {
   });
 
   test.each<Readonly<{ name: string; artifact: JsonValue }>>([
-    { name: "a name on a single file", artifact: { type: "a", name: "a", path: "artifacts/a.md" } },
-    { name: "a * in a single file", artifact: { type: "a", path: "artifacts/a-*.md" } },
-    { name: "a single file of type files", artifact: { type: "files", path: "artifacts/a.md" } },
+    { name: "a name on a file", artifact: { type: "a", name: "a", path: "artifacts/a.md" } },
+    { name: "a * in a folder's name", artifact: { type: "a", path: "artifacts/*/a.md" } },
     { name: "a path outside artifacts/", artifact: { type: "a", path: "state.json" } },
   ])("$name is refused, and nothing is stored", async ({ artifact }) => {
     const { run, storage } = await storedRun(seed);
@@ -2229,7 +2228,7 @@ describe("comment events", () => {
 describe("findNewestArtifacts", () => {
   test("SC26: every pull-request of the newest node that listed one, A1 and W1, and not the older A0", () => {
     const pr = (name: string, url: string) => ({ type: "pull-request", name, url });
-    const plan = { type: "plan", name: "plan", path: "artifacts/plan.md" };
+    const plan = { type: "plan", path: "artifacts/plan.md" };
     const run = (completedAt: string, artifacts: NodeRun["artifacts"]): NodeRun => ({
       nodeRunId: `nr-${completedAt}`,
       nodeType: "agent",

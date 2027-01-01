@@ -465,7 +465,7 @@ const stage = (id: string, name: string, extra = ""): string => `
     type: agent
     stage: stages/${name}${extra}`;
 
-const PLAN_ARTIFACT = { artifacts: [{ type: "plan", name: "plan", path: "artifacts/plan.md" }] };
+const PLAN_ARTIFACT = { artifacts: [{ type: "plan", path: "artifacts/plan.md" }] };
 
 describe("decideNext with stage and agent nodes", () => {
   test("IW13 — a stage node is handed out with its resolved input, and its reported output feeds the next node", async () => {
@@ -573,7 +573,7 @@ nodes:${stage("make", "producer", "\n    input: {}")}${stage("use", "consumer", 
     const make = expectLeaf(first.stop);
     const named = end(first.state, make.nodeRunId, "completed", {
       output: {},
-      artifacts: [{ type: "plan", name: "checkout-plan", path: "artifacts/plan.md" }],
+      artifacts: [{ type: "plan", path: "artifacts/plan.md" }],
     });
     expect(expectLeaf((await advance(plan, named)).stop).node.id).toBe("use");
   });
@@ -2390,7 +2390,7 @@ nodes:${sideBySide(stage("b", "drafting", "\n    input: {}") + stage("c", "draft
       artifacts: [
         { type: "design", path: "artifacts/design.md" },
         { type: "log", path: "artifacts/logs/log.txt", internal: true },
-        { type: "files", name: "Shots", files: "artifacts/shots/*" },
+        { type: "shots", path: "artifacts/shots/*", title: "Shots" },
       ],
       parents: ["p"],
     });
@@ -2731,9 +2731,7 @@ describe("the shipped pr-fix workflow", () => {
       const output =
         leaf.node.id === "resolve-conflicts" ? "nothing merged." : (OUTPUTS[leaf.node.id] ?? {});
       const artifacts =
-        leaf.node.id === "design"
-          ? [{ type: "design", name: "design", path: "artifacts/design.md" }]
-          : [];
+        leaf.node.id === "design" ? [{ type: "design", path: "artifacts/design.md" }] : [];
       state = end(next.state, leaf.nodeRunId, "completed", {
         nodeType: "agent",
         output,

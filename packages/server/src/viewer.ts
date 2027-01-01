@@ -38,6 +38,7 @@ import {
   findQuestion,
   findTriggerWait,
   type ISessionStore,
+  isGroupPattern,
   listApprovals,
   SAVED_REPLY,
   type SessionDetail,
@@ -145,10 +146,11 @@ export type FileType = "md" | "html" | "image" | "video" | "text" | "binary";
 export type ArtifactEntry = Readonly<{
   path: string;
   type: FileType;
-  // what the step called the file, such as plan-page; null on one of a group's files, and on one
-  // that waits for approval and that no step registered
+  // what its step said it is, such as plan-page, and the title it gave it, if any: the group's own on
+  // one of a group's files. Both null on one that waits for approval and that no step registered
   kind: string | null;
-  // the group its stage put it in, such as Screenshots
+  title: string | null;
+  // the pattern of the group its stage put it in, such as artifacts/phases/*
   group: string | null;
   internal: boolean;
   // the stage that made it, or null when the run's state no longer says
@@ -302,12 +304,12 @@ export const listArtifacts = async ({
     const writtenAt = await readWrittenAt(runDir, path);
     const row = writtenAt === null ? undefined : pickWrittenRow(ofPath, writtenAt);
     if (row === undefined) return [];
-    const isGroup = row.type === "files";
     return [
       {
         path,
-        kind: isGroup ? null : row.type,
-        group: isGroup ? row.name : null,
+        kind: row.type,
+        title: row.title,
+        group: isGroupPattern(row.path) ? row.path : null,
         internal: row.internal,
         stage: byRun.get(row.nodeRunId ?? "") ?? null,
         status: row.status,
@@ -316,7 +318,7 @@ export const listArtifacts = async ({
   };
   const groupByPath = (ofGroups: boolean) => [
     ...Map.groupBy(
-      made.filter(({ type }) => (type === "files") === ofGroups),
+      made.filter(({ path }) => isGroupPattern(path) === ofGroups),
       ({ path }) => path,
     ),
   ];
@@ -334,7 +336,7 @@ export const listArtifacts = async ({
     approvals.map(async ({ details }): Promise<readonly ListedFile[]> => {
       if ((await readWrittenAt(runDir, details.file)) === null) return [];
       const stage = byRun.get(details.nodeRunId) ?? null;
-      const file = { path: details.file, kind: null, group: null, internal: false };
+      const file = { path: details.file, kind: null, title: null, group: null, internal: false };
       return [{ ...file, stage, status: "draft" }];
     }),
   );

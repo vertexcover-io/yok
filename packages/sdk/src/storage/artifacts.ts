@@ -23,6 +23,7 @@ export const ensureArtifactRow = (db: Db, runId: string, path: string, at: strin
     nodeRunId: null,
     type: null,
     name: null,
+    title: null,
     path,
     url: null,
     metadata: null,

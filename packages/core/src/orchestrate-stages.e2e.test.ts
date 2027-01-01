@@ -105,10 +105,7 @@ describe("SC26: stage verifiers", () => {
       run: "feat-x",
       nodeRunId: use.nodeRunId,
       output: { ok: true },
-      artifacts: [
-        { type: "plan", name: "plan", path: join(runDirOf(repo, "feat-x"), "artifacts/plan.md") },
-        pr,
-      ],
+      artifacts: [{ type: "plan", path: join(runDirOf(repo, "feat-x"), "artifacts/plan.md") }, pr],
       args: { file },
       nodeInput: { source: "review", round: 2 },
     });
@@ -237,7 +234,7 @@ describe("SC26: orchestrate next and done with stages", () => {
 
   test("done saves a stage's internal mark and its group of files with what the agent hands in, and refuses a mark from the agent", async () => {
     const { repo, home, step } = await stageRun(
-      "[{ artifact: plan, internal: true }, { files: phases/*, name: Phases, internal: true }]",
+      "[{ artifact: plan, internal: true }, { artifact: phases, path: phases/*, title: Phases, internal: true }]",
     );
     const next = parseStep(step(["next", "--run", "feat-x"]).stdout);
     const runDir = join(repo, ".yok", "feat-x");
@@ -249,20 +246,21 @@ describe("SC26: orchestrate next and done with stages", () => {
         ...["done", next.nodeRunId, "--run", "feat-x", "--summary", "Made it.", "--output", "{}"],
         ...["--artifact", JSON.stringify(artifact)],
       ]);
-    const plan = { type: "plan", name: "plan", path: "artifacts/plan.md" };
+    const plan = { type: "plan", path: "artifacts/plan.md" };
     expect(done({ ...plan, internal: true }).code).toBe(1);
-    expect(done(plan).code).toBe(0);
+    // an agent that began under v0.0.33 still names the file
+    expect(done({ ...plan, name: "plan" }).code).toBe(0);
     const run = (await stateIn(home)).nodeRuns.make;
     expect(run?.artifacts).toEqual([
       { ...plan, internal: true },
-      { type: "files", name: "Phases", files: "artifacts/phases/*", internal: true },
+      { type: "phases", path: "artifacts/phases/*", title: "Phases", internal: true },
     ]);
   });
 
   const listRows = async (home: string) =>
     (await withStorage(home, (storage) => storage.artifacts.list("r-1"))).map((row) => [
       row.type,
-      row.name,
+      row.title,
       row.path,
       row.internal,
       row.status,
@@ -292,7 +290,7 @@ describe("SC26: orchestrate next and done with stages", () => {
     expect(done(fileArtifact("plan", "artifacts/gone.md")).code).toBe(1);
     expect(await listRows(home)).toEqual([draft]);
     expect(done(fileArtifact("plan", "artifacts/plan.md")).code).toBe(0);
-    expect(await listRows(home)).toEqual([["plan", "plan", "artifacts/plan.md", false, "final"]]);
+    expect(await listRows(home)).toEqual([["plan", null, "artifacts/plan.md", false, "final"]]);
   });
 
   test("artifact add registers a file and a group that are not there yet, each once, and a stage that then fails leaves them drafts", async () => {
@@ -307,12 +305,13 @@ describe("SC26: orchestrate next and done with stages", () => {
       nodeRunId,
       artifact: { type: "review", path: "artifacts/rounds/review-1.md", internal: true },
     });
-    expect(add("--name", "Shots", "--files", "artifacts/shots/*").code).toBe(0);
+    const group = ["--type", "shots", "--path", "artifacts/shots/*", "--title", "Shots"];
+    expect(add(...group).code).toBe(0);
     expect(add(...file).code).toBe(0);
-    expect(add("--name", "Shots", "--files", "artifacts/shots/*").code).toBe(0);
+    expect(add(...group).code).toBe(0);
     const rows = [
       ["review", null, "artifacts/rounds/review-1.md", true, "draft"],
-      ["files", "Shots", "artifacts/shots/*", false, "draft"],
+      ["shots", "Shots", "artifacts/shots/*", false, "draft"],
     ];
     expect(await listRows(home)).toEqual(rows);
     const registered = (await eventsOf(home)).filter(({ type }) => type === "artifact.registered");
@@ -323,28 +322,18 @@ describe("SC26: orchestrate next and done with stages", () => {
     expect(await listRows(home)).toEqual(rows);
   });
 
-  test("artifact add refuses a path outside artifacts/, a group with no *, a single file with one or of type files, half or both of its forms, a taken group name and a node run that is not running, and stores nothing", async () => {
+  test("artifact add refuses a path outside artifacts/, a * in a folder's name, a missing type or path and a node run that is not running, and stores nothing", async () => {
     const { home, step } = await stageRun();
     const { nodeRunId } = parseStep(step(["next", "--run", "feat-x"]).stdout);
     const add = (id: string, ...flags: readonly string[]) =>
       step(["artifact", "add", id, "--run", "feat-x", ...flags]);
-    expect(add(nodeRunId, "--name", "Shots", "--files", "artifacts/shots/*").code).toBe(0);
     const before = await eventsOf(home);
     const refusals: readonly (readonly [readonly string[], string])[] = [
       [["--type", "design", "--path", "design.md"], "artifacts/"],
       [["--type", "design", "--path", "artifacts/../state.json"], "normalized"],
-      [["--name", "All", "--files", "artifacts/shots"], "*"],
-      [["--name", "All", "--files", "artifacts/*/shot.png"], "*"],
-      [["--type", "design", "--path", "artifacts/shots/*"], "group"],
-      [["--type", "files", "--path", "artifacts/design.md"], "group"],
-      [["--type", "design"], "--type and --path"],
-      [
-        ["--type", "design", "--path", "artifacts/design.md", "--name", "design"],
-        "--type and --path",
-      ],
-      [["--type", "design", "--files", "artifacts/shots/*"], "--type and --path"],
-      [[], "--type and --path"],
-      [["--name", "Shots", "--files", "artifacts/clips/*"], "Shots"],
+      [["--type", "shots", "--path", "artifacts/*/shot.png"], "*"],
+      [["--type", "design"], "--path"],
+      [["--path", "artifacts/design.md"], "--type"],
     ];
     for (const [flags, message] of refusals) {
       const refused = add(nodeRunId, ...flags);
@@ -500,7 +489,7 @@ nodes:
     expect((await stateIn(home)).nodeRuns.make).toMatchObject({
       nodeRunId: reply.nodeRunId,
       output: { ok: true },
-      artifacts: [{ type: "plan", name: "plan", path: "artifacts/plan.md" }],
+      artifacts: [{ type: "plan", path: "artifacts/plan.md" }],
     });
   });
 

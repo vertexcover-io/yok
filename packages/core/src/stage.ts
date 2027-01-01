@@ -22,7 +22,6 @@ import {
   devCheckout,
   isGroupPattern,
   processEnv,
-  SingleFileTypeSchema,
   selfArgv,
   VERSION,
 } from "@yok/sdk/internal";
@@ -40,26 +39,31 @@ const ArtifactDeclarationSchema = z.strictObject({
 });
 
 // path: the file's name under artifacts/, when the stage always gives it the same one; yok lists the
-// file from the stage's start. internal: the run page folds the file under Internal files.
+// file from the stage's start. With a * it names a group of files, such as every screenshot, which yok
+// adds as the stage ends. title: what the run page calls it. internal: the page folds it away.
 const ProducedArtifactSchema = ArtifactDeclarationSchema.extend({
-  artifact: SingleFileTypeSchema,
   path: NonEmptyStringSchema.refine(
-    (value) => isNormalizedRelativePath(value) && !value.includes("*"),
-    "path must be one file under artifacts/, such as design.md; name a group with files",
+    (value) => isNormalizedRelativePath(value) && (!value.includes("*") || isGroupPattern(value)),
+    "path must be under artifacts/, such as design.md, with a * only in its file name, such as phases/*",
   ).optional(),
+  title: NonEmptyStringSchema.optional(),
   internal: z.boolean().default(false),
-});
+}).transform((produced) =>
+  // yok adds a group only once it holds a file
+  isGroupPattern(produced.path ?? "") ? { ...produced, optional: true } : produced,
+);
 
-// Files the agent does not hand in one by one, such as every screenshot, named as one group. The
-// pattern is under artifacts/, and its * stands for any part of a file's name, never of a folder's.
-const ProducedFilesSchema = z.strictObject({
-  files: NonEmptyStringSchema.refine(
-    (value) => isNormalizedRelativePath(value) && isGroupPattern(value),
-    "files must be a path under artifacts/ with a * in its file name, such as phases/*",
-  ),
+// Up to v0.0.33 a stage declared a group as files and name, with no type of its own.
+const OlderGroupSchema = z.strictObject({
+  files: NonEmptyStringSchema,
   name: NonEmptyStringSchema,
   internal: z.boolean().default(false),
 });
+const ProducedSchema = z.preprocess((raw) => {
+  const older = OlderGroupSchema.safeParse(raw).data;
+  if (older === undefined) return raw;
+  return { artifact: "files", path: older.files, title: older.name, internal: older.internal };
+}, ProducedArtifactSchema);
 
 const StagePortSchema = z.strictObject({
   description: NonEmptyStringSchema,
@@ -117,7 +121,7 @@ export const StageSchema = z.strictObject({
   inputs: StagePortSchema.optional(),
   outputs: StagePortSchema.extend({ module: NonEmptyStringSchema.optional() }).optional(),
   consumes: z.array(ArtifactDeclarationSchema).optional(),
-  produces: z.array(z.union([ProducedArtifactSchema, ProducedFilesSchema])).optional(),
+  produces: z.array(ProducedSchema).optional(),
   protocols: UniqueSlugsSchema,
   scopes: UniqueSlugsSchema,
   references: z.record(SlugSchema, ReferenceSchema).default({}),
@@ -135,7 +139,6 @@ export const StageSchema = z.strictObject({
 export type Stage = z.infer<typeof StageSchema>;
 export type ArtifactDeclaration = z.infer<typeof ArtifactDeclarationSchema>;
 export type ProducedArtifact = z.infer<typeof ProducedArtifactSchema>;
-export type ProducedFiles = z.infer<typeof ProducedFilesSchema>;
 
 // Parsed records inherit Object.prototype, so a key like "constructor" must not read through to it.
 export const own = <T>(record: Readonly<Record<string, T>>, key: string): T | undefined =>

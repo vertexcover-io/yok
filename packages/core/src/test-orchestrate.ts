@@ -10,8 +10,7 @@ import { DEMO_STAGES, type DemoStage, writeStages } from "./workflow/test-stages
 export const CLI = join(import.meta.dir, "..", "..", "cli", "src", "index.ts");
 
 // One --artifact value for a file the node wrote, named after its type.
-export const fileArtifact = (type: string, path: string): string =>
-  JSON.stringify({ type, name: type, path });
+export const fileArtifact = (type: string, path: string): string => JSON.stringify({ type, path });
 
 export const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "orchestrate-")));
 

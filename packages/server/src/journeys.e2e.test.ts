@@ -2486,7 +2486,7 @@ describe("a run's page", () => {
       await emit("started", id, at);
       await emit("completed", id, { ...at, attempts: 1, ...done });
     };
-    const wrote = (path: string) => ({ artifacts: [{ type: "file", name: path, path }] });
+    const wrote = (path: string) => ({ artifacts: [{ type: "file", path }] });
     const inLoop = { nodeType: "exec", parents: ["qa-loop"] };
     await finish("planning", { nodeType: "exec" }, wrote("artifacts/plan.md"));
     await finish("compact-after-planning", { nodeType: "context" });
@@ -2640,7 +2640,7 @@ describe("a run's page", () => {
       const agent = { nodeType: "agent" };
       const questions = [{ question, header: "Tables", options: ["One", "Two"] }];
       const summary = "One card per saved payment.\nPassed: 44";
-      const artifacts = [{ type: "design", name: "design", path: "artifacts/design.md" }];
+      const artifacts = [{ type: "design", path: "artifacts/design.md" }];
       const done = { ...agent, attempts: 1, summary, artifacts };
       await emitOn(app, run, "workflow.node.started", agent, "design");
       await emitOn(app, run, "agent.question.asked", { ...asks, questions });
@@ -4307,7 +4307,7 @@ describe("a run's page", () => {
   const addRunToWalk = async (app: TestApp, github: ReturnType<typeof fakeGitHub>) => {
     const cwd = await addTestProject(app, "shop");
     const [api, web] = [addWorktree("checkout-api"), addWorktree("checkout-web")];
-    const design = { type: "design", name: "design", path: "artifacts/design.md" };
+    const design = { type: "design", path: "artifacts/design.md" };
     const run = await addTestRun(app, {
       name: "gift-cards",
       project: "shop",

@@ -86,7 +86,7 @@ the run takes from the pull request's host.
 5. **Save the work list and finish.** Write the `pr-triage.output.v1` object, with `pr` taken
    from the facts' `repo`, `number`, `url`, `branch`, `base` and `head`, to
    `.yok/RUN/artifacts/pr-triage.json`. Finish the stage with that object as the output,
-   `--artifact '{"type":"pr-triage","name":"pr-triage","path":"artifacts/pr-triage.json"}'` and
+   `--artifact '{"type":"pr-triage","path":"artifacts/pr-triage.json"}'` and
    `--artifact '{"type":"pull-request","name":"NAME","url":"PR_URL"}'`, where PR_URL is the facts'
    `url`.
 

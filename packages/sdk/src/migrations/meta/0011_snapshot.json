@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "abd2d1dd-c4f4-4db9-b153-b2ef6c6911af",
+  "id": "d12004f2-c131-4864-baa6-fd7745ddf96b",
   "prevId": "c8c875d1-a93d-4a3c-8e6f-67cfd2c3d588",
   "tables": {
     "api_tokens": {
@@ -116,6 +116,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "path": {
           "name": "path",
           "type": "text",
@@ -168,6 +175,15 @@
             "node_run_id",
             "type",
             "name"
+          ],
+          "isUnique": true
+        },
+        "artifacts_path_unique": {
+          "name": "artifacts_path_unique",
+          "columns": [
+            "run_id",
+            "node_run_id",
+            "path"
           ],
           "isUnique": true
         }

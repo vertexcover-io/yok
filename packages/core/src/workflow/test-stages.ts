@@ -80,7 +80,7 @@ export const DEMO_STAGES = {
   drafting: {
     mode: "subagent",
     produces:
-      "[{ artifact: design, path: design.md }, { artifact: link }, { artifact: log, path: logs/log.txt, optional: true, internal: true }, { files: shots/*, name: Shots }]",
+      "[{ artifact: design, path: design.md }, { artifact: link }, { artifact: log, path: logs/log.txt, optional: true, internal: true }, { artifact: shots, path: shots/*, title: Shots }]",
   },
   tuned: {
     variables:

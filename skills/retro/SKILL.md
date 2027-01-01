@@ -69,7 +69,7 @@ Ask nobody anything: a missing input is noted in the report and the audit goes o
 Finish the stage in one of three ways:
 
 - **A report was written.** When `retro.md` exists, finish with the artifact
-  `{"type":"retro","name":"retro","path":"artifacts/retro.md"}` and the line `N major, M minor`
+  `{"type":"retro","path":"artifacts/retro.md"}` and the line `N major, M minor`
   as the output.
 - **The run had no Claude session.** When the `retro` script's `extract` prints
   `Retro for Codex runs is coming soon`, the audit stops there. Write no report and finish with

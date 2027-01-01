@@ -102,7 +102,7 @@ when the workspace has several. Before you write one of several, list it on the 
 where NODE_RUN_ID is the id in the stage's `done` command.
 
 **Finish the stage** with two artifacts for each repo, with the repo's name as `name`: its
-description, `--artifact '{"type":"pr-description","name":"REPO","path":"artifacts/FILE"}'`, and a
+description, `--artifact '{"type":"pr-description","path":"artifacts/FILE"}'`, and a
 link to its PR, `--artifact '{"type":"pull-request","name":"REPO","url":"PR_URL"}'`. The run's last
 Slack message lists every `pull-request` link. The stage's output is the result below for each repo.
 

@@ -150,12 +150,14 @@ export const artifacts = sqliteTable(
     runId: text("run_id")
       .notNull()
       .references(() => runs.id, { onDelete: "cascade" }),
-    // the step that produced it; all three null on the row a file's first comment made. A file's
-    // draft has no name: the step gives one as it hands the file over
+    // the step that produced it; null, as is type, on the row a file's first comment made
     nodeRunId: text("node_run_id"),
     type: text("type"),
+    // which link of its type it is, such as the repo of a pull request; null on a file
     name: text("name"),
-    // a file, relative to the run folder; on a row of type files, a pattern for a group of them
+    // what the run page calls a file or a group, when its step says
+    title: text("title"),
+    // a file, relative to the run folder, or a pattern such as artifacts/phases/* for a group of them
     path: text("path"),
     // or a link, such as a pull request
     url: text("url"),
@@ -171,6 +173,7 @@ export const artifacts = sqliteTable(
   },
   (t) => [
     uniqueIndex("artifacts_step_unique").on(t.runId, t.nodeRunId, t.type, t.name),
+    uniqueIndex("artifacts_path_unique").on(t.runId, t.nodeRunId, t.path),
     check("artifacts_path_or_url", sql`(${t.path} IS NULL) <> (${t.url} IS NULL)`),
     check("artifacts_metadata_json", jsonValid(t.metadata)),
   ],

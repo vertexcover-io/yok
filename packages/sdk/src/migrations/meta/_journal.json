@@ -82,8 +82,8 @@
     {
       "idx": 11,
       "version": "6",
-      "when": 1798783297297,
-      "tag": "0011_artifact_status",
+      "when": 1798789849252,
+      "tag": "0011_artifact_title_and_status",
       "breakpoints": true
     }
   ]

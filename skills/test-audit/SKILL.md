@@ -48,7 +48,7 @@ proposes ranked actions. It changes nothing until the user picks which actions t
 - **In a run**, as a workflow stage: RUN is the run's spec name. The report is
   `.yok/RUN/artifacts/test-audit.md`. A stage runs unattended, so ask nobody anything and stop
   after step 6: write the report, then finish with
-  `yok orchestrate done NODE_RUN_ID --run RUN --summary "SUMMARY" --artifact '{"type":"test-audit","name":"test-audit","path":"artifacts/test-audit.md"}'`.
+  `yok orchestrate done NODE_RUN_ID --run RUN --summary "SUMMARY" --artifact '{"type":"test-audit","path":"artifacts/test-audit.md"}'`.
   Applying the actions is a later stage's job or the user's call, never this one's. Read the
   references with `yok orchestrate skill ref test-audit.NAME`, and get the script's path with
   `yok orchestrate skill ref --path test-audit.junit-summary`.

@@ -1,9 +1,8 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, posix, relative } from "node:path";
 import type { ArtifactRef, ArtifactRow, FileArtifact, JsonValue, NodeRun, Result } from "@yok/sdk";
-import { type DraftArtifact, type FilesArtifact, findNewestArtifacts } from "@yok/sdk/internal";
+import { findNewestArtifacts, isGroupPattern } from "@yok/sdk/internal";
 import * as z from "zod";
-import type { ProducedFiles } from "../stage.ts";
 import type { PlanAgentNode, PlanStage } from "./types.ts";
 import { VerifierIssueSchema } from "./verifiers.ts";
 
@@ -37,19 +36,31 @@ export const CompletionIssueSchema = z.discriminatedUnion("kind", [
     name: z.string(),
     reason: z.literal("duplicate"),
   }),
+  z.strictObject({
+    kind: z.literal("artifact-path"),
+    path: z.string(),
+    reason: z.literal("duplicate"),
+    message: z.string(),
+  }),
   ...VerifierIssueSchema.options,
 ]);
 export type CompletionIssue = z.infer<typeof CompletionIssueSchema>;
 
-// Each type and name pair passed again after its first time.
+// Each file's path, and each link's type and name, passed again after its first time.
 const duplicateIssues = (artifacts: readonly ArtifactRef[]): readonly CompletionIssue[] =>
-  artifacts.flatMap((artifact, index): CompletionIssue[] =>
-    artifacts
-      .slice(0, index)
-      .some((earlier) => earlier.type === artifact.type && earlier.name === artifact.name)
-      ? [{ kind: "artifact-name", type: artifact.type, name: artifact.name, reason: "duplicate" }]
-      : [],
-  );
+  artifacts.flatMap((artifact, index): CompletionIssue[] => {
+    const earlier = artifacts.slice(0, index);
+    if ("path" in artifact) {
+      const { path } = artifact;
+      if (!earlier.some((other) => "path" in other && other.path === path)) return [];
+      const message = `${path} is passed twice: pass each file once, under one type`;
+      return [{ kind: "artifact-path", path, reason: "duplicate", message }];
+    }
+    const { type, name } = artifact;
+    return earlier.some((other) => "url" in other && other.type === type && other.name === name)
+      ? [{ kind: "artifact-name", type, name, reason: "duplicate" }]
+      : [];
+  });
 
 export const SUMMARY_LIMIT = 700;
 export const SUMMARY_LINES = 10;
@@ -124,7 +135,7 @@ type ArtifactFileIssue = Extract<CompletionIssue, { kind: "artifact-file" }>;
 const fileIssue = async (
   runDir: string,
   artifactsDir: string,
-  artifact: Pick<FileArtifact, "name" | "path">,
+  artifact: Readonly<{ name: string; path: string }>,
 ): Promise<readonly ArtifactFileIssue[]> => {
   const path = join(runDir, artifact.path);
   const { name } = artifact;
@@ -152,7 +163,7 @@ const invalidArtifactsDirIssue = (runDir: string): ArtifactFileIssue => ({
 // What done would refuse about one artifact file, or undefined when done would take it.
 export const findArtifactFileIssue = async (
   runDir: string,
-  artifact: Pick<FileArtifact, "name" | "path">,
+  artifact: Readonly<{ name: string; path: string }>,
 ): Promise<ArtifactFileIssue | undefined> => {
   const artifactsDir = await findArtifactsDir(runDir);
   if (artifactsDir === undefined) return invalidArtifactsDirIssue(runDir);
@@ -169,7 +180,9 @@ const verifyArtifacts = async (
   if (artifactsDir === undefined) return [...named, invalidArtifactsDirIssue(runDir)];
   const files = await Promise.all(
     artifacts.flatMap((artifact) =>
-      "path" in artifact ? [fileIssue(runDir, artifactsDir, artifact)] : [],
+      "path" in artifact
+        ? [fileIssue(runDir, artifactsDir, { name: artifact.type, path: artifact.path })]
+        : [],
     ),
   );
   return [...named, ...files.flat()];
@@ -252,47 +265,47 @@ export const pickWrittenRow = <Row extends Pick<ArtifactRow, "status" | "created
     ({ status, createdAt }) => status !== "draft" || Date.parse(createdAt) <= writtenAt,
   ) ?? rows.at(-1);
 
-const markInternal = (internal: boolean): Readonly<{ internal?: true }> =>
-  internal ? { internal: true } : {};
-
-const buildGroup = ({ files, name, internal }: ProducedFiles): FilesArtifact => ({
-  type: "files",
-  name,
-  files: `artifacts/${files}`,
-  ...markInternal(internal),
-});
-
-// What yok registers as a stage starts: each file its SKILL.md gives a path, and each group.
-export const listRegisteredArtifacts = (stage: PlanStage): DraftArtifact[] => [
-  ...stage.produces.flatMap(({ artifact, path, internal }) =>
+// What yok registers as a stage starts: each file and group its SKILL.md gives a path.
+export const listRegisteredArtifacts = (stage: PlanStage): FileArtifact[] =>
+  stage.produces.flatMap(({ artifact, path, title, internal }) =>
     path === undefined
       ? []
-      : [{ type: artifact, path: `artifacts/${path}`, ...markInternal(internal) }],
-  ),
-  ...stage.producedFiles.map(buildGroup),
-];
+      : [
+          {
+            type: artifact,
+            path: `artifacts/${path}`,
+            ...(title === undefined ? {} : { title }),
+            ...(internal ? { internal } : {}),
+          },
+        ],
+  );
 
 // What a finished node's artifacts are saved as: a file its stage calls internal, or does not name,
-// is marked so, and each group of files the stage names is added once it holds a file. A node whose
-// stage names nothing keeps every file unmarked.
+// is marked so, one handed over with no title gets its stage's, and each group the stage names is
+// added once it holds a file. A node whose stage names nothing keeps every file as it is.
 export const markArtifacts = async (
   runDir: string,
   stage: PlanStage | undefined,
   artifacts: readonly ArtifactRef[],
 ): Promise<readonly ArtifactRef[]> => {
-  if (stage === undefined || stage.produces.length + stage.producedFiles.length === 0) {
-    return artifacts;
-  }
-  const isMain = ({ type }: ArtifactRef): boolean =>
-    stage.produces.some((produced) => produced.artifact === type && !produced.internal);
-  const marked = artifacts.map((artifact) =>
-    "path" in artifact && !isMain(artifact) ? { ...artifact, internal: true as const } : artifact,
-  );
+  if (stage === undefined || stage.produces.length === 0) return artifacts;
+  const marked = artifacts.map((artifact) => {
+    if (!("path" in artifact)) return artifact;
+    const ofType = stage.produces.filter((produced) => produced.artifact === artifact.type);
+    const title = artifact.title ?? ofType.find((produced) => produced.title)?.title;
+    const isMain = ofType.some((produced) => !produced.internal);
+    return {
+      ...artifact,
+      ...(title === undefined ? {} : { title }),
+      ...(isMain ? {} : { internal: true as const }),
+    };
+  });
   const groups = await Promise.all(
-    stage.producedFiles.map(async (produced) => {
-      const group = buildGroup(produced);
-      return (await listMatchingFiles(runDir, group.files)).length === 0 ? [] : [group];
-    }),
+    listRegisteredArtifacts(stage)
+      .filter(({ path }) => isGroupPattern(path))
+      .map(async (group) =>
+        (await listMatchingFiles(runDir, group.path)).length === 0 ? [] : [group],
+      ),
   );
   return [...marked, ...groups.flat()];
 };

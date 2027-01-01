@@ -1249,10 +1249,12 @@ const tabFor = (c) => (c.audience === "team" ? "team" : "agent");
 
 /* ---------- file list ---------- */
 
-// What a person calls a file: the name its step gave it, or for a document of a group its own.
+// What a person calls a file, or a group: the title its step gave it, or else what kind it is. A document
+// of a group goes by its own name.
 const KIND_TITLES = { "plan-page": "Plan" };
+const nameOfKind = ({ title, kind }) => title ?? KIND_TITLES[kind] ?? humanizeStep(kind);
 function titleOf(file) {
-  if (file.kind !== null) return KIND_TITLES[file.kind] ?? humanizeStep(file.kind);
+  if (file.group === null && file.kind !== null) return nameOfKind(file);
   if (!canComment(file.type)) return base(file.path);
   return humanizeStep(base(file.path).replace(/\.\w+$/, "").replaceAll("_", " "));
 }
@@ -1334,7 +1336,7 @@ function fileItems(list) {
   return [
     ...list.filter((f) => f.group === null).map(fileButton),
     ...[...groups].map(([key, inside]) =>
-      fileFold({ key, label: inside[0].group, inside, isOpen: inside.length <= SHORT_GROUP, items: () => inside.map(fileButton) })),
+      fileFold({ key, label: nameOfKind(inside[0]), inside, isOpen: inside.length <= SHORT_GROUP, items: () => inside.map(fileButton) })),
   ];
 }
 

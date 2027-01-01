@@ -588,7 +588,7 @@ describe("runs, events and projects", () => {
       status: "completed",
       startedAt: AT,
       completedAt: AT,
-      artifacts: [{ type: "plan", name: "plan", path: "artifacts/plan.md" }],
+      artifacts: [{ type: "plan", path: "artifacts/plan.md" }],
     };
     await storage.runs.appendEvent("r-1", {
       event: event("r-1", 1),
@@ -712,7 +712,7 @@ describe("runs, events and projects", () => {
     const pr = nodeRun("pr", [
       { type: "pull-request", name: "pull-request", url: "https://pr.example/1" },
     ]);
-    const make = nodeRun("make", [{ type: "plan", name: "plan", path: "artifacts/plan.md" }], {
+    const make = nodeRun("make", [{ type: "plan", path: "artifacts/plan.md" }], {
       pr,
     });
     const withArtifacts = state("r-1", "feat-x", { lastEventSeq: 1, nodeRuns: { make } });
@@ -732,7 +732,7 @@ describe("runs, events and projects", () => {
         .query("SELECT node_run_id, type, name, path, url FROM artifacts ORDER BY node_run_id")
         .all();
       expect(rows).toEqual([
-        { node_run_id: "make", type: "plan", name: "plan", path: "artifacts/plan.md", url: null },
+        { node_run_id: "make", type: "plan", name: null, path: "artifacts/plan.md", url: null },
         {
           node_run_id: "pr",
           type: "pull-request",
@@ -760,7 +760,7 @@ describe("runs, events and projects", () => {
       completedAt: AT,
       artifacts,
     });
-    const plan = nodeRun("plan", [{ type: "plan", name: "plan", path: "artifacts/plan.md" }]);
+    const plan = nodeRun("plan", [{ type: "plan", path: "artifacts/plan.md" }]);
     const pr = nodeRun("pr", [
       { type: "pull-request", name: "app", url: "https://github.com/o/r/pull/7" },
     ]);
@@ -786,7 +786,8 @@ describe("runs, events and projects", () => {
         runId: "r1",
         nodeRunId: "plan",
         type: "plan",
-        name: "plan",
+        name: null,
+        title: null,
         path: "artifacts/plan.md",
         url: null,
         metadata: null,
@@ -800,6 +801,7 @@ describe("runs, events and projects", () => {
         nodeRunId: "pr",
         type: "pull-request",
         name: "app",
+        title: null,
         path: null,
         url: "https://github.com/o/r/pull/7",
         metadata: { repo: "o/r" },
@@ -1431,7 +1433,7 @@ describe("draft artifacts", () => {
     (await storage.artifacts.list("r1")).map((row) => [
       row.nodeRunId,
       row.type,
-      row.name,
+      row.title,
       row.path ?? row.url,
       row.status,
     ]);
@@ -1440,9 +1442,9 @@ describe("draft artifacts", () => {
     await seedRun(storage, "r1", "one");
   };
   const DESIGN = { type: "design", path: "artifacts/design.md" };
-  const SHOTS = { type: "files", name: "Screenshots", files: "artifacts/shots/*" };
+  const SHOTS = { type: "screenshots", path: "artifacts/shots/*", title: "Screenshots" };
 
-  test("one artifact.registered adds a draft row for each entry, a file's with no name yet, and the same entries again add none", async () => {
+  test("one artifact.registered adds a draft row for each entry, a file's with no title, and the same paths again add none", async () => {
     await open();
     await start("design-1");
     await register("design-1", { ...DESIGN, internal: true }, SHOTS);
@@ -1452,13 +1454,13 @@ describe("draft artifacts", () => {
 
     expect(await list()).toEqual([
       ["design-1", "design", null, "artifacts/design.md", "draft"],
-      ["design-1", "files", "Screenshots", "artifacts/shots/*", "draft"],
+      ["design-1", "screenshots", "Screenshots", "artifacts/shots/*", "draft"],
     ]);
     expect(rows.map((row) => row.internal)).toEqual([true, false]);
     expect(await storage.artifacts.list("r1")).toEqual(rows);
   });
 
-  test("a completed node makes the draft of each file it hands over final under done's type and name, keeps the row and its comment, and makes its groups final", async () => {
+  test("a completed node makes the draft of each file it hands over final under done's type and title, keeps the row and its comment, and makes its groups final", async () => {
     await open();
     await start("design-1");
     await register("design-1", DESIGN, SHOTS, { type: "log", path: "artifacts/log.txt" });
@@ -1470,17 +1472,17 @@ describe("draft artifacts", () => {
     );
 
     await complete("design-1", [
-      { type: "spec", name: "checkout", path: DESIGN.path },
-      { type: "notes", name: "notes", path: "artifacts/notes.md" },
+      { type: "spec", title: "Checkout", path: DESIGN.path },
+      { type: "notes", path: "artifacts/notes.md" },
       { type: "pull-request", name: "app", url: "https://github.com/o/r/pull/7" },
     ]);
 
     expect(await list()).toEqual([
-      ["design-1", "spec", "checkout", "artifacts/design.md", "final"],
-      ["design-1", "files", "Screenshots", "artifacts/shots/*", "final"],
+      ["design-1", "spec", "Checkout", "artifacts/design.md", "final"],
+      ["design-1", "screenshots", "Screenshots", "artifacts/shots/*", "final"],
       ["design-1", "log", null, "artifacts/log.txt", "draft"],
-      ["design-1", "notes", "notes", "artifacts/notes.md", "final"],
-      ["design-1", "pull-request", "app", "https://github.com/o/r/pull/7", "final"],
+      ["design-1", "notes", null, "artifacts/notes.md", "final"],
+      ["design-1", "pull-request", null, "https://github.com/o/r/pull/7", "final"],
     ]);
     const [comment] = await storage.comments.list("r1");
     expect([comment?.artifactId, comment?.file, comment?.text]).toEqual([
@@ -1496,8 +1498,8 @@ describe("draft artifacts", () => {
     await register("design-1", DESIGN, { type: "log", path: "artifacts/log.txt", internal: true });
 
     await complete("design-1", [
-      { ...DESIGN, name: "design", internal: true },
-      { type: "log", name: "log", path: "artifacts/log.txt" },
+      { ...DESIGN, internal: true },
+      { type: "log", path: "artifacts/log.txt" },
     ]);
 
     const rows = await storage.artifacts.list("r1");
@@ -1507,20 +1509,51 @@ describe("draft artifacts", () => {
     ]);
   });
 
-  test("a file two nodes hand over under different types keeps each node's own type and name", async () => {
+  test("a file keeps the title it was registered with when done gives none", async () => {
+    await open();
+    await start("design-1");
+    await register("design-1", { ...DESIGN, title: "Checkout design" });
+
+    await complete("design-1", [DESIGN]);
+
+    expect(await list()).toEqual([
+      ["design-1", "design", "Checkout design", "artifacts/design.md", "final"],
+    ]);
+  });
+
+  test("the store refuses a second row for one step and path, whatever its type", async () => {
+    const home = freshHome();
+    storage = openStorage(home);
+    await seedRun(storage, "r1", "one");
+    await start("design-1");
+    await register("design-1", DESIGN);
+    const db = new Database(join(home, "yok.db"));
+    try {
+      expect(() =>
+        db.run(
+          "INSERT INTO artifacts (id, run_id, node_run_id, type, path, created_at) VALUES ('a9', 'r1', 'design-1', 'spec', 'artifacts/design.md', ?)",
+          [AT],
+        ),
+      ).toThrow("UNIQUE constraint failed");
+    } finally {
+      db.close();
+    }
+  });
+
+  test("a file two nodes hand over under different types keeps each node's own type and title", async () => {
     await open();
     await start("planning-1");
-    await complete("planning-1", [{ type: "plan", name: "plan", path: "artifacts/plan.md" }]);
+    await complete("planning-1", [{ type: "plan", path: "artifacts/plan.md" }]);
     await start("revise-1");
     await register("revise-1", { type: "revised-plan", path: "artifacts/plan.md" });
 
     await complete("revise-1", [
-      { type: "revised-plan", name: "second", path: "artifacts/plan.md" },
+      { type: "revised-plan", title: "Second", path: "artifacts/plan.md" },
     ]);
 
     expect(await list()).toEqual([
-      ["planning-1", "plan", "plan", "artifacts/plan.md", "final"],
-      ["revise-1", "revised-plan", "second", "artifacts/plan.md", "final"],
+      ["planning-1", "plan", null, "artifacts/plan.md", "final"],
+      ["revise-1", "revised-plan", "Second", "artifacts/plan.md", "final"],
     ]);
   });
 
@@ -1531,13 +1564,13 @@ describe("draft artifacts", () => {
     await register("api-1", { type: "report", path: "artifacts/api.md" }, SHOTS);
     await register("web-1", { type: "report", path: "artifacts/web.md" }, SHOTS);
 
-    await complete("api-1", [{ type: "report", name: "report", path: "artifacts/api.md" }]);
+    await complete("api-1", [{ type: "report", path: "artifacts/api.md" }]);
 
     expect(await list()).toEqual([
-      ["api-1", "report", "report", "artifacts/api.md", "final"],
-      ["api-1", "files", "Screenshots", "artifacts/shots/*", "final"],
+      ["api-1", "report", null, "artifacts/api.md", "final"],
+      ["api-1", "screenshots", "Screenshots", "artifacts/shots/*", "final"],
       ["web-1", "report", null, "artifacts/web.md", "draft"],
-      ["web-1", "files", "Screenshots", "artifacts/shots/*", "draft"],
+      ["web-1", "screenshots", "Screenshots", "artifacts/shots/*", "draft"],
     ]);
   });
 
@@ -1562,7 +1595,7 @@ describe("draft artifacts", () => {
     await append("workflow.node.started", "loop", { nodeType: "loop" });
     await start("design-1", ["loop"]);
     await register("design-1", DESIGN);
-    await complete("design-1", [{ ...DESIGN, name: "design" }], ["loop"]);
+    await complete("design-1", [DESIGN], ["loop"]);
     await append("workflow.node.iterated", "loop", {
       nodeType: "loop",
       iteration: 2,
@@ -1571,11 +1604,11 @@ describe("draft artifacts", () => {
     await start("design-2", ["loop"]);
     await register("design-2", DESIGN);
     expect(await list()).toEqual([
-      ["design-1", "design", "design", "artifacts/design.md", "final"],
+      ["design-1", "design", null, "artifacts/design.md", "final"],
       ["design-2", "design", null, "artifacts/design.md", "draft"],
     ]);
 
-    await complete("design-2", [{ ...DESIGN, name: "design" }], ["loop"]);
+    await complete("design-2", [DESIGN], ["loop"]);
     expect((await list()).map((row) => row.at(-1))).toEqual(["final", "final"]);
   });
 
@@ -1584,7 +1617,7 @@ describe("draft artifacts", () => {
     expect((await storage.artifacts.ensureForPath("r1", "artifacts/loose.md")).status).toBeNull();
   });
 
-  test("migration 0011 makes every row with a type final, and leaves a comment's own row with none", async () => {
+  test("migration 0011 makes every row with a type final, moves a group's name to its title, leaves a name on links alone, and keeps one row per step and path with the comments of both", async () => {
     const home = freshHome();
     mkdirSync(home, { recursive: true });
     const before = openDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 11));
@@ -1596,30 +1629,112 @@ describe("draft artifacts", () => {
       "INSERT INTO runs (id, project, name, workflow, workflow_path, inputs, sessions, state, last_event_seq, created_at, updated_at) VALUES ('r1', 'repo', 'one', 'feature', '/w.yaml', '{}', '[]', ?, 0, ?, ?)",
       [JSON.stringify(state("r1", "one")), AT, AT],
     );
-    const insert = (id: string, type: string | null, path: string | null, url: string | null) =>
+    const insert = (
+      id: string,
+      node: string | null,
+      [type, name]: readonly [string, string] | readonly [null, null],
+      place: Readonly<{ path: string }> | Readonly<{ url: string }>,
+    ) =>
       before.run(
         "INSERT INTO artifacts (id, run_id, node_run_id, type, name, path, url, created_at) VALUES (?, 'r1', ?, ?, ?, ?, ?, ?)",
-        [id, type === null ? null : "n1", type, type, path, url, AT],
+        [
+          id,
+          node,
+          type,
+          name,
+          "path" in place ? place.path : null,
+          "url" in place ? place.url : null,
+          AT,
+        ],
       );
-    insert("a1", "design", "artifacts/design.md", null);
-    insert("a2", "files", "artifacts/shots/*", null);
-    insert("a3", "pull-request", null, "https://github.com/o/r/pull/7");
-    insert("a4", null, "artifacts/loose.md", null);
-    before.run(
-      "INSERT INTO comments (run_id, id, artifact_id, audience, kind, text, status, thread, created_at, updated_at) VALUES ('r1', 'c1', 'a4', 'agent', 'global', 'Why?', 'sent', '[]', ?, ?)",
-      [AT, AT],
-    );
+    insert("a1", "n1", ["design", "design"], { path: "artifacts/design.md" });
+    insert("a2", "n1", ["files", "Screenshots"], { path: "artifacts/shots/*" });
+    insert("a3", "n1", ["pull-request", "app"], { url: "https://github.com/o/r/pull/7" });
+    insert("a4", null, [null, null], { path: "artifacts/loose.md" });
+    insert("a5", "n1", ["design", "second"], { path: "artifacts/design.md" });
+    insert("a6", "n2", ["design", "design"], { path: "artifacts/design.md" });
+    for (const [id, artifactId] of [
+      ["c1", "a4"],
+      ["c2", "a1"],
+      ["c3", "a5"],
+    ] as const) {
+      before.run(
+        "INSERT INTO comments (run_id, id, artifact_id, audience, kind, text, status, thread, created_at, updated_at) VALUES ('r1', ?, ?, 'agent', 'global', 'Why?', 'sent', '[]', ?, ?)",
+        [id, artifactId, AT, AT],
+      );
+    }
     before.close();
 
     storage = openStorage(home);
 
-    expect((await storage.artifacts.list("r1")).map((row) => [row.id, row.status])).toEqual([
-      ["a1", "final"],
-      ["a2", "final"],
-      ["a3", "final"],
-      ["a4", null],
+    expect(
+      (await storage.artifacts.list("r1")).map((row) => [row.id, row.name, row.title, row.status]),
+    ).toEqual([
+      ["a2", null, "Screenshots", "final"],
+      ["a3", "app", null, "final"],
+      ["a4", null, null, null],
+      ["a5", null, null, "final"],
+      ["a6", null, null, "final"],
     ]);
-    expect((await storage.comments.list("r1")).map((c) => c.artifactId)).toEqual(["a4"]);
+    expect((await storage.comments.list("r1")).map((c) => [c.id, c.artifactId])).toEqual([
+      ["c1", "a4"],
+      ["c2", "a5"],
+      ["c3", "a5"],
+    ]);
+  });
+
+  test("a run an older yok saved lists its files once each, as it goes on under this one", async () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const before = openDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 11));
+    const older = {
+      nodeRunId: "planning-1",
+      nodeType: "agent",
+      status: "completed",
+      startedAt: AT,
+      completedAt: AT,
+      artifacts: [
+        { type: "plan", name: "plan", path: "artifacts/plan.md" },
+        { type: "files", name: "Phases", files: "artifacts/phases/*", internal: true },
+        { type: "pull-request", name: "app", url: "https://github.com/o/r/pull/7" },
+      ],
+    };
+    before.run(
+      "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('repo', '/abs/repo', 'cli', ?, ?)",
+      [AT, AT],
+    );
+    before.run(
+      "INSERT INTO runs (id, project, name, workflow, workflow_path, inputs, sessions, state, last_event_seq, created_at, updated_at) VALUES ('r1', 'repo', 'one', 'feature', '/w.yaml', '{}', '[]', ?, 0, ?, ?)",
+      [JSON.stringify({ ...state("r1", "one"), nodeRuns: { planning: older } }), AT, AT],
+    );
+    const rows = [
+      ["a1", "plan", "plan", "artifacts/plan.md", null, 0],
+      ["a2", "files", "Phases", "artifacts/phases/*", null, 1],
+      ["a3", "pull-request", "app", null, "https://github.com/o/r/pull/7", 0],
+    ] as const;
+    for (const [id, type, name, path, url, internal] of rows) {
+      before.run(
+        "INSERT INTO artifacts (id, run_id, node_run_id, type, name, path, url, internal, created_at) VALUES (?, 'r1', 'planning-1', ?, ?, ?, ?, ?, ?)",
+        [id, type, name, path, url, internal, AT],
+      );
+    }
+    before.close();
+    storage = openStorage(home);
+
+    await start("design-1");
+    await complete("design-1", [DESIGN]);
+
+    expect((await storage.runs.readState("r1"))?.nodeRuns.planning?.artifacts).toEqual([
+      { type: "plan", path: "artifacts/plan.md" },
+      { type: "files", path: "artifacts/phases/*", title: "Phases", internal: true },
+      { type: "pull-request", name: "app", url: "https://github.com/o/r/pull/7" },
+    ]);
+    expect(await list()).toEqual([
+      ["planning-1", "plan", null, "artifacts/plan.md", "final"],
+      ["planning-1", "files", "Phases", "artifacts/phases/*", "final"],
+      ["planning-1", "pull-request", null, "https://github.com/o/r/pull/7", "final"],
+      ["design-1", "design", null, "artifacts/design.md", "final"],
+    ]);
   });
 });
 
@@ -1690,7 +1805,7 @@ describe("comment places", () => {
       status: "completed",
       startedAt: T1,
       completedAt: T1,
-      artifacts: [{ type: "design", name: "design", path: "artifacts/design.md" }],
+      artifacts: [{ type: "design", path: "artifacts/design.md" }],
     };
     const runState = state("r1", "one", { lastEventSeq: 2, nodeRuns: { n1 } });
     before.run(

@@ -78,7 +78,7 @@ Then write `.yok/RUN/artifacts/skill-fix/round-ROUND.json`, never over another p
 a JSON array with one entry per finding, in the order given —
 `{ "id", "location", "status": "fixed" }` or `{ "id", "location", "status": "left", "reason" }`.
 Finish with
-`--artifact '{"type":"skill-fix","name":"round-ROUND","path":"artifacts/skill-fix/round-ROUND.json"}'`
+`--artifact '{"type":"skill-fix","path":"artifacts/skill-fix/round-ROUND.json"}'`
 and one line as the output: how many findings were fixed and how many were left.
 
 Outside a run, give the same per-finding result in the reply.

@@ -72,7 +72,7 @@ element the list lacks: the script compares values, not what a picture shows.
 
 ## 7. Hand it on
 
-The stage registers `--artifact '{"type":"design-spec","name":"design-spec","path":"artifacts/design/spec.yaml"}'`
+The stage registers `--artifact '{"type":"design-spec","path":"artifacts/design/spec.yaml"}'`
 and names `design/spec.yaml` in the task's files. When `design/INDEX.md` exists, add one row per frame of the
 spec, ``|  | `design/FILE` | WIDTH | Figma export |  |``, so the ticket's own pictures and the export's frames are in
 one list. `done` runs the check again.

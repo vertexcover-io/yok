@@ -237,7 +237,7 @@ where NODE_RUN_ID is the id in the stage's `done` command.
 order — `{ "id", "status": "closed", "commit" }` or `{ "id", "status": "left", "reason" }`, each
 with `"decision"` when the user answered, or `"assumption"` when nobody did in time. `commit` is the one the
 item ended up in after step 4. Never overwrite another pass's file. Finish the stage with
-`--artifact '{"type":"fix-result","name":"SOURCE-ROUND","path":"artifacts/fixes/SOURCE-ROUND.json"}'`.
+`--artifact '{"type":"fix-result","path":"artifacts/fixes/SOURCE-ROUND.json"}'`.
 Without `source` and `round`, give the same per-item result in the reply.
 
 **The reply** is plain text, the first line always and the other two only when they have something to say:

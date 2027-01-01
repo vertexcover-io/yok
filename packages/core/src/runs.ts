@@ -14,6 +14,7 @@ import {
   type Event,
   type EventHandlerRefs,
   eventError,
+  type FileArtifact,
   type IAgentProvider,
   type IGit,
   type ILogger,
@@ -52,7 +53,6 @@ import {
   appendRunEventIf,
   createState,
   type DoneStatus,
-  type DraftArtifact,
   findApproval,
   findNodeRuns,
   findRunningLeaf as findRunningNode,
@@ -1232,8 +1232,8 @@ export const registerArtifact = async (
   storage: IStorage,
   run: RunRef,
   nodeRunId: string,
-  artifact: DraftArtifact,
-): Promise<Result<Readonly<{ nodeRunId: string; artifact: DraftArtifact }>>> => {
+  artifact: FileArtifact,
+): Promise<Result<Readonly<{ nodeRunId: string; artifact: FileArtifact }>>> => {
   const step = await loadRunningLeaf(storage, run, nodeRunId);
   if (!step.ok) return step;
   const { node } = step.value;
@@ -1243,15 +1243,10 @@ export const registerArtifact = async (
       error: `${nodeRunId} is a node of type ${node.type}; only an agent node registers artifacts`,
     };
   }
-  const rows = (await storage.artifacts.list(run.id)).filter((row) => row.nodeRunId === nodeRunId);
-  const path = "files" in artifact ? artifact.files : artifact.path;
-  if (rows.some((row) => row.path === path)) return { ok: true, value: { nodeRunId, artifact } };
-  const named = rows.find(
-    (row) => "files" in artifact && row.type === "files" && row.name === artifact.name,
+  const isRegistered = (await storage.artifacts.list(run.id)).some(
+    (row) => row.nodeRunId === nodeRunId && row.path === artifact.path,
   );
-  if (named !== undefined) {
-    return { ok: false, error: `this node already has a group ${named.name}, for ${named.path}` };
-  }
+  if (isRegistered) return { ok: true, value: { nodeRunId, artifact } };
   const stored = await appendWhileRunning(storage, run, nodeRunId, {
     type: "artifact.registered",
     source: "orchestrate",

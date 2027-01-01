@@ -695,7 +695,7 @@ describe("orchestrate history", () => {
     expect(body.folder).toBe(repo);
     expect(body.artifacts).toEqual([
       { type: "pull-request", name: "pr", url: PR },
-      { type: null, name: null, path: join(runDirOf(repo, "feat-x"), "artifacts", "design.md") },
+      { type: null, title: null, path: join(runDirOf(repo, "feat-x"), "artifacts", "design.md") },
     ]);
   });
 
@@ -1367,7 +1367,7 @@ describe("SC26: orchestrate call log", () => {
     expect(refused.code).toBe(1);
     expect(stage).toMatchObject({ kind: "stage", nodeId: "make" });
     expect(following).toMatchObject({ kind: "stage", nodeId: "use" });
-    const artifacts = [{ type: "plan", name: "plan", path: "artifacts/plan.md" }];
+    const artifacts = [{ type: "plan", path: "artifacts/plan.md" }];
     expect(await callsOf(run.home)).toEqual([
       call("next", {}, handed),
       call(

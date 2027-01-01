@@ -130,7 +130,7 @@ const runSteps = (
       const file = node.stage === undefined ? undefined : FILES[node.stage];
       const made = file === undefined || isLast ? [] : [file];
       const artifacts = [...made, ...(inner === null && isLast ? (stop.wrote ?? []) : [])].map(
-        (path): ArtifactRef => ({ type: node.id, name: path, path: `artifacts/${path}` }),
+        (path): ArtifactRef => ({ type: node.id, path: `artifacts/${path}` }),
       );
       const run: NodeRun = {
         nodeRunId: `n-${node.id}`,
@@ -488,7 +488,7 @@ const withFailedRound = (
     status: "completed",
     startedAt: ago(ended + 0.5),
     completedAt: ago(ended + 0.1),
-    artifacts: [{ type: "retro", name: "retro", path: "artifacts/retro.md" }],
+    artifacts: [{ type: "retro", path: "artifacts/retro.md" }],
     ...agentFields("retro"),
   };
   return { ...before, "qa-loop": { ...loop, completedAt: ago(ended + 0.6), nodes }, retro };
@@ -643,7 +643,7 @@ const seedLog = async (app: TestApp, id: string): Promise<void> => {
         parents,
         attempts: 1,
         summary: "changes requested, 4 findings",
-        artifacts: [{ type: "review", name: "review", path: "artifacts/review.md" }],
+        artifacts: [{ type: "review", path: "artifacts/review.md" }],
       },
     },
     {

@@ -156,8 +156,11 @@ export type ArtifactRow = Readonly<{
   runId: string;
   nodeRunId: string | null;
   type: string | null;
+  // which link of its type it is, such as the repo of a pull request; null on a file
   name: string | null;
-  // a file, relative to the run folder; on a row of type files, a pattern such as artifacts/phases/*
+  // what the run page calls the file or group; null when its step gave it none, and on a link
+  title: string | null;
+  // a file, relative to the run folder, or a pattern for a group of them, such as artifacts/phases/*
   path: string | null;
   // or a link, such as a pull request
   url: string | null;
