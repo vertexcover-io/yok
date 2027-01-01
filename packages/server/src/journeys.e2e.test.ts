@@ -3721,8 +3721,11 @@ describe("a run's page", () => {
         await expectPage(codeTab.mergePlace()).toContainText("Queued");
         const say = async (merge: PRStatus["merge"], words: string): Promise<void> => {
           github.standing.set(API_URL, merge);
-          await page.clock.fastForward(61_000);
-          await expectPage(top()).toHaveText(words);
+          // a read still out when the clock moves puts the next one a minute later
+          await expectPage(async () => {
+            await page.clock.fastForward(61_000);
+            await expectPage(top()).toHaveText(words, { timeout: 1000 });
+          }).toPass({ timeout: 10_000 });
         };
         await say("blocked", "Can't be merged yet");
         await expectPage(codeTab.mergePlace()).toContainText("Queued");
