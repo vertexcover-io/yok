@@ -1,4 +1,4 @@
-import { and, asc, eq, getTableColumns, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { alias } from "drizzle-orm/sqlite-core";
 import * as z from "zod";
@@ -6,6 +6,7 @@ import type { JsonValue } from "../contracts.ts";
 import type {
   AgentResponse,
   ISessionStore,
+  SessionLatest,
   SessionMatch,
   SessionRowsInput,
 } from "../session-store.ts";
@@ -348,6 +349,54 @@ const readLogIn = (db: SessionsDb, runId: string, sessionId: string, maxChars?: 
   };
 };
 
+// Messages that only mark a step are skipped over by the reader, so it is given a few.
+const LATEST_MESSAGES = 10;
+const DescribedSchema = z.object({ description: z.string().trim().min(1) });
+
+const readLatestIn = (db: SessionsDb, sessionId: string): SessionLatest => {
+  const entries = tables.sessionEntries;
+  const ofMain = and(eq(entries.sessionId, sessionId), eq(entries.agentId, "main"));
+  const messages = db
+    .select({ content: entries.content })
+    .from(entries)
+    .where(
+      and(
+        ofMain,
+        eq(entries.msgType, "message"),
+        eq(entries.role, "agent"),
+        sql`json_extract(${entries.content}, '$.type') = 'text'`,
+      ),
+    )
+    .orderBy(desc(entries.lineNumber), desc(entries.subIndex))
+    .limit(LATEST_MESSAGES)
+    .all()
+    .flatMap(({ content }) => messageText(content ?? null) ?? []);
+  // A call its session was closed under never gets a result; what was written after it says so.
+  const lastMessage = sql`(select coalesce(max(line_number), 0) from session_entries
+    where session_id = ${sessionId} and agent_id = 'main' and msg_type = 'message')`;
+  const command = db
+    .select({ input: tables.toolCalls.toolInput, startedAt: entries.timestamp })
+    .from(entries)
+    .innerJoin(tables.toolCalls, eq(tables.toolCalls.entryId, entries.id))
+    .leftJoin(tables.toolResults, eq(tables.toolResults.toolId, tables.toolCalls.toolId))
+    .where(
+      and(
+        ofMain,
+        isNull(tables.toolResults.toolId),
+        sql`${entries.lineNumber} >= ${lastMessage}`,
+        sql`json_extract(${tables.toolCalls.metadata}, '$.type') = 'shell'`,
+      ),
+    )
+    .orderBy(desc(entries.lineNumber), desc(entries.subIndex))
+    .all()
+    .flatMap(({ input, startedAt }) => {
+      const described = DescribedSchema.safeParse(input).data;
+      return described === undefined || startedAt === null ? [] : [{ ...described, startedAt }];
+    })
+    .at(0);
+  return { messages, command: command ?? null };
+};
+
 const LINE_LIMIT = 300;
 
 // LIKE reads % and _ as wildcards; a backslash before each makes it match only itself.
@@ -429,6 +478,7 @@ export const sessionLogStore = (db: SessionsDb, close: () => void): ISessionStor
   },
   listForRun: async (runId) => listForRunIn(db, runId),
   readLog: async (runId, sessionId, maxChars) => readLogIn(db, runId, sessionId, maxChars),
+  readLatest: async (sessionId) => readLatestIn(db, sessionId),
   search: async (runId, text, limit) => searchIn(db, runId, text, limit),
   // every row under the sessions goes by cascade
   removeForRun: async (runId) => {

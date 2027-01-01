@@ -1045,6 +1045,9 @@ const AGO_UNITS = [
   ["minute", 1],
 ] as const;
 
+// "12m": formatDuration with no seconds after the first minute
+export const formatAge = (ms: number): string => formatDuration(ms).replace(/m \d\ds$/, "m");
+
 // "2 hours ago"
 export const formatAgo = (ms: number): string => {
   const minutes = Math.floor(ms / 60_000);

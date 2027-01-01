@@ -174,6 +174,94 @@ describe("session store", () => {
     expect(String(long).length).toBeLessThan(100);
   });
 
+  describe("what a session says and runs now", () => {
+    const says = (line: number, value: string, from: Readonly<Record<string, string>> = {}) => ({
+      ...entry(line, `m${line}`, from.agentId),
+      role: from.role === "user" ? ("user" as const) : ("agent" as const),
+      content: { type: from.type ?? "text", value },
+    });
+    const calls = (line: number, agentId = "main") => ({
+      ...entry(line, `c${line}`, agentId),
+      msgType: "toolCall" as const,
+      role: "agent" as const,
+      content: null,
+    });
+    const shell = (line: number, input: JsonValue, type = "shell") => ({
+      toolId: `t${line}`,
+      entryId: `c${line}-${line}-0`,
+      toolName: "Bash",
+      toolInput: input,
+      metadata: { type, command: "bun test" },
+    });
+    const described = { command: "bun test", description: "Run the tests" };
+    const readLatest = async (rows: Partial<SessionRowsInput>) => {
+      const store = memorySessionStore();
+      await link(store);
+      await store.save("s1", { ...nothing, log: {}, ...rows }, "C");
+      return store.readLatest("s1");
+    };
+
+    test("the main agent's messages come newest first, without its reasoning, its subagents' or the person's words", async () => {
+      const entries = [
+        says(1, "Reading the code"),
+        says(2, "Running the tests"),
+        says(3, "hm", { type: "reasoning" }),
+        says(4, "Go on", { role: "user" }),
+        says(5, "I am the helper", { agentId: "a1" }),
+      ];
+      expect((await readLatest({ entries })).messages).toEqual([
+        "Running the tests",
+        "Reading the code",
+      ]);
+    });
+
+    test.each([
+      [
+        "a described command with no result yet",
+        described,
+        [],
+        { description: "Run the tests", startedAt: at(2) },
+      ],
+      ["one with no description", { command: "bun test" }, [], null],
+      [
+        "one the agent has written past, as its session was closed",
+        described,
+        [says(3, "Back again")],
+        null,
+      ],
+      ["one the person has written past", described, [says(3, "Go on", { role: "user" })], null],
+      [
+        "one a subagent writes beside",
+        described,
+        [says(3, "Hi", { agentId: "a1" })],
+        { description: "Run the tests", startedAt: at(2) },
+      ],
+    ] as const)("%s", async (_label, input, after, command) => {
+      const entries = [says(1, "Running"), calls(2), ...after];
+      const latest = await readLatest({ entries, toolCalls: [shell(2, input)] });
+      expect(latest.command).toEqual(command);
+    });
+
+    test("a command that has ended, a subagent's command and a tool that is no command are not running", async () => {
+      const ended = {
+        entries: [calls(2), { ...calls(3), msgType: "toolResult" as const, role: "tool" as const }],
+        toolCalls: [shell(2, described)],
+        toolResults: [
+          { toolId: "t2", entryId: "c3-3-0", result: "ok", status: "success" as const },
+        ],
+      };
+      expect((await readLatest(ended)).command).toBeNull();
+      const helper = { entries: [calls(2, "a1")], toolCalls: [shell(2, described)] };
+      expect((await readLatest(helper)).command).toBeNull();
+      const task = { entries: [calls(2)], toolCalls: [shell(2, described, "other")] };
+      expect((await readLatest(task)).command).toBeNull();
+    });
+
+    test("a session with no log yet says and runs nothing", async () => {
+      expect(await memorySessionStore().readLatest("s9")).toEqual({ messages: [], command: null });
+    });
+  });
+
   test("SC7: a saved session reads back whole, saving twice stores nothing twice, and the first start stands", async () => {
     const store = memorySessionStore();
     await link(store);

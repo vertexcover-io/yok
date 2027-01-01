@@ -134,6 +134,7 @@ export { belongsTo } from "./runs.ts";
 export type {
   ISessionStore,
   SessionDetail,
+  SessionLatest,
   SessionLog,
   SessionMatch,
   SessionRowsInput,

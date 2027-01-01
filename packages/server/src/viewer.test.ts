@@ -52,6 +52,7 @@ import {
   seedUser,
 } from "./fake-host.ts";
 import type { Caller } from "./identity.ts";
+import { readNowLine } from "./now-line.ts";
 import { folderSlug } from "./protocol.ts";
 import {
   editorCommand,
@@ -2008,6 +2009,9 @@ test("each look reads the users once, and of the log only what is new", async ()
 }, 10000);
 
 describe("activity on the run stream", () => {
+  const NICE_HTML = expect.stringMatching(
+    /Nice &amp; <strong>bold<\/strong> &lt;b&gt;x&lt;\/b&gt;/,
+  );
   type ActivityBody = {
     items: { kind: string; path?: string; lines?: { details: unknown[] }[] }[];
   };
@@ -2036,10 +2040,153 @@ describe("activity on the run stream", () => {
       await emit({ type: "workflow.completed", source: "test", payload: {} });
       await sse.waitFor((e) => itemsOf(e)?.at(-1)?.kind === "run");
 
-      const said = { id: "c1", kind: "global", text: "Nice", platform: "yok", audience: "team" };
+      const text = "Nice & **bold** <b>x</b>";
+      const said = { id: "c1", kind: "global", text, platform: "yok", audience: "team" };
       await emit({ type: "artifact.comment.added", source: "test", payload: { comments: [said] } });
       const after = await sse.waitFor((e) => itemsOf(e)?.at(-1)?.kind === "rest");
-      expect(itemsOf(after)?.at(-1)?.lines?.[0]?.details).toEqual([{ label: null, text: "Nice" }]);
+      expect(itemsOf(after)?.at(-1)?.lines?.[0]?.details).toEqual([
+        { label: null, text: "Nice & **bold** <b>x</b>", html: NICE_HTML },
+      ]);
+    } finally {
+      await sse.close();
+    }
+  }, 10000);
+});
+
+describe("the Now line on the run stream", () => {
+  type Now = { html: string; command: { description: string; startedAt: string } | null } | null;
+  const nowOf = (e: LiveEvent) => (e.event === "now" ? (e.data as { now: Now }).now : undefined);
+  const at = "2026-01-01T10:00:00.000Z";
+
+  const says = (line: number, value: string) => ({
+    ...{ id: `e${line}`, lineUuid: `u${line}`, subIndex: 0, agentId: "main", lineNumber: line },
+    ...{ timestamp: at, msgType: "message" as const, role: "agent" as const },
+    ...{ content: { type: "text", value }, sourceSchemaVersion: 1 },
+  });
+  const calls = (line: number, description: string) => ({
+    entry: { ...says(line, ""), msgType: "toolCall" as const, content: null },
+    call: {
+      ...{ toolId: `t${line}`, entryId: `e${line}`, toolName: "Bash" },
+      toolInput: { command: "bun test", description },
+      metadata: { type: "shell", command: "bun test" },
+    },
+  });
+
+  const open = async (alive = true) => {
+    const opened = await setup(EMPTY_BOX, alive, "r-named", undefined, 20);
+    const { storage, sessions, cwd } = opened;
+    await putState(storage, "r-named", stateJson("r-named", cwd, "running"));
+    await storage.runs.linkSession("r-named", { agent: "claude", sessionId: "s1" });
+    await sessions.linkLog({ id: "s1", runId: "r-named", agent: "claude" });
+    for (const nodeId of ["implement", "qa"]) {
+      const node = { source: "test", nodeId, nodeRunId: `nr-${nodeId}` };
+      const payload = { nodeType: "agent" };
+      const event = { ...node, type: "workflow.node.started", payload } as const;
+      const run = { id: "r-named", cwd, name: "demo" };
+      const stored = await appendRunEvent(storage, run, event);
+      if (!stored.ok) throw new Error(stored.error);
+    }
+    const save = (rows: Partial<Parameters<typeof sessions.save>[1]>) => {
+      const none = { entries: [], raw: [], toolCalls: [], toolResults: [], responses: [] };
+      return sessions.save("s1", { ...none, subagents: [], log: {}, ...rows }, "c");
+    };
+    return { ...opened, save };
+  };
+
+  test("it shows the agent's latest message and the command it runs, skips the agent's own step marks, and goes when the run ends", async () => {
+    const { live, save, storage, cwd } = await open();
+    const sse = await live("/runs/r-named/stream");
+    try {
+      await sse.waitFor((e) => nowOf(e) === null);
+      const { entry, call } = calls(2, "Run all tests");
+      await save({ entries: [says(1, "Running the **tests**"), entry], toolCalls: [call] });
+      const running = await sse.waitFor((e) => nowOf(e)?.command != null);
+      expect(nowOf(running)).toEqual({
+        html: expect.stringContaining("Running the <strong>tests</strong>"),
+        command: { description: "Run all tests", startedAt: at },
+      });
+
+      await save({ entries: [says(3, "✓ implement completed\n\n▶ qa (stage qa)")] });
+      const marked = await sse.waitFor((e) => nowOf(e)?.command === null);
+      expect(nowOf(marked)?.html).toContain("Running the");
+      await save({ entries: [says(4, "▶ qa (stage qa)\n\nStarting the app")] });
+      const next = await sse.waitFor((e) => nowOf(e)?.html.includes("Starting") === true);
+      expect(nowOf(next)?.html).not.toContain("stage qa");
+
+      const before = sse.seen.length;
+      await putState(storage, "r-named", stateJson("r-named", cwd, "completed"));
+      await sse.waitFor((e) => nowOf(e) === null && sse.seen.indexOf(e) >= before);
+    } finally {
+      await sse.close();
+    }
+  }, 10000);
+
+  test("every mark the orchestrate skill tells the agent to write is left out, and its own words with a tick or a cross stay", async () => {
+    const { save, storage, sessions } = await open();
+    const marks = [
+      ...[
+        "▶ implement",
+        "▶ implement (stage implement)",
+        "▶️ qa (subagent)",
+        "`▶ design` Reading it",
+        "▶ QA (stage qa)",
+      ],
+      ...["✓ implement completed", "**✓ qa completed** Next is the pull request."],
+      ...["✓ QA completed", "✗ 2nd_pass failed: exit 1", "⏸ Merge: waiting for its pull request"],
+      ...["✗ create-pr failed: no remote", "✗ `tests` failed: exit 1"],
+      ...["⏸ merge: waiting for its pull request", "↻ fresh: new", "⇄ implement: opus"],
+    ];
+    const words = [
+      ...["✗ 3 tests failed in runs.test.ts", "✓ Typecheck done, starting lint"],
+      ...[
+        "✓ All parts completed",
+        "✓ Typecheck completed",
+        "▶ Starting the app",
+        `✗ ${"x".repeat(50_000)}`,
+      ],
+    ];
+    await save({ entries: [says(1, [...marks, ...words].join("\n"))] });
+    const run = await storage.runs.findRun("r-named");
+    const state = await storage.runs.readState("r-named");
+    if (run === undefined) throw new Error("no run");
+
+    const now = await readNowLine(sessions, run, {
+      ...{ state, agentAlive: true },
+      stepIds: new Set(["implement", "qa", "design", "create-pr", "tests", "QA", "2nd_pass"]),
+    });
+    expect(now?.text.split("\n")).toEqual(words);
+  });
+
+  test("a pi run shows pi's own latest message, and no command, as pi's log describes none", async () => {
+    const outside = process.env.PI_CODING_AGENT_SESSION_DIR;
+    const dir = tempDir("pi-sessions");
+    process.env.PI_CODING_AGENT_SESSION_DIR = dir;
+    const content = [{ type: "text", text: "Reading the code" }];
+    const line = { type: "message", message: { role: "assistant", content } };
+    writeFileSync(join(dir, "2026-01-01T10-00-00-000Z_pi-1.jsonl"), `${JSON.stringify(line)}\n`);
+    const { live, storage } = await open();
+    await storage.runs.linkSession("r-named", { agent: "pi", sessionId: "pi-1" });
+    const sse = await live("/runs/r-named/stream");
+    try {
+      const shown = await sse.waitFor((e) => nowOf(e) != null);
+      expect(nowOf(shown)).toEqual({
+        html: expect.stringContaining("Reading the code"),
+        command: null,
+      });
+    } finally {
+      await sse.close();
+      if (outside === undefined) delete process.env.PI_CODING_AGENT_SESSION_DIR;
+      else process.env.PI_CODING_AGENT_SESSION_DIR = outside;
+    }
+  }, 10000);
+
+  test("a run whose session is closed has none, though its log still holds messages", async () => {
+    const { live, save } = await open(false);
+    await save({ entries: [says(1, "Waiting for the merge")] });
+    const sse = await live("/runs/r-named/stream");
+    try {
+      await sse.waitFor((e) => e.event === "comments");
+      expect(sse.seen.filter((e) => e.event === "now").map(nowOf)).toEqual([null]);
     } finally {
       await sse.close();
     }

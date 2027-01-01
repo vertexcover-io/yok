@@ -22,6 +22,7 @@ import {
   filterRuns,
   findLastFinished,
   findRunningSteps,
+  formatAge,
   formatAgo,
   formatElapsed,
   formatFullMoment,
@@ -312,6 +313,11 @@ test("a start reads as how long ago it was, in whole minutes, hours, days, month
     "2 months ago",
     "2 years ago",
   ]);
+});
+
+test("an age that goes on reads in seconds, then whole minutes, then hours and minutes", () => {
+  const ages = [-5, 25_000, 59_999, 60_000, 12 * 60_000 + 40_000, 107 * 60_000];
+  expect(ages.map(formatAge)).toEqual(["0s", "25s", "59s", "1m", "12m", "1h 47m"]);
 });
 
 test("a start reads as the time today, with the weekday this week, and as the date before that", () => {

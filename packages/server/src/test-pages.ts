@@ -287,6 +287,8 @@ export const runPage = {
             node.textContent,
         ),
       ),
+  // what the agent says and runs at this moment, over the whole tab
+  nowLine: () => page.locator("#activityNow"),
   toLatest: () => page.getByRole("button", { name: "Jump to latest" }),
   // what the run needs, with the button that goes there
   now: () => page.locator("#nowBox"),
@@ -402,7 +404,7 @@ export const sessionsTab = {
 export const agentPanel = {
   self: () => page.locator("#agentPanel"),
   close: () => page.locator("#panelClose"),
-  // what stands in its place while it is closed: a strip, or on a phone a round button
+  // what stands in its place while it is closed: a strip, or on a phone a row over the menu
   strip: () => page.locator("#panelOpen"),
   // what the strip's dot says to a screen reader; empty with nothing new
   news: () => page.locator("#panelNews"),
@@ -642,7 +644,6 @@ export const codeTab = {
         pager: edges(".pr-commits .pager"),
         pane: edges(".pr-body"),
         tabs: edges("#runBar"),
-        menu: edges(".side-links"),
       };
     }),
   // the repository on screen, the part of its pull request that is open and the file marked in the list

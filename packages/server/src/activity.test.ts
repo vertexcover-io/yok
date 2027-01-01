@@ -88,26 +88,32 @@ describe("steps", () => {
       summary: "Built it.\nTests: 12 passed",
     });
     expect(step?.lines).toHaveLength(3);
-    expect(step?.lines[0]).toMatchObject({ at: minute(1), note: "Opus 5.5" });
+    expect(step?.lines[0]).toMatchObject({ at: minute(1), text: "Started on Opus 5.5" });
     expect(step?.lines[1]?.text).toContain("feat-x");
     expect(step?.lines[2]).toMatchObject({
       at: minute(3),
       tookMs: 120_000,
       files: ["artifacts/implementation.md"],
-      details: [{ label: null, text: "Built it.\nTests: 12 passed" }],
+      details: [{ label: null, text: "Built it.\nTests: 12 passed", isMarkdown: false }],
     });
   });
 
-  test("a step still going is running with no end, and what happens after a step gets the next one ready", () => {
-    const switched = event("workflow.model.applied", {
+  const onModel = (model: string, more: Payload = {}) => ({
+    agentState: { agent: "claude", tier: "deep", model, sessionId: "s1", tokens: null, ...more },
+  });
+  const switched = (applied: boolean): Written =>
+    event("workflow.model.applied", {
       requestSeq: 3,
       node: "implement",
       model: "claude-opus-5-5",
       effort: "high",
-      applied: true,
+      applied,
+      ...(applied ? {} : { reason: "the pane is gone" }),
     });
+
+  test("a step still going is running with no end, and what happens after a step gets the next one ready", () => {
     const items = listActivity(
-      log(RUN, started("design"), completed("design"), switched, started("implement")),
+      log(RUN, started("design"), completed("design"), switched(false), started("implement")),
     );
 
     expect(steps(items).map(({ path, state, endedAt }) => [path, state, endedAt])).toEqual([
@@ -116,6 +122,51 @@ describe("steps", () => {
     ]);
     expect(linesOf(items, "implement").map(({ at }) => at)).toEqual([minute(3), minute(4)]);
     expect(linesOf(items, "implement")[0]?.text).toContain("Opus 5.5");
+  });
+
+  test("the model and effort a step runs on are in its Started line, with no line for the restart, and a model with no effort of its own is named alone", () => {
+    const items = listActivity(
+      log(
+        RUN,
+        started("design", onModel("claude-sonnet-5-6")),
+        completed("design"),
+        switched(true),
+        started("implement", onModel("claude-opus-5-5", { effort: "high" })),
+        started("lint", { mode: "subagent", ...onModel("claude-opus-5-5") }),
+        started("docs", { mode: "subagent", ...onModel("claude-opus-5-5", { effort: "low" }) }),
+        started("commit", { nodeType: "exec" }),
+      ),
+    );
+    expect(steps(items).flatMap(({ lines }) => lines.map(({ text }) => text))).toEqual([
+      "Started on Sonnet 5.6",
+      "Finished",
+      "Started on Opus 5.5, high effort",
+      "Started on Opus 5.5 in a helper agent",
+      "Started on Opus 5.5, low effort, in a helper agent",
+      "Started",
+    ]);
+  });
+
+  test("a fix step is named by what it fixes, through to its end, and any other step has no name of its own", () => {
+    const fix = (source: string) => ({ stage: "fix", input: { source, round: 2 } });
+    const items = listActivity(
+      log(
+        RUN,
+        started("a", fix("review")),
+        completed("a"),
+        started("b", fix("qa")),
+        started("c", fix("pr")),
+        started("d", fix("mine")),
+        started("e", { stage: "implement", input: { source: "review" } }),
+      ),
+    );
+    expect(steps(items).map(({ name }) => name)).toEqual([
+      "Fix review findings",
+      "Fix QA bugs",
+      "Fix pull request feedback",
+      null,
+      null,
+    ]);
   });
 
   test("each round of a loop has its own steps, numbered by the loop's round, and the loop has none", () => {
@@ -241,10 +292,305 @@ test("what a step says of its progress stands in its own box, also while another
     ),
   );
   expect(linesOf(items, "both.a").slice(1)).toMatchObject([
-    { icon: "progress", text: "Phase 1 done", count: 1 },
-    { icon: "progress", text: "Phase 1 done", count: 1 },
+    { text: "Phase 1 done", count: 1, files: [], links: [] },
+    { text: "Phase 1 done", count: 1, files: [], links: [] },
   ]);
   expect(linesOf(items, "both.b")).toHaveLength(1);
+  expect(steps(items).map(({ latest }) => latest)).toEqual([
+    { text: "Phase 1 done", at: minute(5) },
+    null,
+  ]);
+});
+
+test("a progress line carries its files and links, and a finished step has no latest progress", () => {
+  const attached = {
+    files: ["artifacts/review.md"],
+    links: [{ name: "Preview", url: "https://x.dev" }],
+  };
+  const { nodeType: _type, ...payload } = node("progressed", "a", {
+    text: "Report written",
+    ...attached,
+  }).payload;
+  const progress: Written = { ...node("progressed", "a"), payload };
+  const items = listActivity(log(RUN, started("a"), progress, completed("a")));
+
+  expect(linesOf(items, "a")[1]).toMatchObject({ text: "Report written", ...attached });
+  expect(steps(items)[0]?.latest).toBeNull();
+});
+
+describe("the colour of a line", () => {
+  const input = { nodeRunId: "n-a", output: "", artifacts: [] };
+  const error = { kind: "exit", message: "no" };
+  const comment = { id: "c1", kind: "global", text: "Hi", platform: "yok", audience: "agent" };
+  const failedCall = {
+    ...{ subscriber: "notifier", eventId: "e1", eventSeq: 1, eventType: "workflow.started" },
+    ...{ blocking: false, status: "failed", durationMs: 1, error: { kind: "x", message: "no" } },
+  };
+
+  test.each([
+    ["a run that starts", "good", []],
+    ["a step that starts", "good", [started("a")]],
+    ["a step that finishes", "good", [started("a"), completed("a")]],
+    [
+      "a review that asks for changes",
+      "good",
+      [started("a"), completed("a", { output: { verdict: "CHANGES_REQUESTED" } })],
+    ],
+    ["a run that finishes", "good", [ENDED]],
+    ["a step that fails", "bad", [started("a"), node("failed", "a", { attempts: 1, error })]],
+    ["qa that did not pass", "bad", [started("a"), completed("a", { output: { status: "FAIL" } })]],
+    ["a step cut off", "bad", [started("a"), node("interrupted", "a", { attempts: 1 })]],
+    ["an agent that is stuck", "bad", [started("a"), event("agent.stuck", agent)]],
+    [
+      "a loop out of rounds",
+      "bad",
+      [
+        node("failed", "l", {
+          nodeType: "loop",
+          attempts: 3,
+          error: { kind: "exhausted", message: "3" },
+        }),
+      ],
+    ],
+    ["a chat yok could not post to", "bad", [started("a"), event("subscriber.called", failedCall)]],
+    ["a run that fails", "bad", [event("workflow.failed")]],
+    [
+      "a step a person skipped",
+      "plain",
+      [
+        node("skipped", "a", {
+          attempts: 0,
+          skip: { reason: "user-skipped", proof: { path: "a" } },
+        }),
+      ],
+    ],
+    [
+      "a usage limit",
+      "plain",
+      [started("a"), event("agent.limit.reached", { ...agent, error: "rate_limit" })],
+    ],
+    [
+      "a comment",
+      "plain",
+      [started("a"), event("artifact.comment.added", { comments: [comment] })],
+    ],
+    [
+      "a question",
+      "plain",
+      [
+        started("a"),
+        event("agent.question.asked", {
+          ...agent,
+          questions: [{ question: "A?", options: ["Yes"] }],
+        }),
+      ],
+    ],
+    [
+      "work yok sent back",
+      "plain",
+      [
+        started("a"),
+        event("orchestrate.done", {
+          input,
+          output: { kind: "error", message: "no" },
+          status: "rejected",
+        }),
+      ],
+    ],
+  ] as const)("%s is %s", (_label, tone, written) => {
+    const lines = listActivity(log(RUN, ...written)).flatMap((item) =>
+      item.kind === "run" ? [item.line] : item.lines,
+    );
+    expect(lines.at(-1)?.tone).toBe(tone);
+  });
+});
+
+describe("what a step waits for a person to do", () => {
+  const ask = (toolUseId: string) =>
+    event("agent.question.asked", {
+      ...agent,
+      toolUseId,
+      questions: [{ question: "A?", options: ["Yes"] }],
+    });
+  const answer = (toolUseId: string) =>
+    event("agent.question.answered", {
+      ...agent,
+      toolUseId,
+      answers: [{ question: "A?", answer: "Yes" }],
+    });
+  const approval = (outcome: string, file = "design"): Written => ({
+    type: `artifact.approval.${outcome}`,
+    nodeId: "a",
+    payload: { path: `artifacts/${file}.md` },
+  });
+  const comment = (fields: Payload = {}) =>
+    event("artifact.comment.added", {
+      comments: [
+        {
+          ...{ id: "c2", kind: "global", text: "Use green", platform: "yok" },
+          ...{ file: "artifacts/design.md", ...fields },
+        },
+      ],
+    });
+  const handBack = event("hooks.stop.called", {
+    ...{ ...agent, touchedRun: null, decision: "allow", reason: "awaiting-approval" },
+    ...{ blockStreak: 0, nodeRunId: "n-a" },
+  });
+  const reply = (id: string) =>
+    event("artifact.comment.replied", { id, by: "agent", status: "changed", text: "Done" });
+  const approve = {
+    ...{ id: "c1", kind: "approve", text: "Approved", platform: "yok" },
+    file: "artifacts/design.md",
+  };
+
+  test.each([
+    ["an open question", [ask("t1")], { kind: "answer", since: minute(2) }],
+    ["a question and then its answer", [ask("t1"), answer("t1")], null],
+    [
+      "two questions, one of them answered",
+      [ask("t1"), ask("t2"), answer("t2")],
+      { kind: "answer", since: minute(2) },
+    ],
+    [
+      "a question answered on the page that the agent has not read yet",
+      [
+        ask("t1"),
+        event("agent.question.submitted", {
+          toolUseId: "t1",
+          answers: [{ question: "A?", answer: "Yes" }],
+        }),
+      ],
+      null,
+    ],
+    [
+      "a question whose menu was closed for a comment",
+      [ask("t1"), event("agent.menu.cancelled", { ids: ["c1"], menu: "A?", reason: "" })],
+      null,
+    ],
+    [
+      "a question the agent went on from",
+      [ask("t1"), event("agent.resumed", { ...agent, reason: "question", tool: "Bash" })],
+      null,
+    ],
+    ["an open approval", [approval("requested")], { kind: "approval", since: minute(2) }],
+    ["an approval typed in the terminal", [approval("requested"), approval("granted")], null],
+    [
+      "an approval sent from the page",
+      [approval("requested"), event("artifact.comment.added", { comments: [approve] })],
+      null,
+    ],
+    ["a question when the step ended", [ask("t1"), completed("a")], null],
+    ["a question when the run was cancelled", [ask("t1"), event("workflow.cancelled")], null],
+    [
+      "a question when the step was cut off",
+      [ask("t1"), node("interrupted", "a", { attempts: 1 })],
+      null,
+    ],
+    [
+      "a question when the step was cut off and started again",
+      [ask("t1"), node("interrupted", "a", { attempts: 1 }), started("a")],
+      null,
+    ],
+    [
+      "an approval the person commented on, which the agent now works on",
+      [approval("requested"), comment()],
+      null,
+    ],
+    [
+      "an approval commented on, once the agent has handed its turn back",
+      [approval("requested"), handBack, comment(), handBack, handBack],
+      { kind: "approval", since: minute(5) },
+    ],
+    [
+      "an approval commented on, once the agent has answered",
+      [approval("requested"), comment(), reply("c2")],
+      { kind: "approval", since: minute(4) },
+    ],
+    [
+      "an approval commented on twice, with one comment answered",
+      [approval("requested"), comment(), comment({ id: "c3" }), reply("c2")],
+      null,
+    ],
+    [
+      "an approval with a comment for the team",
+      [approval("requested"), comment({ audience: "team" })],
+      { kind: "approval", since: minute(2) },
+    ],
+    [
+      "an approval asked for again after a comment",
+      [approval("requested"), comment(), approval("requested")],
+      { kind: "approval", since: minute(4) },
+    ],
+    [
+      "a file asked for again in a new round, which the person then commented on",
+      [approval("requested"), completed("a"), started("a"), approval("requested"), comment()],
+      null,
+    ],
+    [
+      "a second file to approve, and then its approval",
+      [approval("requested"), approval("requested", "plan"), approval("granted", "plan")],
+      null,
+    ],
+  ] as const)("%s", (_label, written, waiting) => {
+    const [step] = steps(listActivity(log(RUN, started("a"), ...written)));
+    expect(step?.waiting).toEqual(waiting);
+  });
+
+  const side = { parents: ["both"] };
+  const waitingOf = (...written: readonly Written[]) =>
+    steps(
+      listActivity(
+        log(
+          RUN,
+          started("both", { nodeType: "parallel" }),
+          started("a", { ...side, mode: "inline" }),
+          started("b", { ...side, mode: "subagent" }),
+          ...written,
+        ),
+      ),
+    ).map(({ path, waiting }) => [path, waiting]);
+
+  test("of two steps that wait for approval, each waits on until something is said on its own file or the whole run", () => {
+    const ofStep = (id: string): Written => ({
+      ...{ type: "artifact.approval.requested", nodeId: id },
+      payload: { path: `artifacts/${id}.md`, ...side },
+    });
+    const say = (fields: Payload) =>
+      event("artifact.comment.added", {
+        comments: [{ id: "c1", kind: "global", text: "Use green", platform: "yok", ...fields }],
+      });
+    const both = [ofStep("a"), ofStep("b")];
+    const waitsFrom = (at: number) => ({ kind: "approval", since: minute(at) }) as const;
+
+    expect(waitingOf(...both, say({ kind: "approve", file: "artifacts/a.md" }))).toEqual([
+      ["both.a", null],
+      ["both.b", waitsFrom(5)],
+    ]);
+    expect(waitingOf(...both, say({ file: "artifacts/b.md" }))).toEqual([
+      ["both.a", waitsFrom(4)],
+      ["both.b", null],
+    ]);
+    expect(waitingOf(...both, say({ file: "artifacts/b.md" }), reply("c1"))).toEqual([
+      ["both.a", waitsFrom(4)],
+      ["both.b", waitsFrom(7)],
+    ]);
+    expect(waitingOf(...both, say({}))).toEqual([
+      ["both.a", null],
+      ["both.b", null],
+    ]);
+  });
+
+  test("with two steps open, a question waits on the inline one that asked it, and an approval on the step it names, though the other started later", () => {
+    expect(waitingOf(ask("t1"))).toEqual([
+      ["both.a", { kind: "answer", since: minute(4) }],
+      ["both.b", null],
+    ]);
+    const requested = { path: "artifacts/design.md", ...side };
+    expect(waitingOf({ ...approval("requested"), payload: requested })).toEqual([
+      ["both.a", { kind: "approval", since: minute(4) }],
+      ["both.b", null],
+    ]);
+  });
 });
 
 describe("lines", () => {
@@ -286,9 +632,8 @@ describe("lines", () => {
       }),
     ];
     const [asked, answered] = during(...written);
-    expect(asked).toMatchObject({ icon: "ask", details: [{ label: "Database", text: question }] });
+    expect(asked).toMatchObject({ details: [{ label: "Database", text: question }] });
     expect(answered).toMatchObject({
-      icon: "person",
       tookMs: 60_000,
       details: [{ label: "Database", text: "A" }],
     });
@@ -303,7 +648,7 @@ describe("lines", () => {
   ])("SC8: an answer %s", (_label, sentBy, by) => {
     const answers = [{ question: "Ship it?", answer: "Yes" }];
     const [answered] = during(event("agent.question.answered", { ...agent, answers, ...sentBy }));
-    expect(answered).toMatchObject({ icon: "person", by, details: [{ label: null, text: "Yes" }] });
+    expect(answered).toMatchObject({ by, details: [{ label: null, text: "Yes" }] });
   });
 
   test("SC9728: a menu closed for a comment is told with the reason and the menu's text", () => {
@@ -321,16 +666,12 @@ describe("lines", () => {
     const [answered] = during(
       event("agent.question.answered", { ...agent, answers, autoAfterMinutes: 30 }),
     );
-    expect(answered).toMatchObject({ icon: "note", text: "Auto-answered after 30 min", by: null });
+    expect(answered).toMatchObject({ text: "Auto-answered after 30 min", by: null });
   });
 
   test("the same thing over and over is one line with a count, and something between starts the count again", () => {
-    const waiting = event("hooks.stop.called", {
-      ...agent,
-      touchedRun: null,
-      decision: "allow",
-      reason: "background-task",
-      blockStreak: 0,
+    const checked = event("orchestrate.verifier", {
+      ...{ verifier: "v", attempt: 1, durationMs: 1, status: "passed", findings: [] },
     });
     const early = event("hooks.stop.called", {
       ...agent,
@@ -340,7 +681,7 @@ describe("lines", () => {
       blockStreak: 1,
     });
     expect(
-      during(waiting, waiting, waiting, early, waiting).map(({ at, count }) => [at, count]),
+      during(checked, checked, checked, early, checked).map(({ at, count }) => [at, count]),
     ).toEqual([
       [minute(2), 3],
       [minute(5), 1],
@@ -359,7 +700,7 @@ describe("lines", () => {
       }),
     ];
     expect(during(...written)).toMatchObject([
-      { icon: "warn", until: minute(90), details: [{ text: "resets 4:10am" }] },
+      { until: minute(90), details: [{ text: "resets 4:10am" }] },
     ]);
     expect(steps(listActivity(log(RUN, started("design"), ...written)))[0]?.told.hitLimit).toBe(
       true,
@@ -391,6 +732,14 @@ describe("lines", () => {
     ]);
   });
 
+  test.each([
+    ["usage-limit", "Agent went on after the usage limit"],
+    ["agent-error", "Agent went on after an error"],
+  ])("an agent that went on after %s is told as %s", (reason, text) => {
+    const lines = during(event("agent.resumed", { ...agent, reason, tool: "Bash" }));
+    expect(lines).toMatchObject([{ tone: "plain", text }]);
+  });
+
   test("work yok sent back names what was wrong with it, and work it took says nothing", () => {
     const input = { nodeRunId: "n-design", output: "", artifacts: [] };
     const message = JSON.stringify({
@@ -408,9 +757,7 @@ describe("lines", () => {
       event("orchestrate.done", { input, output: { kind: "error", message }, status: "rejected" }),
       event("orchestrate.done", { input, output: report, status: "completed" }),
     );
-    expect(lines).toMatchObject([
-      { icon: "warn", details: [{ text: "no scenario is a primary journey" }] },
-    ]);
+    expect(lines).toMatchObject([{ details: [{ text: "no scenario is a primary journey" }] }]);
   });
 
   test("a chat that refuses yok's messages is told once in a run", () => {
@@ -430,7 +777,7 @@ describe("lines", () => {
     expect(
       items
         .flatMap((item) => (item.kind === "run" ? [] : item.lines))
-        .filter(({ icon }) => icon === "warn"),
+        .filter(({ tone }) => tone === "bad"),
     ).toHaveLength(1);
   });
 
@@ -471,9 +818,9 @@ describe("lines", () => {
     ];
     const lines = during(...written);
     expect(lines).toMatchObject([
-      { icon: "person", by: { userId: "u1" }, details: [{ text: "Why?" }] },
-      { icon: "note", by: null, details: [{ text: "Because." }] },
-      { icon: "person", by: { userId: null }, details: [] },
+      { by: { userId: "u1" }, details: [{ text: "Why?", isMarkdown: true }] },
+      { by: null, details: [{ text: "Because.", isMarkdown: true }] },
+      { by: { userId: null }, details: [] },
     ]);
     expect(lines[0]?.text).toContain("design.md");
     expect(steps(listActivity(log(RUN, started("design"), ...written)))[0]?.told.comments).toBe(1);
@@ -509,7 +856,7 @@ describe("lines", () => {
   test("pressing Start says who started how many changes", () => {
     const requests = ["request c1 0", "request c3 2"];
     expect(during(event("artifact.comment.started", { requests, userId: "u1" }))).toMatchObject([
-      { icon: "person", by: { userId: "u1" }, text: "started 2 changes" },
+      { by: { userId: "u1" }, text: "started 2 changes" },
     ]);
   });
 
@@ -551,9 +898,25 @@ describe("lines", () => {
     expect(lines[0]?.text).toContain("octo");
   });
 
-  test("yok's own calls, and an event it cannot read, leave no line", () => {
+  test("a comment and a reply are kept whole, however long, while a summary is cut", () => {
+    const text = "word ".repeat(200).trim();
+    const at = { id: "c1", text, platform: "yok" };
+    const lines = during(
+      event("artifact.comment.added", { comments: [{ ...at, kind: "global", audience: "agent" }] }),
+      event("artifact.comment.replied", { ...at, by: "agent", status: "answered" }),
+      completed("design", { summary: text }),
+    );
+    expect(lines.map(({ details }) => details[0]?.text === text)).toEqual([true, true, false]);
+  });
+
+  test("yok's own calls, an agent that waits for its helpers or went on after a question, and an event it cannot read, leave no line", () => {
     expect(
       during(
+        event("hooks.stop.called", {
+          ...agent,
+          ...{ touchedRun: null, decision: "allow", reason: "background-task", blockStreak: 0 },
+        }),
+        event("agent.resumed", { ...agent, reason: "question", tool: "Bash" }),
         event("orchestrate.next", { input: {}, output: {} }),
         event("agent.question.asked", { wrong: true }),
         event("custom.demo.ping", {}),

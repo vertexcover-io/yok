@@ -96,6 +96,8 @@ export const AgentStateSchema = z.strictObject({
   // null when the run cannot switch models and has no tiers, so the model is unknown
   tier: NonEmptyStringSchema.nullable(),
   model: NonEmptyStringSchema.nullable(),
+  // missing when the tier names none, and in runs of older versions
+  effort: EffortSchema.optional(),
   sessionId: NonEmptyStringSchema.nullable(),
   tokens: TokenUsageSchema.nullable(),
 });
