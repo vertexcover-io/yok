@@ -1,15 +1,19 @@
 import type { Exec, IStorage } from "@yok/sdk";
-import type { Comment, PullRequestCommits } from "@yok/sdk/internal";
+import type { Comment } from "@yok/sdk/internal";
 import { decodeHTML } from "entities";
 import { findQuote, type QuoteAnchor } from "./anchor.ts";
+import { type Changes, followLines, type Lines, readChanges } from "./follow-lines.ts";
 import type { ReadyRun } from "./overview.ts";
+import { type PullRequestFile, parseNumstat, runGit } from "./pull-request-rows.ts";
+import { readListedFile } from "./repo-code.ts";
 import {
-  isFolder,
-  listStoredPullRequests,
-  type PullRequestFile,
-  parseNumstat,
-  type StoredPullRequest,
-} from "./pull-request-rows.ts";
+  type CodeHere,
+  DIFF,
+  type LocatedCode,
+  locateShownCode,
+  MOVES,
+  withCode,
+} from "./worktree-changes.ts";
 
 // Where a comment's code stands at the pull request's head; the lines are null on a whole file.
 export type CodeNow = Readonly<{
@@ -22,54 +26,6 @@ export type CodeNow = Readonly<{
 export type PlacedComment = Comment & Readonly<{ outdated: boolean; now: CodeNow | null }>;
 
 type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { path: string }>;
-type Lines = Readonly<{ path: string; startLine: number; endLine: number }>;
-type Hunk = Readonly<{ start: number; removed: number; added: number }>;
-// each changed file by its old name; path is null once the file is deleted
-type Changes = ReadonlyMap<string, Readonly<{ path: string | null; hunks: readonly Hunk[] }>>;
-
-const HUNK = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/gm;
-
-// Reads what `git diff -U0 -M` printed. git ends a name that holds a space with a tab.
-export const readChanges = (diff: string): Changes => {
-  const named = (part: string, mark: RegExp): string | null =>
-    mark.exec(part)?.[1]?.replace(/\t$/, "") ?? null;
-  return new Map(
-    diff
-      .split(/^diff --git /m)
-      .slice(1)
-      .flatMap((part) => {
-        const from = named(part, /^rename from (.+)$/m) ?? named(part, /^--- a\/(.+)$/m);
-        if (from === null) return [];
-        const path = named(part, /^rename to (.+)$/m) ?? named(part, /^\+\+\+ b\/(.+)$/m);
-        const hunks = [...part.matchAll(HUNK)].map(([, start, removed = "1", added = "1"]) => ({
-          start: Number(start),
-          removed: Number(removed),
-          added: Number(added),
-        }));
-        return [[from, { path, hunks }] as const];
-      }),
-  );
-};
-
-const followLine = (line: number, hunks: readonly Hunk[]): number | null => {
-  if (hunks.some((h) => line >= h.start && line < h.start + h.removed)) return null;
-  // git names the line before an insert, so an insert after this very line does not move it
-  return hunks.filter((h) => h.start < line).reduce((at, h) => at + h.added - h.removed, line);
-};
-
-// GitHub's rule for its own threads: lines are outdated once the first or the last one changed, or
-// the file is gone; an edit between them leaves the comment where it is.
-export const followLines = (
-  { path, startLine, endLine }: Lines,
-  changes: Changes,
-): Lines | null => {
-  const file = changes.get(path) ?? { path, hunks: [] };
-  const start = followLine(startLine, file.hunks);
-  const end = followLine(endLine, file.hunks);
-  if (file.path === null || start === null || end === null) return null;
-  return { path: file.path, startLine: start, endLine: end };
-};
-
 const REMEMBERED = 100;
 
 // The run's stream asks every second, and what git says of two commits never changes. The oldest
@@ -88,83 +44,83 @@ const remember = <T>(
   return answer;
 };
 const changesRead = new Map<string, Promise<Changes | null>>();
-const filesRead = new Map<string, Promise<readonly PullRequestFile[] | null>>();
-const linesRead = new Map<string, Promise<boolean>>();
-
-// A person's git config can rename the a/ and b/ in front of the names.
-const CHANGES_ARGS = [
-  "-c",
-  "core.quotePath=false",
-  "diff",
-  "--no-color",
-  "--no-ext-diff",
-  "--no-textconv",
-  "--src-prefix=a/",
-  "--dst-prefix=b/",
-  "-U0",
-  "-M",
-];
+const filesRead = new Map<string, Promise<readonly PullRequestFile[]>>();
+const textsRead = new Map<string, Promise<string | null>>();
 
 // null when git no longer has the commit the comment was made on.
-const readChangesSince = (git: Exec, folder: string, asked: string, head: string) =>
-  remember(changesRead, `${folder}\0${asked}\0${head}`, async () => {
-    const ran = await git("git", [...CHANGES_ARGS, asked, head, "--"], folder);
-    return ran.code === 0 ? readChanges(ran.stdout) : null;
-  });
+const readMovesSince = (code: CodeHere, state: string, asked: string): Promise<Changes | null> =>
+  remember(changesRead, `${code.folder}\0${state}\0${asked}`, () =>
+    withCode(code, async (git, range) => {
+      const ran = await git("git", [...MOVES, ...range(asked)], code.folder);
+      return ran.code === 0 ? readChanges(ran.stdout) : null;
+    }),
+  );
 
-const readFiles = (git: Exec, folder: string, { mergeBase, head }: PullRequestCommits) =>
-  remember(filesRead, `${folder}\0${mergeBase}\0${head}`, async () => {
-    const ran = await git("git", ["diff", "--numstat", "-z", "-M", mergeBase, head], folder);
-    return ran.code === 0 ? parseNumstat(ran.stdout) : null;
-  });
+const readFiles = (code: CodeHere, state: string) =>
+  remember(filesRead, `${code.folder}\0${state}`, () =>
+    withCode(code, async (git, range) =>
+      parseNumstat(
+        await runGit(git, code.folder, [...DIFF, "--numstat", "-z", ...range(code.mergeBase)]),
+      ),
+    ),
+  );
 
-type SavedLines = Lines & Readonly<{ commit: string; snippet: string }>;
-
-// Whether COMMIT holds the saved code on the same lines.
-const holdsLines = (git: Exec, folder: string, saved: SavedLines) => {
-  const { commit, path, startLine, endLine, snippet } = saved;
-  return remember(linesRead, JSON.stringify([folder, saved]), async () => {
-    const shown = await git("git", ["show", `${commit}:${path}`], folder);
-    if (shown.code !== 0) return false;
-    const lines = shown.stdout.split("\n").slice(startLine - 1, endLine);
-    return lines.join("\n") === snippet;
-  });
+// A file's text at a commit, or on disk for null; null when it is not there.
+const readAt = async (
+  git: Exec,
+  folder: string,
+  commit: string | null,
+  path: string,
+): Promise<string | null> => {
+  if (commit === null) {
+    const text = await readListedFile(folder, path);
+    return typeof text === "string" ? text : null;
+  }
+  const shown = await git("git", ["show", `${commit}:${path}`], folder);
+  return shown.code === 0 ? shown.stdout : null;
 };
+
+type SavedLines = Lines & Readonly<{ snippet: string }>;
+
+// Whether a text holds the saved code on the same lines.
+const holdsLines = (text: string | null, { startLine, endLine, snippet }: SavedLines): boolean =>
+  text !== null &&
+  text
+    .split("\n")
+    .slice(startLine - 1, endLine)
+    .join("\n") === snippet;
 
 const asAsked = (anchor: CodeAnchor): CodeNow =>
   "startLine" in anchor
     ? { path: anchor.path, startLine: anchor.startLine, endLine: anchor.endLine }
     : { path: anchor.path, startLine: null, endLine: null };
 
-// null when the code is outdated. What git cannot tell leaves the comment where it was made.
+// null when the code is outdated. What git cannot tell leaves the comment where it was made. The
+// name of the code's state has git asked once for each version of it.
 const placeCode = async (
   git: Exec,
-  pr: StoredPullRequest | undefined,
+  located: LocatedCode | null,
   anchor: CodeAnchor,
 ): Promise<CodeNow | null> => {
   const asked = asAsked(anchor);
-  if (pr === undefined || pr.commits === null || pr.commits.head === anchor.commit) return asked;
-  const { folder } = pr.entry;
-  const { mergeBase, head } = pr.commits;
-  if (!(await isFolder(folder))) return asked;
-  const files = await readFiles(git, folder, pr.commits);
-  if (files === null) return asked;
-
-  const changes = await readChangesSince(git, folder, anchor.commit, head);
+  const code = located?.code.get(anchor.repo);
+  if (located === null || code === undefined) return asked;
+  const { state } = located;
+  const { folder, commit, mergeBase } = code;
+  const changes = await readMovesSince(code, state, anchor.commit);
   const moved = changes?.get(anchor.path);
   const path = moved === undefined ? anchor.path : moved.path;
-  const file = files.find((one) => one.path === path);
-  if (file === undefined) return null;
-  if (!("startLine" in anchor)) return { ...asked, path: file.path };
+  if (path === null) return null;
+  if (!("startLine" in anchor)) return { ...asked, path };
   const lines = { path: anchor.path, startLine: anchor.startLine, endLine: anchor.endLine };
   if (anchor.side === "new" && changes !== null) return followLines(lines, changes);
   // The old side reads at the merge base, under the name the file had there.
-  const at =
-    anchor.side === "new"
-      ? { commit: head, path: file.path }
-      : { commit: mergeBase, path: file.oldPath ?? file.path };
-  const holds = await holdsLines(git, folder, { ...lines, ...at, snippet: anchor.snippet });
-  return holds ? { ...lines, path: file.path } : null;
+  const file = (await readFiles(code, state)).find((one) => one.path === path);
+  const [at, name] = anchor.side === "new" ? [commit, path] : [mergeBase, file?.oldPath ?? path];
+  const text = await remember(textsRead, [folder, at ?? state, name].join("\0"), () =>
+    readAt(git, folder, at, name),
+  );
+  return holdsLines(text, { ...lines, snippet: anchor.snippet }) ? { ...lines, path } : null;
 };
 
 // An artifact's words as the page shows them. text leaves out what is no running text, whose words
@@ -274,13 +230,15 @@ export const placeComments = async (
   comments: readonly Comment[],
 ): Promise<readonly PlacedComment[]> => {
   const isOnCode = comments.some(({ anchor }) => anchor !== undefined && "path" in anchor);
-  const prs = isOnCode ? await listStoredPullRequests({ storage }, page) : [];
+  const located = isOnCode ? await locateShownCode({ storage }, page) : null;
   return Promise.all(
     comments.map(async (comment): Promise<PlacedComment> => {
       const { anchor, file, kind, artifactId, createdAt } = comment;
       if (anchor !== undefined && "path" in anchor) {
-        const pr = prs.find(({ entry }) => entry.repo === anchor.repo);
-        const now = await placeCode(gitExec, pr, anchor);
+        const now = await placeCode(gitExec, located, anchor).catch(
+          // git may fail for a moment, and the run's other comments must still show
+          () => asAsked(anchor),
+        );
         return { ...comment, outdated: now === null, now };
       }
       const isOnRepo = anchor !== undefined && "branch" in anchor;
