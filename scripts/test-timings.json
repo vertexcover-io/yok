@@ -117,7 +117,6 @@
     "packages/server/src/overview.test.ts": 48,
     "skills/learn/scripts/candidates.test.ts": 44,
     "skills/skill-audit/scripts/audit.test.ts": 44,
-    "packages/core/src/samskara.test.ts": 41,
     "packages/sdk/src/design-index.test.ts": 40,
     "packages/sdk/src/files.test.ts": 39,
     "skills/review-regression-tests/scripts/review.test.ts": 38,

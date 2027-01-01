@@ -1268,6 +1268,8 @@ describe("blocker", () => {
       runEvent(3, "agent.question.waiting", { ...session, toolUseId, pid: 4242 });
     const submittedFor = (toolUseId: string) =>
       runEvent(4, "agent.question.submitted", { toolUseId, answers, userId: "u1" });
+    const deliveredFor = (toolUseId: string) =>
+      runEvent(5, "agent.question.delivered", { toolUseId });
     const answeredFor = (ids: Readonly<{ toolUseId?: string }>) =>
       runEvent(5, "agent.question.answered", { ...session, ...ids, answers, userId: "u1" });
     const blocker = (extra: object) => ({
@@ -1280,19 +1282,22 @@ describe("blocker", () => {
     const waiting = { pid: 4242, since: at(3) };
     const submitted = { answers, userId: "u1", at: at(4) };
 
-    test("SC1: call tu1's question holds its descriptions and choice of several, then its waiting hook, then the answers u1 sent", () => {
+    test("SC1: call tu1's question holds its descriptions and choice of several, then its waiting hook, then the answers u1 sent, then when the hook handed them over", () => {
       const steps = [
         opened,
         [...opened, waitingFor("tu1")],
         [...opened, waitingFor("tu1"), submittedFor("tu1")],
+        [...opened, waitingFor("tu1"), submittedFor("tu1"), deliveredFor("tu1")],
       ].map(project);
 
       expect(steps.map((state): unknown => state.blockers)).toEqual([
         [blocker({})],
         [blocker({ waiting })],
         [blocker({ waiting, submitted })],
+        [blocker({ waiting, submitted, delivered: { at: at(5) } })],
       ]);
       expect(steps.map((state) => StateSchema.safeParse(state).success)).toEqual([
+        true,
         true,
         true,
         true,
@@ -1386,6 +1391,7 @@ describe("blocker", () => {
     test.each([
       ["waiting", waitingFor("tu2")],
       ["submitted", submittedFor("tu2")],
+      ["delivered", deliveredFor("tu2")],
       ["answered", answeredFor({ toolUseId: "tu2" })],
     ])("SC1: a %s event for call tu2 leaves tu1's question as it was", (_label, event) => {
       const { status, blockers } = project([...opened, event]);

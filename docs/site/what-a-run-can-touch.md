@@ -56,7 +56,6 @@ yok sends no usage data to its makers. What leaves is what you turn on:
 | The branch, the pull request and replies to its comments | GitHub or Bitbucket | in workflows with a commit or pull request step |
 | Requests that read the pull request's checks, conflicts and comments | GitHub | every 2 minutes, while a run waits for its merge |
 | The start of your prompt, each step's summary, questions, and the documents the steps wrote | Slack | only with [notifications](./team-chat.md) on |
-| Each step's documents | Samskara | only with `samskara: { enabled: true }` |
 | Whatever your code sends | where you send it | only with [subscribers](./subscribers.md) |
 | Requests for fonts, and for the code that draws diagrams and the terminal | Google Fonts and jsDelivr | when your browser opens the run's page, or a plan page or proof report on its own |
 

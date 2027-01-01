@@ -36,6 +36,7 @@ import {
   addTestSession,
   answerQuestion,
   askQuestion,
+  deliverAnswers,
   emitOn,
   startTestApp,
   type TestApp,
@@ -5033,6 +5034,7 @@ describe("a run's page", () => {
         { question: icon, answer: "Beside the title" },
       ];
       await becomes(() => readSubmitted(app, run), [{ toolUseId: "t1", answers }]);
+      await deliverAnswers(app, run, "t1");
       await answerQuestion(app, run, { toolUseId: "t1", answers });
       await expectPage(questionForm.self()).toBeHidden();
       await expectPage(runPage.justAnswered()).toHaveText(answers.map(({ answer }) => answer));
@@ -5052,6 +5054,7 @@ describe("a run's page", () => {
         async () => (await readSubmitted(app, run)).slice(1),
         [{ toolUseId: "t2", answers: shipped }],
       );
+      await deliverAnswers(app, run, "t2");
       await answerQuestion(app, run, { toolUseId: "t2", answers: shipped });
       await expectPage(runPage.justAnswered()).toHaveText(["Yes"]);
     },
@@ -5134,6 +5137,7 @@ describe("a run's page", () => {
       await notices.notice("already answered").waitFor();
       expect(await readSubmitted(app, run)).toEqual([sentByMaya]);
       await expectPage(questionForm.self()).toHaveAttribute("inert", "");
+      await deliverAnswers(app, run, "t2");
       await answerQuestion(app, run, sentByMaya);
       await expectPage(runPage.justAnswered()).toHaveText(["Two"]);
       await runPage.openTab("Activity");
@@ -5159,9 +5163,7 @@ describe("a run's page", () => {
       await questionForm.main().click();
       await becomes(async () => (await readSubmitted(app, run)).length, 2);
       await endHook(second);
-      await expectPage(runPage.now()).toContainText("The answer did not reach the agent", {
-        timeout: 20_000,
-      });
+      await expectPage(runPage.now()).toContainText("The answer did not reach the agent");
       await expectPage(questionForm.self()).toBeHidden();
       await runPage.now().getByRole("button", { name: "Answer in terminal" }).waitFor();
     },

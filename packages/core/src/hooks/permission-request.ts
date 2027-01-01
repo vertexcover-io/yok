@@ -23,6 +23,9 @@ const findAskedCall = (state: State, questions: readonly AskedQuestion[]): strin
         details.questions.every((asked, i) => asked.question === questions[i]?.question),
     )?.details.toolUseId;
 
+const isOpen = (state: State | null, toolUseId: string): boolean =>
+  state !== null && findQuestion(state, toolUseId) !== undefined;
+
 const isUnanswered = (state: State | null, toolUseId: string): boolean => {
   const question = state === null ? undefined : findQuestion(state, toolUseId);
   return question !== undefined && question.details.submitted === undefined;
@@ -38,8 +41,9 @@ type Wait = Readonly<{
 
 // Looks for new events once a second, each time in a read of its own, until the run holds answers
 // or no longer waits on the question. Past the deadline it stores the automatic reply, unless a
-// person was first, and the next look finds whichever answer the run holds. An agent that is killed
-// leaves this process to another parent, and with it nobody to answer to.
+// person was first, and the next look finds whichever answer the run holds. It records the answers
+// as delivered just before it returns them. An agent that is killed leaves this process to another
+// parent, and with it nobody to answer to.
 const waitForAnswers = async (
   { run, state: asked, toolUseId, since, agentPid }: Wait,
   deps: HookDeps,
@@ -56,7 +60,12 @@ const waitForAnswers = async (
       const state = await deps.storage.runs.readState(run.id);
       const latest = state === null ? undefined : findQuestion(state, toolUseId);
       if (latest === undefined) return undefined;
-      if (latest.details.submitted !== undefined) return latest.details.submitted.answers;
+      if (latest.details.submitted !== undefined) {
+        // the page reads this receipt; if it is not stored, the agent still gets the answers
+        const delivered = { type: "agent.question.delivered", payload: { toolUseId } };
+        await recordRunEvent(run, delivered, deps, (state) => isOpen(state, toolUseId));
+        return latest.details.submitted.answers;
+      }
     }
     if (deadline !== null && Date.now() >= deadline.getTime()) {
       const autoAfterMinutes = policies.questionTimeout;
@@ -91,7 +100,7 @@ export const answerWait: PermissionRequestHandler = {
         payload: { agent, sessionId, toolUseId, pid: process.pid },
       },
       deps,
-      (state) => state !== null && findQuestion(state, toolUseId) !== undefined,
+      (state) => isOpen(state, toolUseId),
     );
     if (waiting === undefined) return undefined;
     const { run, state } = found;

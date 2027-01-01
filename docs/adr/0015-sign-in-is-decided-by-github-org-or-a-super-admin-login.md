@@ -19,7 +19,7 @@ With Caddy's password gone (0014), a gated server needs its own rule for who may
 
 ## Decision Outcome
 
-Chosen: org membership plus a super-admin list, because the team is already an org, so adding or removing a person is a GitHub change with no yok step, and the lists in `.env` need no new table or page and apply with no restart. The super-admin list lets the first person in before any org is set, and is the same split samskara uses. A refused sign-in revokes the GitHub token it was just given, creates no user and shows a 403 page. If that GitHub id already has a user, `users.access_revoked_at` is set and their CLI tokens are deleted, and a later successful sign-in clears it. A user with it set is refused by cookie, by token and in Slack. A gated server with neither key still starts, logs a warning, and `/login` names the missing key with a 503.
+Chosen: org membership plus a super-admin list, because the team is already an org, so adding or removing a person is a GitHub change with no yok step, and the lists in `.env` need no new table or page and apply with no restart. The super-admin list lets the first person in before any org is set. A refused sign-in revokes the GitHub token it was just given, creates no user and shows a 403 page. If that GitHub id already has a user, `users.access_revoked_at` is set and their CLI tokens are deleted, and a later successful sign-in clears it. A user with it set is refused by cookie, by token and in Slack. A gated server with neither key still starts, logs a warning, and `/login` names the missing key with a 503.
 
 ## Consequences
 

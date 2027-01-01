@@ -874,6 +874,7 @@ describe("answering a question on Overview: the waiting hook", () => {
         ),
       waits: () => eventsOf("agent.question.waiting"),
       submitted: () => eventsOf("agent.question.submitted"),
+      delivered: () => eventsOf("agent.question.delivered"),
       answered: () => eventsOf("agent.question.answered"),
       resumed: () => eventsOf("agent.resumed"),
     };
@@ -887,7 +888,7 @@ describe("answering a question on Overview: the waiting hook", () => {
     ["several labels", "Postgres, SQLite"],
     ["own words", "Whatever the API already uses"],
   ])(
-    "SC9: %s sent while the hook waits is handed to Claude with its whole input, after one waiting event",
+    "SC9: %s sent while the hook waits is handed to Claude with its whole input, after one waiting event and one delivered event",
     async (_label, answer) => {
       const run = await askedRun();
       const reply = run.wait();
@@ -906,6 +907,7 @@ describe("answering a question on Overview: the waiting hook", () => {
       expect(await run.waits()).toEqual([
         { agent: "claude", sessionId: "s-1", toolUseId: "toolu_1", pid: process.pid },
       ]);
+      expect(await run.delivered()).toEqual([{ toolUseId: "toolu_1" }]);
     },
   );
 
@@ -913,7 +915,7 @@ describe("answering a question on Overview: the waiting hook", () => {
     ["is answered in Claude's menu", (run) => run.answerInClaude("SQLite")],
     ["is left behind by the main agent's Bash call", (run) => run.runBash()],
   ])(
-    "SC10: the hook ends with no output within 2 seconds once its question %s",
+    "SC10: the hook ends with no output within 2 seconds, and records nothing delivered, once its question %s",
     async (_label, close) => {
       const run = await askedRun();
       const reply = run.wait();
@@ -921,10 +923,11 @@ describe("answering a question on Overview: the waiting hook", () => {
       await close(run);
 
       expect(await Promise.race([reply, Bun.sleep(2000).then(() => "still waiting")])).toBe("");
+      expect(await run.delivered()).toEqual([]);
     },
   );
 
-  test("SC11: a hook whose Claude is killed while it records its wait ends within 2 seconds", async () => {
+  test("SC11: a hook whose Claude is killed while it records its wait ends within 2 seconds, with nothing delivered", async () => {
     const run = await askedRun();
     const parent = Object.getOwnPropertyDescriptor(process, "ppid");
     if (parent === undefined) throw new Error("process has no ppid");
@@ -933,6 +936,7 @@ describe("answering a question on Overview: the waiting hook", () => {
       Object.defineProperty(process, "ppid", { ...parent, get: () => 1 });
 
       expect(await Promise.race([reply, Bun.sleep(2000).then(() => "still waiting")])).toBe("");
+      expect(await run.delivered()).toEqual([]);
     } finally {
       Object.defineProperty(process, "ppid", parent);
     }
@@ -995,7 +999,7 @@ describe("answering a question on Overview: the waiting hook", () => {
     const within = (reply: Promise<string> | undefined, ms: number) =>
       Promise.race([reply, Bun.sleep(ms).then(() => "still waiting")]);
 
-    test("a question asked 30 minutes ago gets the reply once its 30 minutes are over, not before, and both records say it was automatic", async () => {
+    test("a question asked 30 minutes ago gets the reply once its 30 minutes are over, not before, as delivered, and both records say it was automatic", async () => {
       const run = await askedRun({ policies: waitingUpTo(30), agoMs: 30 * MINUTE - 1500 });
       const reply = run.wait();
       await untilWaiting(run);
@@ -1005,6 +1009,7 @@ describe("answering a question on Overview: the waiting hook", () => {
       expect(await run.submitted()).toEqual([
         { toolUseId: "toolu_1", answers: replied, autoAfterMinutes: 30 },
       ]);
+      expect(await run.delivered()).toEqual([{ toolUseId: "toolu_1" }]);
 
       await run.answerInClaude(REPLY);
       expect(await run.answered()).toEqual([

@@ -163,6 +163,8 @@ export const BlockerSchema = z.discriminatedUnion("reason", [
           at: z.iso.datetime(),
         })
         .optional(),
+      // when the waiting hook handed those answers to the agent
+      delivered: z.strictObject({ at: z.iso.datetime() }).optional(),
     }),
   }),
   z.strictObject({

@@ -26,7 +26,7 @@ The agent needs Sonnet or Opus: on Haiku the learning files and events were not 
   - An answer the build does not follow is listed in the reply as a follow-up, with a ready `yok run quick --prompt "…"` line. It never changes code or starts a run.
   - With the pull request open, it commits the files it wrote to the run's branch in one `docs:` commit and pushes it.
   - With the run's `interaction` policy off it asks and writes nothing, and lists the open questions in the reply.
-- Logs one event per candidate to `.yok/learning-events/<session id>.jsonl`, with the yok version and the ids of the transcript messages the learning came from. An item from QA has no such messages, so its event holds the item itself (`qaItem`) and the logger refuses a quote on it. Samskara's watcher uploads these from enabled folders.
+- Logs one event per candidate to `.yok/learning-events/<session id>.jsonl`, with the yok version and the ids of the transcript messages the learning came from. An item from QA has no such messages, so its event holds the item itself (`qaItem`) and the logger refuses a quote on it.
 
 ## Files
 
@@ -39,4 +39,4 @@ The agent needs Sonnet or Opus: on Haiku the learning files and events were not 
 - `scripts/plugin.mjs`: the plugin's name and version from its manifest (events folder, `skillVersion`).
 - `scripts/*.test.mjs`, `scripts/*.test.ts`: unit tests.
 - `evals/evals.json`: evals for the pass with QA's items, written and not run yet.
-- `evals/sim/`: simulated multi-turn sessions against a dummy repo, end to end to Samskara (costs model calls; run by hand). `evals/baseline.md` has what they measured.
+- `evals/sim/`: simulated multi-turn sessions against a dummy repo (costs model calls; run by hand). `evals/baseline.md` has what they measured.

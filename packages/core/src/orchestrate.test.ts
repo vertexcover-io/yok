@@ -1,14 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type ArtifactRef,
@@ -18,7 +11,6 @@ import {
   readRunEvents,
   requireRun,
   runDirOf,
-  SubscriberCalledEvent,
 } from "@yok/sdk";
 import * as z from "zod";
 import { unwrap } from "./agents/common.ts";
@@ -33,7 +25,6 @@ import {
   initRun,
   onlyStep,
   openHome,
-  STAGE_SKILLS,
   STAGES_WORKFLOW,
   type StartedRun,
   savedRun,
@@ -593,71 +584,6 @@ describe("SC26: subscribers", () => {
       { subscriber: "touch", eventId: fired.event.id, status: "ok" },
     ]);
   });
-});
-
-describe("SC26: the samskara upload", () => {
-  // A samskara on PATH that records its arguments and refuses the session, as an unpaired CLI does.
-  const failingSamskara = () => {
-    const bin = tempDir();
-    const argsFile = join(bin, "args.txt");
-    writeFileSync(
-      join(bin, "samskara"),
-      `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsFile}\necho "Session s1 does not exist, or is not yours." >&2\nexit 1\n`,
-      { mode: 0o755 },
-    );
-    return { env: { PATH: `${bin}:${process.env.PATH}` }, argsFile };
-  };
-
-  const samskaraCalls = async (home: string) =>
-    (await eventsOf(home))
-      .filter((event) => event.type === "subscriber.called")
-      .flatMap((event) => {
-        const call = SubscriberCalledEvent.safeParse(event);
-        return call.success && call.data.payload.subscriber === "samskara" ? [call.data] : [];
-      });
-
-  test("SC410: with samskara on, a completed node's failed upload is a failed subscriber.called naming exit 1, and next still hands out the following node", async () => {
-    const samskara = failingSamskara();
-    // init copies the registry's sessions into the state's activeSessions.
-    const sessions = [{ agent: "claude" as const, sessionId: "s1" }];
-    const started = await startRun(
-      STAGES_WORKFLOW,
-      { samskara: {} },
-      { sessions },
-      { env: { YOK_SKILLS_DIR: STAGE_SKILLS, ...samskara.env } },
-    );
-    const { repo, home } = started;
-    const make = onlyStep(unwrap(await next(started)));
-
-    const done = await finishMake(started, make.nodeRunId);
-
-    expect(done.ok).toBe(true);
-    await waitFor(async () => (await samskaraCalls(home)).length > 0);
-    const [call] = await samskaraCalls(home);
-    expect(call?.payload).toMatchObject({
-      status: "failed",
-      error: { message: expect.stringContaining("exit 1") },
-    });
-    const realRunDir = realpathSync(runDirOf(repo, "feat-x"));
-    expect(readFileSync(samskara.argsFile, "utf8").trim().split("\n")).toEqual([
-      ...["artifacts", "upload", "s1", join(realRunDir, "artifacts", "plan.md")],
-      ...["--base-dir", realRunDir],
-    ]);
-    expect(onlyStep(unwrap(await next(started)))).toMatchObject({ nodeId: "use" });
-  }, 30_000);
-
-  test("SC407: done on a node that ran in claude session s1 names s1 in its workflow.node.completed event", async () => {
-    const sessions = [{ agent: "claude" as const, sessionId: "s1" }];
-    const started = await startRun(STAGES_WORKFLOW, undefined, { sessions });
-    const make = onlyStep(unwrap(await next(started)));
-
-    await finishMake(started, make.nodeRunId);
-
-    const completed = (await eventsOf(started.home)).find(
-      (event) => event.type === "workflow.node.completed",
-    );
-    expect(completed?.payload).toMatchObject({ session: { agent: "claude", sessionId: "s1" } });
-  }, 30_000);
 });
 
 const SWITCH_TO_CHILD = `name: picks
