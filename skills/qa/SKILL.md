@@ -259,6 +259,20 @@ deletes. **Name every scenario `NN_SLUG` before capturing anything**, and every 
 as that section's naming rules say. A frame is `NN_SLUG__SS_STEP.png`; Step 6 groups a recording's frames on that
 `__`, so the slug carries single underscores only.
 
+## Progress Reports
+
+In a run, report progress with `yok orchestrate progress NODE_RUN_ID "TEXT" --run RUN`, where NODE_RUN_ID is the id in
+the stage's `done` command, at each of these moments:
+
+- **The app is up** (Step 1), or why it is not.
+- **Each flow passes or fails**: its name and the result. For flows one test run walks together, report them
+  once its results are in.
+- **Each bug is found**: what goes wrong, in a few words.
+- **The e2e tests start** (Step 1b or Step 5), **and their result**: how many passed and failed.
+
+TEXT is plain words with no `"`, `$` or backtick, since the shell would run a command named in backticks. If the
+command fails, go on with the work.
+
 ## Step 0 — Read the Saved Round, Then the Run Log
 
 Each round is a fresh agent. Two files in the run folder carry what the agent before it left: the **saved

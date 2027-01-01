@@ -18,7 +18,7 @@ Nobody types it. `yok run WORKFLOW --prompt "…"` starts a Claude Code, Codex o
   - `context` and `model`: ends the turn so yok can compact, replace or restart the session; the session comes back with `--resume`.
   - `blocked`, `waiting`, `finished`: reports and waits or stops.
 - Ends the turn when an `exec` card prints the status `waiting`, such as a run that waits for its pull request to be merged; yok closes the session and opens it again when there is work.
-- May report what a running node is doing with `yok orchestrate progress NODE_RUN_ID "TEXT"`, a few lines per node. A failed report never stops the work.
+- Reports what a running node is doing with `yok orchestrate progress NODE_RUN_ID "TEXT"`, at the moments its skill names and before a command likely to take over 2 minutes, with the files and links the line is about. A failed report never stops the work.
 - Retries `done` when the engine rejects the output as fixable (a schema or verifier issue); the third rejection fails the node for good. `yok orchestrate check` takes the same flags and names every such issue at once without counting as a try.
 - Reads references and scripts through `yok orchestrate skill ref STAGE.REF` and `yok orchestrate skill run STAGE.REF ARGS`, so a project's overrides apply.
 - Mirrors each node into the agent's task list. Reads a run through `yok orchestrate get`, `events` and `sessions`, and never writes `yok.db` by hand; a hook refuses the common ways to write it.

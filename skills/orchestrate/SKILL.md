@@ -90,11 +90,13 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
      and ARGS are the arguments the skill gives it; it needs no `--run` either, and runs the
      project's replacement when there is one.
 
-     While the node runs, it may report progress:
-     `yok orchestrate progress NODE_RUN_ID "Phase 2 of 3 done" --run NAME`, with the reply's
-     `nodeRunId`. Report what a person waiting on the run would care about, such as a finished
-     part of the work: a few lines per node, never one per command. The text is one line of at
-     most 200 characters, in plain words, with no `"`, `$` or backtick inside. When the command
+     While the node runs, report its progress:
+     `yok orchestrate progress NODE_RUN_ID "Part 2 of 3 done: WHAT" --run NAME`, with the reply's
+     `nodeRunId`. People follow the run on its page by these lines. Report at the moments the
+     skill names, and before any command likely to take over 2 minutes, saying what starts. Never
+     one line per command. The text is one line of at most 200 characters, in plain words, with no
+     `"`, `$` or backtick inside. Add `--file artifacts/FILE` for a file the line is about, already
+     written, and `--link "NAME=URL"` for an https page; both can be given more than once. When the command
      fails, carry on with the work: progress is only a record, and never a reason to stop or
      retry.
 

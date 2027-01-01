@@ -95,6 +95,16 @@ is not counted as already there.
 
 ## 2. Fix each item, in order
 
+**Report progress** in a run, with `yok orchestrate progress NODE_RUN_ID "TEXT" --run RUN`, where NODE_RUN_ID is the
+id in the stage's `done` command, at each of these moments:
+
+- **Each group of fixes is done**: what the items that belong together fixed, and how many items are left. A short
+  list is one group.
+- **The full checks start** (step 4), **and their result**: how many passed and failed.
+
+TEXT is plain words with no `"`, `$` or backtick, since the shell would run a command named in backticks. If the
+command fails, go on with the work.
+
 One fixer works the list from top to bottom, under a node's `mode: subagent` too: step 3's
 reviewers are sub-agents started from here, since a sub-agent cannot start one.
 

@@ -223,8 +223,20 @@ still one change. Give every agent the whole diff and treat the working set as a
 > committed before you were dispatched, so edit freely to test a hypothesis and `git checkout --` when you're done. Return your report as
 > your final message — write no files."*
 
-**The tool result is the report.** Nothing lands on disk until you write it — wait for all
-five results and go straight to Step 3 with them.
+**Report progress** in a run, on every pass, with `yok orchestrate progress NODE_RUN_ID "TEXT" --run RUN`, where
+NODE_RUN_ID is the id in the stage's `done` command, at each of these moments:
+
+- **The reviewers start**: which ones.
+- **Each reviewer finishes**, as soon as its result is in: its count by severity, such as
+  `Testing review done: 5 medium, 1 low`, or `no findings`.
+- **The report is written**: the verdict, with `--file artifacts/review.md`.
+
+TEXT is plain words with no `"`, `$` or backtick, since the shell would run a command named in backticks. If the
+command fails, go on with the work.
+
+**Take each result as it arrives.** The tool result is the report, and nothing lands on disk until you write it.
+Report a reviewer's count as soon as its result is in, and do no reviewing of your own while the others work.
+After the fifth, go straight to Step 3 with all of them.
 
 ## Step 3 — Aggregate
 
