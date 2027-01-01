@@ -320,18 +320,14 @@ const listWorktrees = ({ workspace }: State, cwd: string): readonly RunWorktree[
       shownPath: shortenHome(path),
     }));
 
-// The hook looks for an answer once a second, and the agent then starts a process that records it,
-// which can wait seconds for the database on a busy machine.
-const CONFIRM_MS = 15_000;
-
-// open: a hook waits for an answer. sent: somebody answered, and the agent is being told. lost: the
-// hook died before the agent had it.
+// open: a hook waits for an answer. sent: somebody answered, and the hook handed it to the agent or
+// still lives to. lost: the hook died with the answer.
 export const readAnswering = (blocker: Blocker | null): RunSummary["answering"] => {
   if (blocker?.reason !== "question" || blocker.details.waiting === undefined) return null;
-  const { waiting, submitted } = blocker.details;
+  const { waiting, submitted, delivered } = blocker.details;
   const isWaiting = isStillRunning(waiting.pid, Date.parse(waiting.since));
   if (submitted === undefined) return isWaiting ? "open" : null;
-  return isWaiting || Date.now() - Date.parse(submitted.at) < CONFIRM_MS ? "sent" : "lost";
+  return delivered !== undefined || isWaiting ? "sent" : "lost";
 };
 
 // The hook that waits for an answer is also what replies, so with none waiting nothing will.

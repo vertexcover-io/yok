@@ -281,6 +281,7 @@ describe("emitRunEvent", () => {
   test.each([
     ["agent.question.waiting", { ...call, pid: 1 }],
     ["agent.question.submitted", { toolUseId: "tu1", answers }],
+    ["agent.question.delivered", { toolUseId: "tu1" }],
     ["agent.menu.cancelled", { ids: ["c1"], menu: "Which colour?", reason: "Use green." }],
     ["agent.question.answered", { ...call, answers, userId: "u1" }],
   ])("SC3: an agent's %s is refused, and nothing is stored", async (type, payload) => {

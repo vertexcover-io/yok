@@ -259,6 +259,10 @@ export const askQuestion = async (
   await emitOn(app, run, "agent.question.waiting", { ...call, pid: hook });
 };
 
+// What the waiting hook stores as it hands the agent the answers sent on the page.
+export const deliverAnswers = (app: TestApp, run: WorkflowRun, toolUseId: string): Promise<void> =>
+  emitOn(app, run, "agent.question.delivered", { toolUseId });
+
 // The agent has ANSWERS: from its own menu, or, with USER_ID, from what that person sent on the page.
 export const answerQuestion = async (
   app: TestApp,
