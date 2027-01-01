@@ -16,6 +16,7 @@ allowed-tools: [Agent, Bash, Read, Write, Edit, Grep, Glob]
 tier: deep
 produces:
   - artifact: test-audit
+    path: test-audit.md
 protocols: []
 scopes: []
 references:

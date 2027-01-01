@@ -21,6 +21,7 @@ consumes:
     optional: true
 produces:
   - artifact: design
+    path: design.md
 protocols: []
 scopes: []
 references:

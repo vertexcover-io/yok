@@ -25,6 +25,7 @@ outputs:
   module: scripts/pr.ts
 produces:
   - artifact: pr-triage
+    path: pr-triage.json
     internal: true
   - artifact: pull-request
 protocols: []

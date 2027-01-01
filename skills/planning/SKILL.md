@@ -24,8 +24,10 @@ consumes:
     optional: true
 produces:
   - artifact: plan
+    path: plan.md
     internal: true
   - artifact: plan-page
+    path: plan.html
   - files: phases/*
     name: Phases
     internal: true

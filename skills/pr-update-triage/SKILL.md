@@ -151,7 +151,10 @@ that yok does not do that here.
 10. **Get what people's items lead to approved.** A bot's comment needs no approval and stays out of
     the draft. When step 6 gave no person's item a fix request or an answer, and no interrupted
     attempt wrote a draft, go to step 11: there is nothing to approve.
-    1. **Write the draft** to `.yok/RUN/DRAFT`, unless an interrupted attempt did. It starts with
+    1. **List the draft on the run's page** with
+       `yok orchestrate artifact add NODE_RUN_ID --run RUN --type pr-draft --path DRAFT`, where
+       NODE_RUN_ID is the id in the stage's `done` command.
+    2. **Write the draft** to `.yok/RUN/DRAFT`, unless an interrupted attempt did. It starts with
        front matter that says `status: waiting`, then has one section for each person's item that
        gets a fix request or an answer, in the items' order:
        - the author and the comment's link, or for a `request` that it was asked on the run's page,
@@ -163,28 +166,29 @@ that yok does not do that here.
 
        When yok does nothing about some of the people's comments, the draft ends with one line
        that names them, each by its author and link, so the person can object.
-    2. **Look for an answer to an earlier attempt's draft.** When the draft says
+    3. **Look for an answer to an earlier attempt's draft.** When the draft says
        `status: approved`, go to the last of these steps. When it says `status: waiting` and an
        interrupted attempt wrote it, run `yok orchestrate comments list --run RUN`, and take each
        comment whose `file` is DRAFT as one that arrived now.
-    3. **Ask for approval.** Unless the draft is approved by now, run
-       `yok orchestrate await-approval NODE_RUN_ID --run RUN --file DRAFT`, where NODE_RUN_ID is
-       the id in the stage's `done` command. When it answers `autoApproved: true`, the draft is
-       approved. Otherwise end the turn with one line: approve with the Approve button in the
+    4. **Ask for approval.** Unless the draft is approved by now, run
+       `yok orchestrate await-approval NODE_RUN_ID --run RUN --file DRAFT`. When it answers
+       `autoApproved: true`, the draft is approved. Otherwise end the turn with one line: approve with the Approve button in the
        viewer, or type approve here.
-    4. **Take in what comes back.** Comments arrive as `[review]` messages, and words the user
+    5. **Take in what comes back.** Comments arrive as `[review]` messages, and words the user
        types here count the same. Apply each one to the draft and reply to it. Only an `approve`
        entry in a `[review]` message, or the user typing approve, is the approval; it counts after
        every other comment in its message is applied. When the user typed approve, run
        `yok orchestrate approve NODE_RUN_ID --run RUN --file DRAFT`. With no approval yet, ask
        again as above.
-    5. **Record the approval first.** Set `status: approved` in the draft before anything else,
+    6. **Record the approval first.** Set `status: approved` in the draft before anything else,
        so a restarted stage does not ask again, then reply to the `approve` entry as `answered`.
-    6. **Bring the round in line with the draft.** Make the fix request and the answer of each
+    7. **Bring the round in line with the draft.** Make the fix request and the answer of each
        person's item say what the approved draft says. Its words go into `text` as they stand; the
        ones that hold `COMMIT` stay in the draft, with `text` null, and `pr-reply` posts them from
        there. Then run step 1 again: others may have pushed while the draft waited.
-11. **Save the round and finish.** Write the `pr-update-triage.output.v1` object to
+11. **Save the round and finish.** List its file on the run's page with
+    `yok orchestrate artifact add NODE_RUN_ID --run RUN --type pr-round --path artifacts/pr-rounds/ROUND.json --internal`,
+    then write the `pr-update-triage.output.v1` object to
     `.yok/RUN/artifacts/pr-rounds/ROUND.json`. Finish the stage with that object as the output,
     `--artifact '{"type":"pr-round","name":"ROUND","path":"artifacts/pr-rounds/ROUND.json"}'` and,
     when there is a draft,

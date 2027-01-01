@@ -25,6 +25,7 @@ outputs:
   module: scripts/output.ts
 produces:
   - artifact: design
+    path: design.md
 protocols: []
 scopes: []
 verifiers:

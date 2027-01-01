@@ -17,6 +17,7 @@ allowed-tools: [Agent, Bash, Read, Write, Grep, Glob, Skill]
 tier: deep
 produces:
   - artifact: retro
+    path: retro.md
     optional: true
     internal: true
 protocols: []

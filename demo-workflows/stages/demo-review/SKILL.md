@@ -16,6 +16,7 @@ consumes:
   - artifact: draft
 produces:
   - artifact: review
+    path: review.md
 protocols: []
 scopes: []
 ---

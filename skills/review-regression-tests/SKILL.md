@@ -23,6 +23,7 @@ consumes:
   - artifact: plan
 produces:
   - artifact: test-review
+    path: test-review.md
 protocols: []
 scopes: []
 references:

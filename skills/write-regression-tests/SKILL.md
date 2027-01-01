@@ -17,6 +17,7 @@ consumes:
   - artifact: plan
 produces:
   - artifact: implementation
+    path: implementation.md
 protocols: []
 scopes: []
 ---

@@ -33,8 +33,11 @@ is the run's name.
 1. Read `.yok/RUN_NAME/artifacts/brief.md`.
 2. Run `yok orchestrate skill ref demo-workflows/stages/demo-draft draft-format` and follow the
    layout it prints.
-3. Write the draft to `.yok/RUN_NAME/artifacts/drafts/NAME.md`.
-4. Finish the node with `--artifact '{"type":"draft","name":"NAME","path":"artifacts/drafts/NAME.md"}'`, and reply with:
+3. List the draft on the run's page:
+   `yok orchestrate artifact add NODE_RUN_ID --run RUN_NAME --type draft --path artifacts/drafts/NAME.md`,
+   where NODE_RUN_ID is the id in the stage's `done` command.
+4. Write the draft to `.yok/RUN_NAME/artifacts/drafts/NAME.md`.
+5. Finish the node with `--artifact '{"type":"draft","name":"NAME","path":"artifacts/drafts/NAME.md"}'`, and reply with:
 
    ```json
    { "draft": "artifacts/drafts/NAME.md" }

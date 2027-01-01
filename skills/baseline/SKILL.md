@@ -18,6 +18,7 @@ allowed-tools: [Bash]
 tier: fast
 produces:
   - artifact: baseline
+    path: baseline.json
     optional: true
     internal: true
 protocols: []

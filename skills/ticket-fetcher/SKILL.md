@@ -23,12 +23,15 @@ outputs:
   module: scripts/ticket.ts
 produces:
   - artifact: ticket
+    path: ticket/ticket.json
     optional: true
     internal: true
   - artifact: design-refs
+    path: design/INDEX.md
     optional: true
     internal: true
   - artifact: design-spec
+    path: design/spec.yaml
     optional: true
     internal: true
 protocols: []

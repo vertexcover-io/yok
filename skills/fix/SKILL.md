@@ -228,6 +228,10 @@ are and push nothing.
 
 ## 5. Record the result and finish
 
+**List the result file on the run's page**, with `source` and `round` in the input, before you write it:
+`yok orchestrate artifact add NODE_RUN_ID --run RUN --type fix-result --path artifacts/fixes/SOURCE-ROUND.json --internal`,
+where NODE_RUN_ID is the id in the stage's `done` command.
+
 **The result file.** With `source` and `round` in the input, write `.yok/RUN/artifacts/fixes/SOURCE-ROUND.json`
 (`fixes/review-2.json`, `fixes/pr-3.json`): a JSON array with one entry per item, in the items'
 order — `{ "id", "status": "closed", "commit" }` or `{ "id", "status": "left", "reason" }`, each

@@ -16,6 +16,7 @@ allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob]
 tier: deep
 produces:
   - artifact: factors
+    path: factors.md
 protocols: []
 scopes: []
 ---

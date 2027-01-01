@@ -38,8 +38,10 @@ consumes:
     optional: true
 produces:
   - artifact: proof-report
+    path: verification/proof-report.html
     optional: true
   - artifact: design-check
+    path: verification/design/design-check.json
     optional: true
     internal: true
   - files: verification/screenshots/*

@@ -25,6 +25,7 @@ allowed-tools: [Bash, Read, Write]
 tier: fast
 produces:
   - artifact: release-note
+    path: release-note.md
 protocols: []
 scopes: []
 ---
@@ -64,11 +65,27 @@ The input is `{ "workspace": WORKSPACE, "task": TASK }`.
 | `allowed-tools` | the tools it needs. Required. |
 | `protocols`, `scopes` | required, but not used yet. Write `[]`. |
 | `tier` | the kind of model it needs, `fast` or `deep` |
-| `produces`, `consumes` | the [documents](./what-counts-as-done.md#what-a-step-hands-in) it makes and needs, and which ones the page keeps under **Internal files** |
+| `produces`, `consumes` | the [documents](./what-counts-as-done.md#what-a-step-hands-in) it makes and needs, each one's file name, and which ones the page keeps under **Internal files** |
 | `verifiers` | [checks](./what-counts-as-done.md#verifiers) on its result |
 | `variables` | settings a workflow can pass in |
 | `references` | extra files the agent opens only when needed |
 | `requires` | tools the machine must have. `yok doctor` checks them. |
+
+## Show a file as it is written
+
+A person can read and comment on a document while the stage still works on it. yok shows it on the run's page as a **Draft** from the moment the file exists.
+
+- **The file always has the same name:** give it a `path` in `produces`, as `release-note` has above. A `path` names one file, so it takes no `*`. A group, `files` with a `name`, needs nothing more.
+- **The name changes from run to run or round to round:** have the agent name it, before it writes it:
+
+  ```sh
+  yok orchestrate artifact add NODE_RUN_ID --run RUN_NAME --type review --path artifacts/review-2.md
+  yok orchestrate artifact add NODE_RUN_ID --run RUN_NAME --name Screenshots --files 'artifacts/shots/*'
+  ```
+
+  Use `--type` and `--path` for one file, or `--name` and `--files` for the files of a folder. Add `--internal` to keep them under **Internal files**. Naming the same file twice changes nothing.
+
+This does not hand the file in. The stage still finishes with its `--artifact`, and only then is the file **Final**.
 
 ## Good instructions
 

@@ -70,7 +70,11 @@ no finding named it: a stage whose contract does not load cannot run.
 
 ## 3. Record the result and finish
 
-In a run, write `.yok/RUN/artifacts/skill-fix/round-ROUND.json`, never over another pass's file:
+In a run, list the result file on the run's page before you write it:
+`yok orchestrate artifact add NODE_RUN_ID --run RUN --type skill-fix --path artifacts/skill-fix/round-ROUND.json --internal`,
+where NODE_RUN_ID is the id in the stage's `done` command.
+
+Then write `.yok/RUN/artifacts/skill-fix/round-ROUND.json`, never over another pass's file:
 a JSON array with one entry per finding, in the order given —
 `{ "id", "location", "status": "fixed" }` or `{ "id", "location", "status": "left", "reason" }`.
 Finish with

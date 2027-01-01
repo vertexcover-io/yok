@@ -21,6 +21,7 @@ consumes:
     optional: true
 produces:
   - artifact: pr-description
+    path: pr-description.md
     optional: true
     internal: true
 protocols: []
@@ -93,13 +94,17 @@ here: the fetch above moves the lease to whatever the remote now holds. If a pus
 stop and report it; never fall back to a plain `--force`.
 
 Read the references with `yok orchestrate skill ref visual-pr.description-template` and
-`yok orchestrate skill ref visual-pr.visual-guide`, not by path. Save the body as
-`.yok/RUN/artifacts/pr-description.md`, or `pr-description-NAME.md` per repo when the
-workspace has several. Finish the stage with two artifacts for each repo, with the repo's name as
-`name`: its description,
-`--artifact '{"type":"pr-description","name":"REPO","path":"artifacts/FILE"}'`, and a link to its
-PR, `--artifact '{"type":"pull-request","name":"REPO","url":"PR_URL"}'`. The run's last Slack
-message lists every `pull-request` link. The stage's output is the result below for each repo.
+`yok orchestrate skill ref visual-pr.visual-guide`, not by path.
+
+**Save the body** as `.yok/RUN/artifacts/pr-description.md`, or `pr-description-NAME.md` per repo
+when the workspace has several. Before you write one of several, list it on the run's page with
+`yok orchestrate artifact add NODE_RUN_ID --run RUN --type pr-description --path artifacts/pr-description-NAME.md --internal`,
+where NODE_RUN_ID is the id in the stage's `done` command.
+
+**Finish the stage** with two artifacts for each repo, with the repo's name as `name`: its
+description, `--artifact '{"type":"pr-description","name":"REPO","path":"artifacts/FILE"}'`, and a
+link to its PR, `--artifact '{"type":"pull-request","name":"REPO","url":"PR_URL"}'`. The run's last
+Slack message lists every `pull-request` link. The stage's output is the result below for each repo.
 
 ## Steps
 

@@ -98,6 +98,13 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
      fails, carry on with the work: progress is only a record, and never a reason to stop or
      retry.
 
+     A file the skill writes shows on the run's page before `done` once it is registered. yok
+     registers the ones with a fixed name as the node starts. For one whose name is known only
+     now, run `yok orchestrate artifact add NODE_RUN_ID --run NAME --type TYPE --path artifacts/FILE`
+     before you write it, or with `--name GROUP --files 'artifacts/FOLDER/*'` for a folder's
+     files; `--internal` keeps it under Internal files. It hands nothing over: `done` still needs
+     its `--artifact`. When the command fails, carry on with the work.
+
      When the skill is done, run the reply's `done`
      command with `--output -`, `--summary`, and one `--artifact` for each artifact the skill
      names, and pass the output on stdin in a quoted heredoc. The output is JSON when the skill
@@ -165,7 +172,7 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
      - end with a `YOK-RESULT` line and a JSON object of `output`, `summary` and `artifacts`, or
        a `YOK-ERROR` line and the reason, instead of running `done`;
      - run no `yok orchestrate` command but `skill ref`, `skill run`, `progress`,
-       `comments reply`, the read-only `get` and `pr find`, and `emit` for the skill's own events.
+       `artifact add`, `comments reply`, the read-only `get` and `pr find`, and `emit` for the skill's own events.
 
      Tell it the node runs with `mode: subagent`.
 

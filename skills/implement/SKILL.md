@@ -19,6 +19,7 @@ consumes:
     optional: true
 produces:
   - artifact: implementation
+    path: implementation.md
 protocols: []
 scopes: []
 references:

@@ -17,6 +17,7 @@ consumes:
   - artifact: factors
 produces:
   - artifact: plan
+    path: plan.md
 protocols: []
 scopes: []
 ---

@@ -36,6 +36,7 @@ consumes:
     optional: true
 produces:
   - artifact: review
+    path: review.md
 protocols: []
 scopes: []
 references:

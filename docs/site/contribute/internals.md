@@ -32,7 +32,7 @@ tier: deep
 inputs:  { description: …, schema: planning.input.v1 }
 outputs: { description: …, schema: planning.output.v1, module: scripts/plan.ts }
 consumes: [{ artifact: design, optional: true }]
-produces: [{ artifact: plan }]
+produces: [{ artifact: plan, path: plan.md }]
 references:
   plan-format: { path: references/plan-sections.md, description: … }
 verifiers:
@@ -43,6 +43,7 @@ variables:
 
 - `outputs.schema` names a key in the `schemas` object the `module` file exports. `done` parses the output with it.
 - `produces` and `consumes` are artifact names. A required produced artifact must be passed to `done`. A required consumed one must exist before `next` will start the stage. `done` saves `internal` with each file, and a `files` entry as one `artifacts` row of type `files` whose path is the pattern; the run page lists its files from that table, never by searching the folder.
+- A row's `status` is `draft` or `final`, and null on a row only a comment made. When a stage starts, `next` stores one `artifact.registered` event with every `path` and `files` its `produces` has, and `yok orchestrate artifact add` stores one for a name known only then; the write that stores the event adds the draft rows. `workflow.node.completed` makes the files passed to `done`, and the node run's groups, final in the same rows, so their comments stay. A rejected `done`, or a step that fails or stops, leaves them drafts. In a loop each pass has its own rows, and the page keeps showing the earlier pass's until the new one writes the file. A file's stage comes from the `workflow.node.started` event of the row's node run, since the run's state forgets a loop's finished passes.
 - `references` are files the agent loads on demand with `yok orchestrate skill ref STAGE.REF`, never by path, so a project's extension applies. A reference that is a script runs with `yok orchestrate skill run STAGE.REF ARGS`.
 - `verifiers` run inside `done`. Each is a function (`module` + `functionName`) or a script (`runtime` + `script`) and must return `{ pass, findings }`.
 - `variables` are named values the workflow's node can set, handed to the skill with the card.

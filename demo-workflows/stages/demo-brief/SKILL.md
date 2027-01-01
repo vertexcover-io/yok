@@ -13,6 +13,7 @@ outputs:
   module: ../schemas.ts
 produces:
   - artifact: brief
+    path: brief.md
 protocols: []
 scopes: []
 ---

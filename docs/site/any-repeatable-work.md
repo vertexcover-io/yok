@@ -46,6 +46,7 @@ mode: inline
 allowed-tools: [Bash, Read, Write]
 produces:
   - artifact: weekly-update
+    path: weekly-update.md
 protocols: []
 scopes: []
 ---
