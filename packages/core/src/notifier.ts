@@ -23,7 +23,12 @@ import {
   type SubscriberInput,
   WorkflowBlockedEvent,
 } from "@yok/sdk";
-import { processEnv, readQuestionDeadline, readViewerOrigin } from "@yok/sdk/internal";
+import {
+  listFilePaths,
+  processEnv,
+  readQuestionDeadline,
+  readViewerOrigin,
+} from "@yok/sdk/internal";
 import * as z from "zod";
 import { realPathsInArtifacts } from "./workflow/done.ts";
 
@@ -241,7 +246,7 @@ const describeNodeEnd = (event: Event, state: State): Notice | undefined => {
       ...(run.summary === undefined ? [] : [run.summary]),
       ...linksOf(run.artifacts).map(formatLink),
     ].join("\n"),
-    files: run.artifacts.flatMap((artifact) => ("path" in artifact ? [artifact.path] : [])),
+    files: listFilePaths(run.artifacts),
   });
 };
 

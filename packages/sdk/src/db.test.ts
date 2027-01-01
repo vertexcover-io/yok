@@ -135,7 +135,7 @@ describe("0010_artifact_internal", () => {
     expect(
       db
         .query(
-          "SELECT run_id, node_run_id, name, path, internal FROM artifacts WHERE type = 'files' ORDER BY name",
+          "SELECT run_id, node_run_id, title, path, internal FROM artifacts WHERE type = 'files' ORDER BY title",
         )
         .values(),
     ).toEqual([

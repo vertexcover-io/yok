@@ -44,6 +44,8 @@ export const isNormalizedRelativePath = (value: string): boolean =>
   !/^[A-Za-z]:/.test(value) &&
   !value.includes("\\") &&
   value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+// Whether a path names a group of files: a * in its last part and in no folder's.
+export const isGroupPattern = (value: string): boolean => /^[^*]*\*[^/]*$/.test(value);
 const RunPathSchema = NonEmptyStringSchema.refine(
   isNormalizedRelativePath,
   "Expected a normalized path relative to the run folder",
@@ -53,33 +55,50 @@ const ArtifactPathSchema = RunPathSchema.refine(
   "Artifact paths must be inside artifacts/",
 );
 
-// type says what the artifact is (plan, pr-description, pull-request); produces and consumes
-// match on it. name says which one: the repo, or the type again when there is only one.
-const artifactFields = { type: SlugSchema, name: NonEmptyStringSchema };
-// internal: the run page folds the file away, as its stage's SKILL.md asked.
+// type says what the artifact is (plan, pr-description, pull-request); produces and consumes match
+// on it. In one step a path names one file, or with a * in its last part the files of one folder as a
+// group, such as every screenshot. title is what the run page calls it, and internal folds it away.
 export const FileArtifactSchema = z.strictObject({
-  ...artifactFields,
-  path: ArtifactPathSchema,
+  type: SlugSchema,
+  path: ArtifactPathSchema.refine(
+    (path) => !path.includes("*") || isGroupPattern(path),
+    "a path may have a * only in its file name, such as artifacts/phases/*",
+  ),
+  title: NonEmptyStringSchema.exactOptional(),
   internal: z.literal(true).exactOptional(),
 });
-// The files of one folder a stage's SKILL.md named as a group, such as every screenshot. Only yok
-// adds one, as the stage ends; a * stands for any part of a file's name.
-export const FilesArtifactSchema = z.strictObject({
-  type: z.literal("files"),
-  name: NonEmptyStringSchema,
-  files: ArtifactPathSchema,
-  internal: z.literal(true).exactOptional(),
-});
-// A link to something outside the run, such as a pull request.
+// A link to something outside the run, such as a pull request. name says which one: the repo, or the
+// type again when there is only one.
 export const LinkArtifactSchema = z.strictObject({
-  ...artifactFields,
+  type: SlugSchema,
+  name: NonEmptyStringSchema,
   url: z.url({ protocol: /^https$/ }),
 });
-export const ArtifactRefSchema = z.union([
-  FileArtifactSchema,
-  LinkArtifactSchema,
-  FilesArtifactSchema,
-]);
+
+type RawObject = Record<string, unknown>;
+const isRawObject = (value: unknown): value is RawObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// Up to v0.0.33 a file had a name, which nothing but its step read, and a group was { type: "files",
+// name, files }. Stored states and events, and agents that began under that yok, still hold both.
+export const fromOlderArtifact = (raw: unknown): unknown => {
+  if (!isRawObject(raw)) return raw;
+  const { name, files, ...artifact } = raw;
+  if (files !== undefined) return { ...artifact, path: files, title: name };
+  return "path" in raw ? artifact : raw;
+};
+export const ArtifactRefSchema = z.preprocess(
+  fromOlderArtifact,
+  z.union([FileArtifactSchema, LinkArtifactSchema]),
+);
+
+// The single files among a step's artifacts: no link, and no group.
+export const listFilePaths = (
+  artifacts: readonly z.infer<typeof ArtifactRefSchema>[],
+): readonly string[] =>
+  artifacts.flatMap((artifact) =>
+    "path" in artifact && !isGroupPattern(artifact.path) ? [artifact.path] : [],
+  );
 
 export const TokenUsageSchema = z.strictObject({
   input: z.int().nonnegative(),
@@ -521,7 +540,6 @@ export type JsonObject = z.infer<typeof JsonObjectSchema>;
 export type ArtifactRef = z.infer<typeof ArtifactRefSchema>;
 export type FileArtifact = z.infer<typeof FileArtifactSchema>;
 export type LinkArtifact = z.infer<typeof LinkArtifactSchema>;
-export type FilesArtifact = z.infer<typeof FilesArtifactSchema>;
 export type Layout = z.infer<typeof LayoutSchema>;
 export type SkipOutput = z.infer<typeof SkipOutputSchema>;
 
@@ -541,10 +559,6 @@ export type EventHandlerRefs = z.infer<typeof EventHandlerRefsSchema>;
 export type SubscriberRef = z.infer<typeof SubscriberRefSchema>;
 export type SubscriberRefs = z.infer<typeof SubscriberRefsSchema>;
 export type State = z.infer<typeof StateSchema>;
-
-type RawObject = Record<string, unknown>;
-const isRawObject = (value: unknown): value is RawObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const withoutAwaitedFiles = (nodeRuns: unknown): unknown => {
   if (!isRawObject(nodeRuns)) return nodeRuns;

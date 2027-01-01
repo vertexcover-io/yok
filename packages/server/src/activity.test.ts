@@ -71,7 +71,7 @@ describe("steps", () => {
         }),
         completed("implement", {
           summary: "Built it.\nTests: 12 passed",
-          artifacts: [{ type: "report", name: "report", path: "artifacts/implementation.md" }],
+          artifacts: [{ type: "report", path: "artifacts/implementation.md" }],
         }),
         ENDED,
       ),
@@ -96,6 +96,26 @@ describe("steps", () => {
       files: ["artifacts/implementation.md"],
       details: [{ label: null, text: "Built it.\nTests: 12 passed", isMarkdown: false }],
     });
+  });
+
+  test("a finished step names its files and links but no group, and so does one an older yok stored", () => {
+    const link = { type: "pull-request", name: "app", url: "https://github.com/o/app/pull/1" };
+    const plan = { type: "plan", path: "artifacts/plan.md" };
+    const now = [plan, { type: "phases", path: "artifacts/phases/*", title: "Phases" }, link];
+    const older = [
+      { ...plan, name: "plan" },
+      { type: "files", name: "Phases", files: "artifacts/phases/*", internal: true },
+      link,
+    ];
+    for (const artifacts of [now, older]) {
+      const items = listActivity(
+        log(RUN, started("plan"), completed("plan", { artifacts }), ENDED),
+      );
+      expect(linesOf(items, "plan").at(-1)).toMatchObject({
+        files: ["artifacts/plan.md"],
+        links: [{ name: "app", url: link.url }],
+      });
+    }
   });
 
   const onModel = (model: string, more: Payload = {}) => ({

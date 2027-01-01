@@ -25,7 +25,7 @@ import { AgentModeSchema, PullRequestSettingsSchema, TriggerKindSchema } from "@
 import { Cron } from "croner";
 import { parse } from "yaml";
 import { z } from "zod";
-import type { ArtifactDeclaration, ProducedArtifact, ProducedFiles, Stage } from "../stage.ts";
+import type { ArtifactDeclaration, ProducedArtifact, Stage } from "../stage.ts";
 
 export const NodeIdSchema = z
   .string()
@@ -430,8 +430,6 @@ export type PlanStage = Readonly<{
   mode: Stage["mode"];
   consumes: readonly ArtifactDeclaration[];
   produces: readonly ProducedArtifact[];
-  // groups of files yok lists as the stage ends, which the agent does not hand in
-  producedFiles: readonly ProducedFiles[];
   variables: Stage["variables"];
   // what the stage's summary at done must cover, when its SKILL.md says
   summary?: string | undefined;

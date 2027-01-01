@@ -1,7 +1,15 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   ERROR_MESSAGE_LIMIT,
@@ -687,7 +695,51 @@ describe("orchestrate history", () => {
     expect(body.folder).toBe(repo);
     expect(body.artifacts).toEqual([
       { type: "pull-request", name: "pr", url: PR },
-      { type: null, name: null, path: join(runDirOf(repo, "feat-x"), "artifacts", "design.md") },
+      { type: null, title: null, path: join(runDirOf(repo, "feat-x"), "artifacts", "design.md") },
+    ]);
+  });
+
+  test("show lists each file once, by the row the run page shows: a draft once it is written, a final one even when it is gone, and a group while it holds a file", async () => {
+    const { repo, home } = await seedHistory();
+    const artifacts = join(runDirOf(repo, "feat-x"), "artifacts");
+    mkdirSync(join(artifacts, "shots"), { recursive: true });
+    const written = new Date("2026-01-02T01:00:00.000Z");
+    for (const name of ["plan.md", "note[1].md", "review.md", "shots/a.png"]) {
+      writeFileSync(join(artifacts, name), "x");
+      utimesSync(join(artifacts, name), written, written);
+    }
+    const before = "2026-01-02T00:00:00.000Z";
+    const after = "2026-01-02T02:00:00.000Z";
+    const db = new Database(join(home, "yok.db"));
+    const rows = [
+      ["n-1", "plan", "plan.md", "draft", before],
+      ["n-1", "note", "note[1].md", "draft", before],
+      ["n-1", "notes", "unwritten.md", "draft", before],
+      ["n-1", "report", "deleted.md", "final", before],
+      ["n-1", "files", "shots/*", "final", before],
+      ["n-1", "files", "videos/*", "final", before],
+      ["n-1", "review", "review.md", "final", before],
+      ["n-2", "second-review", "review.md", "draft", after],
+    ] as const;
+    for (const [index, [nodeRunId, type, name, status, createdAt]] of rows.entries())
+      db.run(
+        "INSERT INTO artifacts (id, run_id, node_run_id, type, path, status, created_at) VALUES (?, 'r-1', ?, ?, ?, ?, ?)",
+        [`a-${index}`, nodeRunId, type, `artifacts/${name}`, status, createdAt],
+      );
+    db.close();
+
+    const shown = orchestrate(tempDir(), home, ["history", "show", "--run-id", "r-1"]);
+
+    const listed: readonly { type: string | null; path?: string }[] = JSON.parse(
+      shown.stdout,
+    ).artifacts;
+    const added = listed.filter(({ type }) => rows.some((row) => row[1] === type));
+    expect(added.map(({ type, path }) => [type, path])).toEqual([
+      ["plan", join(artifacts, "plan.md")],
+      ["note", join(artifacts, "note[1].md")],
+      ["report", join(artifacts, "deleted.md")],
+      ["files", join(artifacts, "shots/*")],
+      ["review", join(artifacts, "review.md")],
     ]);
   });
 
@@ -1315,7 +1367,7 @@ describe("SC26: orchestrate call log", () => {
     expect(refused.code).toBe(1);
     expect(stage).toMatchObject({ kind: "stage", nodeId: "make" });
     expect(following).toMatchObject({ kind: "stage", nodeId: "use" });
-    const artifacts = [{ type: "plan", name: "plan", path: "artifacts/plan.md" }];
+    const artifacts = [{ type: "plan", path: "artifacts/plan.md" }];
     expect(await callsOf(run.home)).toEqual([
       call("next", {}, handed),
       call(

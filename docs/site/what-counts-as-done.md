@@ -18,24 +18,29 @@ A step says which artifacts it makes and needs:
 # in the step's SKILL.md
 produces:
   - artifact: plan
+    path: plan.md
 consumes:
   - artifact: design
 ```
 
 yok will not start this step until an earlier step has handed in a `design`, and will not accept it as done without a `plan`. Add `optional: true` to one that may be missing.
 
-On the run's page, a document stands on top of the list. Add `internal: true` to one a person rarely opens, and it goes under **Internal files**. To show files the agent does not hand in one by one, name them as a group:
+`path` is the file's name under `artifacts/`, and is optional. With it, the run's page shows the document as soon as the step writes it, marked **Draft**, and you can comment on it there. It becomes **Final** when yok accepts the step. In a step that fails or stops, it stays a draft. When the name is only known during the run, [the step gives it then](./add-a-stage.md#show-a-file-as-it-is-written).
+
+On the run's page, a document stands on top of the list. Add `internal: true` to one a person rarely opens, and it goes under **Internal files**. Add a `title` to choose what the page calls it; without one, the page uses the artifact's type. To show files the agent does not hand in one by one, give their `path` a `*`, which makes them a group:
 
 ```yaml
 produces:
   - artifact: plan
+    path: plan.md
     internal: true
-  - files: phases/*
-    name: Phases
+  - artifact: phases
+    path: phases/*
+    title: Phases
     internal: true
 ```
 
-`*` stands for any part of a file's name, so `verification/*.mp4` is every video in that folder. The page shows only documents a step handed in and groups it named. A document waiting for your approval is always on top.
+`*` stands for any part of a file's name, so `verification/*.mp4` is every video in that folder. yok adds a group by itself once it holds a file, so the agent does not hand it in. The page shows only documents a step gave a `path` or handed in, and groups it named. A document waiting for your approval is always on top.
 
 A later step reads the document, not what the agent remembers of writing it. That is why yok can [clear the agent's memory](./models-and-memory.md) between steps.
 
@@ -44,7 +49,7 @@ A later step reads the document, not what the agent remembers of writing it. Tha
 When the agent hands in a step, the engine checks:
 
 1. **The output** has the shape the step declares, if it declares one.
-2. **The artifacts** it promised are there, and each is a real file inside the run's `artifacts/` folder.
+2. **The artifacts** it promised are there, each once, and each is a real file inside the run's `artifacts/` folder.
 3. **The summary** is a headline with a line for each fact under it, at most 10 lines and 700 characters.
 4. **Its verifiers** pass. They run only once the first three are right.
 

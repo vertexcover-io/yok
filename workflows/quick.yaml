@@ -1,12 +1,18 @@
 name: quick
 description: >-
   A small change you could describe to a colleague in two sentences. A short path for work that is
-  well understood: implement, review, commit, PR, then stay on the PR until it is merged. No
-  baseline, design or planning, and qa only when asked for with the qa input.
+  well understood: a mockup when a screen changes, implement, review, commit, PR, then stay on the
+  PR until it is merged. No baseline, design or planning, and qa only when asked for with the qa
+  input.
 inputs:
   prompt:
     type: string
     required: true
+  # Whether a change to a screen gets a mockup you approve before it is built. Turn it off with
+  # `--input mockup=false`, or leave the step out of one run with `--skip mockup`.
+  mockup:
+    type: boolean
+    default: true
   # Whether qa drives the change in the running app before the commit: `--input qa=true`.
   qa:
     type: boolean
@@ -28,6 +34,14 @@ nodes:
     stage: create-workspace
     input:
       request: "{{ nodes.ticket-fetcher.output.task }}"
+
+  # Ends at once when the task brings design frames or changes no screen.
+  - id: mockup
+    type: agent
+    stage: mockup
+    when: "{{ inputs.mockup }}"
+    input:
+      task: "{{ nodes.ticket-fetcher.output.task }}"
 
   - id: implement
     type: agent

@@ -15,6 +15,7 @@ import {
   type SubscriberInput,
   type SubscriberRefs,
 } from "@yok/sdk";
+import { listFilePaths } from "@yok/sdk/internal";
 import * as z from "zod";
 import { realPathsInArtifacts } from "./workflow/done.ts";
 
@@ -58,9 +59,7 @@ const findUploadTargets = async (
   runDir: string,
   artifacts: readonly ArtifactRef[],
 ): Promise<readonly string[]> => {
-  const entries = artifacts.flatMap((artifact) =>
-    "path" in artifact ? [topEntry(artifact.path)] : [],
-  );
+  const entries = listFilePaths(artifacts).map(topEntry);
   return [...new Set(await realPathsInArtifacts(runDir, [...new Set(entries)]))];
 };
 

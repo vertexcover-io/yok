@@ -263,11 +263,13 @@ describe("emitRunEvent", () => {
     ["orchestrate.done", {}],
     ["hooks.session-start.called", {}],
     ["artifact.updated", { artifactId: "a1", metadata: { head: "b" } }],
+    ["artifact.registered", { artifacts: [{ type: "plan", path: "artifacts/plan.md" }] }],
     ["artifact.comment.started", { requests: ["request c1 0"] }],
   ])("SC8: refuses the engine-owned %s and leaves the log untouched", async (type, payload) => {
     const { run, storage } = await runWithHandlers({});
+    const input = { type, source: "ext", nodeId: "plan", nodeRunId: "plan-1", payload };
 
-    const result = await emitRunEvent(run, { type, source: "ext", payload }, storage);
+    const result = await emitRunEvent(run, input, storage);
 
     expect(result.ok).toBe(false);
     expect(result.ok ? "" : result.error).toStartWith(type);

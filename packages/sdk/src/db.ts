@@ -14,6 +14,7 @@ import m0007 from "./migrations/0007_mcp_servers.sql" with { type: "text" };
 import m0008 from "./migrations/0008_run_skips.sql" with { type: "text" };
 import m0009 from "./migrations/0009_run_source.sql" with { type: "text" };
 import m0010 from "./migrations/0010_artifact_internal.sql" with { type: "text" };
+import m0011 from "./migrations/0011_artifact_title_and_status.sql" with { type: "text" };
 import s0000 from "./sessions-migrations/0000_session_logs.sql" with { type: "text" };
 import s0001 from "./sessions-migrations/0001_session_revision.sql" with { type: "text" };
 
@@ -32,6 +33,7 @@ export const MIGRATIONS: readonly string[] = [
   m0008,
   m0009,
   m0010,
+  m0011,
 ];
 
 // The same for sessions.db, from sessions-migrations/.

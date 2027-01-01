@@ -1,11 +1,13 @@
 ---
 name: design
 description: >
-  Understand what to build before anyone plans how. Reads the code, grills the user on the forks
+  Take a problem that is already understood and work out how to build it, before anyone plans
+  the steps. Reads the code, grills the user on the forks
   that change the shape of the build, weighs approaches, and writes a one-page design.md the user
   approves in a minute: problem, approach, non-goals, the few decisions and risks that matter,
   and how the build is judged done. Runs as the pipeline's design stage; also use it
-  for "design this", "grill me on this", "help me think this through".
+  for "design this" or "grill me on this". When the problem itself is still rough, the brainstorm
+  skill comes first.
 summary: |-
   Give the problem as the user has it, then the solution that was chosen. Add a line for a
   decision the person made or left open. Leave out file and function names.
@@ -19,8 +21,11 @@ tier: deep
 consumes:
   - artifact: design-refs
     optional: true
+  - artifact: mockup-report
+    optional: true
 produces:
   - artifact: design
+    path: design.md
 protocols: []
 scopes: []
 references:
@@ -76,9 +81,12 @@ Before step 1, read two references with `yok orchestrate skill ref design.covera
 1. Read `task` in full, and every file it names.
 2. When `.yok/RUN/artifacts/design/INDEX.md` exists, run
    `yok orchestrate skill ref design.clean-frames` and follow it.
-3. Find **why** the task exists. A reason that restates the request is no reason; it becomes
+3. When `.yok/RUN/artifacts/mockup-report.md` exists, read it and the mockup it links. The user
+   approved those screens, so each choice in it is settled: record it as a decision with the
+   tag the report gives it, and ask nothing it answers.
+4. Find **why** the task exists. A reason that restates the request is no reason; it becomes
    question `D0`.
-4. Before your first question, dispatch in parallel on a fast model (`sonnet`):
+5. Before your first question, dispatch in parallel on a fast model (`sonnet`):
    - one **Explore** agent per repo the work touches: what already does part of this, the
      conventions to follow, the contracts it would touch, what is fragile nearby. Findings come
      back with `file:line` pointers.
@@ -87,10 +95,10 @@ Before step 1, read two references with `yok orchestrate skill ref design.covera
      answers. When the task goes against one, that conflict is a question.
    - when the repo has fewer than 3 examples of the pattern this needs, one **research** agent
      for prior art, known failure modes and current API facts, with source URLs.
-5. While they run, start `design.md` per `references/design-doc.md` with `status: draft` and the
+6. While they run, start `design.md` per `references/design-doc.md` with `status: draft` and the
    problem as you understand it, so nothing lives only in the conversation.
-6. The agents locate; you read. Open every file a decision will turn on.
-7. **Leave screen reuse to planning.** Which existing screen each frame reuses, extends or
+7. The agents locate; you read. Open every file a decision will turn on.
+8. **Leave screen reuse to planning.** Which existing screen each frame reuses, extends or
    replaces is decided in the planning stage, which searches the app's screens and shows each
    choice beside its frame. Name the screens the task builds or changes; do not search for or
    decide their reuse here.
@@ -226,7 +234,7 @@ directly; it is unresolved, not badly worded.
 
 Set `status: approved` in `design.md`'s front matter and delete `design-tree.md`. Finish the
 stage with
-`--artifact '{"type":"design","name":"design","path":"artifacts/design.md"}'` and an empty
+`--artifact '{"type":"design","path":"artifacts/design.md"}'` and an empty
 output: `design.md` is all it hands on.
 
 ## Rationalizations

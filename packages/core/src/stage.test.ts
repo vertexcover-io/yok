@@ -190,17 +190,35 @@ const projectScope = (
 // A skill folder is a path with a "/", so an absolute one loads with no skills folder involved.
 const loadAt = (skillDir: string) => loadSkill(skillDir, projectScope(dir));
 
-describe("a stage's groups of files", () => {
+describe("the paths a stage produces", () => {
   test.each([
+    ["design.md", true],
+    ["verification/proof-report.html", true],
+    ["../state.json", false],
+    ["/etc/passwd", false],
     ["phases/*", true],
     ["verification/*.mp4", true],
-    ["phases", false],
     ["*/phase.md", false],
     ["../secrets/*", false],
     ["/etc/*", false],
-  ])("files: %s is taken: %p", (files, isTaken) => {
-    const frontmatter = { ...validStage, produces: [{ files, name: "Group" }] };
+    ["", false],
+  ])("path: %p is taken: %p", (path, isTaken) => {
+    const frontmatter = { ...validStage, produces: [{ artifact: "design", path }] };
     expect(StageSchema.safeParse(frontmatter).success).toBe(isTaken);
+  });
+
+  test("a group is optional whatever the stage says, since yok adds it only once it holds a file", () => {
+    const produces = [{ artifact: "phases", path: "phases/*", title: "Phases", optional: false }];
+    expect(StageSchema.parse({ ...validStage, produces }).produces).toEqual([
+      { artifact: "phases", path: "phases/*", title: "Phases", optional: true, internal: false },
+    ]);
+  });
+
+  test("a group as stages declared it up to v0.0.33, with files and name, reads as one of type files", () => {
+    const produces = [{ files: "phases/*", name: "Phases", internal: true }];
+    expect(StageSchema.parse({ ...validStage, produces }).produces).toEqual([
+      { artifact: "files", path: "phases/*", title: "Phases", optional: true, internal: true },
+    ]);
   });
 });
 

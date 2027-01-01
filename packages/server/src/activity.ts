@@ -1,6 +1,12 @@
 import { basename } from "node:path";
 import type { AnsweredQuestion, Blocker, Event, State } from "@yok/sdk";
-import { builtInHandlers, EVENT_SCHEMAS, findNodeRuns, nodePath } from "@yok/sdk/internal";
+import {
+  builtInHandlers,
+  EVENT_SCHEMAS,
+  findNodeRuns,
+  listFilePaths,
+  nodePath,
+} from "@yok/sdk/internal";
 import * as z from "zod";
 import { PR_NUMBER, skipReason } from "./overview.ts";
 
@@ -319,7 +325,7 @@ const WRITERS: Writers = {
       line: say(around, tone, text, {
         tookMs: sinceStart(around),
         details: detail(payload.summary),
-        files: artifacts.flatMap((artifact) => ("path" in artifact ? [artifact.path] : [])),
+        files: listFilePaths(artifacts),
         links: artifacts.flatMap((artifact) =>
           "url" in artifact && artifact.url.startsWith("https://")
             ? [{ name: artifact.name, url: artifact.url }]

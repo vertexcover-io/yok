@@ -38,15 +38,19 @@ consumes:
     optional: true
 produces:
   - artifact: proof-report
+    path: verification/proof-report.html
     optional: true
   - artifact: design-check
+    path: verification/design/design-check.json
     optional: true
     internal: true
-  - files: verification/screenshots/*
-    name: Screenshots
+  - artifact: screenshots
+    path: verification/screenshots/*
+    title: Screenshots
     internal: true
-  - files: verification/*.mp4
-    name: Videos
+  - artifact: videos
+    path: verification/*.mp4
+    title: Videos
     internal: true
 protocols: []
 scopes: []
@@ -764,9 +768,9 @@ and no try is spent on a fault `check` can name.
 1. **Gather what `done` is given**, or take what Step 0 printed for a saved round:
    - the JSON block, as the output on stdin;
    - the one-sentence `--summary`;
-   - `--artifact '{"type":"design-check","name":"design-check","path":"artifacts/verification/design/design-check.json"}'`
+   - `--artifact '{"type":"design-check","path":"artifacts/verification/design/design-check.json"}'`
      on every round that ran the design check, deferred or not;
-   - `--artifact '{"type":"proof-report","name":"proof-report","path":"artifacts/verification/proof-report.html"}'`
+   - `--artifact '{"type":"proof-report","path":"artifacts/verification/proof-report.html"}'`
      on a round that wrote the report.
 2. **Save the round**, with the round's number and, as ARTIFACT_FLAGS, each `--artifact` of item 1:
 

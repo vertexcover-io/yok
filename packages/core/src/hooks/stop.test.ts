@@ -681,25 +681,33 @@ describe("runStopHook", () => {
     expect(await runStopHook(input(undefined), deps)).toMatchObject({ kind: "continue" });
   });
 
-  test("a progress line between two stops is no work, so an agent that only reports cannot be sent back forever", async () => {
-    const { deps, cwd } = await setUp(planOpen);
+  test.each<Readonly<{ name: string; type: string; payload: sdk.JsonValue }>>([
+    {
+      name: "a progress line",
+      type: "workflow.node.progressed",
+      payload: { text: "Still planning" },
+    },
+    {
+      name: "a registered file",
+      type: "artifact.registered",
+      payload: { artifacts: [{ type: "plan", path: "artifacts/plan.md" }] },
+    },
+  ])(
+    "$name between two stops is no work, so an agent that only reports cannot be sent back forever",
+    async ({ type, payload }) => {
+      const { deps, cwd } = await setUp(planOpen);
 
-    expect(await runStopHook(input(undefined), deps)).toMatchObject({ kind: "continue" });
-    const reported = await appendRunEvent(
-      deps.storage,
-      { id: "r-1", cwd, name: "feat-x" },
-      {
-        type: "workflow.node.progressed",
-        source: "orchestrate",
-        nodeId: "plan",
-        nodeRunId: "plan",
-        payload: { text: "Still planning" },
-      },
-    );
+      expect(await runStopHook(input(undefined), deps)).toMatchObject({ kind: "continue" });
+      const reported = await appendRunEvent(
+        deps.storage,
+        { id: "r-1", cwd, name: "feat-x" },
+        { type, source: "orchestrate", nodeId: "plan", nodeRunId: "plan", payload },
+      );
 
-    expect(reported.ok).toBe(true);
-    expect(await runStopHook(input(undefined), deps)).toEqual({ kind: "allow" });
-  });
+      expect(reported.ok).toBe(true);
+      expect(await runStopHook(input(undefined), deps)).toEqual({ kind: "allow" });
+    },
+  );
 
   test.each([
     {

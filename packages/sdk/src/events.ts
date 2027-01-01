@@ -836,6 +836,12 @@ const QuestionAllowedEvent = z.object({ payload: QuestionGateSchema });
 // diffs. The store copies it onto the row in the write that stores the event.
 const ArtifactUpdatedEvent = z.object({ payload: ArtifactUpdateSchema });
 
+// The files a step is to write: the ones its SKILL.md gives a path, as the step starts, and each one
+// the agent names with `artifact add`. The store adds a draft row for each in the same write.
+export const ArtifactRegisteredEvent = nodeEvent(
+  z.strictObject({ artifacts: z.array(FileArtifactSchema).min(1), ...placement }),
+);
+
 export const EVENT_SCHEMAS = {
   "workflow.trigger.waiting": TriggerWaitingEvent,
   "workflow.trigger.fired": TriggerFiredEvent,
@@ -905,6 +911,7 @@ export const EVENT_SCHEMAS = {
   "artifact.approval.granted": ApprovalEvent,
   "policy.applied": PolicyAppliedEvent,
   "artifact.updated": ArtifactUpdatedEvent,
+  "artifact.registered": ArtifactRegisteredEvent,
   "forge.pull-request.merge-accepted": PullRequestMergeAcceptedEvent,
 } as const satisfies Readonly<Record<string, z.ZodType>>;
 const catalog: Readonly<Record<string, z.ZodType>> = EVENT_SCHEMAS;

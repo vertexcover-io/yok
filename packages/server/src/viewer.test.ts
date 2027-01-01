@@ -175,37 +175,47 @@ const rowOf = (
   runId: "r-1",
   nodeRunId: null,
   type,
-  name: type,
+  name: null,
+  title: null,
   path,
   url: null,
   metadata: null,
   internal: false,
+  status: type === null ? null : "final",
   createdAt: "2026-01-01T00:00:00.000Z",
   ...extra,
 });
 
 describe("listArtifacts", () => {
-  const ranAt = (nodeRunId: string, hour: number, stage?: string): NodeRun => ({
-    nodeRunId,
-    nodeType: "agent",
-    status: "completed",
-    startedAt: `2026-01-01T0${hour}:00:00.000Z`,
-    completedAt: null,
-    artifacts: [],
-    ...(stage === undefined ? {} : { stage }),
-  });
+  // The stored events of agent steps that started in this order, each [node run, node, stage].
+  const startInOrder = (
+    ...steps: readonly (readonly [nodeRunId: string, nodeId: string, stage?: string])[]
+  ): readonly Event[] =>
+    steps.map(([nodeRunId, nodeId, stage], index) => ({
+      schemaVersion: 1,
+      seq: index + 1,
+      id: `start-${nodeRunId}`,
+      runId: "r-1",
+      ts: `2026-01-01T0${index + 1}:00:00.000Z`,
+      type: "workflow.node.started",
+      source: "orchestrate",
+      nodeId,
+      nodeRunId,
+      payload: { nodeType: "agent", ...(stage === undefined ? {} : { stage }) },
+    }));
 
   test("only files a step handed over, or a group names, are listed: not a loose one, a commented one, a deleted one or a link out of artifacts/", async () => {
     const runDir = tempDir("list");
     for (const file of ["design.md", "loose.md", "noted.md"]) put(runDir, `artifacts/${file}`, "#");
     writeFileSync(join(runDir, "secret.txt"), "outside");
     symlinkSync(join(runDir, "secret.txt"), join(runDir, "artifacts", "leak.txt"));
-    const files = await listArtifacts(runDir, null, [
+    const rows = [
       rowOf("artifacts/design.md", "design"),
       rowOf("artifacts/noted.md", null),
       rowOf("artifacts/gone.md", "plan"),
       rowOf("artifacts/leak.txt", "log"),
-    ]);
+    ];
+    const files = await listArtifacts({ runDir, state: null, rows, events: [] });
     expect(files.map((f) => [f.path, f.kind, f.stage])).toEqual([
       ["artifacts/design.md", "design", null],
     ]);
@@ -217,15 +227,18 @@ describe("listArtifacts", () => {
     put(runDir, "artifacts/phases/deep/x.md", "#");
     put(runDir, "artifacts/qa/report.html", "r");
     put(runDir, "artifacts/qa/a.mp4", "v");
-    const state = seedState(runDir, { qa: ranAt("n-2", 2), plan: ranAt("n-1", 1, "planning") });
-    const group = (path: string, name: string, nodeRunId: string) =>
-      rowOf(path, "files", { name, nodeRunId, internal: true });
-    const files = await listArtifacts(runDir, state, [
+    const events = startInOrder(["n-1", "plan", "planning"], ["n-2", "qa"]);
+    const group = (path: string, title: string, nodeRunId: string) =>
+      rowOf(path, "files", { title, nodeRunId, internal: true });
+    const rows = [
       group("artifacts/qa/*", "Everything", "n-2"),
       rowOf("artifacts/qa/report.html", "proof-report", { nodeRunId: "n-2" }),
       group("artifacts/phases/*", "Phases", "n-1"),
-    ]);
-    expect(files.map((f) => [f.path, f.stage, f.group, f.internal])).toEqual([
+    ];
+    const files = await listArtifacts({ runDir, state: null, rows, events });
+    expect(
+      files.map((f) => [f.path, f.stage, f.group === null ? null : f.title, f.internal]),
+    ).toEqual([
       ["artifacts/phases/phase-1.md", "planning", "Phases", true],
       ["artifacts/phases/phase-2.md", "planning", "Phases", true],
       ["artifacts/phases/phase-10.md", "planning", "Phases", true],
@@ -234,58 +247,147 @@ describe("listArtifacts", () => {
     ]);
   });
 
-  test("a file of a loop's earlier pass takes the stage of its type, and the newest row of a path wins", async () => {
+  test("a file, or a group's, of a loop's earlier pass keeps its stage while the later pass has not started that stage, and the newest row of a path wins", async () => {
     const runDir = tempDir("list-loop");
-    for (const file of ["qa-1.json", "qa-2.json", "review.md"])
+    for (const file of ["fix-1.json", "review.md", "notes/a.md", "logs/a.txt"])
       put(runDir, `artifacts/${file}`, "x");
-    const state = seedState(runDir, { fix: ranAt("n-2", 2), review: ranAt("n-3", 3) });
-    const files = await listArtifacts(runDir, state, [
-      rowOf("artifacts/review.md", "review", { nodeRunId: "n-0", internal: true }),
-      rowOf("artifacts/qa-1.json", "fix-result", { nodeRunId: "n-1" }),
-      rowOf("artifacts/qa-2.json", "fix-result", { nodeRunId: "n-2" }),
-      rowOf("artifacts/review.md", "review", { nodeRunId: "n-3" }),
-    ]);
+    // the loop's second pass has cleared the first one's steps from the state
+    const review: NodeRun = {
+      nodeRunId: "n-3",
+      nodeType: "agent",
+      status: "completed",
+      startedAt: "2026-01-01T03:00:00.000Z",
+      completedAt: null,
+      artifacts: [],
+    };
+    const files = await listArtifacts({
+      runDir,
+      state: seedState(runDir, { review }),
+      rows: [
+        rowOf("artifacts/review.md", "review", { nodeRunId: "n-1", internal: true }),
+        rowOf("artifacts/notes/*", "files", { title: "Notes", nodeRunId: "n-1" }),
+        rowOf("artifacts/fix-1.json", "fix-result", { nodeRunId: "n-2" }),
+        rowOf("artifacts/logs/*", "files", { title: "Logs", nodeRunId: "n-2" }),
+        rowOf("artifacts/review.md", "review", { nodeRunId: "n-3" }),
+      ],
+      events: startInOrder(["n-1", "review"], ["n-2", "fix"], ["n-3", "review"]),
+    });
     expect(files.map((f) => [f.path, f.stage, f.internal])).toEqual([
-      ["artifacts/qa-1.json", "fix", false],
-      ["artifacts/qa-2.json", "fix", false],
       ["artifacts/review.md", "review", false],
+      ["artifacts/notes/a.md", "review", false],
+      ["artifacts/fix-1.json", "fix", false],
+      ["artifacts/logs/a.txt", "fix", false],
     ]);
+  });
+
+  test("a file written before its step registered it is listed as a draft", async () => {
+    const runDir = tempDir("list-registered-late");
+    put(runDir, "artifacts/review.md", "x");
+    const writtenAt = new Date("2026-01-01T01:00:00.000Z");
+    utimesSync(join(runDir, "artifacts/review.md"), writtenAt, writtenAt);
+    const createdAt = "2026-01-01T02:00:00.000Z";
+    const rows = [rowOf("artifacts/review.md", "review", { status: "draft", createdAt })];
+    const files = await listArtifacts({ runDir, state: null, rows, events: [] });
+    expect(files.map((f) => [f.path, f.status])).toEqual([["artifacts/review.md", "draft"]]);
   });
 
   test("SC314: a file that waits for approval is listed as main under the step that asks, before that step hands it over and when it is internal", async () => {
     const runDir = tempDir("list-awaited");
     for (const file of ["design", "notes", "plan"]) put(runDir, `artifacts/${file}.md`, "# x");
     const waiting = awaitingApprovalOf(
-      seedState(runDir, { design: ranAt("n1", 1) }),
+      seedState(runDir, {}),
       "artifacts/design.md",
       "artifacts/plan.md",
     );
-    const files = await listArtifacts(runDir, waiting, [
+    const rows = [
       rowOf("artifacts/plan.md", "plan", { nodeRunId: "n1", internal: true }),
       rowOf("artifacts/notes.md", "notes", { nodeRunId: "n1", internal: true }),
-    ]);
+    ];
+    const events = startInOrder(["n1", "design"]);
+    const files = await listArtifacts({ runDir, state: waiting, rows, events });
     expect(
-      files.map((f) => [f.path, f.awaitingApproval, f.internal, f.draft, f.stage]).toSorted(),
+      files.map((f) => [f.path, f.awaitingApproval, f.internal, f.status, f.stage]).toSorted(),
     ).toEqual([
-      ["artifacts/design.md", true, false, true, "design"],
-      ["artifacts/notes.md", false, true, false, "design"],
-      ["artifacts/plan.md", true, false, false, "design"],
+      ["artifacts/design.md", true, false, "draft", "design"],
+      ["artifacts/notes.md", false, true, "final", "design"],
+      ["artifacts/plan.md", true, false, "final", "design"],
     ]);
   });
 
-  test("SC528: design.md, which the run's state lists as auto-approved, lists as auto-approved and plan.md does not", async () => {
-    const runDir = tempDir("list-auto");
-    put(runDir, "artifacts/design.md", "# d");
-    put(runDir, "artifacts/plan.md", "# p");
-    const state = { ...seedState(runDir, {}), autoApproved: ["artifacts/design.md"] };
-    const files = await listArtifacts(runDir, state, [
-      rowOf("artifacts/design.md", "design"),
-      rowOf("artifacts/plan.md", "plan"),
+  test("a file a step registered is listed as a draft with its title and stage once it is on disk, in its usual place, and so are the files of its groups, with the group's type and title", async () => {
+    const runDir = tempDir("list-drafts");
+    for (const file of ["design.md", "log.txt", "shots/a.png", "clips/a.mp4", "plan.md"])
+      put(runDir, `artifacts/${file}`, "x");
+    const events = startInOrder(["n-1", "design"], ["n-2", "planning"]);
+    const draft = (path: string, type: string, extra: Partial<ArtifactRow> = {}) =>
+      rowOf(path, type, { nodeRunId: "n-2", status: "draft", ...extra });
+    const rows = [
+      rowOf("artifacts/design.md", "design", { nodeRunId: "n-1" }),
+      draft("artifacts/plan.md", "plan", { title: "The plan" }),
+      draft("artifacts/plan.html", "plan-page"),
+      draft("artifacts/log.txt", "log", { internal: true }),
+      draft("artifacts/shots/*", "qa-shots", { title: "Shots" }),
+      draft("artifacts/clips/*", "qa-clips"),
+    ];
+    const files = await listArtifacts({ runDir, state: null, rows, events });
+    expect(
+      files.map((f) => [f.path, f.kind, f.title, f.group, f.stage, f.internal, f.status]),
+    ).toEqual([
+      ["artifacts/design.md", "design", null, null, "design", false, "final"],
+      ["artifacts/plan.md", "plan", "The plan", null, "planning", false, "draft"],
+      ["artifacts/log.txt", "log", null, null, "planning", true, "draft"],
+      [
+        "artifacts/shots/a.png",
+        "qa-shots",
+        "Shots",
+        "artifacts/shots/*",
+        "planning",
+        false,
+        "draft",
+      ],
+      ["artifacts/clips/a.mp4", "qa-clips", null, "artifacts/clips/*", "planning", false, "draft"],
     ]);
-    expect(files.map((f) => [f.path, f.autoApproved])).toEqual([
-      ["artifacts/design.md", true],
-      ["artifacts/plan.md", false],
-    ]);
+  });
+
+  test("a loop's second pass shows a file as a draft once it writes it, and until then as the first pass left it", async () => {
+    const runDir = tempDir("list-loop-draft");
+    const writtenAt = (path: string, hour: number) => {
+      put(runDir, `artifacts/${path}`, "x");
+      const at = new Date(`2026-01-01T0${hour}:30:00.000Z`);
+      utimesSync(join(runDir, "artifacts", path), at, at);
+    };
+    writtenAt("review.md", 1);
+    writtenAt("shots/a.png", 1);
+    writtenAt("shots/b.png", 2);
+    const events = startInOrder(["n-1", "review"], ["n-2", "review"]);
+    const ofPass = (pass: number, status: "draft" | "final") =>
+      [
+        ["artifacts/review.md", "review"],
+        ["artifacts/shots/*", "files"],
+      ].map(([path = "", type = ""]) =>
+        rowOf(path, type, {
+          nodeRunId: `n-${pass}`,
+          title: "Shots",
+          status,
+          createdAt: `2026-01-01T0${pass}:00:00.000Z`,
+        }),
+      );
+    const rows = [...ofPass(1, "final"), ...ofPass(2, "draft")];
+    const list = async () =>
+      (await listArtifacts({ runDir, state: null, rows, events })).map((f) => [
+        f.path,
+        f.stage,
+        f.group,
+        f.status,
+      ]);
+    const shots = [
+      ["artifacts/shots/a.png", "review", "artifacts/shots/*", "final"],
+      ["artifacts/shots/b.png", "review", "artifacts/shots/*", "draft"],
+    ];
+    expect(await list()).toEqual([["artifacts/review.md", "review", null, "final"], ...shots]);
+
+    writtenAt("review.md", 2);
+    expect(await list()).toEqual([["artifacts/review.md", "review", null, "draft"], ...shots]);
   });
 });
 

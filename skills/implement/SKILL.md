@@ -19,6 +19,7 @@ consumes:
     optional: true
 produces:
   - artifact: implementation
+    path: implementation.md
 protocols: []
 scopes: []
 references:
@@ -61,6 +62,9 @@ Then the first that applies is the assignment:
 **Clean up the design frames when no stage has.** With neither a plan nor a `design.md`, and with a
 `.yok/RUN/artifacts/design/INDEX.md`, run `yok orchestrate skill ref design.clean-frames` and follow
 it before you build. qa compares the built screens with every frame that file still lists.
+
+**Build the approved mockup.** With a `.yok/RUN/artifacts/mockup-report.md`, read it and the page
+it links before you build: the user approved those screens and the choices the report lists.
 
 A list of things to fix is the `fix` skill's job, not this one's.
 
@@ -236,7 +240,7 @@ Load `writing-style`, then write `.yok/RUN/artifacts/implementation.md`:
 - `## Guesses`: every guess the phases recorded, one line each, or `None` where every value had a
   source. qa checks each line on the built screen
 
-Finish the stage with `--artifact '{"type":"implementation","name":"implementation","path":"artifacts/implementation.md"}'` and one line as
+Finish the stage with `--artifact '{"type":"implementation","path":"artifacts/implementation.md"}'` and one line as
 the output: how many phases were built and the pushed head. `COMPLETED` means the assignment
 met its checks; it is not a verdict that the work can ship.
 

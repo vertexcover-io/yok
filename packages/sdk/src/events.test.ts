@@ -2057,6 +2057,45 @@ describe("artifact.updated", () => {
   });
 });
 
+describe("artifact.registered", () => {
+  const registered = (artifact: JsonValue) => ({
+    type: "artifact.registered",
+    source: "orchestrate",
+    nodeId: "design",
+    nodeRunId: "design-1",
+    payload: { artifacts: [artifact] },
+  });
+
+  test("a file and a group are stored with their node run and change no state", async () => {
+    const { run, storage } = await storedRun(seed);
+    const file = { type: "design", path: "artifacts/design.md", internal: true };
+    const group = { type: "screenshots", path: "artifacts/shots/*", title: "Shots" };
+
+    for (const artifact of [file, group]) {
+      expect((await appendRunEvent(storage, run, registered(artifact))).ok).toBe(true);
+    }
+
+    const events = await storage.runs.readEvents(run.id);
+    expect(events.map(({ nodeRunId, payload }) => [nodeRunId, payload])).toEqual([
+      ["design-1", { artifacts: [file] }],
+      ["design-1", { artifacts: [group] }],
+    ]);
+    expect(await storage.runs.readState(run.id)).toEqual({ ...seed, lastEventSeq: 2 });
+  });
+
+  test.each<Readonly<{ name: string; artifact: JsonValue }>>([
+    { name: "a name on a file", artifact: { type: "a", name: "a", path: "artifacts/a.md" } },
+    { name: "a * in a folder's name", artifact: { type: "a", path: "artifacts/*/a.md" } },
+    { name: "a path outside artifacts/", artifact: { type: "a", path: "state.json" } },
+  ])("$name is refused, and nothing is stored", async ({ artifact }) => {
+    const { run, storage } = await storedRun(seed);
+
+    expect((await appendRunEvent(storage, run, registered(artifact))).ok).toBe(false);
+
+    expect(await storage.runs.readEvents(run.id)).toEqual([]);
+  });
+});
+
 describe("comment delivery events", () => {
   test("SC9504 case delivered: artifact.comment.delivered builds with and without sessions", () => {
     const delivered = (payload: Record<string, JsonValue>) =>
@@ -2189,7 +2228,7 @@ describe("comment events", () => {
 describe("findNewestArtifacts", () => {
   test("SC26: every pull-request of the newest node that listed one, A1 and W1, and not the older A0", () => {
     const pr = (name: string, url: string) => ({ type: "pull-request", name, url });
-    const plan = { type: "plan", name: "plan", path: "artifacts/plan.md" };
+    const plan = { type: "plan", path: "artifacts/plan.md" };
     const run = (completedAt: string, artifacts: NodeRun["artifacts"]): NodeRun => ({
       nodeRunId: `nr-${completedAt}`,
       nodeType: "agent",

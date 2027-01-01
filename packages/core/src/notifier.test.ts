@@ -66,7 +66,10 @@ const finished: State = {
     "create-workspace": nodeRun("cw-1", { notify: false, summary: "Made the worktree." }),
     design: nodeRun("design-1", {
       summary: "Chose two buttons.",
-      artifacts: [{ type: "design", name: "design", path: "artifacts/design.md" }],
+      artifacts: [
+        { type: "design", path: "artifacts/design.md" },
+        { type: "shots", path: "artifacts/shots/*", title: "Screenshots" },
+      ],
     }),
     "qa-loop": nodeRun("loop-1", {
       nodeType: "loop",

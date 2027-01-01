@@ -77,6 +77,11 @@ export const DEMO_STAGES = {
   delegated: { tier: "deep", mode: "subagent" },
   summarized: { summary: "Say how many files changed." },
   plain: {},
+  drafting: {
+    mode: "subagent",
+    produces:
+      "[{ artifact: design, path: design.md }, { artifact: link }, { artifact: log, path: logs/log.txt, optional: true, internal: true }, { artifact: shots, path: shots/*, title: Shots }]",
+  },
   tuned: {
     variables:
       "{ tone: { description: How to write, default: plain }, audience: { description: Who reads it } }",

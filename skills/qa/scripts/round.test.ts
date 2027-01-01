@@ -154,7 +154,6 @@ const saved = {
   artifacts: [
     {
       type: "design-check",
-      name: "design-check",
       path: "artifacts/verification/design/design-check.json",
     },
   ],

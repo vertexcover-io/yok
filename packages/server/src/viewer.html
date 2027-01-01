@@ -269,10 +269,16 @@ html { scroll-padding-top: var(--bar-h); }
 .file-btn:hover { color: var(--fg); }
 .file-btn[aria-current="true"] { border-left-color: var(--fg); background: var(--panel); color: var(--fg); }
 .file-btn .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#fileList .name { display: flex; flex-direction: column; }
+/* its lines cut themselves short; cut here, a raised tag would lose its top */
+#fileList .name { display: flex; flex-direction: column; overflow: visible; }
 .file-btn :is(b, code) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-btn b { color: var(--fg); font-family: var(--ui); font-size: 16px; font-weight: 500; }
 .file-btn code { font-family: var(--mono); font-size: 13px; }
+/* the name gives way, never the tag after it */
+.file-btn .title { display: flex; align-items: baseline; min-width: 0; }
+.file-btn sup { flex: none; margin-left: 5px; color: var(--info); font-family: var(--ui); font-size: 13px; font-weight: 500; line-height: 1; position: relative; top: -6px; vertical-align: baseline; }
+.file-btn .from { white-space: normal; font-family: var(--ui); font-size: 13px; line-height: 1.4; }
+.file-btn .from code { display: inline-block; max-width: 100%; vertical-align: bottom; }
 /* shown once a file takes a moment to come */
 .opening { display: flex; align-items: center; gap: 12px; margin: 0; padding: 28px 24px; color: var(--muted); }
 .opening::before { content: ""; flex: none; width: 16px; height: 16px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
@@ -306,6 +312,9 @@ html { scroll-padding-top: var(--bar-h); }
 .doc-head { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--bg); }
 .doc-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; }
 #docBadge { display: flex; }
+#docBadge .mark[data-state="starting"], #docBadge .mark[data-state="starting"] svg { color: var(--info); }
+.doc-stage { font-size: 14px; color: var(--muted); }
+.doc-stage:empty { display: none; }
 .doc-path { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
 .live { font-size: 14px; color: var(--muted); }
 .doc-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1098,6 +1107,7 @@ button.folder:hover { color: var(--fg); }
             <div class="doc-name">
               <span class="doc-path" id="docPath"></span>
               <span id="docBadge"></span>
+              <span class="doc-stage" id="docStage"></span>
               <span class="live" id="live" role="status" hidden>Reconnecting…</span>
             </div>
             <div class="doc-actions">
@@ -1260,10 +1270,12 @@ const tabFor = (c) => (c.audience === "team" ? "team" : "agent");
 
 /* ---------- file list ---------- */
 
-// What a person calls a file: the name its step gave it, or for a document of a group its own.
+// What a person calls a file, or a group: the title its step gave it, or else what kind it is. A document
+// of a group goes by its own name.
 const KIND_TITLES = { "plan-page": "Plan" };
+const nameOfKind = ({ title, kind }) => title ?? KIND_TITLES[kind] ?? humanizeStep(kind);
 function titleOf(file) {
-  if (file.kind !== null) return KIND_TITLES[file.kind] ?? humanizeStep(file.kind);
+  if (file.group === null && file.kind !== null) return nameOfKind(file);
   if (!canComment(file.type)) return base(file.path);
   return humanizeStep(base(file.path).replace(/\.\w+$/, "").replaceAll("_", " "));
 }
@@ -1286,8 +1298,17 @@ function fileButton(file) {
   btn.setAttribute("aria-current", String(file.path === current));
   const name = el("span", "name");
   const title = titleOf(file);
-  if (file.internal) name.append(el("code", "", base(file.path)));
-  else name.append(el("b", "", title), ...(title === base(file.path) ? [] : [el("code", "", base(file.path))]));
+  const top = el("span", "title");
+  top.append(el(file.internal ? "code" : "b", "", file.internal ? base(file.path) : title), ...(file.status === "draft" ? [el("sup", "", "Draft")] : []));
+  name.append(top);
+  // an internal file stands under its stage's name
+  if (!file.internal) {
+    const from = file.stage === null ? "" : `from ${humanizeStep(file.stage)}`;
+    const line = el("span", "from");
+    if (title === base(file.path)) line.append(from);
+    else line.append(el("code", "", base(file.path)), from && `\u00a0· ${from}`);
+    if (line.textContent !== "") name.append(line);
+  }
   btn.append(name, ...openMark([file.path]));
   const count = forFile(file.path).length;
   const said = file.internal && title !== base(file.path) ? `${title}: ${rel(file.path)}` : rel(file.path);
@@ -1336,7 +1357,7 @@ function fileItems(list) {
   return [
     ...list.filter((f) => f.group === null).map(fileButton),
     ...[...groups].map(([key, inside]) =>
-      fileFold({ key, label: inside[0].group, inside, isOpen: inside.length <= SHORT_GROUP, items: () => inside.map(fileButton) })),
+      fileFold({ key, label: nameOfKind(inside[0]), inside, isOpen: inside.length <= SHORT_GROUP, items: () => inside.map(fileButton) })),
   ];
 }
 
@@ -1386,9 +1407,8 @@ function unfoldFile(path) {
 }
 
 function describeFile(file) {
-  if (file.autoApproved) return ["done", "Auto-approved"];
   if (file.awaitingApproval) return ["needs", "Waiting for your approval"];
-  if (file.draft) return ["starting", "Draft · the agent is writing it"];
+  if (file.status === "draft") return ["starting", "Draft"];
   return ["done", "Final"];
 }
 
@@ -1398,6 +1418,7 @@ function renderHead() {
   if (!file) return;
   $("#docPath").textContent = file.path;
   replaceIfChanged($("#docBadge"), [statusMark(...describeFile(file))]);
+  $("#docStage").textContent = file.stage === null ? "" : `From ${humanizeStep(file.stage)}`;
   const ok = canComment(file.type);
   $("#globalBtn").hidden = false;
   $("#docPane").classList.toggle("can-comment", ok);
@@ -1415,7 +1436,7 @@ function emptyState(starting) {
   }
   box.append(
     el("h2", "", "No artifacts in this run yet"),
-    el("p", "", "A file shows up here once its step hands it over."),
+    el("p", "", "A file shows up here once its step writes it."),
   );
   return box;
 }
