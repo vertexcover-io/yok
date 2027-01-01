@@ -1,7 +1,9 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { ShownComment } from "./comment-card.ts";
 import type { CodeNow } from "./comment-places.ts";
+import { readChanges } from "./follow-lines.ts";
 import {
+  followThreads,
   joinThreads,
   linkPanel,
   loadThreads,
@@ -94,6 +96,61 @@ describe("placing a PR's threads", () => {
   });
 });
 
+describe("followThreads", () => {
+  const onLine60 = thread({ line: 60, originalLine: 60 });
+  const onLines58To60 = thread({ startLine: 58, line: 60, originalLine: 60 });
+  const old = thread({ line: 60, originalLine: 60, side: "old" });
+  const whole = thread({ onFile: true, line: null, originalLine: null });
+  const [names, hunk] = ["--- a/a.ts\n+++ b/a.ts\n", "@@ -3,0 +4 @@\n+// why\n"];
+
+  test.each([
+    ["on line 60 with a line added above it", onLine60, `${names}${hunk}`, "a.ts:61"],
+    [
+      "on lines 58 to 60 with a line added above them",
+      onLines58To60,
+      `${names}${hunk}`,
+      "a.ts:59-61",
+    ],
+    [
+      "on lines 58 to 60 with a line added after the first",
+      onLines58To60,
+      `${names}@@ -58,0 +59 @@\n+// why\n`,
+      "a.ts:58-61",
+    ],
+    [
+      "on lines 58 to 60 whose first line changed",
+      onLines58To60,
+      `${names}@@ -58 +58 @@\n-const a = 1;\n+const a = 2;\n`,
+      "outdated",
+    ],
+    [
+      "on line 60 whose text changed",
+      onLine60,
+      `${names}@@ -60 +60 @@\n-const a = 1;\n+const a = 2;\n`,
+      "outdated",
+    ],
+    [
+      "in a file that was removed",
+      onLine60,
+      "--- a/a.ts\n+++ /dev/null\n@@ -1,60 +0,0 @@\n",
+      "outdated",
+    ],
+    [
+      "in a file that was renamed",
+      onLine60,
+      "similarity index 100%\nrename from a.ts\nrename to b.ts\n",
+      "b.ts:60",
+    ],
+    ["on the old side of a file with a line added", old, `${names}${hunk}`, "a.ts:60"],
+    ["on the whole of a file with a line added", whole, `${names}${hunk}`, "a.ts · whole file"],
+  ])("SC9: a teammate's comment %s is told there in the local code", (_label, made, diff, told) => {
+    const moves = readChanges(`diff --git a/a.ts b/a.ts\n${diff}`);
+    const [now] = followThreads({ ...body, threads: [made] }, moves).threads;
+    if (now === undefined) throw new Error("the comment is not told any more");
+    expect(now.outdated ? "outdated" : placeLabel(now)).toBe(told);
+  });
+});
+
 describe("placeQuestions", () => {
   const H = "a".repeat(40);
   const G = "b".repeat(40);
@@ -133,11 +190,13 @@ describe("placeQuestions", () => {
     thread: [{ by: "user", text: id, at: NOW.toISOString(), html: `<p>${id}</p>` }],
   });
 
-  test("SC9404: a question on the head on screen stands where it was asked, one on another commit where the server says its code is now, and one it calls outdated nowhere; other repositories, team and artifact comments are left out", () => {
-    const q1 = ask("q1", { path: "src/a.ts", commit: H });
-    const q2 = ask("q2", { path: "src/b.ts", commit: H, lines: false });
+  test("SC9404: a question stands where the server says its code is now, and one it calls outdated nowhere; other repositories, team and artifact comments are left out", () => {
+    const lines = { path: "src/a.ts", startLine: 3, endLine: 5 };
+    const q1 = ask("q1", { path: "src/a.ts", commit: H, now: lines });
+    const whole = { path: "src/b.ts", startLine: null, endLine: null };
+    const q2 = ask("q2", { path: "src/b.ts", commit: H, lines: false, now: whole });
     const q3 = ask("q3", { path: "src/a.ts", commit: G, now: null });
-    const q4 = ask("q4", { repo: "web", path: "src/a.ts", commit: H });
+    const q4 = ask("q4", { repo: "web", path: "src/a.ts", commit: H, now: lines });
     const moved = { path: "src/b.ts", startLine: 8, endLine: 10 };
     const q5 = ask("q5", { path: "src/a.ts", commit: G, now: moved });
     const file = { path: "src/c.ts", startLine: null, endLine: null };
@@ -150,7 +209,7 @@ describe("placeQuestions", () => {
     };
 
     const asked = [q1, q2, q3, q4, q5, q6, team, artifact];
-    const placed = placeQuestions(asked, { repo: "app", head: H });
+    const placed = placeQuestions(asked, { repo: "app" });
     const read = (
       some: Iterable<
         readonly [string, readonly Readonly<{ question: ShownComment; at: CodeNow }>[]]

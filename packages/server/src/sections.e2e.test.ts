@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, setSystemTime, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { unwrap } from "@yok/core";
 import type {
@@ -16,7 +16,7 @@ import { NodeTypeSchema, parseYaml, runDirOf } from "@yok/sdk";
 import { Cron } from "croner";
 import * as z from "zod";
 import { stopDeliveries } from "./delivery.ts";
-import { fakePullRequests, git, gitOrigin, seedUser, writeTree } from "./fake-host.ts";
+import { commitAll, fakePullRequests, git, gitOrigin, seedUser, writeTree } from "./fake-host.ts";
 import {
   addTestProject,
   addTestRun,
@@ -1383,5 +1383,239 @@ describe("the design frames of a question from the agent", () => {
         await capture("just-answered");
       }),
     60_000,
+  );
+});
+
+describe("the design frames of the Code tab", () => {
+  const REPO = join(import.meta.dir, "../../..");
+  const PULL = "https://github.com/shop/yok/pull/196";
+  const CARD = "packages/server/src/comment-card.ts";
+  const TERMINAL = "packages/server/src/terminal.ts";
+  // the lines of CARD the run added
+  const ADDED = [
+    "// the box is gone, its comment sent or not",
+    "closed?: () => void;",
+    "parts.closed?.();",
+  ];
+
+  // yok's own files, as the frames show them
+  const readFolder = (folder: string): readonly (readonly [string, string])[] =>
+    readdirSync(join(REPO, folder), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && /\.(ts|md|html|css|conf)$/.test(entry.name))
+      .map(({ name }) => [`${folder}/${name}`, readFileSync(join(REPO, folder, name), "utf8")]);
+
+  const without = (text: string, first: number, count: number): string =>
+    text.split("\n").toSpliced(first, count).join("\n");
+  const withLines = (text: string, at: number, ...lines: readonly string[]): string =>
+    text
+      .split("\n")
+      .toSpliced(at, 0, ...lines)
+      .join("\n");
+
+  // A run that changed five files of yok; with HAS_PULL they are its pull request, and its worktree has
+  // since edited one more file, added one, removed one and put one back.
+  const openCode = async (
+    hasPull: boolean,
+  ): Promise<Readonly<{ app: TestApp; run: WorkflowRun }>> => {
+    const files = Object.fromEntries(
+      ["packages/server/src", "packages/core/src/agents", "scripts", "docs/site"].flatMap(
+        readFolder,
+      ),
+    );
+    const read = (path: string): string => files[path] ?? "";
+    const card = read(CARD);
+    const cardLines = card.split("\n");
+    const cardBefore = cardLines.filter((line) => !ADDED.includes(line.trim())).join("\n");
+    const { clone } = gitOrigin(
+      "yok",
+      { ...files, [CARD]: cardBefore },
+      { "unrelated.md": "on another branch\n" },
+    );
+    const path = join(clone, ".worktrees", "clear-line-mark");
+    git(clone, "worktree", "add", "-q", "-b", "yok/clear-line-mark", path, "origin/main");
+    const browser = "packages/server/src/test-browser.ts";
+    writeTree(path, {
+      [CARD]: card,
+      "packages/server/src/pr-threads.ts": without(
+        read("packages/server/src/pr-threads.ts"),
+        10,
+        16,
+      ),
+      [browser]: withLines(read(browser), 30, "// one", "// two"),
+      "packages/server/src/pr-threads.test.ts": without(
+        read("packages/server/src/pr-threads.test.ts"),
+        20,
+        1,
+      ),
+      "docs/site/comment-and-approve.md": withLines(
+        read("docs/site/comment-and-approve.md"),
+        12,
+        "Press **+** beside a line to comment on it.",
+      ),
+    });
+    const discussed = cardLines.findIndex((line) => line.trim() === ADDED[1]) + 1;
+    const head = commitAll(path, "Clear the mark of a line once its box closes");
+    git(path, "push", "-q", "origin", "yok/clear-line-mark");
+    const said = (id: string, author: string, body: string, minutes: number) => ({
+      id,
+      author,
+      trusted: true,
+      byYok: false,
+      body,
+      url: `${PULL}#discussion_r${id}`,
+      createdAt: ago(minutes),
+    });
+    const pull = {
+      repo: "shop/yok",
+      number: 196,
+      url: PULL,
+      state: "open" as const,
+      title: "Clear the mark of a line once its box closes",
+      body: "",
+      branch: "yok/clear-line-mark",
+      base: "main",
+      head,
+      draft: false,
+      fromFork: false,
+      author: "asha-rao",
+    };
+    const checks: readonly PRCheck[] = ["typecheck", "lint", "tests"].map((name) => ({
+      name,
+      state: "passed",
+      url: null,
+      tookMs: null,
+    }));
+    const gitHost: IPullRequests = {
+      ...fakePullRequests([pull]),
+      checks: async () => ({ ok: true, value: checks }),
+      status: async () => ({
+        ok: true,
+        value: { state: "open", draft: false, merge: "ready", checks },
+      }),
+      discussion: async () => ({
+        ok: true,
+        value: {
+          comments: [],
+          reviews: [],
+          threads: [
+            {
+              id: "PRRT_1",
+              path: CARD,
+              line: discussed,
+              startLine: null,
+              originalLine: discussed,
+              side: "new",
+              onFile: false,
+              originalCommit: head,
+              diffHunk: "",
+              outdated: false,
+              resolved: false,
+              comments: [
+                said("1", "Asha", "Is it called when the post fails?", 30),
+                said("2", "Dev", "No, the box stays open then.", 20),
+              ],
+            },
+          ],
+        },
+      }),
+    };
+    const app = await startTestApp({ gitHost });
+    const cwd = await addTestProject(app, "yok");
+    const at = { branch: "yok/clear-line-mark", baseBranch: "main", startSha: "main" };
+    const run = await addTestRun(app, {
+      name: "clear-line-mark",
+      project: "yok",
+      cwd,
+      live: true,
+      state: {
+        workspace: {
+          type: "multi",
+          path: runDirOf(cwd, "clear-line-mark"),
+          repositories: { yok: { path, git: at } },
+        },
+      },
+    });
+    if (!hasPull) return { app, run };
+    const artifacts = [{ type: "pull-request", name: "yok", url: PULL }];
+    await emitOn(app, run, "workflow.node.started", { nodeType: "exec" }, "pr");
+    await emitOn(
+      app,
+      run,
+      "workflow.node.completed",
+      { nodeType: "exec", attempts: 1, artifacts },
+      "pr",
+    );
+    writeTree(path, {
+      [CARD]: card.replace("parts.closed?.();", "parts.closed?.();\n    document.body.focus();"),
+      "packages/server/src/not-pushed.ts":
+        "export const NOT_PUSHED = true;\nexport const HERE = 1;\n",
+      "packages/server/src/highlight-worker.ts": null,
+      [browser]: read(browser),
+    });
+    return { app, run };
+  };
+
+  // Opens HASH of that run's code and leaves the page as SHOW does. A picture keeps the window, whose
+  // panes each scroll alone.
+  const section = (frame: string, hash: string, show: () => Promise<void>, hasPull = false): void =>
+    test.skipIf(!isFrameWanted(frame))(
+      `section ${frame}`,
+      async () => {
+        const { app, run } = await openCode(hasPull);
+        try {
+          await page.setViewportSize({ width: 1440, height: 900 });
+          await page.emulateMedia({ colorScheme: "dark" });
+          await runPage.open(app.origin, run.id, `#code/yok/files${hash}`);
+          await show();
+          await codeTab.rests();
+          await capture(frame, true);
+        } finally {
+          stopDeliveries();
+          await app.stop();
+        }
+      },
+      60_000,
+    );
+
+  // the reader scrolled to the file: pressing its name would mark it in the list
+  section("mockup-changes", "", () =>
+    codeTab.code(CARD).evaluate((box) => box.scrollIntoView({ block: "start" })),
+  );
+
+  section("mockup-whole", "", async () => {
+    await codeTab.openFile(CARD);
+    await codeTab.fileTab(CARD, "Whole file").click();
+    await codeTab.row(codeTab.code(CARD), 1).waitFor();
+    await codeTab.rests();
+    // near the first change, whose line is drawn only then
+    await codeTab.scrollTo((await codeTab.scrollTop()) + 5900);
+    const change = codeTab.row(codeTab.code(CARD), 261);
+    await change.evaluate((row) => row.scrollIntoView({ block: "center" }));
+  });
+
+  section("mockup-all", `/${TERMINAL}`, () => codeTab.row(codeTab.opened(), 1).waitFor());
+
+  section("mockup-search", "", async () => {
+    await codeTab.searchBox().fill("tmux");
+    await codeTab.foundLine(TERMINAL).first().click();
+    await codeTab.openedHeader().waitFor();
+    // the press scrolled the results to that line
+    await codeTab
+      .foundNames()
+      .first()
+      .evaluate((name) => name.scrollIntoView({ block: "end" }));
+  });
+
+  section("mockup-ask", `/${TERMINAL}`, () => codeTab.pressPlus(codeTab.opened(), 12));
+
+  section(
+    "mockup-pull",
+    "",
+    async () => {
+      await codeTab.pushLine().filter({ hasText: "4 files here are not pushed" }).waitFor();
+      await codeTab.openFile(CARD);
+      await codeTab.mark("Asha").waitFor();
+    },
+    true,
   );
 });
