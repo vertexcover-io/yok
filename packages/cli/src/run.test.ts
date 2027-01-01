@@ -1,7 +1,21 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as sdkInternal from "@yok/sdk/internal";
+import { VERSION } from "@yok/sdk/internal";
+import { createYokClient, type YokClient } from "@yok/server";
 import {
   followUps,
+  localTarget,
   printWarnings,
   type RunChoice,
   renderRunChoices,
@@ -97,6 +111,98 @@ describe("runPick", () => {
     const spy = spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
     expect(runPick(name, flags, remote)).toEqual(expected);
     spy.mockRestore();
+  });
+});
+
+type ListedProject = Readonly<{ name: string; path: string; addedBy?: unknown }>;
+
+// A client whose server holds PROJECTS and answers the two project routes as yok's does: the list,
+// and an add that is refused when the name is taken.
+const projectsClient = (projects: ListedProject[]): YokClient =>
+  createYokClient({
+    url: "http://yok.internal",
+    send: async (input, init) => {
+      const request = new Request(input, init);
+      if (request.method === "GET") return Response.json({ projects });
+      const project: ListedProject = await request.json();
+      if (projects.some((held) => held.name === project.name)) {
+        const message = `a project named ${project.name} already exists`;
+        return Response.json({ error: { code: "conflict", message } }, { status: 409 });
+      }
+      projects.push(project);
+      return Response.json({ project }, { status: 201 });
+    },
+  });
+
+// A git checkout in a folder named NAME.
+const checkoutNamed = (name: string): string => {
+  const dir = join(realpathSync(mkdtempSync(join(tmpdir(), "yok-run-target-"))), name);
+  mkdirSync(dir);
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
+  return dir;
+};
+
+describe("localTarget", () => {
+  const NO_FLAGS = { input: {} };
+
+  test("SC306: in an unregistered checkout it adds the checkout under its folder's name, and a second start adds nothing", async () => {
+    const cwd = checkoutNamed("Web_App");
+    const projects: ListedProject[] = [];
+    const client = projectsClient(projects);
+
+    const first = await localTarget(client, { workflow: "task", opts: NO_FLAGS, cwd });
+    const second = await localTarget(client, { workflow: "task", opts: NO_FLAGS, cwd });
+
+    const target = { ok: true, value: { project: "web-app", workflow: "task" } } as const;
+    expect([first, second]).toEqual([target, target]);
+    expect(projects).toEqual([{ name: "web-app", path: cwd, addedBy: { channel: "cli" } }]);
+  });
+
+  test("SC307: a folder name another checkout already holds is refused with the way out, and nothing is added", async () => {
+    const held = { name: "repo", path: "/srv/other/repo" };
+    const projects: ListedProject[] = [held];
+
+    const target = await localTarget(projectsClient(projects), {
+      workflow: "task",
+      opts: NO_FLAGS,
+      cwd: checkoutNamed("repo"),
+    });
+
+    expect(target).toEqual({
+      ok: false,
+      error:
+        "conflict: a project named repo already exists; add this checkout under another name with yok project add NAME, then pass --project NAME",
+    });
+    expect(projects).toEqual([held]);
+  });
+
+  test("a workflow file and --config FILE are resolved against the folder the command ran in, not the checkout's root", async () => {
+    const root = checkoutNamed("app");
+    const cwd = join(root, "configs");
+    mkdirSync(cwd);
+
+    const target = await localTarget(projectsClient([]), {
+      workflow: "../ok.yaml",
+      opts: { ...NO_FLAGS, config: "custom.json" },
+      cwd,
+    });
+
+    expect(target).toEqual({
+      ok: true,
+      value: { project: "app", workflow: join(root, "ok.yaml"), config: join(cwd, "custom.json") },
+    });
+  });
+
+  test("SC106: a checkout whose .yok/types is from yok 0.0.0-0 is left with the CLI's types", async () => {
+    const cwd = checkoutNamed("app");
+    const types = join(cwd, ".yok", "types");
+    mkdirSync(types, { recursive: true });
+    writeFileSync(join(types, "VERSION"), "0.0.0-0\n");
+
+    await localTarget(projectsClient([]), { workflow: "task", opts: NO_FLAGS, cwd });
+
+    expect(readFileSync(join(types, "VERSION"), "utf8").trim()).toBe(VERSION);
+    expect(existsSync(join(types, "index.d.ts"))).toBe(true);
   });
 });
 

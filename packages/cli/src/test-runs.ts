@@ -126,23 +126,6 @@ export const FAIL_WORKFLOW = [
   "",
 ].join("\n");
 
-export const STALE_WORKFLOW = [
-  "name: bad",
-  "nodes:",
-  "  - id: a",
-  "    type: exec",
-  "    runtime: sh",
-  '    script: "true"',
-  "    input: null",
-  "  - id: b",
-  "    type: exec",
-  "    runtime: sh",
-  '    script: "true"',
-  "    input: null",
-  "    dependsOn: [a]",
-  "",
-].join("\n");
-
 export const makeRepo = (): string => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "yok-run-e2e-repo-")));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
@@ -150,7 +133,6 @@ export const makeRepo = (): string => {
   writeFileSync(join(dir, ".gitignore"), ".yok/\n");
   writeFileSync(join(dir, "orchestrate.config.json"), '{ "version": 2 }\n');
   writeFileSync(join(dir, "ok.yaml"), OK_WORKFLOW);
-  writeFileSync(join(dir, "bad.yaml"), STALE_WORKFLOW);
   writeFileSync(join(dir, "fail.yaml"), FAIL_WORKFLOW);
   git("add", ".");
   git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");

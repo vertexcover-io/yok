@@ -161,6 +161,19 @@ describe("pickBaseBranch", () => {
     expect(branch).toBe("trunk");
   });
 
+  test("a new repo with no commit gets none, so the starter config names no baseBranch", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "yok-init-branch-"));
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
+
+    const branch = await pickBaseBranch(createGit(), dir);
+    rmSync(dir, { recursive: true, force: true });
+
+    expect(branch).toBeNull();
+    expect(ConfigSchema.parse(Bun.YAML.parse(starterConfig(branch))).workspace).toEqual({
+      layout: "mono",
+    });
+  });
+
   test("a repo with no remote and a detached HEAD gets none, not the word HEAD", async () => {
     const dir = repoOn("main");
     execFileSync("git", ["checkout", "-q", "--detach"], { cwd: dir });
