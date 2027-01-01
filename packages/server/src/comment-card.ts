@@ -711,7 +711,7 @@ const heightOf = (clip: HTMLElement): number =>
   clip.firstElementChild?.getBoundingClientRect().height ?? 0;
 
 // Every height is read before the first message changes, so the page is laid out once.
-const fitMessages = (within: HTMLElement): void => {
+export const fitMessages = (within: HTMLElement): void => {
   const clips = [...within.querySelectorAll<HTMLElement>(".clip")];
   const heights = clips.map(heightOf);
   for (const [at, clip] of clips.entries()) fitMessage(clip, heights[at] ?? 0);

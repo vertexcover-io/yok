@@ -4086,6 +4086,8 @@ function renderActivity() {
   if (focused !== undefined && !list.contains(document.activeElement)) {
     nodes.find((node) => node.dataset.key === focused)?.querySelector("summary")?.focus({ preventScroll: true });
   }
+  // now: a message that grows later would push the live step out of view of someone who is at it
+  cards?.fitMessages(list);
   if (wasFollowing && arriving === null && !$("#activityPane").hidden) showLatest();
   else syncLatest();
 }

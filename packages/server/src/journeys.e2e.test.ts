@@ -2010,6 +2010,17 @@ describe("a run's page", () => {
         await page.keyboard.press("Tab");
         await becomes(() => page.evaluate(() => !document.activeElement?.closest("main")), true);
       }
+      // before a post: its thread is drawn again once the agent has it, and a selection goes with that
+      await conversation.scrollTo(0);
+      const words = await conversation.message("Reason 3").locator("li").nth(2).boundingBox();
+      if (words === null) throw new Error("the answer is not on screen");
+      await page.mouse.move(words.x + 20, words.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(20, words.y + 60, { steps: 5 });
+      await page.mouse.up();
+      await becomes(() => page.evaluate(() => getSelection()?.toString() !== ""), true);
+      await expectPage(conversation.self()).toBeVisible();
+
       await conversation.box().fill("Half a");
       await conversation.scrollTo(200);
       await answerFirst(app, run, "It is cheaper too.");
@@ -2039,16 +2050,6 @@ describe("a run's page", () => {
         document.activeElement?.matches("dialog .reply-box :is(input, textarea)"),
       );
       await expectPage(conversation.box()).toHaveValue("");
-
-      await conversation.scrollTo(0);
-      const words = await conversation.message("Reason 3").locator("li").nth(2).boundingBox();
-      if (words === null) throw new Error("the answer is not on screen");
-      await page.mouse.move(words.x + 20, words.y + 8);
-      await page.mouse.down();
-      await page.mouse.move(20, words.y + 60, { steps: 5 });
-      await page.mouse.up();
-      await becomes(() => page.evaluate(() => getSelection()?.toString() !== ""), true);
-      await expectPage(conversation.self()).toBeVisible();
 
       await conversation.resolve().click();
       await waitForAsync(async () => (await thread())?.resolvedAt !== undefined);
@@ -3028,8 +3029,21 @@ describe("a run's page", () => {
       expect(await heightOf()).toBeLessThan(150);
       await implement.getByRole("button", { name: "Show more" }).click();
       expect(await heightOf()).toBeGreaterThan(400);
+      // the new line draws the step again: read at once, as the page does to keep a reader at its end
+      const drawn = page.evaluate(
+        () =>
+          new Promise<number | undefined>((done) => {
+            const list = document.querySelector("#activityList");
+            if (list === null) throw new Error("the page has no Activity list");
+            new MutationObserver(() => {
+              done(list.querySelector(".act-step[open]")?.getBoundingClientRect().height);
+            }).observe(list, { childList: true });
+          }),
+      );
       await emitOn(app, run, "workflow.node.progressed", { text: "Part 1 of 2 done" }, "implement");
       await implement.getByText("Part 1 of 2 done", { exact: true }).waitFor();
+      await expectPage(implement.getByRole("button", { name: "Show less" })).toBeVisible();
+      expect((await implement.boundingBox())?.height).toBe(await drawn);
       expect(await heightOf()).toBeGreaterThan(400);
 
       await page.setViewportSize({ width: 390, height: 844 });
@@ -4175,11 +4189,14 @@ describe("a run's page", () => {
         await list.getByRole("button", { name: "Show more (250 left)" }).click();
         await list.getByRole("button", { name: "Show more (50 left)" }).click();
         await list.getByText("card-449").scrollIntoViewIfNeeded();
-        const raw = await codeTab.view("codes.json", "Raw").boundingBox();
-        const tabs = await page.locator("#runBar").boundingBox();
-        // under the page's tabs, in the upper half of the window
-        expect(raw?.y).toBeGreaterThan((tabs?.y ?? 0) + (tabs?.height ?? 0));
-        expect(raw?.y).toBeLessThan(size.height / 2);
+        // a scroll draws the header anew, and the button measured may be the one just taken out
+        const isUnderTabs = async () => {
+          const raw = await codeTab.view("codes.json", "Raw").boundingBox();
+          const tabs = await page.locator("#runBar").boundingBox();
+          if (raw === null || tabs === null) return false;
+          return raw.y > tabs.y + tabs.height && raw.y < size.height / 2;
+        };
+        await becomes(isUnderTabs, true);
         await codeTab.view("codes.json", "Raw").click();
         await expectPage(codeTab.line("codes.json", '"codes"')).toBeInViewport();
       }
