@@ -63,6 +63,9 @@ Then the first that applies is the assignment:
 `.yok/RUN/artifacts/design/INDEX.md`, run `yok orchestrate skill ref design.clean-frames` and follow
 it before you build. qa compares the built screens with every frame that file still lists.
 
+**Build the approved mockup.** With a `.yok/RUN/artifacts/mockup-report.md`, read it and the page
+it links before you build: the user approved those screens and the choices the report lists.
+
 A list of things to fix is the `fix` skill's job, not this one's.
 
 ## 2. Load the working instructions
