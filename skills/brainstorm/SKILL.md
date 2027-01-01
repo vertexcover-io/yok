@@ -100,6 +100,11 @@ stands in for the real thing, use made-up data, and keep it from changing anythi
 stores. For how a screen looks, run the `mockup` skill and link its page. Keep every page
 current as the spec changes, in place.
 
+## Progress
+
+In a run, report before work that takes minutes, such as a wide read or a reworked approach, saying what you are
+doing. The orchestrate skill says how, and names the moments every step reports.
+
 ## 1. Understand why
 
 Ask the user, in one round with your agent's question tool, who has the problem, what they do
@@ -146,10 +151,6 @@ Cover these before the spec is ready, in whatever order the conversation takes:
 - **Size.** When the agreed solution is too large for one build, propose phases that each work
   end to end, and have the user confirm the cut. `Phases` says what each delivers, and gives
   each later one a prompt the user can start a run with.
-
-Before work that takes minutes, such as a wide read or a reworked approach, say what you are
-doing with `yok orchestrate progress NODE_RUN_ID "TEXT" --run RUN`: one line of plain words
-with no `"`, `$` or backtick. If it fails, carry on.
 
 ## 5. Get it approved
 

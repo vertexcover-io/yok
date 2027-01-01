@@ -125,7 +125,10 @@ describe("remind-progress", () => {
 
     const reminder = await remindProgress.run(compacted, deps);
 
+    expect(reminder).toContain("the Progress section of your step's skill");
     expect(reminder).toContain("before any command likely to take over 2 minutes");
+    expect(reminder).toContain("when a file worth reading is written");
+    expect(reminder).toContain("when the work changes course");
     expect(reminder).toContain("Never one line per command");
     expect(reminder).toContain('yok orchestrate progress nr-7 "TEXT" --run feat-x');
     expect(reminder).toContain('`--link "NAME=URL"`');

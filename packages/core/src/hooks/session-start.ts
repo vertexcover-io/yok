@@ -49,9 +49,11 @@ export const remindProgress: SessionStartHandler = {
       nodeRunId: `${nodeRunId} "TEXT"`,
     });
     return (
-      "People follow this yok run on its page. Report progress at the moments your step's skill " +
-      "names (read the skill again if you no longer have them), and before any command likely to " +
-      "take over 2 minutes, saying what starts. Never one line per command. Use " +
+      "People follow this yok run on its page. Report progress at the moments the Progress section " +
+      "of your step's skill names (read the skill again if you no longer have them), before any " +
+      "command likely to take over 2 minutes, saying what starts, and when it ends, with its " +
+      "result, when a file worth reading is written, and when the work changes course. Never one " +
+      "line per command. Use " +
       `\`${command}\`, with \`--file artifacts/FILE\` or \`--link "NAME=URL"\` for what the line ` +
       "is about. TEXT is one line of at most 200 characters, in plain words, with no double quote, " +
       "dollar sign or backtick inside. If the command fails, carry on with the work."

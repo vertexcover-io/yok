@@ -93,17 +93,16 @@ first item, and record what fails: that is the baseline. On a restart, take it a
 the first commit an earlier attempt made (in a temporary worktree), so a break that commit caused
 is not counted as already there.
 
-## 2. Fix each item, in order
+## Progress
 
-**Report progress** in a run, with `yok orchestrate progress NODE_RUN_ID "TEXT" --run RUN`, where NODE_RUN_ID is the
-id in the stage's `done` command, at each of these moments:
+In a run, report at these moments of this stage. The orchestrate skill says how, and names the moments every step
+reports.
 
 - **Each group of fixes is done**: what the items that belong together fixed, and how many items are left. A short
   list is one group.
 - **The full checks start** (step 4), **and their result**: how many passed and failed.
 
-TEXT is plain words with no `"`, `$` or backtick, since the shell would run a command named in backticks. If the
-command fails, go on with the work.
+## 2. Fix each item, in order
 
 One fixer works the list from top to bottom, under a node's `mode: subagent` too: step 3's
 reviewers are sub-agents started from here, since a sub-agent cannot start one.
