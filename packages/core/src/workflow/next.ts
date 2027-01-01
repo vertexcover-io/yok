@@ -11,7 +11,13 @@ import {
   type TierModel,
   tierLaunch,
 } from "@yok/sdk";
-import { findNodeRuns, isRunLive, type ModelSwitch, nodePath } from "@yok/sdk/internal";
+import {
+  findNodeRuns,
+  isRunLive,
+  type ModelSwitch,
+  nodePath,
+  pickTierModel,
+} from "@yok/sdk/internal";
 import { z } from "zod";
 import { type AgentMode, own } from "../stage.ts";
 import { findConsumedArtifacts, listRegisteredArtifacts } from "./done.ts";
@@ -471,16 +477,23 @@ const pickAgentFields = (
 ) => {
   const sessionId = state.activeSessions.find((s) => s.agent === walk.agent)?.sessionId ?? null;
   const stage = node.stage === undefined ? {} : { stage: node.stage.name };
-  if (walk.tiers === null) {
-    const launched =
-      state.tiers === null ? undefined : own(state.tiers.models, state.tiers.default);
-    const tier = state.tiers?.default ?? null;
-    const model = launched?.model ?? null;
-    return { ...stage, agentState: { agent: walk.agent, tier, model, sessionId, tokens: null } };
+  const record = (tier: string | null, runsModel: TierModel | null) => ({
+    ...stage,
+    agentState: {
+      agent: walk.agent,
+      tier,
+      ...(runsModel === null ? { model: null } : pickTierModel(runsModel)),
+      sessionId,
+      tokens: null,
+    },
+  });
+  if (walk.tiers !== null) {
+    const { tier } = pickNodeTier(node, walk.tiers.default);
+    return record(tier, subagentModel ?? walk.switching.current);
   }
-  const { tier } = pickNodeTier(node, walk.tiers.default);
-  const model = subagentModel?.model ?? walk.switching.current?.model ?? null;
-  return { ...stage, agentState: { agent: walk.agent, tier, model, sessionId, tokens: null } };
+  if (state.tiers === null) return record(null, null);
+  const { default: tier, models } = state.tiers;
+  return record(tier, own(models, tier) ?? null);
 };
 
 // The model an agent node's tier names; undefined when the run never switches models, or a

@@ -896,7 +896,7 @@ nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    inpu
     log: [],
   });
 
-  test("SC131: a deep stage started after the switch to claude-opus-5-6 records agent claude, tier deep, that model and session s1; the exec after it records neither field", async () => {
+  test("SC131: a deep stage started after the switch to claude-opus-5-6 records agent claude, tier deep, that model and its effort, and session s1; the exec after it records neither field", async () => {
     const plan = await compilePlan(DESIGN_THEN_LINT);
     const requested = await advanceTiered(plan, withSession(start()), CLAUDE_TIERS);
     const switched = record(requested.run, {
@@ -906,6 +906,7 @@ nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    inpu
         requestSeq: lastSeq(requested.run),
         node: "design",
         model: "claude-opus-5-6",
+        effort: "high",
         applied: true,
       },
     });
@@ -917,6 +918,7 @@ nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    inpu
         agent: "claude",
         tier: "deep",
         model: "claude-opus-5-6",
+        effort: "high",
         sessionId: "s1",
         tokens: null,
       },
@@ -931,13 +933,20 @@ nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    inpu
   });
 
   test.each([
-    ["the run's default tier fast and its model", CLAUDE_TIERS, "fast", "claude-sonnet-5-6"],
-    ["a null tier and model with no tiers", null, null, null],
-  ])("SC132: a run that cannot switch models records %s", async (_label, tiers, tier, model) => {
-    const plan = await compilePlan(DESIGN_THEN_LINT);
-    const { run } = await advanceTiered(plan, withSession({ ...start(), tiers }), null);
-    expect(run.state.nodeRuns.design?.agentState).toMatchObject({ tier, model });
-  });
+    ["the run's default tier fast and its model", CLAUDE_TIERS, "fast", "claude-sonnet-5-6", {}],
+    ["a null tier and model with no tiers", null, null, null, {}],
+    ["the default tier's effort", DEEP, "deep", "opus-x", { effort: "high" as const }],
+  ])(
+    "SC132: a run that cannot switch models records %s",
+    async (_label, tiers, tier, model, effort) => {
+      const plan = await compilePlan(DESIGN_THEN_LINT);
+      const { run } = await advanceTiered(plan, withSession({ ...start(), tiers }), null);
+      expect(run.state.nodeRuns.design?.agentState).toEqual({
+        ...{ agent: "claude", tier, model, sessionId: "s1", tokens: null },
+        ...effort,
+      });
+    },
+  );
 });
 
 describe("decideNext with subagent mode", () => {
@@ -948,7 +957,9 @@ nodes:${stage("think", "thinker", "\n    mode: subagent\n    input: {}")}
     const { stop, events, run } = await advanceTiered(plan, fresh(), FAST_AND_DEEP, HAIKU, true);
     expect(expectLeaf(stop).runsOn).toEqual({ mode: "subagent", tier: "deep" });
     expect(events.map((event) => event.type)).not.toContain("workflow.model.requested");
-    expect(run.state.nodeRuns.think?.agentState).toMatchObject({ tier: "deep", model: "opus-x" });
+    expect(run.state.nodeRuns.think?.agentState).toMatchObject({
+      ...{ tier: "deep", model: "opus-x", effort: "high" },
+    });
   });
 
   test("SC3: a node's mode: inline overrides its stage's subagent mode, and the session switches as before", async () => {

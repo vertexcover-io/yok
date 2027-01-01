@@ -1,20 +1,31 @@
 import { basename } from "node:path";
-import type { AnsweredQuestion, Event } from "@yok/sdk";
-import { EVENT_SCHEMAS, listFilePaths, nodePath } from "@yok/sdk/internal";
+import type { AnsweredQuestion, Blocker, Event, State } from "@yok/sdk";
+import {
+  builtInHandlers,
+  EVENT_SCHEMAS,
+  findNodeRuns,
+  listFilePaths,
+  nodePath,
+} from "@yok/sdk/internal";
 import * as z from "zod";
 import { PR_NUMBER, skipReason } from "./overview.ts";
 
-// text is what happened, and note a short word beside it. by is who did it, whose name the page
-// writes before the text; its userId is null on a server with no sign-in. until is when yok goes on.
+// good: a run or step started or finished. bad: something failed, or cannot go on without help.
+type Tone = "good" | "bad" | "plain";
+
+// isMarkdown: what a person or the agent wrote in a comment, kept whole for the page to format.
+export type ActivityDetail = Readonly<{ label: string | null; text: string; isMarkdown: boolean }>;
+
+// text is what happened. by is who did it, whose name the page writes before the text; its userId
+// is null on a server with no sign-in. until is when yok goes on.
 export type ActivityLine = Readonly<{
   at: string;
-  icon: "start" | "progress" | "done" | "warn" | "ask" | "person" | "note";
+  tone: Tone;
   text: string;
-  note: string | null;
   by: Readonly<{ userId: string | null }> | null;
   tookMs: number | null;
   until: string | null;
-  details: readonly Readonly<{ label: string | null; text: string }>[];
+  details: readonly ActivityDetail[];
   // artifacts of the run, by their paths
   files: readonly string[];
   links: readonly Readonly<{ name: string; url: string }>[];
@@ -44,12 +55,18 @@ type ActivityStep = Readonly<{
   kind: "step";
   key: string;
   path: string;
+  // what a fix step fixes; null for a step known by its path
+  name: string | null;
   // the round of the loop it is in; null outside a loop
   round: number | null;
   state: StepState;
   startedAt: string | null;
   endedAt: string | null;
   summary: string | null;
+  // what it last said of its progress, while it runs
+  latest: Readonly<{ text: string; at: string }> | null;
+  // what a person has to do before it can go on
+  waiting: Readonly<{ kind: "answer" | "approval"; since: string }> | null;
   lines: readonly ActivityLine[];
   told: Told;
 }>;
@@ -65,7 +82,7 @@ type Draft = Readonly<{
   line: ActivityLine;
   join?: string;
   once?: string;
-  tag?: "question" | "answer" | "comment" | "limit" | "sent-back";
+  tag?: "progress" | "question" | "answer" | "comment" | "limit" | "sent-back";
   ofRun?: true;
 }>;
 
@@ -90,14 +107,13 @@ const cut = (text: string): string =>
 
 const say = (
   { raw }: Around,
-  icon: ActivityLine["icon"],
+  tone: Tone,
   text: string,
   more: Partial<ActivityLine> = {},
 ): ActivityLine => ({
   at: raw.ts,
-  icon,
+  tone,
   text,
-  note: null,
   by: null,
   tookMs: null,
   until: null,
@@ -108,8 +124,13 @@ const say = (
   ...more,
 });
 
-const detail = (text: string | undefined): ActivityLine["details"] =>
-  text === undefined || text.trim() === "" ? [] : [{ label: null, text: cut(text) }];
+const detail = (text: string | undefined): readonly ActivityDetail[] =>
+  text === undefined || text.trim() === ""
+    ? []
+    : [{ label: null, text: cut(text), isMarkdown: false }];
+
+const quote = (text: string | undefined): readonly ActivityDetail[] =>
+  text === undefined || text.trim() === "" ? [] : [{ label: null, text, isMarkdown: true }];
 
 const msBetween = (from: string, to: string): number => Date.parse(to) - Date.parse(from);
 
@@ -118,6 +139,33 @@ const nameModel = (model: string): string => {
   if (family === undefined) return model;
   return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}.${minor}`;
 };
+
+const writeStarted = ({
+  agentState,
+  mode,
+}: EventOf["workflow.node.started"]["payload"]): string => {
+  const model = agentState?.model ?? null;
+  const effort = agentState?.effort;
+  return [
+    "Started",
+    ...(model === null ? [] : [` on ${nameModel(model)}`]),
+    ...(effort === undefined ? [] : [`, ${effort} effort`]),
+    ...(mode === "subagent" ? [`${effort === undefined ? "" : ","} in a helper agent`] : []),
+  ].join("");
+};
+
+const FIX_NAMES: ReadonlyMap<string, string> = new Map([
+  ["review", "Fix review findings"],
+  ["qa", "Fix QA bugs"],
+  ["pr", "Fix pull request feedback"],
+]);
+
+const FixStartSchema = z.object({
+  payload: z.object({ stage: z.literal("fix"), input: z.object({ source: z.string() }) }),
+});
+
+const nameFix = (started: Event): string | null =>
+  FIX_NAMES.get(FixStartSchema.safeParse(started).data?.payload.input.source ?? "") ?? null;
 
 const nameLoop = (id: string): string => id.replaceAll("-", " ");
 
@@ -222,136 +270,134 @@ const nameCommented = ({ file, anchor }: CommentAt): string => {
   return "path" in anchor ? basename(anchor.path) : `${anchor.repo}:${anchor.branch}`;
 };
 
-const RESUMED_AFTER: Readonly<Record<string, string>> = {
-  question: "Agent went on after the question",
-  "usage-limit": "Agent went on after the usage limit",
-};
-
 const PULL_REQUEST_HOST = "github";
 
-const writeEnd = (text: string, around: Around, more: Partial<ActivityLine> = {}): Draft => ({
-  line: say(around, text === "Finished" ? "done" : "warn", text, {
-    tookMs: sinceStart(around),
-    ...more,
-  }),
-});
+const ENDS = {
+  done: ["good", "Finished"],
+  changes: ["good", "Asked for changes"],
+  failed: ["bad", "Did not pass"],
+} as const;
 
 // The words for each event worth a line. An event with no entry is left out: yok's own calls, and
 // what another event already tells.
 const WRITERS: Writers = {
   "workflow.started": ({ payload }, around) => ({
-    line: say(around, "note", `Run started with the ${payload.workflow} workflow`),
+    line: say(around, "good", `Run started with the ${payload.workflow} workflow`),
     ofRun: true,
   }),
   "workflow.completed": (_, around) => ({
-    line: say(around, "done", "Run finished", {
+    line: say(around, "good", "Run finished", {
       tookMs: msBetween(around.events[0]?.ts ?? around.raw.ts, around.raw.ts),
     }),
     ofRun: true,
   }),
-  "workflow.failed": (_, around) => ({ line: say(around, "warn", "Run failed"), ofRun: true }),
+  "workflow.failed": (_, around) => ({ line: say(around, "bad", "Run failed"), ofRun: true }),
   "workflow.cancelled": (_, around) => ({
-    line: say(around, "warn", "Run cancelled"),
+    line: say(around, "plain", "Run cancelled"),
     ofRun: true,
   }),
   "workflow.resumed": (_, around) => ({
-    line: say(around, "note", "Run picked up again"),
+    line: say(around, "plain", "Run picked up again"),
     ofRun: true,
   }),
   "workflow.blocked": ({ payload }, around) => ({
-    line: say(around, "warn", "Run cannot go on: a file is missing", {
+    line: say(around, "bad", "Run cannot go on: a file is missing", {
       details: detail(payload.missing.join(", ")),
     }),
   }),
   "workflow.node.started": ({ payload }, around) => {
     if (payload.nodeType === "context") {
-      return { line: say(around, "note", "Making room in the agent's memory") };
+      return { line: say(around, "plain", "Making room in the agent's memory") };
     }
     if (!isStep(payload.nodeType)) return null;
-    const model = payload.agentState?.model ?? null;
-    const words = [
-      ...(model === null ? [] : [nameModel(model)]),
-      ...(payload.mode === "subagent" ? ["in a helper agent"] : []),
-    ];
-    return { line: say(around, "start", "Started", { note: words.join(", ") || null }) };
+    return { line: say(around, "good", writeStarted(payload)) };
   },
   "workflow.node.completed": ({ payload }, around) => {
     if (payload.nodeType === "context") {
       return {
-        line: say(around, "note", "Agent's memory has room again", { tookMs: sinceStart(around) }),
+        line: say(around, "plain", "Agent's memory has room again", { tookMs: sinceStart(around) }),
       };
     }
     if (!isStep(payload.nodeType)) return null;
-    const words = { done: "Finished", changes: "Asked for changes", failed: "Did not pass" };
+    const [tone, text] = ENDS[judge(payload.output)];
     const artifacts = payload.artifacts ?? [];
-    return writeEnd(words[judge(payload.output)], around, {
-      details: detail(payload.summary),
-      files: listFilePaths(artifacts),
-      links: artifacts.flatMap((artifact) =>
-        "url" in artifact && artifact.url.startsWith("https://")
-          ? [{ name: artifact.name, url: artifact.url }]
-          : [],
-      ),
-    });
+    return {
+      line: say(around, tone, text, {
+        tookMs: sinceStart(around),
+        details: detail(payload.summary),
+        files: listFilePaths(artifacts),
+        links: artifacts.flatMap((artifact) =>
+          "url" in artifact && artifact.url.startsWith("https://")
+            ? [{ name: artifact.name, url: artifact.url }]
+            : [],
+        ),
+      }),
+    };
   },
   "workflow.node.failed": ({ nodeId, payload }, around) => {
     if (isStep(payload.nodeType)) {
-      return writeEnd("Failed", around, { details: detail(payload.error.message) });
+      const details = detail(payload.error.message);
+      return { line: say(around, "bad", "Failed", { tookMs: sinceStart(around), details }) };
     }
     if (payload.error.kind !== "exhausted") return null;
     const text = `The ${nameLoop(nodeId)} used up its ${payload.attempts} rounds`;
-    return { line: say(around, "warn", text), ofRun: true };
+    return { line: say(around, "bad", text), ofRun: true };
   },
   "workflow.node.progressed": ({ payload }, around) => ({
-    line: say(around, "progress", payload.text),
+    line: say(around, "plain", payload.text, {
+      files: payload.files ?? [],
+      links: payload.links ?? [],
+    }),
+    tag: "progress",
   }),
   "workflow.node.cancelled": ({ payload }, around) =>
-    isStep(payload.nodeType) ? writeEnd("Cancelled", around) : null,
+    isStep(payload.nodeType)
+      ? { line: say(around, "plain", "Cancelled", { tookMs: sinceStart(around) }) }
+      : null,
   "workflow.node.skipped": ({ payload }, around) =>
     isStep(payload.nodeType)
       ? {
-          line: say(around, "note", "Skipped", { details: detail(skipReason(payload.skip) ?? "") }),
+          line: say(around, "plain", "Skipped", {
+            details: detail(skipReason(payload.skip) ?? ""),
+          }),
         }
       : null,
   "workflow.node.interrupted": ({ payload }, around) =>
     isStep(payload.nodeType)
-      ? { line: say(around, "warn", "Cut off: the agent's session ended") }
+      ? { line: say(around, "bad", "Cut off: the agent's session ended") }
       : null,
-  "workflow.model.applied": ({ payload }, around) => {
-    const model = nameModel(payload.model);
-    if (!payload.applied) {
-      return {
-        line: say(around, "warn", `Could not switch the agent to ${model}`, {
-          details: detail(payload.reason),
-        }),
-      };
-    }
-    const effort = payload.effort === undefined ? null : `${payload.effort} effort`;
-    return { line: say(around, "note", `Restarted the agent on ${model}`, { note: effort }) };
-  },
+  // the Started line of the step it was for names a model the agent did restart on
+  "workflow.model.applied": ({ payload }, around) =>
+    payload.applied
+      ? null
+      : {
+          line: say(around, "bad", `Could not switch the agent to ${nameModel(payload.model)}`, {
+            details: detail(payload.reason),
+          }),
+        },
   "workflow.session.replaced": (_, around) => ({
-    line: say(around, "note", "Agent went on in a new session"),
+    line: say(around, "plain", "Agent went on in a new session"),
   }),
   "workspace.created": ({ payload }, around) => ({
-    line: say(around, "note", `Made the branch ${payload.branch}`),
+    line: say(around, "plain", `Made the branch ${payload.branch}`),
   }),
   "workspace.create-failed": ({ payload }, around) => ({
-    line: say(around, "warn", "Could not make the workspace", {
+    line: say(around, "bad", "Could not make the workspace", {
       details: payload.errors.flatMap(({ message }) => detail(message)),
     }),
   }),
   "workspace.repository.added": ({ payload }, around) => ({
-    line: say(around, "note", `Added the repository ${payload.repoId}`),
+    line: say(around, "plain", `Added the repository ${payload.repoId}`),
   }),
   "workspace.repository.add-failed": ({ payload }, around) => ({
-    line: say(around, "warn", `Could not add the repository ${payload.repoId}`, {
+    line: say(around, "bad", `Could not add the repository ${payload.repoId}`, {
       details: detail(payload.error.message),
     }),
   }),
   "agent.question.asked": ({ payload: { questions } }, around) => ({
     line: say(
       around,
-      "ask",
+      "plain",
       questions.length === 1
         ? "Agent asked a question"
         : `Agent asked ${questions.length} questions`,
@@ -359,6 +405,7 @@ const WRITERS: Writers = {
         details: questions.map(({ header, question }) => ({
           label: header ?? null,
           text: cut(question),
+          isMarkdown: false,
         })),
       },
     ),
@@ -373,24 +420,25 @@ const WRITERS: Writers = {
     const isAuto = autoAfterMinutes !== undefined;
     const text = isAuto ? `Auto-answered after ${autoAfterMinutes} min` : told;
     return {
-      line: say(around, isAuto ? "note" : "person", text, {
+      line: say(around, "plain", text, {
         by: userId === undefined ? null : { userId },
         tookMs: asked === undefined ? null : msBetween(asked.at, around.raw.ts),
         details: payload.answers.map(({ question, answer }) => ({
           label: titleOf(question),
           text: cut(answer),
+          isMarkdown: false,
         })),
       }),
       tag: "answer",
     };
   },
   "agent.menu.cancelled": ({ payload }, around) => ({
-    line: say(around, "note", "Closed the agent's menu so it could read a comment", {
+    line: say(around, "plain", "Closed the agent's menu so it could read a comment", {
       details: [...detail(payload.reason), ...detail(payload.menu)],
     }),
   }),
   "agent.limit.reached": ({ payload }, around) => ({
-    line: say(around, "warn", "Agent hit its usage limit", {
+    line: say(around, "plain", "Agent hit its usage limit", {
       details: detail(payload.message),
       until: findLimitEnd(around),
     }),
@@ -398,46 +446,46 @@ const WRITERS: Writers = {
     tag: "limit",
   }),
   "agent.limit.resumed": (_, around) => ({
-    line: say(around, "note", "Usage limit is over, so yok told the agent to go on"),
+    line: say(around, "plain", "Usage limit is over, so yok told the agent to go on"),
   }),
   "agent.error.reached": ({ payload }, around) => ({
-    line: say(around, "warn", "Agent hit an error", {
+    line: say(around, "plain", "Agent hit an error", {
       details: detail(payload.message ?? payload.error),
       until: findErrorEnd(around),
     }),
     join: "error",
   }),
   "agent.error.resumed": (_, around) => ({
-    line: say(around, "note", "yok told the agent to go on after the error"),
+    line: say(around, "plain", "yok told the agent to go on after the error"),
   }),
   "agent.stopped": ({ payload }, around) => ({
-    line: say(around, "warn", "Agent stopped and needs a person", {
+    line: say(around, "bad", "Agent stopped and needs a person", {
       details: detail(payload.message ?? payload.error),
     }),
     join: "stopped",
   }),
   "agent.stuck": (_, around) => ({
-    line: say(around, "warn", "Agent is stuck and needs a person"),
+    line: say(around, "bad", "Agent is stuck and needs a person"),
   }),
   "agent.input.unreachable": ({ payload }, around) => ({
-    line: say(around, "warn", "yok could not type to the agent", { details: detail(payload.line) }),
+    line: say(around, "bad", "yok could not type to the agent", { details: detail(payload.line) }),
   }),
-  "agent.resumed": ({ payload }, around) => ({
-    line: say(around, "note", RESUMED_AFTER[payload.reason] ?? "Agent went on after an error"),
-  }),
-  "hooks.stop.called": ({ payload }, around) => {
-    if (payload.decision === "continue") {
-      const text = "Agent stopped too early, so yok told it to carry on";
-      return { line: say(around, "note", text), join: "early" };
-    }
-    if (payload.reason !== "background-task") return null;
-    const text = "Waiting for its helpers or background commands";
-    return { line: say(around, "note", text), join: "background" };
+  "agent.resumed": ({ payload }, around) => {
+    if (payload.reason === "question") return null;
+    const what = payload.reason === "usage-limit" ? "the usage limit" : "an error";
+    return { line: say(around, "plain", `Agent went on after ${what}`) };
   },
+  "hooks.stop.called": ({ payload }, around) =>
+    payload.decision === "continue"
+      ? {
+          line: say(around, "plain", "Agent stopped too early, so yok told it to carry on"),
+          join: "early",
+        }
+      : null,
   "orchestrate.done": ({ payload }, around) => {
     if (payload.status !== "rejected" || !("message" in payload.output)) return null;
     return {
-      line: say(around, "warn", "yok sent the work back", {
+      line: say(around, "plain", "yok sent the work back", {
         details: readRefusal(payload.output.message).flatMap(detail),
       }),
       tag: "sent-back",
@@ -445,33 +493,33 @@ const WRITERS: Writers = {
   },
   "orchestrate.verifier": ({ payload }, around) =>
     payload.status === "passed"
-      ? { line: say(around, "note", "yok checked the work: passed"), join: "checked" }
+      ? { line: say(around, "plain", "yok checked the work: passed"), join: "checked" }
       : null,
   "subscriber.called": ({ payload }, around) => {
     if (payload.status !== "failed") return null;
     const isChat = payload.subscriber === "notifier";
     const text = isChat ? "Could not post to the chat" : `${payload.subscriber} did not work`;
     return {
-      line: say(around, "warn", text, { details: detail(payload.error?.message) }),
+      line: say(around, "bad", text, { details: detail(payload.error?.message) }),
       once: payload.subscriber,
     };
   },
   "policy.applied": ({ payload }, around) => {
     if (payload.effect === "auto-approved") {
       const text = `yok approved ${namePlace(payload.path)} by itself, as this run is set to`;
-      return { line: say(around, "note", text) };
+      return { line: say(around, "plain", text) };
     }
     if (payload.effect !== "question-refused") return null;
     return {
-      line: say(around, "note", "Agent wanted to ask, but this run takes no questions"),
+      line: say(around, "plain", "Agent wanted to ask, but this run takes no questions"),
       join: "refused",
     };
   },
   "artifact.approval.requested": ({ payload }, around) => ({
-    line: say(around, "ask", `Waiting for approval of ${namePlace(payload.path)}`),
+    line: say(around, "plain", `Waiting for approval of ${namePlace(payload.path)}`),
   }),
   "artifact.approval.granted": ({ payload }, around) => ({
-    line: say(around, "person", `Approved ${namePlace(payload.path)}`),
+    line: say(around, "plain", `Approved ${namePlace(payload.path)}`),
   }),
   "artifact.comment.added": ({ payload }, around) => {
     const [comment] = payload.comments;
@@ -479,36 +527,36 @@ const WRITERS: Writers = {
     if (comment.platform === PULL_REQUEST_HOST) return writeGitHub("commented", comment, around);
     const by = { userId: comment.userId ?? null };
     if (comment.kind === "approve") {
-      return { line: say(around, "person", `approved ${namePlace(comment.file)}`, { by }) };
+      return { line: say(around, "plain", `approved ${namePlace(comment.file)}`, { by }) };
     }
     return {
-      line: say(around, "person", `commented on ${nameCommented(comment)}`, {
+      line: say(around, "plain", `commented on ${nameCommented(comment)}`, {
         by,
-        details: detail(comment.text),
+        details: quote(comment.text),
       }),
       tag: "comment",
     };
   },
   "artifact.comment.replied": ({ payload }, around) => {
     if (payload.platform === PULL_REQUEST_HOST) return writeGitHub("replied", payload, around);
-    const details = detail(payload.text);
+    const details = quote(payload.text);
     if (payload.by === "agent") {
       const text = `Agent replied on ${nameCommented(payload)}`;
-      return { line: say(around, "note", text, { details }) };
+      return { line: say(around, "plain", text, { details }) };
     }
     const by = { userId: payload.userId ?? null };
     const text = `replied on ${nameCommented(payload)}`;
-    return { line: say(around, "person", text, { by, details }) };
+    return { line: say(around, "plain", text, { by, details }) };
   },
   "artifact.comment.started": ({ payload }, around) => {
     const count = payload.requests.length;
     const by = { userId: payload.userId ?? null };
     return {
-      line: say(around, "person", `started ${count} ${count === 1 ? "change" : "changes"}`, { by }),
+      line: say(around, "plain", `started ${count} ${count === 1 ? "change" : "changes"}`, { by }),
     };
   },
   "forge.pull-request.merge-accepted": ({ payload }, around) => ({
-    line: say(around, "person", `merged ${namePlace(payload.url)}`, {
+    line: say(around, "plain", `merged ${namePlace(payload.url)}`, {
       by: { userId: payload.userId ?? null },
     }),
   }),
@@ -528,7 +576,7 @@ function writeGitHub(
   const who = said.author ?? "Someone";
   const at = said.createdAt ?? around.raw.ts;
   const text = `${who} ${verb} on ${namePlace(said.file)}, on GitHub`;
-  return { line: say(around, "note", text, { at }), join: `${verb} ${who}`, tag: "comment" };
+  return { line: say(around, "plain", text, { at }), join: `${verb} ${who}`, tag: "comment" };
 }
 
 const VerdictSchema = z.object({ verdict: z.string().optional(), status: z.string().optional() });
@@ -556,6 +604,107 @@ const splitComments = (event: Event): readonly Event[] => {
   if (event.type !== "artifact.comment.added") return [event];
   const { comments } = CommentBatchSchema.safeParse(event.payload).data ?? { comments: [] };
   return comments.map((comment) => ({ ...event, payload: { comments: [comment] } }));
+};
+
+type Wait = NonNullable<ActivityStep["waiting"]> & Readonly<{ nodeRunId: string }>;
+
+// A run before its first event. Only its steps and blockers are read.
+const NEW_RUN: State = {
+  schemaVersion: 1,
+  lastEventSeq: 0,
+  runId: "run",
+  runName: "run",
+  runDir: "/",
+  version: "0",
+  workflow: { name: "run", path: "workflow.yaml" },
+  input: {},
+  scope: null,
+  startedAt: "",
+  completedAt: null,
+  status: "running",
+  blockers: [],
+  workspace: { type: "mono", path: "/", repositories: {} },
+  nodeRuns: {},
+  activeSessions: [],
+  tiers: null,
+  eventHandlers: {},
+  subscribers: {},
+};
+
+// The run's state as its log tells it. An event that does not fit the ones before it, as an older
+// yok may have stored, changes nothing.
+const foldState = (events: readonly Event[]): State =>
+  events.reduce((state, event) => {
+    try {
+      return builtInHandlers[event.type]?.(state, event) ?? state;
+    } catch {
+      return state;
+    }
+  }, NEW_RUN);
+
+const listSaidToAgent = (event: Event) => {
+  const replied = read("artifact.comment.replied", event)?.payload;
+  const said =
+    read("artifact.comment.added", event)?.payload.comments ??
+    (replied?.by === "user" ? [replied] : []);
+  return said.filter(
+    ({ platform, audience }) => platform !== PULL_REQUEST_HOST && audience !== "team",
+  );
+};
+
+const isAnswerTo = (event: Event, commentId: string): boolean => {
+  const replied = read("artifact.comment.replied", event)?.payload;
+  return (
+    (replied?.by === "agent" && replied.id === commentId) ||
+    read("hooks.stop.called", event)?.payload.reason === "awaiting-approval"
+  );
+};
+
+// Since when a file waits for approval. A person who comments has acted, so the wait stops while the
+// agent works on it, and starts again once the agent has answered everything said since. What is
+// said on a file that another step waits for is that step's.
+const findApprovalStart = (
+  events: readonly Event[],
+  { since, details }: Extract<Blocker, { reason: "approval" }>,
+): string | null => {
+  const otherFiles = new Set(
+    events.flatMap((event) => read("artifact.approval.requested", event)?.payload.path ?? []),
+  );
+  otherFiles.delete(details.file);
+  const said = events.flatMap((event) =>
+    event.ts < since
+      ? []
+      : listSaidToAgent(event)
+          .filter(({ file }) => file === undefined || !otherFiles.has(file))
+          .map(({ id }) => ({ id, seq: event.seq })),
+  );
+  const answers = said.map(({ id, seq }) =>
+    events.find((event) => event.seq > seq && isAnswerTo(event, id)),
+  );
+  if (answers.includes(undefined)) return null;
+  return answers.reduce(
+    (start, answer) => (answer && answer.ts > start ? answer.ts : start),
+    since,
+  );
+};
+
+// What people still have to answer or approve, oldest first. An answer sent from the page counts at
+// once, though the agent has yet to read it.
+const listWaits = (events: readonly Event[]): readonly Wait[] => {
+  const { blockers, nodeRuns } = foldState(events);
+  return blockers.flatMap((blocker): readonly Wait[] => {
+    const path = blocker.node?.split(".") ?? [];
+    const run = findNodeRuns(nodeRuns, path.slice(0, -1))[path.at(-1) ?? ""];
+    // a question of a session that died is still in the state when its step starts again
+    if (run?.status !== "running" || blocker.since < (run.startedAt ?? "")) return [];
+    const { nodeRunId } = run;
+    if (blocker.reason === "question" && blocker.details.submitted === undefined) {
+      return [{ kind: "answer", since: blocker.since, nodeRunId }];
+    }
+    if (blocker.reason !== "approval") return [];
+    const since = findApprovalStart(events, blocker);
+    return since === null ? [] : [{ kind: "approval", since, nodeRunId }];
+  });
 };
 
 type StepEnd = Readonly<{ state: StepState; summary: string | null }>;
@@ -617,6 +766,7 @@ type OpenStep = Readonly<{
   key: string;
   nodeRunId: string | undefined;
   path: string;
+  name: string | null;
   round: number | null;
   startedAt: string | null;
   endedAt: string | null;
@@ -628,19 +778,24 @@ type OpenItem =
   | Readonly<{ line: ActivityLine }>
   | Readonly<{ isOver: boolean; drafts: readonly Draft[] }>;
 
-const closeItem = (item: OpenItem): ActivityItem => {
+const closeItem = (item: OpenItem, waits: readonly Wait[]): ActivityItem => {
   if ("line" in item) return { kind: "run", line: item.line };
   if ("isOver" in item) return { kind: "rest", isOver: item.isOver, ...drawLines(item.drafts) };
-  const { key, path, round, startedAt, endedAt, end, drafts } = item;
+  const { key, path, name, round, startedAt, endedAt, end, drafts } = item;
+  const latest = drafts.findLast(({ tag }) => tag === "progress")?.line;
+  const wait = waits.findLast(({ nodeRunId }) => nodeRunId === item.nodeRunId);
   return {
     kind: "step",
     key,
     path,
+    name,
     round,
     state: end?.state ?? "running",
     startedAt,
     endedAt,
     summary: end?.summary ?? null,
+    latest: end !== null || latest === undefined ? null : { text: latest.text, at: latest.at },
+    waiting: end !== null || wait === undefined ? null : { kind: wait.kind, since: wait.since },
     ...drawLines(drafts),
   };
 };
@@ -694,6 +849,8 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
       if (raw.type === "workflow.node.iterated") rounds.set(path, placed.payload.iteration ?? 1);
     }
     const round = findRound(rounds, placed?.payload.parents ?? []);
+    const nodeRunId = findNodeRunId(raw);
+    const named = nodeRunId === undefined ? undefined : findOpen({ nodeRunId });
     const draft = writeDraft({ raw, events });
     if (draft === null || (draft.once !== undefined && told.has(draft.once))) continue;
     if (draft.once !== undefined) told.add(draft.once);
@@ -705,8 +862,6 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
     }
     const isOwn = placed !== undefined && isStep(placed.payload.nodeType);
     if (!isOwn) {
-      const nodeRunId = findNodeRunId(raw);
-      const named = nodeRunId === undefined ? undefined : findOpen({ nodeRunId });
       // Stop leaves the step it cut off open, for a resume to go on in
       const step = named ?? (isOver ? undefined : findOpen());
       (step?.drafts ?? waiting).push(draft);
@@ -720,6 +875,7 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
       key: open?.key ?? `${path}@${raw.seq}`,
       nodeRunId: raw.nodeRunId,
       path,
+      name: open?.name ?? nameFix(raw),
       round,
       startedAt: open?.startedAt ?? (isStart ? raw.ts : null),
       endedAt: end === null ? null : raw.ts,
@@ -732,7 +888,8 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
     } else items[items.indexOf(open)] = step;
   }
   flush();
-  return items.map(closeItem);
+  const waits = listWaits(events);
+  return items.map((item) => closeItem(item, waits));
 };
 
 const ActorsSchema = z.object({

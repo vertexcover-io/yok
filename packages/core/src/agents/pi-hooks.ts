@@ -13,7 +13,7 @@ import {
   type ToolVerdict,
 } from "@yok/sdk";
 import * as z from "zod";
-import { parseStdin, runNoReplyHook, stopReply } from "../hooks/common.ts";
+import { parseStdin, runNoReplyHook, runSessionStartHook, stopReply } from "../hooks/common.ts";
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import {
   bashAntipatterns,
@@ -83,19 +83,22 @@ const piSessionStart = (
   deps: HookDeps,
   handler: SessionStartHandler,
 ): Promise<string> =>
-  runNoReplyHook({
-    stdin,
-    deps,
-    handler,
-    event: "session-start",
-    schema: PiSessionStartInputSchema,
-    toHandlerInput: ({ session_id: sessionId, source, inbox }) => ({
-      agent: "pi" as const,
-      sessionId,
-      source,
-      ...(inbox === undefined ? {} : { inbox }),
-    }),
-  });
+  runSessionStartHook(
+    {
+      stdin,
+      deps,
+      handler,
+      event: "session-start",
+      schema: PiSessionStartInputSchema,
+      toHandlerInput: ({ session_id: sessionId, source, inbox }) => ({
+        agent: "pi" as const,
+        sessionId,
+        source,
+        ...(inbox === undefined ? {} : { inbox }),
+      }),
+    },
+    (context) => ({ context }),
+  );
 
 const PiPreToolUseInputSchema = z.looseObject({
   session_id: NonEmptyStringSchema,

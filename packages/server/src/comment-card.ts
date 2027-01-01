@@ -707,9 +707,9 @@ const fitMessages = (within: HTMLElement): void => {
   for (const [at, clip] of clips.entries()) fitMessage(clip, heights[at] ?? 0);
 };
 
-// A message's words, and the button that shows all of a long one.
-const drawWords = (key: string, m: CardMessage): readonly HTMLElement[] => {
-  const body = drawBody(m);
+// The first lines of a text, and the button that shows all of a long one. What the reader opened
+// stays open under its key when the text is drawn again.
+export const drawClipped = (key: string, body: HTMLElement): readonly HTMLElement[] => {
   const clip = el("div", "clip", body);
   clip.dataset.message = key;
   const button = el("button", "clip-btn");
@@ -723,7 +723,7 @@ const drawWords = (key: string, m: CardMessage): readonly HTMLElement[] => {
     const isWhole = clip.classList.contains("short");
     show(isWhole);
     // shortened from its end, a long message would leave the reader far below it
-    if (!isWhole) clip.closest(".msg")?.scrollIntoView({ block: "nearest" });
+    if (!isWhole) clip.closest(".msg, .act-line")?.scrollIntoView({ block: "nearest" });
   };
   // a fold opened inside a short message, or a link reached by keyboard under its end
   body.addEventListener("click", ({ target }) => {
@@ -1156,7 +1156,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
   const reply = thread.resolved ? null : thread.reply;
   const canFold = replies.length > 0;
   const holdsWords = (): boolean => reply !== null && hasUnsent(id);
-  const words = first === undefined ? [] : drawWords(messageKey(id, 0), first);
+  const words = first === undefined ? [] : drawClipped(messageKey(id, 0), drawBody(first));
   const parts = listHeadParts(thread);
   // the header of a card with nothing to fold is a button that goes to its place
   const names = canFold
@@ -1199,7 +1199,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
   };
   const drawRest = (): readonly HTMLElement[] => {
     const messages = [
-      ...replies.map((m, at) => drawReply(m, drawWords(messageKey(id, at + 1), m))),
+      ...replies.map((m, at) => drawReply(m, drawClipped(messageKey(id, at + 1), drawBody(m)))),
       ...(awaited === null ? [] : [drawAwaited(awaited)]),
     ];
     const hasBox = reply !== null && (replying.has(id) || holdsWords());

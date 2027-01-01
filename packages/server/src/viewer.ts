@@ -48,7 +48,13 @@ import {
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import * as z from "zod";
-import { listActivity, listActors, listJustAnswered } from "./activity.ts";
+import {
+  type ActivityItem,
+  type ActivityLine,
+  listActivity,
+  listActors,
+  listJustAnswered,
+} from "./activity.ts";
 import type { Vars } from "./api.ts";
 import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
 import { describeSavedChange, findAfterRunRefusal } from "./chat.ts";
@@ -82,6 +88,7 @@ import QUESTION_FORM_JS from "./generated/question-form.js" with { type: "text" 
 import HOME_HTML from "./home.html" with { type: "text" };
 import { type LiveStream, streamLive } from "./live-stream.ts";
 import { menuReasons } from "./menu.ts";
+import { readNowLine } from "./now-line.ts";
 import {
   findViewedRun,
   foldRounds,
@@ -721,6 +728,28 @@ const withEntryHtml = (body: CommentsBody) => ({
   })),
 });
 
+// html: the words of a comment or a reply, formatted; null for text shown as it is.
+const withDetailHtml = (items: readonly ActivityItem[], rendered: Map<string, string>) => {
+  const render = (text: string): string => {
+    const html = rendered.get(text) ?? renderMarkdown(text);
+    rendered.set(text, html);
+    return html;
+  };
+  const withHtml = (line: ActivityLine) => ({
+    ...line,
+    details: line.details.map(({ label, text, isMarkdown }) => ({
+      label,
+      text,
+      html: isMarkdown ? render(text) : null,
+    })),
+  });
+  return items.map((item) =>
+    item.kind === "run"
+      ? { ...item, line: withHtml(item.line) }
+      : { ...item, lines: item.lines.map(withHtml) },
+  );
+};
+
 export type AgentStatus = Readonly<{
   state: "starting" | "running" | "waiting" | "stopped";
   reason: string | null;
@@ -803,6 +832,7 @@ const streamRun = async (
   let stamps: ReadonlyMap<string, Stamp> | null = null;
   // the run's log so far: each look reads only what is new, and works out the rest once it has grown
   let events: readonly Event[] = [];
+  const rendered = new Map<string, string>();
   let rounds: Readonly<{ seq: number; byLoop: RoundsByLoop | undefined }> = {
     seq: -1,
     byLoop: undefined,
@@ -836,7 +866,9 @@ const streamRun = async (
       }
       await sendChanged(stream, sent, "steps", stepsBody(runFiles, rounds.byLoop));
       if (fresh.length > 0 || !sent.has("activity")) {
-        await sendChanged(stream, sent, "activity", { items: listActivity(events) });
+        await sendChanged(stream, sent, "activity", {
+          items: withDetailHtml(listActivity(events), rendered),
+        });
         await sendChanged(stream, sent, "answered", { answers: listJustAnswered(events) });
       }
     }
@@ -844,6 +876,18 @@ const streamRun = async (
     const summary = summarizeRun(page.run, runFiles, agentAlive, users);
     await sendChanged(stream, sent, "summary", summary);
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
+    const now = await readNowLine(deps.sessions, page.run, {
+      state: runFiles.state,
+      agentAlive,
+      stepIds: new Set(events.flatMap(({ nodeId }) => nodeId ?? [])),
+    });
+    // compared before rendering, as the comments below are
+    const plainNow = JSON.stringify(now);
+    if (sent.get("plain now") !== plainNow) {
+      sent.set("plain now", plainNow);
+      const html = now === null ? null : { html: renderMarkdown(now.text), command: now.command };
+      await sendEvent(stream, "now", { now: html });
+    }
     await sendChanged(stream, sent, "sessions", { sessions: await deps.sessions.listForRun(id) });
     // compared before rendering, so an unchanged run's replies are not rendered again every poll
     const comments = await commentsBody(deps, page, { you, users, events });

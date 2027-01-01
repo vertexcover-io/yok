@@ -95,6 +95,16 @@ feature:
   `qa-agent` belong to the qa stage, which proves them.
 - `## Commit`: the commit message.
 
+## Progress
+
+In a run, with or without a plan, report at these moments of this stage. The orchestrate skill says how, and
+names the moments every step reports. The parts are the plan's phases, or with no plan the pieces you split the
+task into before you build. The stage itself reports, never a phase sub-agent.
+
+- **The parts are planned**: how many there are, and what each one is in a few words.
+- **Each part is done and committed**: `Part 2 of 4 done: WHAT`.
+- **The full tests start** (section 4), **and their result**: how many passed and failed.
+
 ## 3. Build the phases one at a time
 
 Build the phases one after another in the order of the `## Phase Breakdown` digraph. Start a phase
@@ -110,12 +120,6 @@ The node's mode decides who builds each phase:
   section 2, "For each phase" and section 5; the last phase also gets "The e2e flows". It returns
   `COMPLETED` or `BLOCKED` and its commit SHA. You brief it, collect its result and write the report.
 - `mode: inline`, or run standalone: build every phase here, inline.
-
-**Report each finished phase** in a run, when the plan has phases. Once a phase is committed, the stage
-itself, never a phase sub-agent, runs
-`yok orchestrate progress NODE_RUN_ID "Phase 2 of 3 done: WHAT_IT_BUILT" --run RUN`, where NODE_RUN_ID is the id in
-this step's `done` command and WHAT_IT_BUILT is a few plain words with no `"`, `$` or backtick, since the shell
-would run a command named in backticks. If it fails, go on to the next phase.
 
 For each phase:
 

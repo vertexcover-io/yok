@@ -1490,6 +1490,33 @@ ${stageNode("build", "plain").replaceAll(/^ {2}/gm, "      ")}`);
     expect(await progressEvents(ref)).toEqual([]);
   });
 
+  test("a line's files and links are stored on its event, and a file outside artifacts/ or a link that is not https is refused and stores nothing", async () => {
+    const { ref } = await stagedRun(stageNode("review", "plain"));
+    const { nodeRunId } = await nextSingleStep(ref);
+    const attached = {
+      files: ["artifacts/review.md"],
+      links: [{ name: "PR #7", url: "https://github.com/a/b/pull/7" }],
+    };
+
+    const reported = await reportProgress(ref.storage, ref, nodeRunId, "Report written", attached);
+    const refused = await Promise.all(
+      [
+        { files: ["../secrets.md"] },
+        { files: ["scratch/notes.md"] },
+        { links: [{ name: "app", url: "http://localhost:3000" }] },
+      ].map((bad) => reportProgress(ref.storage, ref, nodeRunId, "Report written", bad)),
+    );
+
+    expect(reported).toEqual({
+      ok: true,
+      value: { nodeRunId, text: "Report written", ...attached },
+    });
+    expect(refused.map((reply) => reply.ok)).toEqual([false, false, false]);
+    expect((await progressEvents(ref)).map((event) => event.payload)).toEqual([
+      { text: "Report written", ...attached },
+    ]);
+  });
+
   test("an unknown node run, a finished one and a running exec node's are each refused by id, and nothing is stored", async () => {
     const { ref } = await stagedRun(stageNode("build", "plain") + execNode("check"));
     const build = await nextSingleStep(ref);

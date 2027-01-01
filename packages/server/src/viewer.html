@@ -165,12 +165,20 @@ html { scroll-padding-top: var(--bar-h); }
 .send-error { margin: 0; font-size: 14px; color: var(--del); }
 .send-error:empty { display: none; }
 
-/* activity: a box for each step, whose log opens on a press, with the lines about the whole run between */
-.activity-pane { min-width: 0; }
+/* activity: a box for each step, whose log opens on a press, with the lines about the whole run between.
+   One size of text, in grey only where it is a time or a duration. Green is a start or an end, red a
+   failure, and amber what waits for the reader. */
+.activity-pane { min-width: 0; font-size: 15px; }
 .cell-head > span { font-size: 14px; color: var(--muted); }
+.act-now { position: sticky; top: var(--bar-h); z-index: 2; margin-bottom: 8px; padding: 9px 16px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); }
+.act-now p { margin: 0; }
+.act-now-words { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.act-now-words b { font-weight: 600; }
+.act-running { display: flex; color: var(--muted); white-space: pre; }
+.act-running > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .activity { list-style: none; margin: 0; padding: 0; }
 .activity > li { margin-bottom: 8px; }
-.act-day { padding: 8px 0 2px; font-size: 14px; color: var(--muted); }
+.act-day { padding: 8px 0 2px; color: var(--muted); }
 .act-step { border: 1px solid var(--line); border-radius: 2px; }
 .act-step[open] { background: var(--panel); }
 .act-step > summary { display: grid; grid-template-columns: 18px minmax(0, 1fr) 14px; gap: 2px 12px; align-items: baseline; padding: 11px 16px; list-style: none; cursor: pointer; }
@@ -178,35 +186,40 @@ html { scroll-padding-top: var(--bar-h); }
 .act-step > summary:hover { background: var(--panel); }
 .act-step > summary::after { content: "▸"; grid-area: 1 / 3; color: var(--muted); font-size: 16px; line-height: 1; }
 .act-step[open] > summary::after { content: "▾"; }
-.act-step .mark svg { margin: 0; }
+/* what the keyboard reaches comes clear of the Now line over it */
+.activity :is(summary, button, a) { scroll-margin-top: 130px; }
+.act-step .mark { position: relative; top: 3px; }
+.activity .mark svg { margin: 0; }
+.activity .mark:is([data-state="running"], [data-state="cancelled"], [data-state="skipped"], [data-state="none"]), .activity .mark:is([data-state="cancelled"], [data-state="skipped"], [data-state="none"]) svg { color: var(--fg); }
 .act-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
-.act-name { margin: 0; font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
-.act-said { font-size: 14px; color: var(--warn); }
-.act-meta { margin-left: auto; font-size: 14px; color: var(--muted); }
-.act-meta .hot { color: var(--warn); }
+.act-name { margin: 0; font-size: inherit; font-weight: 500; overflow-wrap: anywhere; }
+.act-said[data-state="failed"] { color: var(--del); }
+.act-said[data-state="needs"] { color: var(--warn); }
+.act-meta { margin-left: auto; }
+.act-time { color: var(--muted); }
 .act-summary { grid-column: 2; margin: 0; max-width: 90ch; overflow-wrap: anywhere; white-space: pre-wrap; }
 /* the log ends with the same words */
 .act-step[open] .act-summary { display: none; }
-.act-next { display: flex; gap: 12px; padding: 7px 16px; border: 1px dashed var(--line); border-radius: 2px; color: var(--muted); }
+.act-next { display: flex; gap: 12px; padding: 7px 16px; border: 1px dashed var(--line); border-radius: 2px; }
 .act-log { list-style: none; margin: 0; padding: 8px 16px 12px; border-top: 1px solid var(--line); }
 .act-line { display: grid; grid-template-columns: 44px 18px minmax(0, 1fr); gap: 0 10px; align-items: baseline; padding: 4px 0; }
-.act-line time { font-size: 13px; color: var(--muted); }
-.act-line .icon { width: 14px; height: 14px; align-self: center; }
-.act-line > .act-sign { display: grid; place-items: center; min-height: 14px; color: var(--muted); }
-.act-line > .act-sign::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
-.act-line:is([data-icon="warn"], [data-icon="ask"]) > .act-sign { color: var(--warn); }
-.act-line[data-icon="done"] > .act-sign { color: var(--ok); }
-.act-line[data-icon="progress"] > .act-sign { color: var(--info); }
-.act-line:is([data-icon="warn"], [data-icon="ask"], [data-icon="done"], [data-icon="start"], [data-icon="progress"]) > .act-sign::before { width: 8px; height: 8px; }
-.act-line[data-icon="note"] > .act-words { color: var(--muted); }
+.act-line time { color: var(--muted); }
+.act-sign { align-self: start; display: grid; place-items: center; height: 1.45em; }
+.act-sign::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.act-line[data-tone="good"] > .act-sign { color: var(--ok); }
+.act-line[data-tone="bad"] > .act-sign { color: var(--del); }
 .act-words { min-width: 0; overflow-wrap: anywhere; }
-.act-words small { margin-left: 7px; font-size: 14px; color: var(--muted); }
+.act-words > .act-time { margin-left: 7px; }
 .act-detail { margin: 3px 0 0; max-width: 90ch; white-space: pre-wrap; }
 .act-detail b { font-weight: 500; }
-.act-line:is([data-icon="ask"], [data-icon="person"], [data-icon="note"]) .act-detail { padding-left: 11px; border-left: 2px solid var(--line); color: var(--muted); }
+.act-words .clip { max-width: 90ch; margin-top: 3px; }
+.act-words .doc.md-card { margin: 0; }
+.act-words .doc.md-card :is(h1, h2, h3, h4, h5, h6, code, pre, table) { font-size: inherit; }
+.act-words .clip-btn, .activity .file-chip { font-size: inherit; }
+.act-words .clip-btn { color: var(--fg); }
 .act-files { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; }
 .act-run { padding: 2px 16px; }
-.act-latest { position: sticky; bottom: 12px; display: flex; justify-content: center; }
+.act-latest { position: sticky; bottom: calc(var(--menu-h) + var(--comments-h, 0px) + 12px); display: flex; justify-content: center; }
 .act-latest[hidden] { display: none; }
 .file-chip { max-width: 100%; padding: 2px 8px; border: 1px solid var(--line); border-radius: 2px; background: transparent; color: var(--fg); font-family: var(--mono); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-chip:hover { border-color: var(--fg); }
@@ -879,13 +892,19 @@ button.folder:hover { color: var(--fg); }
 /* No room for a panel beside the tab: it is a sheet over the page, and the page is what scrolls. */
 @media (max-width: 860px) {
   .app { display: flex; flex-direction: column; align-items: stretch; row-gap: 20px; }
-  /* the last of the page scrolls clear of the button over it */
-  .page { padding-bottom: 84px; }
-  .threads-grip, .app:not(.has-sheet) .threads, .app.has-sheet .panel-open { display: none; }
-  .panel-open { position: fixed; right: 16px; bottom: calc(var(--menu-h) + 16px); z-index: 8; width: auto; min-height: 44px; display: flex; flex-direction: row; gap: 8px; padding: 0 16px; border-color: var(--border); border-radius: 22px; background: var(--panel); color: var(--fg); box-shadow: var(--shadow); }
+  /* the Comments button is a row at the foot of the page, over the phone's menu */
+  :root { --comments-h: 46px; scroll-padding-bottom: calc(var(--menu-h) + var(--comments-h) + 8px); }
+  .page { padding-bottom: 0; }
+  .app { flex: 1; }
+  .threads-grip, .app:not(.has-sheet) .threads { display: none; }
+  /* out of reach under the sheet, with its room kept so that the page does not move */
+  .app.has-sheet .panel-open { visibility: hidden; }
+  .panel-open { position: sticky; bottom: var(--menu-h); z-index: 8; width: auto; height: var(--comments-h); flex: none; display: flex; flex-direction: row; gap: 8px; margin: auto -32px 0; padding: 0 32px; border-width: 1px 0 0; border-radius: 0; background: var(--bg); color: var(--fg); }
+  .panel-open.has-news { border-color: var(--line); }
   .panel-open .words { writing-mode: horizontal-tb; }
-  /* over that button */
-  #notices { right: 16px; bottom: var(--notice-bottom, calc(var(--menu-h) + 72px)); left: 16px; width: auto; }
+  .panel-open::after { content: "▴"; margin-left: auto; color: var(--muted); }
+  /* over that row */
+  #notices { right: 16px; bottom: var(--notice-bottom, calc(var(--menu-h) + var(--comments-h) + 12px)); left: 16px; width: auto; }
   .has-sheet .sheet-back { position: fixed; inset: 0; z-index: 24; display: block; background: rgba(0, 0, 0, .55); }
   /* --view-top and --view-h: what shows of the window over the on-screen keyboard */
   .threads { position: fixed; top: calc(var(--view-top, 0px) + var(--view-h, 100dvh) * .09); right: 0; left: 0; z-index: 25; height: calc(var(--view-h, 100dvh) * .91); max-height: none; border-width: 1px 0 0; background: var(--bg); animation: sheet-in .2s ease-out; }
@@ -906,12 +925,12 @@ button.folder:hover { color: var(--fg); }
   .pr-pane[data-tab="commits"] .pr-body { overflow: visible; }
   /* the bar is a few pixels less than --bar-h: no row shows between the two */
   .commits-head { top: var(--bar-h); box-shadow: 0 -4px var(--bg); }
-  /* clear of the Comments button, which floats over the page's right corner */
-  .pr-commits .pager { flex-wrap: wrap; justify-content: flex-start; gap: 6px 12px; padding-right: 150px; }
+  .pr-commits .pager { bottom: calc(var(--menu-h) + var(--comments-h)); flex-wrap: wrap; justify-content: flex-start; gap: 6px 12px; }
   .terminal-pane { height: max(420px, calc(100vh - 230px)); }
 }
 @keyframes sheet-in { from { transform: translateY(60px); opacity: 0; } }
 @media (max-width: 760px) {
+  .panel-open { margin: auto -16px 0; padding: 0 16px; }
   .tabs { flex-wrap: nowrap; gap: 0 22px; overflow-x: auto; }
   .tab { flex: none; }
   .mini { right: -16px; left: -16px; gap: 12px; padding: 0 16px; }
@@ -953,6 +972,7 @@ button.folder:hover { color: var(--fg); }
   .relaunch-error { flex: none; max-height: 30%; overflow: auto; }
   /* positioned, so a label hidden inside one scrolls with it and does not stretch the page */
   .overview-pane, .activity-pane, .sessions-pane { position: relative; max-height: none; overflow: auto; }
+  .act-now { top: 0; }
   .terminal-pane { flex: 1; height: auto; }
   .artifacts-pane { flex: 1; grid-template-rows: minmax(0, 1fr); }
   .files, .doc-pane, .pr-files, .pr-body { max-height: 100%; }
@@ -1059,6 +1079,7 @@ button.folder:hover { color: var(--fg); }
       </section>
 
       <section class="activity-pane" id="activityPane" aria-label="Activity" hidden>
+        <div class="act-now" id="activityNow" hidden></div>
         <ol class="activity" id="activityList"></ol>
         <div class="act-latest" id="activityLatest" hidden><button class="button" type="button">Jump to latest</button></div>
       </section>
@@ -1157,7 +1178,7 @@ import { followLive } from "/assets/live.js";
 import { drawQuestionForm } from "/assets/question-form.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
-  countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describeMessageUse, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
+  countDone, createCopyButton, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describeMessageUse, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatAge, formatClock,
   formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, isUndecided, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, nextPullRead, notify, parseRunAddress, pullRequestEndQuestion, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   SAVED, STOPPABLE_STATUSES, save, setPullRequestEnd, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts, waitsForMerge,
 } from "/assets/shared.js";
@@ -3731,8 +3752,12 @@ function showView(name) {
   renderMini();
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
-  // one who comes back to it goes where they had scrolled
-  if (name === "activity" && arriving === null) showLatest();
+  // one who comes back to it goes where they had scrolled; a phone keeps the last tab's place, which
+  // may be far under the live step
+  if (name === "activity" && arriving === null) {
+    findLiveBox()?.querySelector("summary").scrollIntoView({ block: "nearest" });
+    showLatest();
+  }
   // what is on screen comes first in it
   renderThreads();
 }
@@ -3764,9 +3789,9 @@ const toggled = new Map();
 let drawnActivity = [];
 
 const STEP_LOOKS = {
-  running: ["running", "running"],
+  running: ["running", ""],
   done: ["done", ""],
-  changes: ["needs", "asked for changes"],
+  changes: ["done", "asked for changes"],
   failed: ["failed", "did not pass"],
   stopped: ["cancelled", "cancelled"],
   skipped: ["skipped", "skipped"],
@@ -3778,21 +3803,43 @@ const nameBy = ({ userId }) => userId === null || userId === me ? "You" : firstN
 
 const dayOf = (at) => new Date(at).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
 
+// A time that goes on, which the page's clock keeps right: a duration, or with "age" a rounder one.
+const AGES = {
+  duration: formatDuration,
+  age: formatAge,
+  ago: (ms) => `${formatAge(ms)} ago`,
+};
+const tickingTime = (at, kind) => {
+  const since = Date.parse(at);
+  const time = el("span", "act-time", AGES[kind](Date.now() - since));
+  Object.assign(time.dataset, { since, kind });
+  return time;
+};
+
+// A comment or a reply as the comment panel shows it, its first lines when it is long. Plain until
+// the card module has loaded.
+const drawDetail = (at, { label, text, html }) => {
+  if (html !== null && cards !== null) {
+    const body = el("div", "doc md-card");
+    body.append(cards.drawMarkdown(html));
+    return cards.drawClipped(`activity ${at} ${text}`, body);
+  }
+  const detail = el("p", "act-detail");
+  if (label !== null) detail.append(el("b", "", `${label}: `));
+  detail.append(text);
+  return [detail];
+};
+
 const activityLine = (line) => {
   const node = el("div", "act-line");
-  node.dataset.icon = line.icon;
+  node.dataset.tone = line.tone;
   const time = el("time", "", formatClock(new Date(line.at)));
   time.dateTime = line.at;
   time.title = formatFullMoment(new Date(line.at));
-  const words = el("div", "act-words", line.by === null ? line.text : `${nameBy(line.by)} ${line.text}`);
-  const beside = joinWords([line.note, line.tookMs === null ? null : `${line.icon === "person" ? "after " : ""}${formatDuration(line.tookMs)}`, line.count > 1 ? `× ${line.count}` : null]);
-  if (beside !== "") words.append(el("small", "", beside));
-  for (const { label, text } of line.details) {
-    const detail = el("p", "act-detail");
-    if (label !== null) detail.append(el("b", "", `${label}: `));
-    detail.append(text);
-    words.append(detail);
-  }
+  const times = line.count > 1 ? ` × ${line.count}` : "";
+  const words = el("div", "act-words", `${line.by === null ? "" : `${nameBy(line.by)} `}${line.text}${times}`);
+  if (line.tookMs !== null) words.append(el("span", "act-time", formatDuration(line.tookMs)));
+  words.append(...line.details.flatMap((detail) => drawDetail(line.at, detail)));
   if (line.until !== null) words.append(el("p", "act-detail", `yok goes on at ${dayOf(line.until) === dayOf(line.at) ? formatClock(new Date(line.until)) : formatMoment(new Date(line.until), new Date())}`));
   if (line.files.length + line.links.length > 0) {
     const row = el("div", "act-files");
@@ -3822,36 +3869,31 @@ const activityLog = (lines) => {
 // What a closed box says of its log: when, how long, and what may need a look.
 const activityMeta = ({ startedAt, endedAt, told, state }) => {
   const meta = el("span", "act-meta");
-  const took = el("span", "");
   const hasTime = startedAt !== null && state !== "left";
-  if (hasTime) {
-    const start = Date.parse(startedAt);
-    if (endedAt === null) took.dataset.since = String(start);
-    took.textContent = formatDuration((endedAt === null ? Date.now() : Date.parse(endedAt)) - start);
-  }
+  const took = !hasTime || endedAt === null ? null : formatDuration(Date.parse(endedAt) - Date.parse(startedAt));
   const parts = [
-    startedAt === null ? null : formatClock(new Date(startedAt)),
-    hasTime ? took : null,
+    startedAt === null ? null : el("span", "act-time", formatClock(new Date(startedAt))),
+    took === null ? null : el("span", "act-time", took),
+    hasTime && took === null ? tickingTime(startedAt, "duration") : null,
     told.questions > 0 ? plural(told.questions, "question") : null,
     told.comments > 0 ? plural(told.comments, "comment") : null,
-    told.waitedMs >= 60_000 ? `waited ${formatDuration(told.waitedMs)} for an answer` : null,
-    told.hitLimit ? el("span", "hot", "hit usage limit") : null,
-    told.sentBack ? el("span", "hot", "work sent back") : null,
+    told.waitedMs >= 60_000 ? el("span", "act-time", `waited ${formatDuration(told.waitedMs)} for an answer`) : null,
+    told.hitLimit ? "hit usage limit" : null,
+    told.sentBack ? "work sent back" : null,
   ].filter((part) => part !== null);
-  meta.append(...parts.flatMap((part, i) => (i === 0 ? [part] : [" · ", part])));
+  meta.append(...parts.flatMap((part, i) => (i === 0 ? [part] : [el("span", "act-time", " · "), part])));
   return meta;
 };
 
-const activityBox = (key, isOpen, mark, title, said, meta, summary, lines) => {
+// head: what stands on the box's first line after its mark. summary: what it says while closed.
+const activityBox = ({ key, isOpen, mark, head, summary, lines }) => {
   const box = el("details", "act-step");
   box.open = isOpen;
   const top = el("summary");
-  const head = el("span", "act-head");
-  head.append(title);
-  if (said !== "") head.append(el("span", "act-said", said));
-  head.append(meta);
-  top.append(mark, head);
-  if (summary !== null) top.append(el("p", "act-summary", summary));
+  const first = el("span", "act-head");
+  first.append(...head);
+  top.append(mark, first);
+  if (summary !== null) top.append(summary);
   top.addEventListener("click", () => toggled.set(key, !box.open));
   box.append(top, activityLog(lines));
   return box;
@@ -3859,22 +3901,52 @@ const activityBox = (key, isOpen, mark, title, said, meta, summary, lines) => {
 
 const isBoxOpen = (key, isRunning) => toggled.get(key) ?? isRunning;
 
+// What a closed step came to, or while it runs, what it last said of its progress.
+const drawSummary = ({ summary, latest }) => {
+  if (summary !== null) return el("p", "act-summary", summary);
+  if (latest === null) return null;
+  const said = el("p", "act-summary", `${latest.text} `);
+  said.append(tickingTime(latest.at, "ago"));
+  return said;
+};
+
 const stepBox = (step, isOpen) => {
-  const [mark, said] = STEP_LOOKS[step.state];
-  const name = `${humanizeStep(step.path)}${step.round === null ? "" : `, round ${step.round}`}`;
-  const title = el("h3", "act-name", name);
+  const waiting = step.state === "running" ? step.waiting : null;
+  const [mark, words] = waiting === null ? STEP_LOOKS[step.state] : ["needs", `Waiting for your ${waiting.kind} · `];
+  const said = el("span", "act-said", words);
+  said.dataset.state = mark;
+  if (waiting !== null) {
+    const waited = tickingTime(waiting.since, "age");
+    waited.className = "";
+    said.append(waited);
+  }
+  const title = el("h3", "act-name", `${step.name ?? humanizeStep(step.path)}${step.round === null ? "" : `, round ${step.round}`}`);
   title.title = step.path;
-  return activityBox(step.key, isOpen, statusMark(mark, ""), title, step.state === "running" ? "" : said, activityMeta(step), step.summary, step.lines);
+  return activityBox({
+    key: step.key,
+    isOpen,
+    mark: statusMark(mark, ""),
+    head: [title, ...(words === "" ? [] : [said]), activityMeta(step)],
+    summary: drawSummary(step),
+    lines: step.lines,
+  });
 };
 
 const restBox = (key, isOpen, item) =>
-  activityBox(key, isOpen, statusMark("none", ""), el("h3", "act-name", item.isOver ? "After the run" : "Between steps"), "", activityMeta({ startedAt: null, endedAt: null, told: item.told }), null, item.lines);
+  activityBox({
+    key,
+    isOpen,
+    mark: statusMark("none", ""),
+    head: [el("h3", "act-name", item.isOver ? "After the run" : "Between steps"), activityMeta({ startedAt: null, endedAt: null, told: item.told })],
+    summary: null,
+    lines: item.lines,
+  });
 
 // Every row of the tab, each with what it is drawn from.
 const listActivityRows = () => {
   const startOf = (item) => item.kind === "run" ? item.line.at : item.lines[0].at;
   const isGoing = run !== null && LIVE_STATES.has(classifyRun(run));
-  const items = activity.map((item) => item.state === "running" && !isGoing ? { ...item, state: "left" } : item);
+  const items = activity.map((item) => item.state === "running" && !isGoing ? { ...item, state: "left", latest: null } : item);
   const told = items.flatMap((item, i) => {
     const day = dayOf(startOf(item));
     const isNewDay = i === 0 || day !== dayOf(startOf(items[i - 1]));
@@ -3888,8 +3960,8 @@ const listActivityRows = () => {
       line.classList.add("act-run");
       return line;
     };
-    // who wrote a line can arrive after it
-    const from = JSON.stringify([item, isOpen, me, people]);
+    // who wrote a line, and the module that draws its words, can arrive after it
+    const from = JSON.stringify([item, isOpen, me, people, cards !== null]);
     return [...(isNewDay ? [{ key: `day ${day} ${key}`, from: day, draw: () => el("div", "act-day", day) }] : []), { key, from, draw }];
   });
   const next = run === null || run.status === "completed" ? [] : listNextSteps(steps);
@@ -3900,7 +3972,7 @@ const listActivityRows = () => {
       const row = el("div", "act-next");
       row.title = step.path;
       row.append(statusMark("none", ""), humanizeStep(step.id), el("span", "visually-hidden", "not started"));
-      if (step.maxRounds !== null) row.append(el("small", "", `up to ${plural(step.maxRounds, "round")}`));
+      if (step.maxRounds !== null) row.append(el("span", "", `up to ${plural(step.maxRounds, "round")}`));
       return row;
     },
   }))];
@@ -3912,7 +3984,9 @@ const NO_ACTIVITY_BECAUSE = {
 };
 
 const findLiveBox = () => [...document.querySelectorAll("#activityList .act-step")].findLast((box) => box.querySelector("[data-since]") !== null);
-const isPastView = (box) => box.getBoundingClientRect().bottom > Math.min(innerHeight, $("#activityPane").getBoundingClientRect().bottom) + 8;
+// on a phone the Comments row and the menu cover the foot of the window
+const findFoot = () => (isPhone() ? $("#panelOpen").getBoundingClientRect().top : Math.min(innerHeight, $("#activityPane").getBoundingClientRect().bottom));
+const isPastView = (box) => box.getBoundingClientRect().bottom > findFoot() + 8;
 // whether the reader is at the live step: new lines, and a box over the tabs that takes room, keep them there
 let isFollowing = true;
 const syncLatest = () => {
@@ -3922,7 +3996,9 @@ const syncLatest = () => {
   $("#activityLatest").hidden = isFollowing;
 };
 function showLatest() {
-  findLiveBox()?.scrollIntoView({ block: "end" });
+  const live = findLiveBox();
+  // someone who reads the steps to come, under it, is not pulled back up
+  if (live !== undefined && isPastView(live)) live.scrollIntoView({ block: "end" });
   syncLatest();
 }
 // the room for the tab, as the pane itself also grows when a reader opens a box
@@ -3935,6 +4011,27 @@ $("#activityPane").addEventListener("scroll", syncLatest, { passive: true });
 // a box that opens or closes moves the ones under it; toggle does not bubble
 $("#activityList").addEventListener("toggle", syncLatest, true);
 addEventListener("scroll", syncLatest, { passive: true });
+
+// What the agent says and runs at this moment, over the whole tab.
+function applyNowLine({ now }) {
+  const box = $("#activityNow");
+  // someone at the live step stays there when the line takes more room, or gives some back
+  const wasFollowing = isFollowing;
+  box.hidden = now === null;
+  box.replaceChildren();
+  if (now !== null) {
+    const words = el("p", "act-now-words");
+    const said = new DOMParser().parseFromString(now.html, "text/html").body.textContent;
+    words.append(el("b", "", "Now: "), said.replace(/\s+/g, " ").trim());
+    box.append(words);
+    if (now.command !== null) {
+      const running = el("p", "act-running");
+      running.append(el("span", "", `Running: ${now.command.description}`), " · ", tickingTime(now.command.startedAt, "duration"));
+      box.append(running);
+    }
+  }
+  if (wasFollowing && arriving === null && !$("#activityPane").hidden) showLatest();
+}
 
 function renderActivity() {
   if (run === null) return;
@@ -3971,7 +4068,7 @@ function renderActivity() {
 
 setInterval(() => {
   for (const cell of document.querySelectorAll(":is(#activityPane, .awaited) [data-since]")) {
-    cell.textContent = formatDuration(Date.now() - Number(cell.dataset.since));
+    cell.textContent = AGES[cell.dataset.kind ?? "duration"](Date.now() - Number(cell.dataset.since));
   }
 }, 1000);
 
@@ -5594,6 +5691,7 @@ function connect() {
         void prModule?.checkPullRequests();
       },
       activity: applyActivity,
+      now: applyNowLine,
       answered: applyAnswered,
       changes: (body) => {
         applyChanges(body);
@@ -5631,6 +5729,7 @@ async function load() {
     .then((loaded) => {
       cards = loaded;
       refresh();
+      renderActivity();
       void openAskedComment();
     })
     .catch(() => {

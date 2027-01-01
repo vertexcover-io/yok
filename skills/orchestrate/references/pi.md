@@ -25,7 +25,8 @@ were not run against a live yok session.
     tools and return nothing. If the tool is not offered yet, call `subagents_enable` first.
   - If the reply names a `tier`, print the run's tier models with
     `yok orchestrate get tiers.models --run NAME`, look the tier up there, and set `model` to its
-    model id.
+    model id. When the tier has an `effort`, set `model` to `MODEL_ID:EFFORT`, which is how the
+    subagent gets its effort.
   - Brief it to send its questions and approval requests to you with `contact_supervisor`. Answer
     each as it comes.
   - It is finished only when its output carries a `YOK-RESULT` or `YOK-ERROR` line; output without

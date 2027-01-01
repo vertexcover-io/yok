@@ -54,6 +54,13 @@ export type SessionSummary = Omit<SessionLog, "cursor"> &
 // One message line a search found: its session, when it was written, and who wrote it.
 export type SessionMatch = Readonly<{ sessionId: string; at: string; role: string; line: string }>;
 
+// What a session's main agent last said, newest first, and the command it runs now: one with no
+// result yet that said what it does.
+export type SessionLatest = Readonly<{
+  messages: readonly string[];
+  command: Readonly<{ description: string; startedAt: string }> | null;
+}>;
+
 // One session's whole log: its entries in line order within each agent, and its model calls.
 // Raw lines never leave the store.
 export type SessionDetail = Readonly<{
@@ -104,6 +111,7 @@ export interface ISessionStore {
   // one loses its data, and the copy of the result in its own entry is left out. A long session's
   // pictures alone can pass 500 MB, more than a browser reads.
   readLog(runId: string, sessionId: string, maxChars?: number): Promise<SessionDetail | undefined>;
+  readLatest(sessionId: string): Promise<SessionLatest>;
   // up to `limit` message lines of the run's sessions that hold `text`, oldest first; % and _ in
   // it match only themselves
   search(runId: string, text: string, limit: number): Promise<readonly SessionMatch[]>;

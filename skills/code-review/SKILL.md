@@ -162,6 +162,16 @@ Then gather the **map**, not the territory: the diff command, the commit list
 present, and the paths of the governance sources you found on rungs 1–3. Skip generated files
 (lock files, build output) entirely.
 
+## Progress
+
+In a run, report at these moments of this stage, on every pass. The orchestrate skill says how, and names the
+moments every step reports.
+
+- **The reviewers start**: which ones.
+- **Each reviewer finishes**, as soon as its result is in: its count by severity, such as
+  `Testing review done: 5 medium, 1 low`, or `no findings`.
+- **The report is written**: the verdict, with `--file artifacts/review.md`.
+
 ## Step 2 — Dispatch in parallel
 
 Each axis has one persona reference. Spawn **one `general-purpose` sub-agent per axis, five in
@@ -224,8 +234,9 @@ still one change. Give every agent the whole diff and treat the working set as a
 > committed before you were dispatched, so edit freely to test a hypothesis and `git checkout --` when you're done. Return your report as
 > your final message — write no files."*
 
-**The tool result is the report.** Nothing lands on disk until you write it — wait for all
-five results and go straight to Step 3 with them.
+**Take each result as it arrives.** The tool result is the report, and nothing lands on disk until you write it.
+Report a reviewer's count as soon as its result is in, and do no reviewing of your own while the others work.
+After the fifth, go straight to Step 3 with all of them.
 
 ## Step 3 — Aggregate
 

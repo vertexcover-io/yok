@@ -93,6 +93,15 @@ first item, and record what fails: that is the baseline. On a restart, take it a
 the first commit an earlier attempt made (in a temporary worktree), so a break that commit caused
 is not counted as already there.
 
+## Progress
+
+In a run, report at these moments of this stage. The orchestrate skill says how, and names the moments every step
+reports.
+
+- **Each group of fixes is done**: what the items that belong together fixed, and how many items are left. A short
+  list is one group.
+- **The full checks start** (step 4), **and their result**: how many passed and failed.
+
 ## 2. Fix each item, in order
 
 One fixer works the list from top to bottom, under a node's `mode: subagent` too: step 3's
