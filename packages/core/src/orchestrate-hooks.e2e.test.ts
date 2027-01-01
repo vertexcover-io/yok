@@ -587,6 +587,44 @@ describe("orchestrate progress", () => {
     );
     expect(stored.map((event) => event.payload)).toEqual(texts.map((text) => ({ text })));
   });
+
+  test("--file and --link are each taken more than once, and a link with no name or not https exits 1, saying what it must look like", async () => {
+    const run = await startedRun(ONE_AGENT);
+    const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
+    const progress = (...flags: readonly string[]) =>
+      orchestrate(run.repo, run.home, [
+        ...["progress", next.nodeRunId, "Report written", "--run", "feat-x"],
+        ...flags,
+      ]);
+
+    const reported = progress(
+      ...["--file", "artifacts/a.md", "--file", "artifacts/b.md"],
+      ...["--link", "Preview=https://x.dev/?a=1", "--link", "PR=https://github.com/a/b/pull/7"],
+    );
+    const refused = [
+      progress("--file", "/etc/hosts"),
+      progress("--link", "https://x.dev"),
+      progress("--link", "app=http://localhost:3000"),
+    ];
+
+    const stored = {
+      text: "Report written",
+      files: ["artifacts/a.md", "artifacts/b.md"],
+      links: [
+        { name: "Preview", url: "https://x.dev/?a=1" },
+        { name: "PR", url: "https://github.com/a/b/pull/7" },
+      ],
+    };
+    expect(JSON.parse(reported.stdout)).toEqual({ nodeRunId: next.nodeRunId, ...stored });
+    expect(refused.map(({ code }) => code)).toEqual([1, 1, 1]);
+    expect(refused[0]?.stderr).toContain("inside artifacts/");
+    expect(refused[1]?.stderr).toContain("NAME=URL");
+    expect(refused[2]?.stderr).toContain("https");
+    const events = (await eventsOf(run.home)).filter(
+      (event) => event.type === "workflow.node.progressed",
+    );
+    expect(events.map((event) => event.payload)).toEqual([stored]);
+  });
 });
 
 describe("allow-question: with interaction off, a step asks the person once", () => {

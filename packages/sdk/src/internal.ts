@@ -69,6 +69,7 @@ export {
   NodeIteratedEvent,
   NodeStartedEvent,
   nodePath,
+  type ProgressAttachments,
   type PullRequestItem,
   type PullRequestUpdate,
   PullRequestUpdateSchema,

@@ -22,6 +22,7 @@ import {
   JsonObjectSchema,
   type JsonValue,
   LayoutSchema,
+  LinkArtifactSchema,
   MergeMethodSchema,
   type NodeRun,
   NodeTypeSchema,
@@ -781,7 +782,7 @@ const PullRequestMergeAcceptedEvent = z.object({
   }),
 });
 
-// A running agent step says in one line what it is doing. Only a record: no handler folds it into
+// A running agent step says in one line what it is doing, with the files and links it names. Only a record: no handler folds it into
 // the run's state.
 const NodeProgressedEvent = nodeEvent(
   z.strictObject({
@@ -791,9 +792,19 @@ const NodeProgressedEvent = nodeEvent(
       .min(1, "the progress line is empty")
       .max(200, "the progress line is over 200 characters")
       .regex(/^[^\r\n]*$/, "the progress line has more than one line"),
+    files: z.array(FileArtifactSchema.shape.path).min(1).exactOptional(),
+    links: z
+      .array(LinkArtifactSchema.omit({ type: true }))
+      .min(1)
+      .exactOptional(),
     ...placement,
   }),
 );
+
+export type ProgressAttachments = Pick<
+  z.infer<typeof NodeProgressedEvent>["payload"],
+  "files" | "links"
+>;
 
 // A step asks for a file's approval, or records that the person typed approve; the viewer's
 // approval is an approve comment.

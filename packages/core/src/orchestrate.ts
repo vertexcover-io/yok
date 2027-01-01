@@ -369,11 +369,30 @@ const approveCommand = () =>
       }),
     );
 
+const collect = (value: string, acc: readonly string[]): string[] => [...acc, value];
+
+const parseLink = (text: string): Readonly<{ name: string; url: string }> | undefined => {
+  const [, name = "", url = ""] = /^([^=]+)=(https:\/\/.+)$/.exec(text) ?? [];
+  return name === "" ? undefined : { name, url };
+};
+
 const progressCommand = () =>
   new Command("progress")
     .description("Record one short line saying what a running agent node is doing")
     .argument("<nodeRunId>", "node run id from next")
     .argument("<text>", "one line of at most 200 characters, such as: Phase 2 of 3 done")
+    .option(
+      "--file <path>",
+      "a file the line is about, such as artifacts/review.md; repeatable",
+      collect,
+      [] as string[],
+    )
+    .option(
+      "--link <name=url>",
+      "a link the line is about, as NAME=https://…; repeatable",
+      collect,
+      [] as string[],
+    )
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)
     .action(async (nodeRunId, text, opts) =>
@@ -381,7 +400,17 @@ const progressCommand = () =>
         if (nodeRunId === "") return fail(EMPTY_NODE_RUN_ID);
         const run = await requireRun(runInputFromFlags(opts));
         if (!run.ok) return fail(run.error);
-        printResult(await reportProgress(storage(), run.value, nodeRunId, text));
+        const links = opts.link.map(parseLink);
+        const badLink = opts.link.find((_, at) => links[at] === undefined);
+        if (badLink !== undefined) {
+          return fail(`--link must be NAME=URL with an https URL; got ${badLink}`);
+        }
+        printResult(
+          await reportProgress(storage(), run.value, nodeRunId, text, {
+            ...(opts.file.length === 0 ? {} : { files: opts.file }),
+            ...(links.length === 0 ? {} : { links: links.filter((link) => link !== undefined) }),
+          }),
+        );
       }),
     );
 
@@ -400,8 +429,6 @@ const allowQuestionCommand = () =>
         printResult(await allowQuestion(storage(), run.value, opts.reason));
       }),
     );
-
-const collect = (value: string, acc: readonly string[]): string[] => [...acc, value];
 
 const ARTIFACT_SHAPE =
   '{"type":"TYPE","name":"NAME","path":"artifacts/PATH"} or {"type":"TYPE","name":"NAME","url":"https://…"}';
