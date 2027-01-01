@@ -13,6 +13,8 @@
       "!skills/fix/evals",
       "skills/co-design/**",
       "!skills/co-design/evals",
+      "skills/mockup/**",
+      "!skills/mockup/evals",
       "skills/code-review/**",
       "!skills/code-review/references",
       "!skills/code-review/evals",
