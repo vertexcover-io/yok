@@ -1672,7 +1672,11 @@ describe("pages at their addresses", () => {
     ]);
   };
   const menu = (own: string, gated: boolean) => [
-    ...["/", "/runs", "/automations", "/integrations"].map((href) => [href, href === own, false]),
+    ...["/", "/chats", "/runs", "/automations", "/integrations"].map((href) => [
+      href,
+      href === own,
+      false,
+    ]),
     ["/settings", own === "/settings", !gated],
   ];
 
@@ -1695,6 +1699,7 @@ describe("pages at their addresses", () => {
       // O10
       const pages = [
         ["/", '<form id="start"'],
+        ["/chats", 'id="chatsPage"'],
         ["/runs", 'id="tabs"'],
         ["/automations", "<h1>Automations</h1>"],
         ["/integrations", "<h1>Integrations</h1>"],

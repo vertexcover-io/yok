@@ -33,6 +33,18 @@ const global = (text: string): Fields => ({
 const user = (text: string) => ({ by: "user" as const, text, at: AT });
 
 describe("deliveryMessage", () => {
+  test("a chat's agent is told to answer in the terminal, as its page shows no replies", () => {
+    const sent = { status: "sent", createdAt: AT } as const;
+    const why: Comment = { ...sent, ...global("Why?"), id: "c1", thread: [user("Why?")] };
+    const message = deliveryMessage([why], "cards", { isChat: true });
+    expect(message.split("\n")).toEqual([
+      "[review] 1 new comment from the viewer:",
+      "c1 · artifacts/review.md · whole file",
+      "  Why?",
+      "Answer here in the terminal, where the person reads it.",
+    ]);
+  });
+
   test("SC12, SC16, SC23: each comment is one block, ordered by file then first line with the approval last, long quotes are cut, and the reply command closes it", () => {
     const long = "x".repeat(100);
     const base = { status: "sent", createdAt: AT } as const;

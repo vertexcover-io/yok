@@ -5,14 +5,13 @@ import {
   authorOf,
   type CardReply,
   type CardThread,
-  el,
   fromHostComment,
   fromHostThread,
   type ShownComment,
   showCard,
 } from "./comment-card.ts";
 import type { CodeNow } from "./comment-places.ts";
-import { fetchSignedIn, lineIcon } from "./page-shared.ts";
+import { el, fetchSignedIn, lineIcon } from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
 type ShownThread = ThreadsBody["threads"][number];

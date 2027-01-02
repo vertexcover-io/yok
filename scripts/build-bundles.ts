@@ -1,9 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { BunPlugin } from "bun"
 
-/** Builds the pages' browser files into packages/server/src/generated/ (or the folder given), which viewer.ts embeds: live.js, which keeps every page live with partysocket, and for the run page pr-page.js, the PR tab with @pierre/diffs, highlight-worker.js, which colours that tab's code in a worker, comment-card.js, the comment card every tab draws, diagrams.js, which draws mermaid diagrams, question-form.js, the form that answers the agent's question, and anchor.js, which finds a comment's words. The server runs anchor.ts too, so viewer.ts cannot embed that file as text: a compiled yok would then have no module of it. */
+/** Builds the pages' browser files into packages/server/src/generated/ (or the folder given), which viewer.ts embeds: live.js, which keeps every page live with partysocket, and for the run page pr-page.js, the PR tab with @pierre/diffs, highlight-worker.js, which colours that tab's code in a worker, comment-card.js, the comment card every tab draws, diagrams.js, which draws mermaid diagrams, question-form.js, the form that answers the agent's question, and two that the Chats page loads as well: doc-view.js, the open file with its comments' marks, and terminal-view.js, the live terminal. */
 
 const SERVER_SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "server", "src")
 const OUT_DIR = process.argv[2] ?? join(SERVER_SRC, "generated")
@@ -76,11 +76,14 @@ const bundle = async (entry: string, plugins: BunPlugin[]): Promise<string> => {
   return file.text()
 }
 
+// a bundle the server no longer has would stay behind
+if (process.argv[2] === undefined) rmSync(OUT_DIR, { recursive: true, force: true })
 mkdirSync(OUT_DIR, { recursive: true })
 writeFileSync(join(OUT_DIR, "pr-page.js"), await bundle("pr-page.ts", [PR_PAGE_TRIM, SHARED_FROM_ASSETS]))
 writeFileSync(join(OUT_DIR, "highlight-worker.js"), await bundle("highlight-worker.ts", [GRAMMARS_FROM_PAGE, PR_PAGE_TRIM]))
 writeFileSync(join(OUT_DIR, "comment-card.js"), await bundle("comment-card.ts", [SHARED_FROM_ASSETS]))
 writeFileSync(join(OUT_DIR, "diagrams.js"), await bundle("diagrams.ts", []))
 writeFileSync(join(OUT_DIR, "question-form.js"), await bundle("question-form.ts", []))
-writeFileSync(join(OUT_DIR, "anchor.js"), await bundle("anchor.ts", []))
+writeFileSync(join(OUT_DIR, "doc-view.js"), await bundle("doc-view.ts", [SHARED_FROM_ASSETS]))
+writeFileSync(join(OUT_DIR, "terminal-view.js"), await bundle("terminal-view.ts", []))
 writeFileSync(join(OUT_DIR, "live.js"), await bundle("live.ts", []))

@@ -32,13 +32,7 @@ import { stopTerminal } from "../agents/common.ts";
 import { yokTerminalHost } from "../agents/tmux.ts";
 import { startContextStep, startModelStep } from "../context-step.ts";
 import { completeContextStep, findContextPlanNode, finishStep, orchestrateLine } from "../runs.ts";
-import {
-  allowQuestionOffer,
-  findSessionRun,
-  isTriggerRun,
-  noAnswerMessage,
-  recordRunEvent,
-} from "./common.ts";
+import { allowQuestionOffer, findSessionRun, noAnswerMessage, recordRunEvent } from "./common.ts";
 import { isLearnOfferOpen, isPrCompleted } from "./pre-tool-use.ts";
 
 const RUN_ENDED: ReadonlySet<string> = new Set(["workflow.completed", "workflow.failed"]);
@@ -109,6 +103,8 @@ export type StopCheck = Readonly<{
   pendingSwitch: ModelSwitch["pending"];
   agent: AgentType;
   fromTrigger: boolean;
+  // the run is a conversation of the Chats page
+  isChat: boolean;
 }>;
 
 // `blockStreak` is the blocks in a row at this spot, counting this call when it blocks. A decision
@@ -117,7 +113,12 @@ export type StopDecision =
   | Readonly<{
       reason: Extract<
         StopReason,
-        "run-finished" | "trigger-wait" | "user-chat" | "max-blocks-reached" | "background-task"
+        | "run-finished"
+        | "trigger-wait"
+        | "user-chat"
+        | "max-blocks-reached"
+        | "background-task"
+        | "chat"
       >;
       blockStreak: number;
     }>
@@ -251,10 +252,13 @@ export const decideStop = ({
   pendingSwitch,
   agent,
   fromTrigger,
+  isChat,
 }: StopCheck): StopDecision => {
   const prior = priorBlocks(state, progressSinceCheck);
   const position = positionOf(state);
   if (position.kind === "session-over") return { reason: position.reason, blockStreak: prior };
+  // A chat's one step never finishes: each of its turns ends with the person's.
+  if (isChat && position.kind === "open-node") return { reason: "chat", blockStreak: prior };
   // A context node's work starts once the turn is over, so the stop is the cue, not a lapse.
   if (position.kind === "open-node" && position.leaf.nodeType === "context") {
     return { reason: "context-node", blockStreak: prior, nodeRunId: position.leaf.nodeRunId };
@@ -430,10 +434,10 @@ export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<Hoo
     }
     const state = await deps.storage.runs.readState(run.id);
     if (state === null) return ALLOW;
-    const [{ touchedRun, toolCalls }, events, fromTrigger] = await Promise.all([
+    const [{ touchedRun, toolCalls }, events, stored] = await Promise.all([
       readTranscriptFacts(input, state),
       deps.storage.runs.readEvents(run.id),
-      isTriggerRun(run, deps),
+      deps.storage.runs.findRun(run.id),
     ]);
     const seq = state.stopHook?.seq;
     const check = {
@@ -445,17 +449,18 @@ export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<Hoo
       waitingOnBackground: input.waitingOnBackground,
       pendingSwitch: foldModelSwitch(events, state.tiers).pending,
       agent: input.agent,
-      fromTrigger,
+      fromTrigger: stored?.source === "trigger",
+      isChat: stored?.source === "chat",
     };
     const decision = await decideForAgent(deps.storage, input, check);
-    const stored = await appendRunEvent(
+    const logged = await appendRunEvent(
       deps.storage,
       run,
       stopCalledEvent(input, check, decision, toolCalls),
     );
-    if (!stored.ok) {
+    if (!logged.ok) {
       // An unrecorded block would reset the count, so it could block forever.
-      deps.log.warn({ error: stored.error }, "stop allowed: the hook call was not recorded");
+      deps.log.warn({ error: logged.error }, "stop allowed: the hook call was not recorded");
       return ALLOW;
     }
     if (decision.reason === "context-node") {

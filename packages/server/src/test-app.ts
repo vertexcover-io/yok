@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type DoctorRow, summarize } from "@yok/core";
 import type {
@@ -6,6 +7,8 @@ import type {
   IPullRequests,
   IStorage,
   JsonValue,
+  LaunchOptions,
+  NodeRun,
   State,
   WorkflowRun,
 } from "@yok/sdk";
@@ -44,10 +47,14 @@ export type TestApp = Readonly<{
   alive: Set<string>;
   // each text typed and key pressed in the agent's terminal, such as keys:Escape
   calls: readonly string[];
+  // what each agent session was started with, the first one first
+  launches: readonly LaunchOptions[];
   stop: () => Promise<void>;
   // cuts every connection and answers nothing until comeBack, as a server that restarts does
   goDown: () => Promise<void>;
   comeBack: () => void;
+  // what a browser signed in as a yok user sends
+  sessionCookie: (userId: string) => Promise<string>;
   // signs the browser in as a yok user of a gated server
   signIn: (userId: string) => Promise<void>;
 }>;
@@ -59,8 +66,12 @@ type Given = Readonly<{
   answer?: HeadlessCall;
   // what an attached terminal shows
   screen?: string;
-  // what yok reads on the agent's own screen
-  agentScreen?: () => string;
+  // what yok reads on the agent's own screen, by the name of its terminal
+  agentScreen?: (terminal: string) => string;
+  // holds a launch back until it resolves
+  launching?: () => Promise<void>;
+  // the server's own settings, as HOME/.env gives them
+  env?: string;
   // the doctor's checks before a start; one that fails refuses it
   checks?: readonly DoctorRow[];
   // what GitHub answers a check of a person's token
@@ -82,24 +93,36 @@ export const startTestApp = async ({
   answer = answerAll("Yes."),
   screen = "",
   agentScreen = () => EMPTY_BOX,
+  launching = async () => {},
+  env = "",
   checks = [],
   githubFetch,
 }: Given = {}): Promise<TestApp> => {
   const home = tempDir();
+  writeFileSync(join(home, ".env"), env);
   const storage = memoryStorage();
   const sessions = memorySessionStore();
   const alive = new Set<string>();
+  const launches: LaunchOptions[] = [];
   const { host: fake, calls } = fakeHost(agentScreen, (name) => alive.has(name));
   const host = {
     ...fake,
+    list: async () => [...alive],
     find: (name: string) => ({
       ...fake.find(name),
+      kill: () => {
+        alive.delete(name);
+        return fake.find(name).kill();
+      },
       attachCommand: () => ["sh", "-c", 'printf "%s" "$1"; exec sleep 600', "sh", screen],
     }),
   };
   const provider: IAgentProvider = {
     ...claudeOver(host, answer),
-    launch: async ({ continueSession, env }) => {
+    launch: async (options) => {
+      launches.push(options);
+      await launching();
+      const { continueSession, env } = options;
       const terminalName = continueSession?.terminalName ?? `t-${env?.YOK_RUN_ID}`;
       alive.add(terminalName);
       return { ok: true, value: { terminalName, terminal: host.find(terminalName) } };
@@ -138,19 +161,24 @@ export const startTestApp = async ({
     changesEveryMs: 300,
   });
   server.reload({ fetch: root.fetch, websocket });
+  const signSession = async (userId: string): Promise<string> => {
+    const session = { sub: userId, purpose: "session" as const, exp: Date.now() + 3_600_000 };
+    return signValue(await sessionSecret(home), session);
+  };
   return {
     origin,
     storage,
     sessions,
     alive,
     calls,
+    launches,
     goDown: () => server.stop(true),
     comeBack: () => {
       server = serve(port, root.fetch);
     },
+    sessionCookie: async (userId) => `yok_session=${await signSession(userId)}`,
     signIn: async (userId) => {
-      const session = { sub: userId, purpose: "session" as const, exp: Date.now() + 3_600_000 };
-      const value = signValue(await sessionSecret(home), session);
+      const value = await signSession(userId);
       await page.context().addCookies([{ name: "yok_session", value, url: origin }]);
     },
     stop: async () => {
@@ -435,3 +463,51 @@ export const addTestSession = async (
     `cursor-${sessionId}`,
   );
 };
+
+const CHAT_YAML = readFileSync(join(import.meta.dir, "../../../workflows/chat.yaml"), "utf8");
+const CHAT_STEP: NodeRun = {
+  nodeRunId: "n-chat",
+  nodeType: "agent",
+  status: "running",
+  startedAt: "2026-01-01T00:00:00.000Z",
+  completedAt: null,
+  artifacts: [],
+};
+
+// A chat its agent has named, last used USED minutes ago.
+export const addChat = (
+  app: TestApp,
+  name: string,
+  {
+    cwd,
+    live = true,
+    used = 0,
+    run = {},
+  }: Readonly<{ cwd: string; live?: boolean; used?: number; run?: Partial<WorkflowRun> }>,
+): Promise<WorkflowRun> =>
+  addTestRun(app, {
+    name,
+    project: "shop",
+    cwd,
+    live,
+    run: {
+      // the server remembers the chats it started by their ids, in every test of a file
+      id: `r-${randomUUID()}`,
+      source: "chat",
+      workflow: "chat",
+      inputs: { prompt: "an idea", agent: "claude" },
+      createdAt: new Date(Date.now() - used * 60_000).toISOString(),
+      ...run,
+    },
+    state: { nodeRuns: { chat: CHAT_STEP } },
+    files: { "workflow.yaml": CHAT_YAML },
+  });
+
+export const RUN_REQUEST = {
+  workflow: "task",
+  project: "shop",
+  prompt: "Build the spec",
+  name: "cards-api",
+};
+export const askForRun = (app: TestApp, chat: WorkflowRun) =>
+  emitOn(app, chat, "agent.run.requested", RUN_REQUEST, "chat");

@@ -91,16 +91,43 @@ describe("an agent's input box on a whole screen", () => {
     agentProvider({ agent, host: recordingHost([]), log: noopLogger });
 
   test.each(screens)(
-    "$agent, $name: readScreen gives the visible screen alone and $draft in the box",
-    async ({ agent, screen, draft }) => {
+    "$agent, $name: readScreen gives the visible screen alone, $draft in the box and whether it works",
+    async ({ agent, name, screen, draft }) => {
       const { pane, asked } = screenPane(screen, screen);
       expect(await providerOf(agent).readScreen(pane)).toEqual({
         ok: true,
-        value: { text: screen, draft },
+        value: { text: screen, draft, isWorking: name.startsWith("at work") },
       });
       expect(asked).toEqual([0]);
     },
   );
+
+  test.each([
+    ["claude", `✻ Compacting…\n\n${"─".repeat(80)}\n❯\n${"─".repeat(80)}`],
+    ["codex", "• Working (3s • esc to interrupt)\n\n› \n\n  GPT-6.1 Sol high · /repo"],
+    [
+      "codex",
+      "• Working (1m 03s • esc to interrupt) · 1 background terminal running\n\n› \n\n  GPT-6.1 Sol high · /repo",
+    ],
+    ["pi", `── ⠋ Working ${"─".repeat(20)}\n\n${"─".repeat(33)}\n/repo`],
+  ] as const)("%s at work over an empty box reads as working", async (agent, screen) => {
+    const { pane } = screenPane(screen, screen);
+    expect(await providerOf(agent).readScreen(pane)).toEqual({
+      ok: true,
+      value: { text: screen, draft: "", isWorking: true },
+    });
+  });
+
+  test.each([
+    "• Codex shows (esc to interrupt) · then a timer",
+    '• The line reads "Working (3s • esc to interrupt)" · while it works',
+  ])("codex: a transcript that quotes the words is not at work: %s", async (line) => {
+    const screen = `${line}\n\n› \n\n  GPT-6.1 Sol high · /repo`;
+    const { pane } = screenPane(screen, screen);
+    expect(await providerOf("codex").readScreen(pane)).toMatchObject({
+      value: { isWorking: false },
+    });
+  });
 
   test.each(screens.filter(({ draft }) => draft === null))(
     "$agent, $name: with no input box, a message to type gets no key",

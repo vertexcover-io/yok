@@ -16,7 +16,6 @@ import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/
 import type { MergeMethod, PRCheck, PRStatus } from "@yok/sdk";
 import {
   drawMarkdown,
-  el,
   errorLine,
   markBusy,
   openComposer,
@@ -38,6 +37,7 @@ import {
   describeChecks,
   describeConflict,
   describeMessageUse,
+  el,
   type FileTree,
   fetchSignedIn,
   formatAgo,

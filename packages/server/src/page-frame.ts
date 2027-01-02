@@ -1,15 +1,22 @@
 import { THEME_SCRIPT, TOKENS } from "@yok/core";
 import { VERSION } from "@yok/sdk/internal";
 import { html, raw } from "hono/html";
+import PARTS_CSS from "./parts.css" with { type: "text" };
 import THEME_CSS from "./theme.css" with { type: "text" };
 
 const THEME = `${TOKENS}${THEME_CSS}`;
 
-export type MenuItem = "home" | "runs" | "automations" | "integrations" | "settings";
+export type MenuItem = "home" | "chats" | "runs" | "automations" | "integrations" | "settings";
 
 // 24×24 line icons, drawn in the link's text colour.
 const LINKS: readonly Readonly<{ item: MenuItem; href: string; word: string; icon: string }>[] = [
   { item: "home", href: "/", word: "Home", icon: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>' },
+  {
+    item: "chats",
+    href: "/chats",
+    word: "Chats",
+    icon: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
+  },
   { item: "runs", href: "/runs", word: "Runs", icon: '<path d="M5 6h14M5 12h14M5 18h9"/>' },
   {
     item: "automations",
@@ -30,6 +37,12 @@ const LINKS: readonly Readonly<{ item: MenuItem; href: string; word: string; ico
     icon: '<path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/>',
   },
 ];
+
+// The links that count what waits for the person, by the count's id.
+const BADGES: Partial<Readonly<Record<MenuItem, string>>> = {
+  home: "needsBadge",
+  chats: "chatsBadge",
+};
 
 const BRAND_MARK =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="factory" d="M2 21V10.5L8.5 6v4.5L15 6v4.5L22 6v15z"/><path class="prompt" d="m7 13 3 2.5L7 18M12.5 18H17"/></svg>';
@@ -79,7 +92,9 @@ const menu = (active: MenuItem, gated: boolean): string => {
   const links = LINKS.map(({ item, href, word, icon }) => {
     const current = item === active ? ' aria-current="page"' : "";
     const settings = item === "settings" ? ` id="settingsLink"${gated ? "" : " hidden"}` : "";
-    const badge = item === "home" ? '<span class="side-badge" id="needsBadge" hidden></span>' : "";
+    const badgeId = BADGES[item];
+    const badge =
+      badgeId === undefined ? "" : `<span class="side-badge" id="${badgeId}" hidden></span>`;
     return `<a href="${href}" title="${word}"${settings}${current}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${word}</span>${badge}</a>`;
   });
   return `<nav class="side" aria-label="Main">
@@ -93,12 +108,13 @@ ${brand(`<span class="version">v${VERSION}</span>`)}
 ${FOLD_SCRIPT}</script>`;
 };
 
-// Fills a page file's two slots. With no sign-in the Settings link is hidden; page-shared.ts shows
+// Fills a page file's slots. With no sign-in the Settings link is hidden; page-shared.ts shows
 // it once /api/me names a person.
 export const renderPage = (html: string, active: MenuItem, gated: boolean): string =>
   html
     .replace("/* {{THEME_SCRIPT}} */", () => THEME_SCRIPT)
     .replace("/* {{THEME}} */", () => THEME)
+    .replace("/* {{PARTS}} */", () => PARTS_CSS)
     .replace("<!-- {{MENU}} -->", () => menu(active, gated));
 
 // The start of a page the server writes whole, up to its body; a page file has its own.

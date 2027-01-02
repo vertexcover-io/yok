@@ -137,11 +137,18 @@ const byPlace = (a: Comment, b: Comment): number => {
   return (findQuoteAnchor(a)?.lines?.[0] ?? 0) - (findQuoteAnchor(b)?.lines?.[0] ?? 0);
 };
 
-export const deliveryMessage = (comments: readonly Comment[], runName: string): string =>
+// The Chats page shows no replies, so a chat's agent answers in its terminal.
+export const deliveryMessage = (
+  comments: readonly Comment[],
+  runName: string,
+  { isChat = false }: Readonly<{ isChat?: boolean }> = {},
+): string =>
   [
     `[review] ${comments.length} new comment${comments.length === 1 ? "" : "s"} from the viewer:`,
     ...[...comments].sort(byPlace).map(blockOf),
-    `Reply to each: yok orchestrate comments reply --run ${runName} --id ID --status answered|changed|declined --text -`,
+    isChat
+      ? "Answer here in the terminal, where the person reads it."
+      : `Reply to each: yok orchestrate comments reply --run ${runName} --id ID --status answered|changed|declined --text -`,
   ].join("\n");
 
 // A comment with every later message on its thread, for a reader that has not seen the conversation.

@@ -142,6 +142,16 @@ export const AnsweredQuestionSchema = z.strictObject({
 });
 export type AnsweredQuestion = z.infer<typeof AnsweredQuestionSchema>;
 
+// A run an agent asks to have started. project is a registered project's name, and name, when the
+// agent chose one, is what the run will be called.
+export const StartRunRequestSchema = z.strictObject({
+  workflow: NonEmptyStringSchema,
+  project: NonEmptyStringSchema,
+  prompt: NonEmptyStringSchema,
+  name: SlugSchema.optional(),
+});
+export type StartRunRequest = z.infer<typeof StartRunRequestSchema>;
+
 // Why a running run waits on the person. node is the step that was running, when one was.
 const blockerFields = { node: NonEmptyStringSchema.optional(), since: z.iso.datetime() };
 export const BlockerSchema = z.discriminatedUnion("reason", [
@@ -196,6 +206,11 @@ export const BlockerSchema = z.discriminatedUnion("reason", [
     ...blockerFields,
     reason: z.literal("approval"),
     details: z.strictObject({ nodeRunId: NonEmptyStringSchema, file: ArtifactPathSchema }),
+  }),
+  z.strictObject({
+    ...blockerFields,
+    reason: z.literal("run-request"),
+    details: StartRunRequestSchema,
   }),
 ]);
 export type Blocker = z.infer<typeof BlockerSchema>;
@@ -441,6 +456,9 @@ export const QuestionGateSchema = z.strictObject({
   reason: NonEmptyStringSchema,
 });
 
+// Who closed a chat's agent: the person, or yok to make room for another chat. The run goes on.
+export const AgentCloserSchema = z.enum(["person", "yok"]);
+
 export const StateSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
@@ -478,6 +496,7 @@ export const StateSchema = z
     // the files a run with interaction off approved with no one to review them
     autoApproved: z.array(ArtifactPathSchema).optional(),
     questionAllowed: QuestionGateSchema.optional(),
+    closedBy: AgentCloserSchema.optional(),
     custom: JsonObjectSchema.optional(),
     eventHandlers: EventHandlerRefsSchema.default({}),
     subscribers: SubscriberRefsSchema.default({}),

@@ -18,11 +18,12 @@ yok view RUN_NAME     # one run
 
 ![yok's Home page: a box to start a run, the runs that need you, and the runs that are working](./public/screenshots/dashboard.png)
 
-**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu shows which version of yok is running, folds to its icons with **Collapse**, and turns every page light or dark with **Light mode** or **Dark mode** (on a phone, the icon at the top right). Until you press it, yok follows your computer's setting; your choice is kept in this browser, and pressing back to the computer's own setting makes yok follow it again. The menu has five pages:
+**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu shows which version of yok is running, folds to its icons with **Collapse**, and turns every page light or dark with **Light mode** or **Dark mode** (on a phone, the icon at the top right). Until you press it, yok follows your computer's setting; your choice is kept in this browser, and pressing back to the computer's own setting makes yok follow it again. The menu has six pages:
 
 | Page | What it is for |
 |---|---|
 | **Home** | start a run, and see which runs need you and which are working |
+| **Chats** | [think an idea through](./chats.md) with an agent, and start runs from it |
 | **Runs** | every run, newest first, 20 to a page. Press **Started** or **Duration** to sort by it, and again to turn the order round |
 | **Automations** | your [schedules](./schedules.md), with their next run and last result |
 | **Integrations** | whether GitHub, Bitbucket and Slack are connected |

@@ -440,7 +440,7 @@ describe("the compiled yok binary", () => {
       const page = await fetch(url);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("<html");
-      const script = await fetch(new URL("/assets/anchor.js", url));
+      const script = await fetch(new URL("/assets/doc-view.js", url));
       expect(script.status).toBe(200);
       expect(script.headers.get("content-type")).toContain("javascript");
     } finally {

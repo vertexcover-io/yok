@@ -133,6 +133,7 @@ const blockedText = (blocker: Blocker): string => {
   if (blocker.reason === "approval")
     return `approve ${blocker.details.file.slice("artifacts/".length)}`;
   if (blocker.reason === "trigger") return "Waiting for merge";
+  if (blocker.reason === "run-request") return "wants to start a run";
   return blocker.reason === "stuck" ? "stuck" : "agent error";
 };
 

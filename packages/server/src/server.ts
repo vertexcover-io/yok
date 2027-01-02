@@ -133,7 +133,7 @@ export type RootDeps = ApiDeps &
   }>;
 
 // These answer for as long as the page is open: etag() would wait for an end that never comes.
-const LIVE_ROUTES = ["/stream", "/runs/:id/stream", "/api/runs/:id/terminal"];
+const LIVE_ROUTES = ["/stream", "/chats/stream", "/runs/:id/stream", "/api/runs/:id/terminal"];
 
 // The browser keeps its copy but asks each time whether it is still right, since the agent rewrites
 // files at any moment. private: no proxy on the way may keep what one person is allowed to see.

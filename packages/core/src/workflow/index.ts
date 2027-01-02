@@ -1,4 +1,5 @@
 export {
+  CHAT_WORKFLOW,
   type CompileOptions,
   checkSkips,
   compilePlan,

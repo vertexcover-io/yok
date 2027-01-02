@@ -117,10 +117,17 @@ const decide = (overrides: Partial<State>, check: Partial<Omit<StopCheck, "run" 
     pendingSwitch: null,
     agent: "claude",
     fromTrigger: false,
+    isChat: false,
     ...check,
   });
 
 describe("decideStop", () => {
+  test("a chat's turn ends with its step open, however often it ends, and is sent back before that step", () => {
+    const chatting = { isChat: true, maxBlocks: 0 };
+    expect(decide({ nodeRuns: planOpen }, chatting)).toEqual({ reason: "chat", blockStreak: 0 });
+    expect(decide({ nodeRuns: {} }, { isChat: true })).toMatchObject({ reason: "next-not-run" });
+  });
+
   test("SC1 — a finished run lets the turn end", () => {
     const decision = decide({ status: "completed", nodeRuns: planOpen });
     expect(decision).toMatchObject({ reason: "run-finished" });
@@ -436,7 +443,7 @@ const setUp = async (
   nodeRuns: State["nodeRuns"],
   agent: "claude" | "codex" | "pi" = "claude",
   overrides: Partial<State> = {},
-  source?: "trigger",
+  source?: "trigger" | "chat",
 ) => {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "hooks-repo-")));
   const storage = memoryStorage();
@@ -595,6 +602,21 @@ describe("runStopHook", () => {
     ]);
     expect((await readState(RUN, deps.storage))?.stopHook).toEqual({ blockStreak: 1, seq: 2 });
   });
+
+  test.each(["claude", "codex", "pi"] as const)(
+    "every turn of a %s chat ends, and none marks the agent stuck",
+    async (agent) => {
+      const { deps } = await setUp(planOpen, agent, {}, "chat");
+
+      const kinds = [];
+      for (const _ of [1, 2, 3])
+        kinds.push((await runStopHook(input(undefined, agent), deps)).kind);
+
+      expect(kinds).toEqual(["allow", "allow", "allow"]);
+      const types = (await deps.storage.runs.readEvents("r-1")).map(({ type }) => type);
+      expect(types).toEqual(Array(3).fill("hooks.stop.called"));
+    },
+  );
 
   test("a stop that gives up records agent.stuck for the session, which is not progress, so the next stop also lets the turn end", async () => {
     const { deps } = await setUp(planOpen);

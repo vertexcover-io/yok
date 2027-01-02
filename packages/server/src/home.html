@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
 /* {{THEME}} */
+/* {{PARTS}} */
 
 p { margin: 0; }
 .quiet { color: var(--muted); }
@@ -18,17 +19,7 @@ p { margin: 0; }
 
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; color: var(--muted); }
 
-.start { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 22px 24px 24px; border: 1px solid var(--border); border-radius: 2px; background: var(--panel); }
-.start > label { font-family: var(--heading); font-size: 24px; line-height: 1.2; }
-.star { position: absolute; top: -14px; right: -14px; width: 28px; height: 28px; fill: var(--fg); }
-.choices { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; }
-.choice { display: flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0; }
-.choice label { color: var(--muted); }
-.choice select { min-width: 0; }
-.ask { display: flex; align-items: center; gap: 10px; min-height: 40px; }
-.ask input { width: 18px; height: 18px; margin: 0; accent-color: var(--fg); }
 #startBtn { margin-left: auto; padding: 0 26px; font-size: 16px; }
-.start-error { color: var(--del); white-space: pre-wrap; overflow-wrap: anywhere; }
 .start-note { overflow-wrap: anywhere; }
 .start-note:empty { display: none; }
 .start-note a { text-decoration: underline; text-underline-offset: 3px; }
@@ -68,7 +59,6 @@ p { margin: 0; }
 .live .count { color: var(--muted); white-space: nowrap; }
 
 @media (max-width: 760px) {
-  .ask { min-height: 44px; }
   #startBtn { flex: 1 1 100%; }
   .waiting { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
   .waiting > * { justify-self: start; max-width: 100%; }

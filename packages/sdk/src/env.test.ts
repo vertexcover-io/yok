@@ -335,34 +335,41 @@ describe("sessionEnv for an owned run", () => {
     expect(d?.GH_TOKEN).toBe("server");
   });
 
-  test("SC2: a web run by a connected user gets their token, one by a disconnected user gets none, and a local web run and a cli run keep the server's env", async () => {
-    const storage = memoryStorage();
-    const [connected] = await storage.users.saveGitHubUser(signIn);
-    const [disconnected] = await storage.users.saveGitHubUser({ ...signIn, id: 2, login: "asha" });
-    const github = { provider: "github", providerId: "2", username: "asha" };
-    await storage.users.addUserAccount(disconnected, github);
-    const home = await homeWith(storage, {
-      connected: { source: "web", user: connected },
-      disconnected: { source: "web", user: disconnected },
-      local: { source: "web" },
-      cli: { source: "cli", user: connected },
-    });
-    const runEnv = { GH_TOKEN: "server", FOO: "1" };
+  test.each(["web", "chat"] as const)(
+    "SC2: a %s run by a connected user gets their token, one by a disconnected user gets none, and a local one and a cli run keep the server's env",
+    async (source) => {
+      const storage = memoryStorage();
+      const [connected] = await storage.users.saveGitHubUser(signIn);
+      const [disconnected] = await storage.users.saveGitHubUser({
+        ...signIn,
+        id: 2,
+        login: "asha",
+      });
+      const github = { provider: "github", providerId: "2", username: "asha" };
+      await storage.users.addUserAccount(disconnected, github);
+      const home = await homeWith(storage, {
+        connected: { source, user: connected },
+        disconnected: { source, user: disconnected },
+        local: { source },
+        cli: { source: "cli", user: connected },
+      });
+      const runEnv = { GH_TOKEN: "server", FOO: "1" };
 
-    const [mine, none, local, cli] = await Promise.all(
-      ["connected", "disconnected", "local", "cli"].map((id) =>
-        sessionEnv(storage, runEnv, id, home, "/shims"),
-      ),
-    );
+      const [mine, none, local, cli] = await Promise.all(
+        ["connected", "disconnected", "local", "cli"].map((id) =>
+          sessionEnv(storage, runEnv, id, home, "/shims"),
+        ),
+      );
 
-    expect(mine?.GH_TOKEN).toBe("gho_u1");
-    expect(none?.GH_TOKEN).toBe("");
-    expect(none?.GH_CONFIG_DIR).toBe(join(home, "gh-owned"));
-    for (const kept of [local, cli]) {
-      expect(kept).toMatchObject(runEnv);
-      expect(kept).not.toHaveProperty("GH_CONFIG_DIR");
-    }
-  });
+      expect(mine?.GH_TOKEN).toBe("gho_u1");
+      expect(none?.GH_TOKEN).toBe("");
+      expect(none?.GH_CONFIG_DIR).toBe(join(home, "gh-owned"));
+      for (const kept of [local, cli]) {
+        expect(kept).toMatchObject(runEnv);
+        expect(kept).not.toHaveProperty("GH_CONFIG_DIR");
+      }
+    },
+  );
 
   test("SC127 (SC27): a GitHub token connected after the run started reaches the run's next session", async () => {
     const storage = memoryStorage();

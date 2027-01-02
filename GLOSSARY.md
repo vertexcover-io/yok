@@ -22,6 +22,13 @@ _Avoid_: Spec name
 **Input**:
 A value given to a run when it starts, declared by the workflow.
 
+**Chat**:
+One long conversation with one agent in one project, on the Chats page. It is a run of the `chat` workflow, whose one step never finishes, and it changes no code.
+_Avoid_: Session, thread
+
+**Run request**:
+A chat agent's request to start a **Run**. It blocks the **Chat** until the person starts the run or cancels it on the page.
+
 **Registry**:
 The machine-wide list of runs, the `runs` table in `yok.db`, shared by the server and the orchestrate commands.
 

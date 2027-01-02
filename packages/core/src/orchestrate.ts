@@ -55,9 +55,11 @@ import {
   runMode,
   runScriptFile,
   STILL_SAVED_REPLY,
+  StartRunRequestSchema,
   type StepOutcome,
   workflowSessions,
 } from "@yok/sdk/internal";
+import * as z from "zod";
 import { unwrap } from "./agents/common.ts";
 import {
   agentAdapters,
@@ -96,6 +98,7 @@ import {
   registerArtifact,
   reportProgress,
   requestApproval,
+  requestRun,
   retryFailedSteps,
 } from "./runs.ts";
 import {
@@ -477,6 +480,30 @@ const allowQuestionCommand = () =>
         const run = await requireRun(runInputFromFlags(opts));
         if (!run.ok) return fail(run.error);
         printResult(await allowQuestion(storage(), run.value, opts.reason));
+      }),
+    );
+
+const startRunCommand = () =>
+  new Command("start-run")
+    .description("In a chat, ask the person to start a run; they confirm it on the Chats page")
+    .requiredOption("--workflow <workflow>", "a workflow, as `workflows` lists its workflow field")
+    .requiredOption("--prompt <text>", "the task, whole; - reads stdin")
+    .option("--project <name>", "the project the run works in (default: the chat's own)")
+    .option("--name <name>", "what to call the run")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (opts) =>
+      runWorkflowCommand(async () => {
+        const request = StartRunRequestSchema.partial({ project: true }).safeParse({
+          workflow: opts.workflow,
+          prompt: await readValue(opts.prompt),
+          ...(opts.project === undefined ? {} : { project: opts.project }),
+          ...(opts.name === undefined ? {} : { name: opts.name }),
+        });
+        if (!request.success) return fail(z.prettifyError(request.error));
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await requestRun(storage(), run.value, request.data));
       }),
     );
 
@@ -1484,6 +1511,7 @@ export const orchestrateCommand = () =>
     .addCommand(awaitApprovalCommand())
     .addCommand(approveCommand())
     .addCommand(allowQuestionCommand())
+    .addCommand(startRunCommand())
     .addCommand(progressCommand())
     .addCommand(artifactCommand())
     .addCommand(nodeCommand())

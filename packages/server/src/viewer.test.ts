@@ -36,6 +36,7 @@ import {
   VERSION,
 } from "@yok/sdk/internal";
 import { Hono } from "hono";
+import { findQuote, type QuoteAnchor, quoteContext } from "./anchor.ts";
 import type { Vars } from "./api.ts";
 import { stopDeliveries } from "./delivery.ts";
 import {
@@ -127,17 +128,18 @@ const nodeRun = (artifacts: readonly string[], nodes?: Record<string, unknown>) 
 });
 
 const BUNDLES = [
-  "anchor.js",
   "comment-card.js",
   "diagrams.js",
+  "doc-view.js",
   "highlight-worker.js",
   "live.js",
   "pr-page.js",
   "question-form.js",
+  "terminal-view.js",
 ];
 
 describe("the pages' bundles", () => {
-  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, diagrams.js, highlight-worker.js, live.js, pr-page.js and question-form.js, pr-page.js loads the card from /assets/comment-card.js and the card loads the diagrams from /assets/diagrams.js, at paths git ignores", () => {
+  test("SC9702 (SC9105): the build writes comment-card.js, diagrams.js, doc-view.js, highlight-worker.js, live.js, pr-page.js, question-form.js and terminal-view.js, pr-page.js loads the card from /assets/comment-card.js and the card loads the diagrams from /assets/diagrams.js, at paths git ignores", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     const out = tempDir("bundle");
     const built = spawnSync("bun", ["scripts/build-bundles.ts", out], {
@@ -1424,23 +1426,12 @@ describe("agent status on the stream", () => {
   });
 });
 
-type Anchor = typeof import("./anchor.ts");
-type QuoteAnchor = import("./anchor.ts").QuoteAnchor;
-
-// The tests load the code the browser gets.
-const loadAnchor = async (): Promise<Anchor> => {
-  const { get } = await setup();
-  const source = await (await get("/assets/anchor.js")).text();
-  return (await import(`data:text/javascript;base64,${btoa(source)}`)) as Anchor;
-};
-
-describe("anchor script", () => {
+describe("finding a comment's words again", () => {
   const text = "retry 3 times here ... retry 3 times there";
   const quote = "retry 3 times";
   const second = text.lastIndexOf(quote);
 
   test("SC28: a quote is found again by the words around it", async () => {
-    const { findQuote } = await loadAnchor();
     expect(findQuote(text, { quote, before: "... ", after: " there" })).toEqual([
       second,
       second + quote.length,
@@ -1479,12 +1470,10 @@ describe("anchor script", () => {
       [0, quote.length],
     ],
   ])("SC28: %s", async (_name, fullText, anchor, range) => {
-    const { findQuote } = await loadAnchor();
     expect(findQuote(fullText, anchor)).toEqual(range);
   });
 
   test("SC29: the words around a quote stop at 32 characters and at the ends of the text", async () => {
-    const { quoteContext } = await loadAnchor();
     const long = "x".repeat(200);
     const { before, after } = quoteContext(long, 5, "xx");
     expect(before).toHaveLength(5);

@@ -143,9 +143,12 @@ const readScreen: IAgentProvider["readScreen"] = async (terminal) => {
   const inside = findPiBox(screen.value)?.slice(1, -1);
   const isBox = inside !== undefined && !inside.some((line) => PI_CURSOR.test(line));
   const draft = isBox ? inside.map((line) => line.trim()).join("\n") : null;
-  const isEmpty = readPiScreen(screen.value).emptyInput;
+  const { busy: isWorking, emptyInput } = readPiScreen(screen.value);
   // a box scrolled to a blank line is not empty
-  return { ok: true, value: { text: screen.value, draft: isEmpty ? "" : draft || null } };
+  return {
+    ok: true,
+    value: { text: screen.value, draft: emptyInput ? "" : draft || null, isWorking },
+  };
 };
 
 // pi shows the status in its own pane; like Codex, yok renders the run status in the tmux status

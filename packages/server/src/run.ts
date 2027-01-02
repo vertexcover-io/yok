@@ -188,7 +188,7 @@ const threadEnv = (
         ...(thread.user === undefined ? {} : { SLACK_MEMBER_ID: thread.user }),
       };
 
-type RelaunchReply = Readonly<{ run: WorkflowRun; attach: readonly string[]; view: string }>;
+export type RelaunchReply = Readonly<{ run: WorkflowRun; attach: readonly string[]; view: string }>;
 
 type LaunchReply = RelaunchReply &
   Readonly<{
@@ -370,6 +370,8 @@ export type StartExtra = Readonly<{
   permissionMode?: PermissionMode;
   thread?: ChatThread;
   user?: string;
+  // the agent that runs it, when the person picked one; else the one its workflow names
+  agent?: WorkflowAgent;
   // Asked just before the run is registered; false refuses the start with a conflict.
   stillWanted?: () => Promise<boolean>;
 }>;
@@ -413,12 +415,14 @@ export const startProjectRun = async (
   const config = body.config === undefined ? null : resolve(cwd, body.config);
   const compiled = await compileWorkflow(body.workflow, cwd, config);
   if (!compiled.ok) return refused(400, "bad-request", compiled.error);
+  const { agent = compiled.value.plan.agent } = extra;
   const badSkip = checkSkips(compiled.value.plan, body.skip ?? []);
   if (badSkip !== undefined) return refused(400, "bad-request", badSkip);
   const { permissionMode, stillWanted, thread, source, user } = extra;
   return launchRun(
     {
-      ...compiled.value,
+      workflowPath: compiled.value.workflowPath,
+      plan: { ...compiled.value.plan, agent },
       project: project.value.name,
       cwd,
       config,
@@ -507,12 +511,14 @@ const startRun = async (
   return startConflictFix(c, deps, pr, start);
 };
 
-const startCheckedRun = async (
+// Starts a run for the caller, as Home's start box does. note: what the person should know about
+// the run's access to GitHub, when there is something.
+export const startForCaller = async (
   c: Context<{ Variables: Vars }>,
   deps: RunDeps & GitDeps & GitHubCalls,
   body: StartRunBody,
   source: RunSource,
-) => {
+): Promise<Result<LaunchReply & Readonly<{ note?: string }>, LaunchError>> => {
   const caller = c.get("caller");
   const user = caller?.userId;
   // A web run pushes with its starter's GitHub, as a Slack run does.
@@ -524,8 +530,14 @@ const startCheckedRun = async (
     source,
     ...(user === undefined ? {} : { user }),
   });
-  if (!launched.ok) return refusalResponse(c, launched.error);
-  return c.json({ ...launched.value, ...(note === null ? {} : { note }) }, 201);
+  if (!launched.ok) return launched;
+  return { ok: true, value: { ...launched.value, ...(note === null ? {} : { note }) } };
+};
+
+const startCheckedRun = async (...start: Parameters<typeof startForCaller>) => {
+  const [c] = start;
+  const launched = await startForCaller(...start);
+  return launched.ok ? c.json(launched.value, 201) : refusalResponse(c, launched.error);
 };
 
 // The doctor on request: the checkout's checks, plus the workflow's when one is named. The
@@ -739,7 +751,10 @@ export const relaunchFoundRun = async (
   const { current } = foldModelSwitch(events, state.tiers);
   const launched = await provider.launch({
     cwd: run.cwd,
-    prompt: `${provider.skillPrefix}orchestrate --resume ${run.name}`,
+    // a chat's step is still open, so its conversation goes on where it stopped
+    ...(run.source === "chat"
+      ? {}
+      : { prompt: `${provider.skillPrefix}orchestrate --resume ${run.name}` }),
     env: await sessionEnv(
       deps.storage,
       checked.value,
@@ -780,7 +795,7 @@ export const relaunchFoundRun = async (
     },
     retry === undefined ? "run resumed" : "run retried",
   );
-  // Comments posted while the session was down; delivery waits until the agent is ready for them.
+  // What a person sent while the session was down; delivery waits until the agent is ready for it.
   void scheduleDelivery(id, { ...deps, log });
   return {
     ok: true,

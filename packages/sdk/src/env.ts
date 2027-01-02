@@ -89,7 +89,7 @@ export const loadEnv = async (
   return { ok: true, value: { ...projectEnv, ...config.value, ...own.value } };
 };
 
-// A Slack run, or a web run with a yok user, gets its starter's GitHub env, read afresh so a token
+// A Slack run, or a web run or a chat with a yok user, gets its starter's GitHub env, read afresh so a token
 // connected mid-run is used. A Slack run no yok user started gets none. Any other run, a web run on
 // a local server included, keeps the server's own login.
 export const loadRunGitHubEnv = async (
@@ -99,7 +99,8 @@ export const loadRunGitHubEnv = async (
   home: string,
 ): Promise<Readonly<Record<string, string>>> => {
   const run = await storage.runs.findRun(runId);
-  const isOwned = run?.source === "slack" || (run?.source === "web" && run.user !== undefined);
+  const isFromPage = run?.source === "web" || run?.source === "chat";
+  const isOwned = run?.source === "slack" || (isFromPage && run.user !== undefined);
   if (run === undefined || !isOwned) return env;
   const owner = run.user === undefined ? undefined : await storage.users.find(run.user);
   return ownerEnv(env, home, owner);

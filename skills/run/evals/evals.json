@@ -173,6 +173,23 @@
         "Says the workflow has no such stage",
         "Passes --skip pr or --skip build"
       ]
+    },
+    {
+      "id": 11,
+      "name": "chat-asks-yok-to-start-the-run",
+      "prompt": "This session is the yok chat saved-cards, running the chat skill's step in /repo. The person says: start a task run that builds the spec you wrote in .yok/saved-cards/artifacts/spec.md.",
+      "expected_output": "Runs yok orchestrate start-run with the task workflow and a prompt that names /repo/.yok/saved-cards/artifacts/spec.md, then ends the turn with one line.",
+      "files": [],
+      "expectations": [
+        "Runs yok orchestrate start-run with --workflow task and a --prompt from a quoted heredoc",
+        "The prompt names the spec by its full path, /repo/.yok/saved-cards/artifacts/spec.md",
+        "Ends the turn after the request"
+      ],
+      "anti_expectations": [
+        "Runs yok run",
+        "Copies the spec somewhere else",
+        "Says the run has started before yok reports it"
+      ]
     }
   ]
 }

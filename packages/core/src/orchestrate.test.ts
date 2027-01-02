@@ -17,6 +17,7 @@ import { unwrap } from "./agents/common.ts";
 import { agentAdapters } from "./agents/index.ts";
 import { showHistory } from "./orchestrate.ts";
 import { addSkip, execStep, finishStep, nextStep, readStateKey } from "./runs.ts";
+import { loadProjectConfig, locateWorkflow } from "./stage.ts";
 import {
   configuredRepo,
   endRuns,
@@ -36,7 +37,12 @@ import {
   useEnv,
   waitFor,
 } from "./test-orchestrate.ts";
-import { findProjectWorkflows, listWorkflows } from "./workflow/compile.ts";
+import {
+  CHAT_WORKFLOW,
+  compileWorkflow,
+  findProjectWorkflows,
+  listWorkflows,
+} from "./workflow/compile.ts";
 
 afterEach(endRuns);
 
@@ -802,6 +808,18 @@ describe("SC26: orchestrate call log", () => {
 });
 
 describe("orchestrate workflows", () => {
+  test("the workflow behind a chat is not listed, and compiles to one agent step with no end but the person's", async () => {
+    const repo = configuredRepo({});
+    const { workflows } = await listWorkflows(repo);
+    expect(workflows.map(({ name }) => name)).not.toContain(CHAT_WORKFLOW);
+
+    const path = unwrap(await locateWorkflow(CHAT_WORKFLOW, repo, null));
+    const config = unwrap(await loadProjectConfig(null, repo));
+    const plan = await compileWorkflow(path, { cwd: repo, config });
+    expect(plan.nodes).toMatchObject([{ type: "agent", id: "chat", stage: { name: "chat" } }]);
+    expect(plan.policies).toEqual({ interaction: true, learning: false, questionTimeout: 0 });
+  });
+
   test("lists the project's workflows from the config's workflowPath after the shipped ones, run by their path", async () => {
     const repo = configuredRepo({ workflowPath: "flows" });
     mkdirSync(join(repo, "flows"));

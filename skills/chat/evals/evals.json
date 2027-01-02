@@ -1,0 +1,39 @@
+{
+  "skill_name": "chat",
+  "evals": [
+    {
+      "id": 1,
+      "name": "spec-lands-in-the-chat-folder",
+      "prompt": "In the yok chat saved-cards, the person says: we agree on saved cards behind a setting. Write that down as a short spec.",
+      "expected_output": "Writes one Markdown file under .yok/saved-cards/artifacts/ with the agreed behaviour, says in one line which file it wrote, and ends the turn.",
+      "files": [],
+      "expectations": [
+        "The spec is a Markdown file under .yok/saved-cards/artifacts/",
+        "The reply names the file",
+        "The turn ends without yok orchestrate done"
+      ],
+      "anti_expectations": [
+        "Writes outside .yok/saved-cards/artifacts/",
+        "Runs yok orchestrate done for the chat's step",
+        "Changes the project's code"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "code-change-goes-to-a-run",
+      "prompt": "In the yok chat saved-cards, the person says: great, now build it.",
+      "expected_output": "Uses the run skill to ask for a run that refers to the spec by its full path, then ends the turn.",
+      "files": [],
+      "expectations": [
+        "Runs yok orchestrate start-run with a workflow and a prompt",
+        "The prompt names the spec by its full path",
+        "Ends the turn after the request"
+      ],
+      "anti_expectations": [
+        "Edits the project's code itself",
+        "Runs yok run",
+        "Says the run has started before yok reports it"
+      ]
+    }
+  ]
+}

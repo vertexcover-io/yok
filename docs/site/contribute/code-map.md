@@ -141,16 +141,18 @@ The release binary and the dev build never share a home, so they never share a s
 | change how the agent is launched or hooked | `packages/core/src/agents/claude.ts`, `claude-hooks.ts` |
 | change what a hook decides | `packages/core/src/hooks/*.ts` |
 | change what the doctor checks | `packages/core/src/doctor.ts` |
-| change a web page | `packages/server/src/`: `home.html`, `runs.html` and `automations.html` are pages, and `viewer.html` is a run's page. `integrations.ts` and `identity.ts` draw Integrations and Settings. `viewer.ts` serves the HTML files. |
+| change a web page | `packages/server/src/`: `home.html`, `runs.html`, `automations.html` and `chats.html` are pages, and `viewer.html` is a run's page. `parts.css` holds the styles `chats.html` and `viewer.html` share. `integrations.ts` and `identity.ts` draw Integrations and Settings. `viewer.ts` serves the HTML files. |
 | change the colours and fonts of every page | `packages/core/src/tokens.css`, read by the web pages and plan.html; then paste it into `skills/qa/references/proof-report-template.html`, whose copy a test compares |
 | change what every web page shares | `packages/server/src/page-frame.ts` (the menu), `theme.css` (type and parts), `packages/core/src/theme-script.ts` (light or dark, in the head of every page and of plan.html), `page-shared.ts` (wording, marks and requests), `live.ts` (the live connection, built by `scripts/build-bundles.ts` into `/assets/live.js`) |
 | change what a run's **Overview** says | `packages/server/src/overview.ts` |
+| change Chats | `packages/server/src/chats.html` is the page, and `chats.ts` its routes, its limits and the answers to the agent's requests for a run. `workflows/chat.yaml` and `skills/chat` are what its agent follows. `chat.ts` is something else: questions on a finished run |
+| change how a file or the terminal shows, on a run's page or in a chat | `packages/server/src/doc-view.ts` and `terminal-view.ts`, both built by `scripts/build-bundles.ts` into `/assets/` |
 | change the form that answers the agent's question | `packages/server/src/question-form.ts` (built by `scripts/build-bundles.ts` into `/assets/question-form.js`), its styles in `viewer.html` |
 | change what **Activity** says of a step | `packages/server/src/activity.ts` |
 | change the **Now** line over **Activity** | `packages/server/src/now-line.ts`, which reads the agent's log and stores nothing |
 | change the Code tab | `packages/server/src/pr-page.ts` and `pr-threads.ts` (built by `scripts/build-bundles.ts` into `/assets/pr-page.js`; `highlight-worker.ts` colours its code in a worker), its styles in `viewer.html`; `conflict-fix.ts` is the run **Resolve conflicts** starts |
 | test a web page in a browser | `packages/server/src/journeys.e2e.test.ts`, on the pages in `test-pages.ts` and the server in `test-app.ts` |
-| change how a comment card or the agent panel looks, on any tab | `packages/server/src/comment-card.ts` (built by `scripts/build-bundles.ts` into `/assets/comment-card.js`), its styles in `viewer.html` |
+| change how a comment card or the agent panel looks, on any tab | `packages/server/src/comment-card.ts` (built by `scripts/build-bundles.ts` into `/assets/comment-card.js`), its styles in `viewer.html` and `parts.css` |
 | change how mermaid diagrams are drawn on the run page | `packages/server/src/diagrams.ts` (built by `scripts/build-bundles.ts` into `/assets/diagrams.js`) |
 | change how markdown renders, in the viewer and in plan.html | `packages/core/src/markdown.ts`, `doc.css`, `plan-page.ts`, `plan-page.html` |
 

@@ -1,0 +1,643 @@
+/* What the run page and the Chats page share: the live terminal, a file of a run with the comments on it, and the box a comment is written in; and what Chats shares with Home and Runs, the start box and the search box. */
+
+/* the marks' colours and a shadow */
+:root {
+  --mark: color-mix(in srgb, var(--accent-fill) 14%, transparent);
+  --mark-line: var(--accent);
+  --rep: var(--accent);
+  --shadow: 0 8px 28px light-dark(rgba(16, 32, 26, 0.14), rgba(0, 0, 0, 0.5));
+}
+
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+.button[aria-busy="true"]::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+.button[aria-busy="true"] > svg {
+  display: none;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.hint {
+  font-size: 14px;
+  color: var(--muted);
+}
+.empty {
+  margin: 0;
+  padding: 14px 16px;
+  color: var(--muted);
+}
+.send-error {
+  margin: 0;
+  font-size: 14px;
+  color: var(--del);
+}
+.send-error:empty {
+  display: none;
+}
+
+/* terminal: a run's tmux session, attached over /api/runs/RUN_ID/terminal */
+.term-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.term-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-family: var(--ui);
+  font-size: 16px;
+  font-weight: 500;
+}
+.term-head h2 .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+}
+.term-head > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.term-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--muted);
+}
+/* content-box: the fit addon sizes the terminal from this box's height and width, so they must exclude the padding. */
+.term-host {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px 16px;
+  box-sizing: content-box;
+  background: light-dark(#ffffff, #1b1b1b);
+  color: light-dark(#131313, #ffffff);
+}
+
+/* something on its way */
+.dots {
+  display: inline-flex;
+  gap: 4px;
+}
+.dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: dot 1.2s ease-in-out infinite;
+}
+.dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* a list of files */
+.file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.file-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 13px;
+  text-align: left;
+}
+.file-btn:hover {
+  color: var(--fg);
+}
+.file-btn[aria-current="true"] {
+  border-left-color: var(--fg);
+  background: var(--panel);
+  color: var(--fg);
+}
+.file-btn .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* its lines cut themselves short; cut here, a raised tag would lose its top */
+#fileList .name {
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+}
+.file-btn :is(b, code) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-btn b {
+  color: var(--fg);
+  font-family: var(--ui);
+  font-size: 16px;
+  font-weight: 500;
+}
+.file-btn code {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+/* the name gives way, never the tag after it */
+.file-btn .title {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.file-btn sup {
+  flex: none;
+  margin-left: 5px;
+  color: var(--info);
+  font-family: var(--ui);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  position: relative;
+  top: -6px;
+  vertical-align: baseline;
+}
+.file-btn .from {
+  white-space: normal;
+  font-family: var(--ui);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.file-btn .from code {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+
+/* the open file */
+/* shown once a file takes a moment to come */
+.opening {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 28px 24px;
+  color: var(--muted);
+}
+.opening::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+/* a page stays in sight: its words come before its last picture or script has loaded */
+.is-opening :is(img, video) {
+  height: 0 !important;
+  visibility: hidden;
+}
+.doc-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.doc-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-width: 0;
+}
+.doc-path {
+  font-family: var(--mono);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.doc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.doc {
+  max-width: none;
+  padding: 24px 28px 30px;
+}
+.doc :is(h1, h2, h3, h4) {
+  margin-top: 24px;
+}
+.doc h1 {
+  font-size: 30px;
+}
+.doc :is(ul, ol) {
+  padding-left: 22px;
+}
+.doc.flash > [data-lines].changed,
+.doc .gone-to {
+  animation: changed 2.2s ease-out;
+}
+@keyframes changed {
+  0% {
+    background: var(--accent-soft);
+  }
+  100% {
+    background: transparent;
+  }
+}
+.code-view {
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+  counter-reset: ln;
+  padding: 14px 0;
+}
+.code-view span {
+  display: block;
+  white-space: pre;
+  padding-right: 16px;
+}
+.code-view span::before {
+  counter-increment: ln;
+  content: counter(ln);
+  display: inline-block;
+  width: 3.2em;
+  margin-right: 14px;
+  text-align: right;
+  color: var(--faint);
+}
+.img-view {
+  padding: 24px 28px 30px;
+}
+.img-view :is(img, video) {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+.html-frame {
+  margin: 24px 28px 30px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.html-frame iframe {
+  width: 100%;
+  height: 70vh;
+  border: 0;
+}
+.html-chrome {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* comments on a document: the marked words, the menu over a selection and the box to write in */
+.doc-pane.can-comment #docRoot {
+  cursor: text;
+}
+.doc-pane.can-comment .doc [data-lines]:hover:not(:has([data-lines]:hover)) {
+  background: color-mix(in srgb, var(--mark) 60%, transparent);
+}
+mark.hl {
+  color: inherit;
+  background: var(--mark);
+  border-bottom: 1px solid var(--mark-line);
+  cursor: pointer;
+  padding: 1px 0;
+}
+mark.hl.k-delete {
+  background: var(--del-soft);
+  border-bottom-color: var(--del);
+  text-decoration: line-through;
+  text-decoration-color: var(--del);
+}
+mark.hl.is-done {
+  background: transparent;
+}
+/* the number of the comment's card, drawn by CSS so that it is no part of the file's text */
+.hl-number {
+  cursor: pointer;
+}
+.hl-number::after {
+  content: attr(data-number);
+  padding: 0 3px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 0;
+  vertical-align: super;
+}
+[data-hl-picture] {
+  outline: 2px solid var(--mark-line);
+  outline-offset: 3px;
+  cursor: pointer;
+}
+:is(mark.hl, [data-hl-picture]).pulse {
+  animation: pulseMark 1.2s ease-out;
+}
+@keyframes pulseMark {
+  0%,
+  40% {
+    box-shadow: 0 0 0 4px var(--mark-line);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+/* beside the selected words or the block under the pointer, as the code's own + stands beside a line */
+.plus {
+  position: fixed;
+  z-index: 19;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--info);
+  color: var(--bg);
+  font-size: 17px;
+  line-height: 1;
+}
+.plus[hidden] {
+  display: none;
+}
+.composer {
+  position: fixed;
+  z-index: 21;
+  width: min(360px, calc(100vw - 32px));
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+.composer h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.composer textarea {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--bg);
+  line-height: 1.45;
+}
+.composer .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
+}
+/* the composer's To switch: its border and its one send button take the audience's colour */
+.composer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.composer-head h3 {
+  margin-right: auto;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+.seg label {
+  position: relative;
+}
+.seg input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.seg input:disabled {
+  cursor: not-allowed;
+}
+.seg-option {
+  display: block;
+  padding: 3px 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.seg input:disabled + .seg-option {
+  text-decoration: line-through;
+}
+.seg input:focus-visible + .seg-option {
+  outline: 2px solid var(--fg);
+  outline-offset: 1px;
+}
+.seg input:checked + .seg-option {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.seg input[value="agent"]:checked + .seg-option {
+  color: var(--rep);
+}
+.composer.to-agent {
+  border-color: var(--rep);
+}
+.composer.to-agent #sendNowBtn {
+  background: var(--rep);
+  border-color: var(--rep);
+  color: var(--bg);
+}
+.composer.to-team #sendNowBtn {
+  background: var(--fg);
+  border-color: var(--fg);
+  color: var(--bg);
+}
+#composerCancel {
+  margin-right: auto;
+}
+.composer .agent-off {
+  margin: 0;
+  font-size: 14px;
+  color: var(--warn);
+}
+.message-use:empty {
+  display: none;
+}
+.message-use {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.quote {
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--mark-line);
+  font-size: 14px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* the box a run or a chat is started from */
+.start {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px 24px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--panel);
+}
+.start > label {
+  font-family: var(--heading);
+  font-size: 24px;
+  line-height: 1.2;
+}
+.star {
+  position: absolute;
+  top: -14px;
+  right: -14px;
+  width: 28px;
+  height: 28px;
+  fill: var(--fg);
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 22px;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-width: 0;
+}
+.choice label {
+  color: var(--muted);
+}
+.choice select {
+  min-width: 0;
+}
+.ask {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+.ask input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--fg);
+}
+.start-error {
+  color: var(--del);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .ask {
+    min-height: 44px;
+  }
+}
+
+/* the box that searches a list */
+.search {
+  flex: 1 1 320px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.search input:focus-visible {
+  outline: none;
+}
+.search:focus-within {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+.search .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+}
+.search kbd {
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.search input:focus + kbd {
+  display: none;
+}

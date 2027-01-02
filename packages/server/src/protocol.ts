@@ -1,6 +1,7 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
+import { WorkflowAgentSchema } from "@yok/core";
 import {
   AbsolutePathSchema,
   JsonObjectSchema,
@@ -132,6 +133,22 @@ export const StartRunBodySchema = z.strictObject({
   skip: z.array(NonEmptyStringSchema).optional(),
 });
 export type StartRunBody = z.infer<typeof StartRunBodySchema>;
+
+export const StartChatBodySchema = z.strictObject({
+  project: SlugSchema,
+  prompt: z.string().trim().min(1),
+  agent: WorkflowAgentSchema,
+});
+export type StartChatBody = z.infer<typeof StartChatBodySchema>;
+
+// The run a chat's agent asked for, as the person left it in the Start run box.
+export const ConfirmRunBodySchema = z.strictObject({
+  project: SlugSchema,
+  workflow: NonEmptyStringSchema,
+  prompt: z.string().trim().min(1),
+  interaction: z.boolean(),
+});
+export type ConfirmRunBody = z.infer<typeof ConfirmRunBodySchema>;
 
 export const DoctorBodySchema = z.strictObject({
   project: SlugSchema,

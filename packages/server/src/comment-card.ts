@@ -3,6 +3,7 @@ import type { Comment, CommentDraft } from "@yok/sdk/internal";
 import type { PlacedComment } from "./comment-places.ts";
 import { drawDiagrams, isHttps } from "./diagrams.ts";
 import {
+  el,
   fetchSignedIn,
   firstName,
   formatDuration,
@@ -181,17 +182,6 @@ const noteWait = ({ id, awaited, messages }: CardThread): void => {
   opened.add(id);
 };
 
-export const el = <K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = "",
-  ...children: readonly (Node | string)[]
-): HTMLElementTagNameMap[K] => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children);
-  return node;
-};
-
 // A button whose post is out says what it is doing, with the spinner the .button[aria-busy] rule
 // draws, and takes no second press; a null label puts its own label back.
 export const markBusy = (button: HTMLButtonElement, label: string | null): void => {
@@ -263,7 +253,10 @@ export type ComposerParts = Readonly<{
   refusal: string | null;
   // what happens to a comment for the agent now, or null before the run is read
   use: string | null;
-  team: Readonly<{ placeholder: string; send: string }>;
+  // null where a comment goes to the agent alone
+  team: Readonly<{ placeholder: string; send: string }> | null;
+  // the words for the agent's side, when they are not the usual ones
+  agent?: Readonly<{ placeholder: string; send: string }>;
   post: (audience: Audience, text: string) => Promise<Posted>;
   // the comment is stored and the box is gone
   sent: (audience: Audience, id: string) => unknown;
@@ -290,7 +283,11 @@ const audienceOption = (value: Audience, label: string): HTMLInputElement => {
 };
 
 export const openComposer = (parts: ComposerParts): void => {
-  const { refusal } = parts;
+  const {
+    refusal,
+    team,
+    agent = { placeholder: "Ask or tell the agent…", send: "Send ⌘↵" },
+  } = parts;
   // words already typed go along to the new place
   const words = document.querySelector<HTMLTextAreaElement>(`#${COMPOSER_ID} textarea`)?.value;
   closeComposer();
@@ -324,7 +321,12 @@ export const openComposer = (parts: ComposerParts): void => {
   const form = el(
     "form",
     "composer",
-    el("div", "composer-head", title, el("span", "hint", "To"), audiences),
+    el(
+      "div",
+      "composer-head",
+      title,
+      ...(team === null ? [] : [el("span", "hint", "To"), audiences]),
+    ),
     ...(refusal === null ? [use] : [off]),
     ...(parts.quote === null ? [] : [quote]),
     text,
@@ -339,8 +341,9 @@ export const openComposer = (parts: ComposerParts): void => {
     form.classList.toggle("to-team", isForTeam);
     form.classList.toggle("to-agent", !isForTeam);
     use.hidden = isForTeam;
-    text.placeholder = isForTeam ? parts.team.placeholder : "Ask or tell the agent…";
-    send.textContent = isForTeam ? parts.team.send : "Send ⌘↵";
+    const side = (isForTeam ? team : null) ?? agent;
+    text.placeholder = side.placeholder;
+    send.textContent = side.send;
   };
   toAgent.disabled = refusal !== null;
   // the line in the box shows the reason's last clause; this has it whole

@@ -4,7 +4,7 @@ description: >
   Start a yok run from inside this session: pick the workflow, build its inputs from what the
   user said, and launch `yok run`. Use when the user says "start a yok run", "run this through
   yok", "kick off the task workflow", "yok this", or asks to hand a task, bug, regression or
-  skill request to yok. Not for driving a run that is already open.
+  skill request to yok, also from a yok chat. Not for driving a run that is already open.
 allowed-tools: [AskUserQuestion, Bash, Read]
 ---
 
@@ -74,7 +74,32 @@ has its `--skip`, and the prompt, when there is one, holds every constraint they
 
 ## 3. Launch
 
-From the repository root:
+**In a yok chat**, ask yok to start the run instead. You are in one when this session runs the
+`chat` skill's step; the person confirms the run on the Chats page, and only yok starts it.
+
+1. **Write the prompt for an agent that has not seen this chat.** Name each of the chat's files it
+   needs by its full path, such as `/repo/.yok/CHAT/artifacts/spec.md`: files are not copied into
+   the run.
+2. **Record the request:**
+
+   ```bash
+   yok orchestrate start-run --workflow WORKFLOW --name NAME --prompt - <<'PROMPT'
+   ...
+   PROMPT
+   ```
+
+   NAME is a short kebab-case name for the run. Add `--project PROJECT` when the run works in
+   another project than the chat's. When the command is refused, its message lists the names it
+   takes: pick the right one and run it again.
+3. **End the turn** with one line saying what you asked for, and skip step 4. The person can change
+   the request on the page. yok sends the result here as a message starting `yok:`. When the person
+   types a correction instead, run the command again, which replaces the request.
+
+The request carries the workflow, project, name and prompt. The person sets whether the run may
+ask questions on the page; when they gave any other flag from step 2, say that a chat cannot pass
+it, so they can start that run from a terminal.
+
+**In any other session**, launch it from the repository root:
 
 ```bash
 yok run WORKFLOW --no-attach --prompt "PROMPT" --input KEY=VALUE --skip PATH

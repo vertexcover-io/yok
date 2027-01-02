@@ -13,13 +13,10 @@
 /* The run page: its header and tabs, one pane per tab, and the agent panel beside every pane. */
 /* {{DOC_STYLES}} */
 /* {{THEME}} */
+/* {{PARTS}} */
 
-/* the marks' colours, a shadow and the heights */
+/* the heights */
 :root {
-  --mark: color-mix(in srgb, var(--accent-fill) 14%, transparent);
-  --mark-line: var(--accent);
-  --rep: var(--accent);
-  --shadow: 0 8px 28px light-dark(rgba(16, 32, 26, 0.14), rgba(0, 0, 0, 0.5));
   /* the line about the run, which stands over the tabs once its head has scrolled away, and both */
   --mini-h: 52px;
   --bar-h: 98px;
@@ -155,15 +152,7 @@ html { scroll-padding-top: var(--bar-h); }
 .relaunch-error { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--del); border-radius: 2px; }
 .relaunch-error pre { flex: 1; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 
-.button[aria-busy="true"] { cursor: progress; }
-.button[aria-busy="true"]::before { content: ""; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
-.button[aria-busy="true"] > svg { display: none; }
-@keyframes spin { to { transform: rotate(360deg); } }
-.hint { font-size: 14px; color: var(--muted); }
 .spacer { flex: 1; }
-.empty { margin: 0; padding: 14px 16px; color: var(--muted); }
-.send-error { margin: 0; font-size: 14px; color: var(--del); }
-.send-error:empty { display: none; }
 
 /* activity: a box for each step, whose log opens on a press, with the lines about the whole run between.
    One size of text, in grey only where it is a time or a duration. Green is a start or an end, red a
@@ -226,13 +215,6 @@ html { scroll-padding-top: var(--bar-h); }
 
 /* terminal: the run's tmux session, attached over /api/runs/RUN_ID/terminal */
 .terminal-pane { display: flex; flex-direction: column; height: max(420px, calc(100vh - 230px)); border: 1px solid var(--line); border-radius: 2px; }
-.term-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
-.term-head h2 { display: flex; align-items: center; gap: 9px; font-family: var(--ui); font-size: 16px; font-weight: 500; }
-.term-head h2 .icon { width: 17px; height: 17px; color: var(--muted); }
-.term-head > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 14px; color: var(--muted); }
-.term-state { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); }
-/* content-box: the fit addon sizes the terminal from this box's height and width, so they must exclude the padding. */
-.term-host { flex: 1; min-height: 0; padding: 14px 16px 16px; box-sizing: content-box; background: light-dark(#ffffff, #1b1b1b); color: light-dark(#131313, #ffffff); }
 
 /* artifacts: the files on the left, the open one on the right */
 /* where both cannot have their width, the list of files gives way first */
@@ -249,7 +231,6 @@ html { scroll-padding-top: var(--bar-h); }
 .files-hidden .files-head h2 { display: none; }
 .files { display: flex; flex-direction: column; max-height: var(--pane-h); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
 .files h2 { font-family: var(--ui); font-size: 16px; font-weight: 500; line-height: 1.45; }
-.file-list { list-style: none; margin: 0; padding: 0; }
 #fileList { flex: 0 1 auto; min-height: 0; overflow: auto; padding-bottom: 10px; }
 /* the open file's sections, under its row in the list */
 .outline { margin: 4px 14px 12px 16px; padding: 3px 0 3px 12px; border-left: 2px solid var(--accent); list-style: none; counter-reset: section; }
@@ -265,25 +246,6 @@ html { scroll-padding-top: var(--bar-h); }
 #docRoot :is(h1, h2, h3, h4, h5, h6) { text-wrap: wrap; }
 .stage, .folder, .side-label { padding: 9px 14px 2px; font-size: 14px; color: var(--muted); }
 .folder { font-family: var(--mono); font-size: 13px; }
-.file-btn { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--muted); font-family: var(--mono); font-size: 13px; text-align: left; }
-.file-btn:hover { color: var(--fg); }
-.file-btn[aria-current="true"] { border-left-color: var(--fg); background: var(--panel); color: var(--fg); }
-.file-btn .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* its lines cut themselves short; cut here, a raised tag would lose its top */
-#fileList .name { display: flex; flex-direction: column; overflow: visible; }
-.file-btn :is(b, code) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-btn b { color: var(--fg); font-family: var(--ui); font-size: 16px; font-weight: 500; }
-.file-btn code { font-family: var(--mono); font-size: 13px; }
-/* the name gives way, never the tag after it */
-.file-btn .title { display: flex; align-items: baseline; min-width: 0; }
-.file-btn sup { flex: none; margin-left: 5px; color: var(--info); font-family: var(--ui); font-size: 13px; font-weight: 500; line-height: 1; position: relative; top: -6px; vertical-align: baseline; }
-.file-btn .from { white-space: normal; font-family: var(--ui); font-size: 13px; line-height: 1.4; }
-.file-btn .from code { display: inline-block; max-width: 100%; vertical-align: bottom; }
-/* shown once a file takes a moment to come */
-.opening { display: flex; align-items: center; gap: 12px; margin: 0; padding: 28px 24px; color: var(--muted); }
-.opening::before { content: ""; flex: none; width: 16px; height: 16px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
-/* a page stays in sight: its words come before its last picture or script has loaded */
-.is-opening :is(img, video) { height: 0 !important; visibility: hidden; }
 /* how many comments on the file still wait for an answer */
 .open-mark { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-family: var(--ui); font-size: 13px; }
 .open-mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -309,67 +271,13 @@ html { scroll-padding-top: var(--bar-h); }
 .side-empty { padding: 10px 14px; color: var(--muted); }
 
 .doc-pane { min-width: 0; max-height: var(--pane-h); overflow: auto; border: 1px solid var(--line); border-radius: 2px; }
-.doc-head { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--bg); }
-.doc-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; }
 #docBadge { display: flex; }
 #docBadge .mark[data-state="starting"], #docBadge .mark[data-state="starting"] svg { color: var(--info); }
 .doc-stage { font-size: 14px; color: var(--muted); }
 .doc-stage:empty { display: none; }
-.doc-path { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
 .live { font-size: 14px; color: var(--muted); }
-.doc-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.doc { max-width: none; padding: 24px 28px 30px; }
-.doc :is(h1, h2, h3, h4) { margin-top: 24px; }
-.doc h1 { font-size: 30px; }
-.doc :is(ul, ol) { padding-left: 22px; }
-.doc.flash > [data-lines].changed, .doc .gone-to { animation: changed 2.2s ease-out; }
-@keyframes changed { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
-.code-view { margin: 0; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.6; counter-reset: ln; padding: 14px 0; }
-.code-view span { display: block; white-space: pre; padding-right: 16px; }
-.code-view span::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 3.2em; margin-right: 14px; text-align: right; color: var(--faint); }
-.img-view { padding: 24px 28px 30px; }
-.img-view :is(img, video) { max-width: 100%; border: 1px solid var(--line); border-radius: 2px; }
 .empty-state { max-width: 520px; padding: 24px 28px 30px; display: flex; flex-direction: column; gap: 14px; }
 .empty-state p { margin: 0; color: var(--muted); }
-.html-frame { margin: 24px 28px 30px; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
-.html-chrome { padding: 8px 12px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 13px; color: var(--muted); }
-
-/* comments on a document: the marked words, the menu over a selection and the box to write in */
-.doc-pane.can-comment #docRoot { cursor: text; }
-.doc-pane.can-comment .doc [data-lines]:hover:not(:has([data-lines]:hover)) { background: color-mix(in srgb, var(--mark) 60%, transparent); }
-mark.hl { color: inherit; background: var(--mark); border-bottom: 1px solid var(--mark-line); cursor: pointer; padding: 1px 0; }
-mark.hl.k-delete { background: var(--del-soft); border-bottom-color: var(--del); text-decoration: line-through; text-decoration-color: var(--del); }
-mark.hl.is-done { background: transparent; }
-/* the number of the comment's card, drawn by CSS so that it is no part of the file's text */
-.hl-number { cursor: pointer; }
-.hl-number::after { content: attr(data-number); padding: 0 3px; color: var(--accent); font-family: var(--mono); font-size: 12px; line-height: 0; vertical-align: super; }
-[data-hl-picture] { outline: 2px solid var(--mark-line); outline-offset: 3px; cursor: pointer; }
-:is(mark.hl, [data-hl-picture]).pulse { animation: pulseMark 1.2s ease-out; }
-@keyframes pulseMark { 0%, 40% { box-shadow: 0 0 0 4px var(--mark-line); } 100% { box-shadow: 0 0 0 0 transparent; } }
-/* beside the selected words or the block under the pointer, as the code's own + stands beside a line */
-.plus { position: fixed; z-index: 19; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: var(--info); color: var(--bg); font-size: 17px; line-height: 1; }
-.plus[hidden] { display: none; }
-.composer { position: fixed; z-index: 21; width: min(360px, calc(100vw - 32px)); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); box-shadow: var(--shadow); }
-.composer h3 { margin: 0; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
-.composer textarea { width: 100%; min-height: 84px; resize: vertical; padding: 9px 12px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); line-height: 1.45; }
-.composer .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
-/* the composer's To switch: its border and its one send button take the audience's colour */
-.composer-head { display: flex; align-items: center; gap: 8px; }
-.composer-head h3 { margin-right: auto; }
-.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 2px; }
-.seg label { position: relative; }
-.seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.seg input:disabled { cursor: not-allowed; }
-.seg-option { display: block; padding: 3px 10px; color: var(--muted); font-size: 14px; }
-.seg input:disabled + .seg-option { text-decoration: line-through; }
-.seg input:focus-visible + .seg-option { outline: 2px solid var(--fg); outline-offset: 1px; }
-.seg input:checked + .seg-option { background: var(--panel-2); color: var(--fg); }
-.seg input[value="agent"]:checked + .seg-option { color: var(--rep); }
-.composer.to-agent { border-color: var(--rep); }
-.composer.to-agent #sendNowBtn { background: var(--rep); border-color: var(--rep); color: var(--bg); }
-.composer.to-team #sendNowBtn { background: var(--fg); border-color: var(--fg); color: var(--bg); }
-#composerCancel { margin-right: auto; }
-.composer .agent-off { margin: 0; font-size: 14px; color: var(--warn); }
 
 /* the agent: its state, the comments with it and with the team, and the box to ask it */
 .threads { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--bar-h) + 20px); min-width: 0; max-height: max(360px, var(--pane-h)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; }
@@ -410,7 +318,6 @@ mark.hl.is-done { background: transparent; }
 .threads-body:empty { display: none; }
 .ask-box { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 16px; }
 .threads > :is(.ask-box, .saved-changes) { border-top: 1px solid var(--line); }
-.message-use { margin: 0; font-size: 14px; color: var(--muted); }
 /* the changes nobody has started yet, over the box they were asked for in; short, so the comments
    above keep their room */
 .saved-changes { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 9px 16px; border-left: 2px solid var(--accent); background: var(--panel); }
@@ -531,11 +438,6 @@ mark.hl.is-done { background: transparent; }
 /* the place of a reply on its way: three dots that take turns */
 .awaited-words { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); }
 .waited { font-variant-numeric: tabular-nums; }
-.dots { display: inline-flex; gap: 4px; }
-.dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: dot 1.2s ease-in-out infinite; }
-.dots i:nth-child(2) { animation-delay: .2s; }
-.dots i:nth-child(3) { animation-delay: .4s; }
-@keyframes dot { 0%, 60%, 100% { opacity: .25; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
 :is(.s-answered, .s-changed) { color: var(--ok); }
 .s-declined { color: var(--del); }
 .reply-box { display: flex; flex-direction: column; gap: 4px; margin: 4px -16px 0; padding: 12px 16px 0; border-top: 1px solid var(--line); }
@@ -547,7 +449,6 @@ mark.hl.is-done { background: transparent; }
 .reply-box textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); font-size: 15px; resize: vertical; }
 .reply-line :is(input, textarea) { flex: 1; min-width: 0; min-height: 32px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); }
 .snippet { margin: 0; padding: 8px 10px; overflow-x: auto; white-space: pre; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; font: 13px/1.5 var(--mono); }
-.quote { margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--mark-line); font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 /* what a comment is on, under who wrote it; its words or code take one line */
 .card-context { width: 100%; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 5px 10px; border: 0; border-left: 2px solid var(--accent); background: var(--panel); color: var(--fg); text-align: left; }
 button.card-context:hover .card-place { text-decoration: underline; text-underline-offset: 3px; }
@@ -1172,8 +1073,9 @@ button.folder:hover { color: var(--fg); }
 <button class="plus" type="button" id="plusBtn" hidden>+</button>
 
 <script type="module">
-import { findQuote, quoteContext } from "/assets/anchor.js";
-import { drawDiagrams, redrawDiagrams } from "/assets/diagrams.js";
+import {
+  anchorOf, canComment, captureSelection, clearFile, commentOnWords, docRoot, dropSelection, findFileLink, findMark, hidePlus, markComments, mountDoc, openInEditor, ownRange, showFile,
+} from "/assets/doc-view.js";
 import { followLive } from "/assets/live.js";
 import { drawQuestionForm } from "/assets/question-form.js";
 import {
@@ -1182,6 +1084,7 @@ import {
   formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, isUndecided, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, nextPullRead, notify, parseRunAddress, pullRequestEndQuestion, readBlockerError, readErrorMessage, readSaved, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   SAVED, STOPPABLE_STATUSES, save, setPullRequestEnd, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts, waitsForMerge,
 } from "/assets/shared.js";
+import { openTerminal as attachTerminal, reattachTerminal } from "/assets/terminal-view.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
 const $ = (selector) => document.querySelector(selector);
@@ -1210,7 +1113,6 @@ let filesJson = "";
 let current = null;
 // the section of the open file the address names
 let currentSection = "";
-let currentReply = null;
 let comments = [];
 // whether they were read at all
 let hasComments = false;
@@ -1232,7 +1134,6 @@ let drafts = [];
 let nextDraft = 1;
 let focusId = null;
 let sendError = "";
-let blockKeys = new Set();
 // the comments panel's open tab: "team" lists team comments, "agent" agent comments
 let threadsTab = "agent";
 // the Code tab's bundle once it has loaded; it gets the run's comments, its pull requests and
@@ -1256,8 +1157,6 @@ let isAtEnd = true;
 
 const base = (path) => path.split("/").pop();
 const rel = (path) => path.replace(/^artifacts\//, "");
-// Words can be picked in these two; a comment on any other file is on the whole of it.
-const canComment = (type) => type === "md" || type === "html";
 const currentFile = () => files.find((f) => f.path === current);
 // a comment on a pull request has its address for a file
 const isOnPullRequest = (c) => c.file.startsWith("https://");
@@ -1419,9 +1318,7 @@ function renderHead() {
   $("#docPath").textContent = file.path;
   replaceIfChanged($("#docBadge"), [statusMark(...describeFile(file))]);
   $("#docStage").textContent = file.stage === null ? "" : `From ${humanizeStep(file.stage)}`;
-  const ok = canComment(file.type);
   $("#globalBtn").hidden = false;
-  $("#docPane").classList.toggle("can-comment", ok);
   $("#approveBtn").hidden = askRefusal !== null || !file.awaitingApproval;
 }
 
@@ -1441,64 +1338,7 @@ function emptyState(starting) {
   return box;
 }
 
-/* ---------- document ---------- */
-
-function withLineLabels(article) {
-  for (const table of article.querySelectorAll(":scope > table")) {
-    const wrap = el("div", "table-wrap");
-    wrap.dataset.lines = table.dataset.lines;
-    table.replaceWith(wrap);
-    wrap.append(table);
-  }
-}
-
-const MARK_CSS = "mark.hl{color:inherit;background:rgba(245,166,35,.24);border-bottom:1px solid #935600;cursor:pointer;padding:1px 0}mark.hl.k-delete{background:#fbe2df;border-bottom-color:#b2362d;text-decoration:line-through}mark.hl.is-done{background:transparent;border-bottom-width:1px}.hl-number{cursor:pointer}.hl-number::after{content:attr(data-number);padding:0 3px;color:#935600;font:12px/0 monospace;vertical-align:super}[data-hl-picture]{outline:2px solid #935600;outline-offset:3px;cursor:pointer}:is(mark.hl,[data-hl-picture]).pulse{animation:pulseMark 1.2s ease-out}@keyframes pulseMark{0%,40%{box-shadow:0 0 0 4px #f5a623}100%{box-shadow:0 0 0 0 transparent}}";
-
-function iframeLoaded(iframe) {
-  const doc = iframe.contentDocument;
-  if (!doc) return;
-  const style = doc.createElement("style");
-  style.textContent = MARK_CSS;
-  doc.head.append(style);
-  // for a file that sets no colours; any sooner, the frame would be white on a dark page as it loads
-  iframe.style.background = "#fff";
-  toldRoot = doc.documentElement.dataset.theme ? null : doc.documentElement;
-  passTheme();
-  doc.addEventListener("selectionchange", scheduleSelection);
-  doc.addEventListener("click", onMarkClick);
-  // a key pressed inside the frame does not reach the page
-  doc.addEventListener("keydown", onKey);
-  doc.addEventListener("mousemove", showPlus);
-  doc.addEventListener("scroll", followScroll, true);
-  // the page's own script may draw a diagram after it has loaded, and its comments wait for it
-  new MutationObserver((records) => {
-    if (records.some(({ addedNodes }) => [...addedNodes].some((node) => node.nodeName === "svg"))) refresh();
-  }).observe(doc.body, { childList: true, subtree: true });
-  refresh();
-}
-
-// A page in the frame goes by the computer's setting on its own, so its root is told the person's
-// choice. One that loads with a mode already set is not: its author chose it, or its own script reads
-// the choice.
-let toldRoot = null;
-function passTheme() {
-  if (toldRoot === null) return;
-  const { theme } = document.documentElement.dataset;
-  if (theme) toldRoot.dataset.theme = theme;
-  else delete toldRoot.dataset.theme;
-}
-
-document.addEventListener("yok:theme", () => {
-  passTheme();
-  redrawDiagrams();
-});
-
-/* ---------- sections and code tools ---------- */
-
-// Every control added inside the article takes its label from CSS, so the page's text, which
-// comments are anchored to, stays exactly the rendered markdown.
-const FOLD_OVER = 40;
-const FOLD_KEEP = 30;
+/* ---------- sections ---------- */
 
 const slug = (text) => text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
 
@@ -1530,20 +1370,12 @@ function sectionLink(path, name) {
   return link;
 }
 
-// A link in a document's own words goes to a section of the file or to another file of the run. One
-// to another site or page is the browser's own; any other would open a run that does not exist.
+// A link in a document's own words goes to a section of the file or to another file of the run.
 function followDocLink(event) {
-  if (!event.target.closest("#docRoot")) return;
-  // a diagram's link stands in a shadow root, where the event's target is only the root's box
-  const link = event.composedPath()[0].closest("a[href]:not(.anchor)");
-  if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
-  const href = link.getAttribute("href");
-  if (/^([a-z][a-z0-9+.-]*:|\/)/i.test(href)) return;
+  const place = findFileLink(event);
+  if (!place) return;
   event.preventDefault();
-  const here = formatRunAddress({ view: "artifacts", file: current, section: "" });
-  const to = new URL(href, `http://run/${here.slice(1)}`);
-  const place = parseRunAddress(`#${to.pathname.slice(1)}${to.hash}`);
-  if (!files.some((f) => f.path === place.file)) return say(`${base(href.split("#")[0])} is not one of this run's files`);
+  if (!files.some((f) => f.path === place.file)) return say(`${base(place.file)} is not one of this run's files`);
   step(async () => {
     if (place.file !== current) await select(place.file);
     if (place.section !== "") goToSection(place.section);
@@ -1559,208 +1391,6 @@ function addSectionLinks(article, path) {
     heading.dataset.anchor = n === 1 ? name : `${name}-${n}`;
     heading.append(sectionLink(path, heading.dataset.anchor));
   }
-}
-
-function copyButton(pre) {
-  const btn = el("button", "copy-btn");
-  btn.type = "button";
-  btn.setAttribute("aria-label", "Copy code");
-  btn.addEventListener("click", async () => {
-    const text = pre.querySelector("code")?.textContent ?? "";
-    const copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
-    btn.dataset.state = copied ? "copied" : "failed";
-    setTimeout(() => btn.removeAttribute("data-state"), 1500);
-  });
-  return btn;
-}
-
-function foldButton(pre, lines) {
-  pre.classList.add("folded");
-  const btn = el("button", "fold-btn");
-  btn.type = "button";
-  btn.dataset.more = String(lines - FOLD_KEEP);
-  btn.setAttribute("aria-expanded", "false");
-  btn.setAttribute("aria-label", "Show all lines");
-  btn.addEventListener("click", () => {
-    const folded = pre.classList.toggle("folded");
-    btn.setAttribute("aria-expanded", String(!folded));
-    btn.setAttribute("aria-label", folded ? "Show all lines" : "Show fewer lines");
-  });
-  return btn;
-}
-
-async function openInEditor(path, line) {
-  const res = await fetchSignedIn(`/runs/${runId}/open`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(line ? { path, line } : { path }),
-  });
-  say(res.ok ? `Opened ${base(path)} in your editor` : await res.text());
-}
-
-function openButton(pre) {
-  const btn = el("button", "open-btn");
-  btn.type = "button";
-  btn.setAttribute("aria-label", `Open ${pre.dataset.file} in your editor`);
-  const line = Number(pre.querySelector(".hunk[data-from]")?.dataset.from) || null;
-  btn.addEventListener("click", () => openInEditor(pre.dataset.file, line));
-  return btn;
-}
-
-const EXPAND_STEP = 10;
-
-function hunkLimits(pre, hunk) {
-  const hunks = [...pre.querySelectorAll(".hunk[data-from]")];
-  const at = hunks.indexOf(hunk);
-  return {
-    floor: at > 0 ? Number(hunks[at - 1].dataset.to) + 1 : 1,
-    ceiling: at < hunks.length - 1 ? Number(hunks[at + 1].dataset.from) - 1 : Number(pre.dataset.total),
-  };
-}
-
-function updateExpanders(pre) {
-  for (const hunk of pre.querySelectorAll(".hunk[data-from]")) {
-    const { floor, ceiling } = hunkLimits(pre, hunk);
-    const above = Number(hunk.dataset.from) - floor;
-    const below = ceiling - Number(hunk.dataset.to);
-    const [up, down] = [...hunk.querySelectorAll(":scope > .expand-btn")];
-    up.hidden = above <= 0;
-    up.dataset.count = String(Math.min(EXPAND_STEP, above));
-    down.hidden = below <= 0;
-    down.dataset.count = String(Math.min(EXPAND_STEP, below));
-  }
-}
-
-async function expandHunk(pre, hunk, dir) {
-  const { floor, ceiling } = hunkLimits(pre, hunk);
-  const [from, to] = [Number(hunk.dataset.from), Number(hunk.dataset.to)];
-  const [first, last] = dir === "up"
-    ? [Math.max(floor, from - EXPAND_STEP), from - 1]
-    : [to + 1, Math.min(ceiling, to + EXPAND_STEP)];
-  if (first > last) return;
-  const res = await fetchSignedIn(`/runs/${runId}/source?path=${encodeURIComponent(pre.dataset.file)}&from=${first}&to=${last}`);
-  if (!res.ok) {
-    say(`Could not read ${pre.dataset.file}`);
-    return;
-  }
-  const rows = (await res.json()).lines.map((html) => `<span class="diff-line"> ${html}</span>`).join("\n");
-  const [up, down] = hunk.querySelectorAll(":scope > .expand-btn");
-  if (dir === "up") {
-    up.insertAdjacentHTML("afterend", `${rows}\n`);
-    hunk.dataset.from = String(first);
-  } else {
-    down.insertAdjacentHTML("beforebegin", `\n${rows}`);
-    hunk.dataset.to = String(last);
-  }
-  updateExpanders(pre);
-}
-
-function expandButton(pre, hunk, dir) {
-  const btn = el("button", "expand-btn");
-  btn.type = "button";
-  btn.dataset.dir = dir;
-  btn.setAttribute("aria-label", dir === "up" ? "Show more lines above" : "Show more lines below");
-  btn.addEventListener("click", () => expandHunk(pre, hunk, dir));
-  return btn;
-}
-
-function addCodeTools(article) {
-  for (const pre of article.querySelectorAll("pre[data-total]")) {
-    for (const hunk of pre.querySelectorAll(".hunk[data-from]")) {
-      hunk.prepend(expandButton(pre, hunk, "up"));
-      hunk.append(expandButton(pre, hunk, "down"));
-    }
-    updateExpanders(pre);
-  }
-  article.addEventListener("click", (event) => {
-    const chip = event.target.closest?.("code[data-path]");
-    if (!chip || String(getSelection()).length > 0) return;
-    openInEditor(chip.dataset.path, Number(chip.dataset.line) || null);
-  });
-  for (const pre of article.querySelectorAll("pre:not(.mermaid)")) {
-    if (pre.dataset.file) pre.append(openButton(pre));
-    pre.append(copyButton(pre));
-    const lines = (pre.querySelector("code")?.textContent ?? "").replace(/\n$/, "").split("\n").length;
-    if (lines > FOLD_OVER) pre.append(foldButton(pre, lines));
-  }
-}
-
-// A file that opens faster than this shows no loader, which would only flicker.
-const OPENING_MS = 150;
-const openingLine = (path) => {
-  const line = el("p", "opening", `Opening ${base(path)}…`);
-  line.setAttribute("role", "status");
-  return line;
-};
-
-// Holds the loader over MEDIA, a page, a picture or a video in HOLDER, until its READY event.
-function awaitOpening(holder, media, path, ready) {
-  const wait = setTimeout(() => {
-    holder.classList.add("is-opening");
-    media.before(openingLine(path));
-  }, OPENING_MS);
-  const settle = () => {
-    clearTimeout(wait);
-    holder.classList.remove("is-opening");
-    holder.querySelector(".opening")?.remove();
-  };
-  for (const event of [ready, "error"]) media.addEventListener(event, settle);
-}
-
-function docView(reply) {
-  if (reply.type === "md") {
-    const article = el("article", "doc");
-    article.id = "docRoot";
-    article.innerHTML = reply.html;
-    withLineLabels(article);
-    addSectionLinks(article, reply.path);
-    addCodeTools(article);
-    // drawing takes the source away, and it is what a comment on the diagram quotes
-    for (const pre of article.querySelectorAll("pre.mermaid")) pre.dataset.source = pre.textContent.trim();
-    return article;
-  }
-  if (reply.type === "html") {
-    const frame = el("div", "html-frame");
-    const chrome = el("div", "html-chrome");
-    chrome.append(reply.path);
-    // Same-origin and unsandboxed on purpose: the agent that writes artifacts already runs as this
-    // user with a shell and yok, and a sandbox breaks sibling module scripts, fetch() and comments
-    // on text a script writes after load.
-    const iframe = el("iframe");
-    iframe.id = "htmlFrame";
-    iframe.src = reply.raw;
-    iframe.title = reply.path;
-    iframe.style.cssText = "width:100%;height:70vh;border:0";
-    iframe.addEventListener("load", () => iframeLoaded(iframe));
-    frame.append(chrome, iframe);
-    awaitOpening(frame, iframe, reply.path, "load");
-    return frame;
-  }
-  if (reply.type === "image") {
-    const box = el("div", "img-view");
-    const img = el("img");
-    img.src = reply.raw;
-    img.alt = base(reply.path);
-    box.append(img);
-    awaitOpening(box, img, reply.path, "load");
-    return box;
-  }
-  if (reply.type === "video") {
-    const box = el("div", "img-view");
-    const video = el("video");
-    video.src = reply.raw;
-    video.controls = true;
-    video.preload = "metadata";
-    box.append(video);
-    awaitOpening(box, video, reply.path, "loadedmetadata");
-    return box;
-  }
-  if (reply.type === "text") {
-    const pre = el("pre", "code-view");
-    for (const line of reply.text.replace(/\n$/, "").split("\n")) pre.append(el("span", "", line || " "));
-    return pre;
-  }
-  return el("p", "empty", "No preview for this file type.");
 }
 
 /* ---------- outline ---------- */
@@ -1840,226 +1470,20 @@ $("#filesBtn").addEventListener("click", () => {
 });
 showFiles(readSaved(SAVED.files) !== "hidden");
 
-const docRoot = () => {
-  const article = $("#docRoot");
-  if (article) return article;
-  return $("#htmlFrame")?.contentDocument?.body ?? null;
-};
-
-const blockKey = (block) => `${block.dataset.lines}|${block.textContent}`;
-
-function flashChanged(root, before) {
-  if (before.size === 0) return;
-  root.classList.add("flash");
-  for (const block of root.querySelectorAll(":scope > [data-lines]")) {
-    if (!before.has(blockKey(block))) block.classList.add("changed");
-  }
-}
-
-async function showFile(path, { keepScroll }) {
-  const wait = keepScroll ? undefined : setTimeout(() => {
-    if (current !== path) return;
-    $("#docHost").replaceChildren(openingLine(path));
-    renderOutline(null);
-  }, OPENING_MS);
-  const read = async () => {
-    const res = await fetchSignedIn(`/runs/${runId}/file?path=${encodeURIComponent(path)}`);
-    return res.ok ? res.json() : "refused";
-  };
-  const reply = await read().catch(() => "lost");
-  clearTimeout(wait);
-  if (current !== path) return;
-  if (reply === "lost" && keepScroll) return;
-  if (typeof reply === "string") {
-    currentReply = null;
-    $("#docHost").replaceChildren(el("p", "empty", "This file could not be read."));
-    renderOutline(null);
-    return;
-  }
-  // drawn again, it would lose the words a person has selected
-  if (keepScroll && JSON.stringify(reply) === JSON.stringify(currentReply)) return;
-  currentReply = reply;
-  const pane = $("#docPane");
-  const top = pane.scrollTop;
-  const before = blockKeys;
-  const view = docView(currentReply);
-  $("#docHost").replaceChildren(view);
-  hidePlus();
-  blockKeys = new Set();
-  if (currentReply.type === "md") {
-    for (const block of view.querySelectorAll(":scope > [data-lines]")) blockKeys.add(blockKey(block));
-    if (keepScroll) flashChanged(view, before);
-    // after the blocks are compared: a drawing takes a diagram's text away
-    drawDiagrams(view, "agent");
-  }
-  pane.scrollTop = keepScroll ? top : 0;
-  renderOutline(view);
-  refresh();
-}
-
 async function select(path) {
   current = path;
   unfoldFile(path);
   currentSection = "";
   focusId = null;
-  currentReply = null;
-  blockKeys = new Set();
+  clearFile();
   syncAddress();
-  hidePlus();
   renderFiles();
   scrollListTo($("#fileList .file-btn[aria-current='true']"));
   renderHead();
   await showFile(path, { keepScroll: false });
 }
 
-/* ---------- highlights ---------- */
-
-// A diagram or an image takes a comment as a whole: marks inside one would break its drawing. So does
-// a diagram that could not be drawn, whose marks are placed before that is known.
-const DIAGRAM = ".mermaid, pre[data-source]";
-
-function pictureAt(node) {
-  const at = elementOf(node);
-  const svg = at.closest("svg");
-  return at.closest(DIAGRAM) ?? svg?.parentElement.closest("svg") ?? svg ?? at.closest("img");
-}
-
-const listPictures = (root) => [...root.querySelectorAll(`${DIAGRAM}, svg, img`)].filter((node) => pictureAt(node) === node);
-
-// What a comment on a picture quotes. It names the picture again after a redraw, whose ids differ.
-function pictureWords(picture) {
-  if (picture.dataset.source) return picture.dataset.source;
-  if (picture.tagName === "IMG") return picture.alt || base(picture.getAttribute("src") ?? "") || "Image";
-  const svg = picture.matches("svg") ? picture : picture.querySelector("svg");
-  if (!svg) return picture.textContent.trim() || "Diagram";
-  const labels = [...svg.querySelectorAll("text, foreignObject")].map((label) => label.textContent.trim().replace(/\s+/g, " "));
-  return labels.filter(Boolean).join(" · ") || svg.getAttribute("aria-label") || "Diagram";
-}
-
-const pictureLabel = (picture) => (picture.tagName === "IMG" ? `Image ${pictureWords(picture)}` : "Diagram");
-
-const picturePlace = (picture, root) =>
-  root.id === "docRoot" ? { lines: linesOf(picture) ?? undefined } : { selector: cssPath(picture, root) };
-
-// A comment on a picture has no words around it; one on text always has some.
-function findPicture(root, anchor) {
-  if (anchor.before !== "" || anchor.after !== "") return null;
-  const same = listPictures(root).filter((picture) => pictureWords(picture) === anchor.quote);
-  const isHere = (picture) => {
-    const { lines, selector } = picturePlace(picture, root);
-    return String(lines) === String(anchor.lines) && selector === anchor.selector;
-  };
-  return same.find(isHere) ?? same[0] ?? null;
-}
-
-// The words a comment anchors to: a picture's own are not among them.
-function textNodes(root) {
-  const { SHOW_ELEMENT, SHOW_TEXT, FILTER_ACCEPT, FILTER_REJECT, FILTER_SKIP } = NodeFilter;
-  const walker = root.ownerDocument.createTreeWalker(root, SHOW_ELEMENT | SHOW_TEXT, (node) => {
-    if (node.nodeType === Node.TEXT_NODE) return FILTER_ACCEPT;
-    return node.matches(`${DIAGRAM}, svg, style, script`) ? FILTER_REJECT : FILTER_SKIP;
-  });
-  const nodes = [];
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
-  return nodes;
-}
-
-const docText = (root) => textNodes(root).map((n) => n.data).join("");
-
-function clearMarks(root) {
-  for (const picture of root.querySelectorAll("[data-hl-picture]")) {
-    for (const name of ["hlPicture", "cid", "number"]) delete picture.dataset[name];
-  }
-  for (const number of root.querySelectorAll(".hl-number")) number.remove();
-  for (const mark of root.querySelectorAll("mark.hl")) {
-    const parent = mark.parentNode;
-    mark.replaceWith(...mark.childNodes);
-    parent.normalize();
-  }
-}
-
-function wrapRange(root, [start, end], comment) {
-  const doc = root.ownerDocument;
-  const hits = [];
-  let pos = 0;
-  for (const n of textNodes(root)) {
-    const stop = pos + n.data.length;
-    if (stop > start && pos < end) hits.push([n, Math.max(start, pos) - pos, Math.min(end, stop) - pos]);
-    pos = stop;
-    if (pos >= end) break;
-  }
-  for (const [node, a, b] of hits) {
-    let text = node;
-    if (a > 0) text = text.splitText(a);
-    if (b - a < text.data.length) text.splitText(b - a);
-    const mark = doc.createElement("mark");
-    mark.className = `hl k-${comment.kind}`;
-    if (comment.draft) mark.classList.add("is-draft");
-    if (comment.resolvedAt) mark.classList.add("is-done");
-    mark.dataset.cid = comment.id;
-    text.parentNode.insertBefore(mark, text);
-    mark.appendChild(text);
-    // words over several nodes get several marks; the number follows the last
-    if (node !== hits.at(-1)[0]) continue;
-    addNumber(mark, comment);
-  }
-}
-
-function addNumber(mark, comment) {
-  const number = mark.ownerDocument.createElement("span");
-  number.className = "hl-number";
-  for (const node of [mark, number]) node.dataset.number = comment.number;
-  number.dataset.cid = comment.id;
-  mark.after(number);
-}
-
-function markPicture(picture, comment) {
-  picture.dataset.hlPicture = "";
-  picture.dataset.cid = comment.id;
-  addNumber(picture, comment);
-}
-
-const byBeginning = (a, b) => {
-  const [first, second] = [a, b].map(({ thread }) => thread[0]?.at ?? "unsent");
-  return first < second ? -1 : Number(first > second);
-};
-
-function applyHighlights() {
-  const root = docRoot();
-  for (const c of forFile(current ?? "")) {
-    c.number = null;
-    c.picture = null;
-    c.pos = Number.POSITIVE_INFINITY;
-  }
-  if (!root || !currentReply) return;
-  clearMarks(root);
-  const full = docText(root);
-  for (const c of forFile(current)) {
-    if (!c.anchor) continue;
-    c.picture = findPicture(root, c.anchor);
-    if (c.picture) {
-      c.pos = textOffset(root, c.picture.parentNode, [...c.picture.parentNode.childNodes].indexOf(c.picture));
-      continue;
-    }
-    const range = findQuote(full, c.anchor);
-    if (range) c.pos = range[0];
-  }
-  const placed = forFile(current).filter((c) => c.pos !== Number.POSITIVE_INFINITY).sort((a, b) => a.pos - b.pos);
-  // numbered as their cards stand in the panel: the first one asked is 1, one not sent yet is last
-  for (const [at, c] of placed.toSorted(byBeginning).entries()) c.number = at + 1;
-  // from the end, so a mark never moves the words of one still to come
-  for (const c of placed.toReversed()) {
-    if (c.picture) markPicture(c.picture, c);
-    else wrapRange(root, [c.pos, c.pos + c.anchor.quote.length], c);
-  }
-}
-
-function onMarkClick(e) {
-  const mark = e.target.closest?.("mark[data-cid], [data-hl-picture], .hl-number");
-  if (!mark) return;
-  const sel = (mark.ownerDocument.defaultView ?? window).getSelection();
-  if (sel?.isCollapsed) focusComment(mark.dataset.cid, "card");
-}
+/* ---------- a comment's place ---------- */
 
 function pulse(mark) {
   mark.classList.remove("pulse");
@@ -2241,11 +1665,12 @@ const kindChip = (c) => KIND_CHIPS[c.kind] ?? null;
 // The words or the code a card is on, and their number in the open file.
 const quoteOf = (c) => {
   const code = isOnCode(c) && !c.outdated ? c.anchor.snippet?.split("\n")[0].trim() : null;
-  const words = c.picture ? pictureLabel(c.picture) : c.anchor?.quote;
+  const mark = findMark(c.id);
+  const words = mark?.picture ?? c.anchor?.quote;
   return {
     quote: code || (words ? short(words, 160) : null),
     isOnWords: Boolean(words),
-    number: isOnScreen(c) ? (c.number ?? null) : null,
+    number: isOnScreen(c) ? (mark?.number ?? null) : null,
   };
 };
 
@@ -2485,7 +1910,7 @@ function refresh() {
   // setAgentRefusal returns early when the reason is unchanged, so the PR tab is not redrawn here.
   prModule?.setAgentRefusal(askRefusal);
   applyTasks();
-  applyHighlights();
+  markComments();
   $("#approveBtn").textContent = `Approve ${base(current ?? "").replace(/\.\w+$/, "")}`;
   $("#approveBtn").title = drafts.length === 0
     ? "Tell the agent this page is approved"
@@ -2669,104 +2094,6 @@ new MutationObserver(() => {
   dropReadNotices();
 }).observe(document.body, { childList: true });
 
-/* ---------- selection and composer ---------- */
-
-// Characters of the document's text before the point (container, offset), cards left out.
-const textOffset = (root, container, offset) => {
-  const point = root.ownerDocument.createRange();
-  point.setStart(container, offset);
-  let count = 0;
-  for (const node of textNodes(root)) {
-    if (node === container) return count + offset;
-    if (point.comparePoint(node, 0) >= 0) return count;
-    count += node.data.length;
-  }
-  return count;
-};
-
-const elementOf = (node) => (node.nodeType === 1 ? node : node.parentElement);
-
-function headingFor(root, node) {
-  let h2 = null;
-  let h3 = null;
-  for (const h of root.querySelectorAll("h2, h3")) {
-    const pos = h.compareDocumentPosition(node);
-    if (!(pos & Node.DOCUMENT_POSITION_FOLLOWING) && !(pos & Node.DOCUMENT_POSITION_CONTAINED_BY)) continue;
-    if (h.tagName === "H2") { h2 = h; h3 = null; } else { h3 = h; }
-  }
-  return [h2, h3].filter(Boolean).map((h) => h.textContent.trim()).join(" > ");
-}
-
-function linesOf(node) {
-  const block = elementOf(node)?.closest("[data-lines]");
-  return block ? block.dataset.lines.split("-").map(Number) : null;
-}
-
-function mergedLines(a, b) {
-  const found = [linesOf(a), linesOf(b)].filter(Boolean);
-  if (found.length === 0) return null;
-  return [Math.min(...found.map((l) => l[0])), Math.max(...found.map((l) => l[1]))];
-}
-
-function cssPath(node, root) {
-  let cur = elementOf(node);
-  const parts = [];
-  while (cur && cur !== root) {
-    if (cur.tagName !== "MARK") {
-      const same = [...cur.parentElement.children].filter((c) => c.tagName === cur.tagName);
-      const nth = same.length > 1 ? `:nth-of-type(${same.indexOf(cur) + 1})` : "";
-      parts.unshift(cur.tagName.toLowerCase() + (cur.classList[0] ? `.${cur.classList[0]}` : "") + nth);
-    }
-    cur = cur.parentElement;
-  }
-  return parts.join(" > ");
-}
-
-function frameOffset() {
-  const frame = $("#htmlFrame");
-  if (!frame?.contentDocument?.body) return { x: 0, y: 0 };
-  const box = frame.getBoundingClientRect();
-  return { x: box.left, y: box.top };
-}
-
-// The words in RANGE with what finds them again, or null when it holds none.
-function anchorOf(root, range) {
-  const full = docText(root);
-  const from = textOffset(root, range.startContainer, range.startOffset);
-  const raw = full.slice(from, textOffset(root, range.endContainer, range.endOffset));
-  const quote = raw.trim();
-  if (!quote) return null;
-  const anchor = { quote, ...quoteContext(full, from + (raw.length - raw.trimStart().length), quote) };
-  if (root.id !== "docRoot") return { ...anchor, selector: cssPath(range.startContainer, root) };
-  const lines = mergedLines(range.startContainer, range.endContainer);
-  if (lines) anchor.lines = lines;
-  const heading = headingFor(root, range.startContainer);
-  if (heading) anchor.heading = heading;
-  return anchor;
-}
-
-function captureSelection() {
-  const file = currentFile();
-  if (!file || !canComment(file.type)) return null;
-  const root = docRoot();
-  if (!root) return null;
-  const sel = root.ownerDocument.getSelection();
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
-  const range = sel.getRangeAt(0);
-  if (!root.contains(range.commonAncestorContainer)) return null;
-  const anchor = anchorOf(root, range);
-  return anchor && { range, anchor };
-}
-
-// A block's own words: a list item's nested list has blocks of its own.
-function ownRange(block) {
-  const range = block.ownerDocument.createRange();
-  range.selectNodeContents(block);
-  const nested = block.querySelector(":scope > ul, :scope > ol");
-  if (nested) range.setEndBefore(nested);
-  return range;
-}
-
 /* ---------- checklists ---------- */
 
 // A checkbox item's comment quotes the item's own text: its first block, after the box.
@@ -2808,155 +2135,7 @@ $("#docHost").addEventListener("change", (e) => {
   refresh();
 });
 
-/* ---------- the + beside the selected words or a block ---------- */
-
-const BLOCKS = "h1, h2, h3, h4, h5, h6, p, li, tr, pre, blockquote, dt, dd";
-// smaller ones are icons, part of the text they stand in
-const PICTURE_MIN = 60;
-// the block under the pointer, or null
-let plusBlock = null;
-// the words the + stands beside until they are cleared, or null
-let selected = null;
-
-function hidePlus() {
-  plusBlock = null;
-  selected = null;
-  $("#plusBtn").hidden = true;
-}
-
-function blockAt(node) {
-  const picture = pictureAt(node);
-  const box = picture?.getBoundingClientRect();
-  if (box && box.width >= PICTURE_MIN && box.height >= PICTURE_MIN) return picture;
-  const block = elementOf(node).closest(BLOCKS);
-  return block?.textContent.trim() ? block : null;
-}
-
-// Where the page shows BOX, which a file's frame counts from its own corner.
-function boxOnPage(box) {
-  const off = frameOffset();
-  return { left: box.left + off.x, top: box.top + off.y, bottom: box.bottom + off.y };
-}
-
-// The part of the page the file shows through: under its header and the run's tabs, and on a phone
-// over the menu at the bottom.
-function fileWindow() {
-  const pane = $("#docPane").getBoundingClientRect();
-  const frame = $("#htmlFrame")?.getBoundingClientRect() ?? pane;
-  const end = isPhone() ? $(".side-links").getBoundingClientRect().top : innerHeight;
-  return {
-    top: Math.max(0, pane.top, frame.top, $("#docHead").getBoundingClientRect().bottom, $("#runBar").getBoundingClientRect().bottom),
-    bottom: Math.min(end, pane.bottom, frame.bottom),
-  };
-}
-
-// AT: the block whose column the + stands in. TOP: where the words or the block begin.
-function placePlus(at, top, label) {
-  const root = docRoot();
-  const button = $("#plusBtn");
-  const left = root.id === "docRoot" ? root.getBoundingClientRect().left + 3 : Math.max(frameOffset().x + 2, boxOnPage(at.getBoundingClientRect()).left - 28);
-  button.style.left = `${left}px`;
-  // what is tall and scrolled past its start keeps the button in sight
-  button.style.top = `${Math.max(top + 1, fileWindow().top + 4)}px`;
-  button.setAttribute("aria-label", label);
-  button.hidden = false;
-}
-
-// Beside the selected words, and out of sight while they are.
-function placeByWords() {
-  const { range } = selected;
-  const words = boxOnPage(range.getBoundingClientRect());
-  const { top, bottom } = fileWindow();
-  if (words.bottom <= top || words.top >= bottom) {
-    $("#plusBtn").hidden = true;
-    return;
-  }
-  placePlus(blockAt(range.startContainer) ?? elementOf(range.startContainer), words.top, "Comment on the selected words");
-}
-
-// set while a changed selection has not moved the + yet
-let selTimer = null;
-function followSelection() {
-  clearTimeout(selTimer);
-  selTimer = null;
-  const captured = captureSelection();
-  if (!captured) {
-    if (selected) hidePlus();
-    return;
-  }
-  plusBlock = null;
-  selected = captured;
-  placeByWords();
-}
-
-function scheduleSelection() {
-  clearTimeout(selTimer);
-  selTimer = setTimeout(followSelection, 220);
-}
-// An HTML file's frame keeps its words selected through a press outside it, which would bring back
-// a + that Escape put away. The frame tells of its own selection.
-document.addEventListener("selectionchange", () => {
-  if (!$("#htmlFrame")) scheduleSelection();
-});
-
-const followScroll = () => (selected ? placeByWords() : hidePlus());
-const leaveBlock = () => { if (!selected) hidePlus(); };
-
-// With the pointer over no block, such as on its way to the button, the button stays where it is.
-function showPlus(e) {
-  // while words are being selected it stays, and once they are it stands beside them
-  if (selected || e.buttons !== 0) return;
-  const file = currentFile();
-  const root = docRoot();
-  if (!file || !canComment(file.type) || !root?.contains(e.target) || cards?.isComposerOpen()) return;
-  const block = blockAt(e.target);
-  if (!block || !root.contains(block) || block === plusBlock) return;
-  const last = plusBlock?.getBoundingClientRect();
-  // left of a nested item lies the item around it
-  if (last && block.contains(plusBlock) && e.clientY >= last.top && e.clientY <= last.bottom) return;
-  plusBlock = block;
-  placePlus(block, boxOnPage(block.getBoundingClientRect()).top, pictureAt(block) === block ? "Comment on this picture" : "Comment on this block");
-}
-
-$("#docHost").addEventListener("mousemove", showPlus);
-$("#docPane").addEventListener("scroll", followScroll);
-addEventListener("scroll", followScroll);
-// the words move as the file is drawn anew, a panel opens or another tab shows
-const fileSizes = new ResizeObserver(() => { if (selected) placeByWords(); });
-for (const selector of ["#docPane", "#docHost"]) fileSizes.observe($(selector));
-$("#docPane").addEventListener("mouseleave", (e) => {
-  if (e.relatedTarget !== $("#plusBtn")) leaveBlock();
-});
-$("#plusBtn").addEventListener("mouseleave", (e) => {
-  if (!$("#docPane").contains(e.relatedTarget)) leaveBlock();
-});
-// or the press would clear the selected words
-$("#plusBtn").addEventListener("mousedown", (e) => e.preventDefault());
-$("#plusBtn").addEventListener("click", (e) => {
-  if (selTimer !== null) followSelection();
-  if (selected) return commentOnWords(selected);
-  const block = plusBlock;
-  const root = docRoot();
-  if (!root?.contains(block)) return hidePlus();
-  const rect = e.currentTarget.getBoundingClientRect();
-  if (pictureAt(block) !== block) return commentOnFile(anchorOf(root, ownRange(block)), rect);
-  const { lines, selector } = picturePlace(block, root);
-  const heading = root.id === "docRoot" ? headingFor(root, block) : "";
-  const anchor = {
-    quote: pictureWords(block),
-    before: "",
-    after: "",
-    ...(lines ? { lines } : {}),
-    ...(selector ? { selector } : {}),
-    ...(heading ? { heading } : {}),
-  };
-  // under the picture, so that it stays in sight while the person writes about it
-  const { bottom } = boxOnPage(block.getBoundingClientRect());
-  commentOnFile(anchor, { left: rect.left, bottom }, pictureLabel(block));
-});
-
-// The box opens under the words, so that they stay in sight.
-const commentOnWords = ({ anchor, range }) => commentOnFile(anchor, boxOnPage(range.getBoundingClientRect()));
+/* ---------- the box for a new comment ---------- */
 
 // ANCHOR: the words commented on, or null for the whole file. SHOWN: what the box calls them, when
 // they are not words a person reads, as a diagram's source is.
@@ -2964,10 +2143,7 @@ async function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote,
   const file = current;
   if (!cards) await cardsLoad;
   if (!cards) return say("The comments could not load. Reload the page to retry.");
-  hidePlus();
-  // the box quotes the words; left selected in an HTML file's frame, they would bring the + back
-  window.getSelection()?.removeAllRanges();
-  $("#htmlFrame")?.contentDocument?.getSelection()?.removeAllRanges();
+  dropSelection();
   cards.openComposer({
     title: anchor ? "Comment" : `Comment on ${base(file)}`,
     quote: shown,
@@ -3005,7 +2181,6 @@ function onKey(e) {
   }
   onCommentKey(e);
 }
-document.addEventListener("keydown", onKey);
 
 // Whether words of the file are selected, a comment card's among them or not.
 function hasSelectedWords() {
@@ -3046,8 +2221,21 @@ $("#approveBtn").addEventListener("click", async () => {
   renderThreads();
 });
 
-$("#docHost").addEventListener("click", onMarkClick);
 $("#docHost").addEventListener("click", followDocLink);
+mountDoc({
+  runId: () => runId,
+  path: () => current,
+  comments: () => forFile(current ?? ""),
+  comment: commentOnFile,
+  isCommenting: () => cards?.isComposerOpen() ?? false,
+  openComment: (id) => focusComment(id, "card"),
+  drawn: (view) => {
+    if (view?.id === "docRoot") addSectionLinks(view, current);
+    renderOutline(view);
+  },
+  changed: refresh,
+  onKey,
+});
 
 /* ---------- ask the agent ---------- */
 
@@ -3356,63 +2544,7 @@ $("#deleteBtn").addEventListener("click", deleteThisRun);
 
 /* ---------- terminal ---------- */
 
-const XTERM = "https://cdn.jsdelivr.net/npm/@xterm";
-// Each file is pinned by its hash: this page opens a shell, so a changed CDN file must not run.
-const XTERM_CSS = ["xterm@6.0.0/css/xterm.css", "sha384-n2n7twoohnW+d3myBKaUgl7DSiwidw6MkQy9oesGzkPpMjejKRR3XlnD+5yCdtBD"];
-// Loaded all at once: an addon reads xterm.js only when it is loaded into a terminal.
-const XTERM_SCRIPTS = [
-  ["xterm@6.0.0/lib/xterm.js", "sha384-f/1U6Z9wM4D71a5eRXEZnyOTMOvjqxr2XLwh+Go1OvIl3L3tOcvUrzudnhbECwl4"],
-  ["addon-fit@0.11.0/lib/addon-fit.js", "sha384-txoiwu4RR2GD3qySbaj+BbzibkLbSJRcfqGYMu6z1EqHil4A2dyBiBW5dlacG6OR"],
-  ["addon-web-links@0.12.0/lib/addon-web-links.js", "sha384-0IIwkXq0LAkIxEVKxlOxWbje2g/VT+5CzVTZiEukyiZ02pOl/O+M0fkpEKAYqto9"],
-  ["addon-clipboard@0.2.0/lib/addon-clipboard.js", "sha384-w58/aoMoWyj3vL47sXkN/bnchsdCAHHUQslw59i9Ei276OIuUCZgAO5y07Db60Bg"],
-  ["addon-unicode11@0.9.0/lib/addon-unicode11.js", "sha384-s7G1tpQVHxwemnFdH7ZEOPEAMxRSbFGsvrhaHpxYuMssFdike2DQuIBzg43+p5/3"],
-  ["addon-webgl@0.19.0/lib/addon-webgl.js", "sha384-8/2DNT7OeuMQVc7wBPoMHAQ+NmEoYSx27k7IdbsItiomGC5D9+LTrbo8jtY6YZv8"],
-];
-// Close codes from the server (terminal.ts): Ctrl-\ detached, or the run has no session.
-const DETACHED = 4000;
-const REFUSED = 4001;
-// Under Cloudflare's 100 s idle limit, so a quiet socket is not closed on the way.
-const PING_MS = 30000;
-
 let agentLive = false;
-let term = null;
-let fitAddon = null;
-let socket = null;
-let detached = false;
-// whether tmux asked, on this attach, to be told when the terminal turns light or dark
-let tmuxWantsMode = false;
-let retryMs = 1000;
-let retryTimer = null;
-let xtermLoading = null;
-
-const loadScript = ([file, integrity]) => new Promise((resolve, reject) => {
-  const src = `${XTERM}/${file}`;
-  const script = document.createElement("script");
-  script.src = src;
-  script.integrity = integrity;
-  script.crossOrigin = "anonymous";
-  script.onload = resolve;
-  script.onerror = () => reject(new Error(`could not load ${src}`));
-  document.head.append(script);
-});
-
-const loadStylesheet = ([file, integrity]) => new Promise((resolve, reject) => {
-  const href = `${XTERM}/${file}`;
-  const css = document.createElement("link");
-  css.rel = "stylesheet";
-  css.href = href;
-  css.integrity = integrity;
-  css.crossOrigin = "anonymous";
-  css.onload = resolve;
-  css.onerror = () => reject(new Error(`could not load ${href}`));
-  document.head.append(css);
-});
-
-function loadXterm() {
-  xtermLoading ??= Promise.all([loadStylesheet(XTERM_CSS), ...XTERM_SCRIPTS.map(loadScript)]);
-  return xtermLoading;
-}
-
 const openInTab = (uri) => window.open(uri, "_blank", "noopener");
 
 // A link in rendered markdown opens in a new tab, so the viewer and its unsent drafts stay.
@@ -3425,177 +2557,15 @@ for (const pane of [$("#threadsPanel"), $("#sesPanel")]) {
   });
 }
 
-// An OSC 8 link's text can differ from where it goes, so show the address before opening it.
-const confirmAndOpen = (uri) => {
-  if (confirm(`Open this link?\n\n${uri}`)) openInTab(uri);
-};
-
 function showTermState(text, reattach = false) {
   $("#termState").hidden = text === null;
   $("#termStateText").textContent = text ?? "";
   $("#reattachBtn").hidden = !reattach;
 }
 
-function sendTerm(message) {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
-}
-
-const TERMINAL_FACE = '"JetBrains Mono"';
-
-// The terminal's colours in the page's mode. Agents print text picked for a dark screen, white
-// included, so on a light one xterm darkens ordinary text that would not read. It corrects dim text
-// only in part, and drawn lines and blocks not at all.
-function readTerminalColours() {
-  const { backgroundColor: background, color: foreground } = getComputedStyle($("#termHost"));
-  const isDark = yokTheme.isDark();
-  return {
-    minimumContrastRatio: isDark ? 1 : 4.5,
-    theme: {
-      background,
-      foreground,
-      cursor: foreground,
-      cursorAccent: background,
-      ...(isDark
-        ? { brightBlack: "#b4b4b4", selectionBackground: "rgba(255, 255, 255, 0.3)" }
-        : {
-            brightBlack: "#55554f",
-            selectionBackground: "rgba(0, 0, 0, 0.2)",
-            // dark enough for a line on the white page, and light enough for black words on them
-            white: "#767676",
-            brightWhite: "#8a8a8a",
-          }),
-    },
-  };
-}
-
-document.addEventListener("yok:theme", () => {
-  if (term === null) return;
-  Object.assign(term.options, readTerminalColours());
-  // tmux read the colours when it attached. On this notice it reads them again and tells the agent. A
-  // tmux that never asked for it may type it into the agent's prompt.
-  if (tmuxWantsMode) sendTerm({ type: "input", data: `\x1b[?997;${yokTheme.isDark() ? 1 : 2}n` });
-});
-
-function noteModeRequests(t) {
-  for (const [final, wanted] of [["h", true], ["l", false]]) {
-    t.parser.registerCsiHandler({ prefix: "?", final }, (params) => {
-      if (params.includes(2031)) tmuxWantsMode = wanted;
-      // xterm.js still handles the sequence itself
-      return false;
-    });
-  }
-}
-
-function createTerminal() {
-  const t = new window.Terminal({
-    allowProposedApi: true,
-    scrollback: 0,
-    macOptionIsMeta: true,
-    fontFamily: `${TERMINAL_FACE}, Menlo, monospace`,
-    fontSize: 14,
-    lineHeight: 1.2,
-    cursorBlink: true,
-    cursorStyle: "bar",
-    cursorInactiveStyle: "bar",
-    cursorWidth: 3,
-    ...readTerminalColours(),
-    linkHandler: { activate: (_event, uri) => confirmAndOpen(uri) },
-  });
-  fitAddon = new window.FitAddon.FitAddon();
-  t.loadAddon(fitAddon);
-  t.loadAddon(new window.WebLinksAddon.WebLinksAddon((_event, uri) => openInTab(uri)));
-  // Write-only: the default provider answers an OSC 52 read with the clipboard, typed into the pane.
-  const clipboard = {
-    readText: async () => "",
-    writeText: async (selection, text) => {
-      // tmux sends an empty selection; it means the clipboard too.
-      if (selection === "c" || selection === "") await navigator.clipboard.writeText(text);
-    },
-  };
-  t.loadAddon(new window.ClipboardAddon.ClipboardAddon(undefined, clipboard));
-  t.loadAddon(new window.Unicode11Addon.Unicode11Addon());
-  t.unicode.activeVersion = "11";
-  t.open($("#termHost"));
-  try {
-    const webgl = new window.WebglAddon.WebglAddon();
-    webgl.onContextLoss(() => webgl.dispose());
-    t.loadAddon(webgl);
-  } catch {
-    // No WebGL here: xterm keeps its default DOM renderer.
-  }
-  noteModeRequests(t);
-  t.onData((data) => sendTerm({ type: "input", data }));
-  t.onResize(({ cols, rows }) => sendTerm({ type: "resize", cols, rows }));
-  new ResizeObserver(() => {
-    if (!$("#terminalPane").hidden) fitAddon.fit();
-  }).observe($("#termHost"));
-  setInterval(() => sendTerm({ type: "ping" }), PING_MS);
-  // The e2e test reads the screen through this: a WebGL canvas has no text in the DOM.
-  window.yokTerminal = t;
-  return t;
-}
-
-function attach() {
-  clearTimeout(retryTimer);
-  detached = false;
-  tmuxWantsMode = false;
-  const scheme = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${scheme}://${location.host}/api/runs/${runId}/terminal?cols=${term.cols}&rows=${term.rows}`);
-  ws.binaryType = "arraybuffer";
-  socket = ws;
-  showTermState("Attaching…");
-  ws.onopen = () => {
-    retryMs = 1000;
-    showTermState(null);
-    term.focus();
-  };
-  ws.onmessage = (e) => {
-    if (typeof e.data !== "string") {
-      term.write(new Uint8Array(e.data));
-      return;
-    }
-    const message = JSON.parse(e.data);
-    if (message.type === "refused") showTermState(message.message);
-  };
-  ws.onclose = (e) => {
-    if (socket !== ws) return;
-    socket = null;
-    if (e.code === REFUSED) return;
-    checkSignedIn();
-    if (e.code === DETACHED) {
-      detached = true;
-      showTermState("Detached from the run's session.", true);
-      return;
-    }
-    if (!agentLive) {
-      showTermState("The agent is not running.");
-      return;
-    }
-    showTermState(`Connection lost. Reconnecting in ${retryMs / 1000}s…`);
-    retryTimer = setTimeout(attach, retryMs);
-    retryMs = Math.min(retryMs * 2, 10000);
-  };
-}
-
-async function openTerminal() {
+function openTerminal() {
   showView("terminal");
-  if (term === null) {
-    showTermState("Loading the terminal…");
-    try {
-      await loadXterm();
-      // the terminal measures its cells once, so its face must be there first
-      await document.fonts.load(`14px ${TERMINAL_FACE}`).catch(() => null);
-    } catch {
-      xtermLoading = null;
-      showTermState("Could not load the terminal from cdn.jsdelivr.net. Open the tab again to retry.");
-      return;
-    }
-    // A second click during the load waits on the same load; only the first one builds the terminal.
-    term ??= createTerminal();
-    if ($("#terminalPane").hidden) return;
-  }
-  fitAddon.fit();
-  if (socket === null && !detached) attach();
+  return attachTerminal({ runId, host: $("#termHost"), isLive: () => agentLive, say: showTermState });
 }
 
 /* ---------- the run's header and steps ---------- */
@@ -5555,7 +4525,7 @@ const OPEN_TAB = {
   tabPr: () => openPullRequest(),
 };
 for (const [id, open] of Object.entries(OPEN_TAB)) $(`#${id}`).addEventListener("click", () => step(open));
-$("#reattachBtn").addEventListener("click", () => attach());
+$("#reattachBtn").addEventListener("click", reattachTerminal);
 
 /* ---------- the comments panel: open or closed, what came meanwhile, and its width ---------- */
 

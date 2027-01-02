@@ -1,0 +1,26 @@
+name: chat
+description: >-
+  A conversation with an agent that reads the project, writes specs and mockups, and asks for runs
+  to be started. The Chats page starts it; it has one step, which never finishes by itself.
+inputs:
+  prompt:
+    type: string
+    required: true
+  # The agent the person picked: claude, codex or pi. The server launches it; nothing here reads it.
+  agent:
+    type: string
+    default: claude
+# The person is in the terminal, so nothing is posted anywhere.
+notifier:
+  enabled: false
+# There is someone to answer, whatever the project's config says about its runs.
+policies:
+  interaction: true
+  learning: false
+  questionTimeout: 0
+nodes:
+  - id: chat
+    type: agent
+    stage: chat
+    input:
+      idea: "{{ inputs.prompt }}"

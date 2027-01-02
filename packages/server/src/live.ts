@@ -11,7 +11,8 @@ type LivePage = Readonly<{
 
 // Keeps a page live on PATH, one of the server's streams. The browser's WebSocket never connects
 // again by itself, as an EventSource does, so partysocket does it, after longer and longer waits.
-export const followLive = (path: string, { on, showConnection }: LivePage): void => {
+// Answers the function that ends it.
+export const followLive = (path: string, { on, showConnection }: LivePage): (() => void) => {
   const url = `${location.origin.replace(/^http/, "ws")}${path}`;
   const socket = new ReconnectingWebSocket(url, undefined, {
     minReconnectionDelay: 1000,
@@ -29,4 +30,5 @@ export const followLive = (path: string, { on, showConnection }: LivePage): void
     const me = await checkSignedIn();
     if (me?.status === 401) socket.close();
   });
+  return () => socket.close();
 };

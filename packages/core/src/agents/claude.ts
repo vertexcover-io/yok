@@ -127,7 +127,11 @@ const readScreen: IAgentProvider["readScreen"] = async (terminal) => {
   const box = readClaudeBox(screen.value);
   return {
     ok: true,
-    value: { text: screen.value, draft: box.kind === "ready" ? box.text.trim() : null },
+    value: {
+      text: screen.value,
+      draft: box.kind === "ready" ? box.text.trim() : null,
+      isWorking: readClaudeScreen(screen.value).kind === "busy",
+    },
   };
 };
 
