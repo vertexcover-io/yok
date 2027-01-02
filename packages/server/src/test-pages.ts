@@ -802,6 +802,8 @@ export const codeTab = {
     codeTab.code(path).getByRole("tab", { name }),
   // the room on each side of the + beside a line, to the line's number and to its code
   roomAroundPlus: async (file: Locator, line: number) => {
+    // the code is drawn again once its colours are there, which takes away the + under a still mouse
+    await codeTab.row(file, line).locator("span[style]").first().waitFor();
     await codeTab.row(file, line).hover();
     const [plus, number, code] = await Promise.all([
       file.locator("[data-utility-button]").boundingBox(),
