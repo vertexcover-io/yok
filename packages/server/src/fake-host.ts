@@ -16,8 +16,11 @@ import type {
   ITerminalHost,
   LaunchOptions,
   NodeRun,
+  PRCheck,
+  PRComment,
   PRDiscussion,
   PRSnapshot,
+  PRStatus,
   PullRequest,
   Result,
   RunRequest,
@@ -29,6 +32,7 @@ import { noopLogger, runDirOf } from "@yok/sdk";
 import { appendRunEvent, type PullRequestCommits } from "@yok/sdk/internal";
 import type { Hono } from "hono";
 import { websocket } from "hono/bun";
+import type { LoopSleep } from "./live-stream.ts";
 
 // A git host that knows only these pull requests, found by their link, and writes nothing. Its
 // discussion, for any pull request, is what readDiscussion returns when it is given, and watching
@@ -532,4 +536,150 @@ export const liveReader = async (
     closed,
     close,
   };
+};
+
+// Sleeps for the live streams' loops that WAKE ends before their time. Each loop's sleep keeps the
+// wakes it has answered, so one that comes while the loop looks ends its next sleep at once.
+export const wakingSleeps = (): Readonly<{ makeLoopSleep: () => LoopSleep; wake: () => void }> => {
+  let wakes = 0;
+  const sleeping = new Set<() => void>();
+  return {
+    makeLoopSleep: () => {
+      let answered = wakes;
+      return async (ms) => {
+        if (wakes === answered) {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          const timer = setTimeout(resolve, ms);
+          sleeping.add(resolve);
+          await promise;
+          clearTimeout(timer);
+          sleeping.delete(resolve);
+        }
+        answered = wakes;
+      };
+    },
+    wake: () => {
+      wakes += 1;
+      for (const end of sleeping) end();
+    },
+  };
+};
+
+// When what a test seeds began, unless it says otherwise.
+export const since = new Date(Date.now() - 12 * 60_000).toISOString();
+
+export const API_URL = "https://github.com/o/checkout-api/pull/418";
+
+export const WEB_URL = "https://github.com/o/checkout-web/pull/207";
+
+export const LONG_CODE = Array.from(
+  { length: 120 },
+  (_, i) => `export const line${i + 1} = ${i + 1};`,
+);
+
+// A GitHub that holds pull requests, and keeps what is posted to one and which are merged.
+export const fakeGitHub = () => {
+  const posted: (readonly [string, string])[] = [];
+  // the review threads on the code of checkout-api's pull request, and the words of each one yok starts
+  const threads: PRDiscussion["threads"] = [];
+  const started: string[] = [];
+  const merged: (readonly [string, string])[] = [];
+  const heads = new Map<string, string>();
+  // what GitHub says of merging each one, ready when not given, how often it was asked, and its
+  // answer to a merge it refuses
+  const standing = new Map<string, PRStatus["merge"]>();
+  const asked: string[] = [];
+  const refusals = new Map<string, () => string>();
+  // the ones with a merge queue, which a merge only joins
+  const queues = new Set<string>();
+  // the ones whose lint check failed
+  const failing = new Set<string>();
+  const checksOf = (url: string): readonly PRCheck[] => [
+    { name: "lint", state: failing.has(url) ? "failed" : "passed", url: null, tookMs: 22_000 },
+    { name: "tests", state: url === API_URL ? "passed" : "pending", url: null, tookMs: null },
+  ];
+  const discuss = (url: string): PRDiscussion => ({
+    threads: url === API_URL ? threads : [],
+    reviews: [],
+    comments: posted
+      .filter(([to]) => to === url)
+      .map(
+        ([, body], i): PRComment => ({
+          id: `IC_${i + 1}`,
+          author: "asha",
+          trusted: true,
+          byYok: false,
+          body,
+          url: `${url}#issuecomment-${i + 1}`,
+          createdAt: since,
+        }),
+      ),
+  });
+  const view = (url: string) => ({
+    repo: url === API_URL ? "o/checkout-api" : "o/checkout-web",
+    number: Number(url.split("/").at(-1)),
+    url,
+    state: merged.some(([done]) => done === url) ? ("merged" as const) : ("open" as const),
+    title: url === API_URL ? "Add the balance" : "Show the balance",
+    body: "",
+    branch: "cards",
+    base: "main",
+    head: heads.get(url) ?? "",
+    draft: false,
+    fromFork: false,
+    author: "asha",
+  });
+  const host: IPullRequests = {
+    ...fakePullRequests([]),
+    view: async (url) => ({ ok: true, value: view(url) }),
+    status: async (url) => {
+      asked.push(url);
+      const { state, draft } = view(url);
+      const merge = standing.get(url) ?? "ready";
+      return { ok: true, value: { state, draft, merge, checks: checksOf(url) } };
+    },
+    discussion: async (url) => ({ ok: true, value: discuss(url) }),
+    checks: async (url) => ({ ok: true, value: checksOf(url) }),
+    startThread: async (_url, { body }) => {
+      started.push(body);
+      return { ok: false, error: "no thread was to be started" };
+    },
+    post: async (url, body) => {
+      posted.push([url, body]);
+      const comment = discuss(url).comments.at(-1);
+      return comment === undefined ? { ok: false, error: "lost" } : { ok: true, value: comment };
+    },
+    merge: async (url, method, head) => {
+      const refuse = refusals.get(url);
+      if (refuse !== undefined) return { ok: false, error: refuse() };
+      if (head !== heads.get(url)) {
+        return { ok: false, error: "gh pr failed: GraphQL: Head branch was modified." };
+      }
+      if (!queues.has(url)) merged.push([url, method]);
+      return { ok: true, value: undefined };
+    },
+  };
+  return {
+    host,
+    posted,
+    threads,
+    started,
+    merged,
+    heads,
+    standing,
+    asked,
+    refusals,
+    queues,
+    failing,
+  };
+};
+
+const TWO_FILES = { "src/a.ts": "export const a = 1;\n", "src/b.ts": "export const b = 1;\n" };
+
+// NAME's worktree on branch cards, checked out from its own origin, whose main holds FILES.
+export const addWorktree = (name: string, files: Readonly<Record<string, string>> = TWO_FILES) => {
+  const { clone } = gitOrigin(name, files, { "unrelated.md": "x\n" });
+  const path = join(clone, ".worktrees", "cards");
+  git(clone, "worktree", "add", "-q", "-b", "cards", path, "origin/main");
+  return { path, git: { branch: "cards", baseBranch: "main", startSha: "main" } };
 };

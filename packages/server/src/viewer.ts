@@ -88,7 +88,7 @@ import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import QUESTION_FORM_JS from "./generated/question-form.js" with { type: "text" };
 import HOME_HTML from "./home.html" with { type: "text" };
-import { type LiveStream, streamLive } from "./live-stream.ts";
+import { type LiveStream, type LoopSleep, streamLive } from "./live-stream.ts";
 import { menuReasons } from "./menu.ts";
 import { readNowLine } from "./now-line.ts";
 import {
@@ -147,6 +147,9 @@ export type ViewerDeps = Readonly<{
   stopping: AbortSignal;
   // How long the live streams wait between looks at a run, in ms; POLL_MS when left out.
   pollMs?: number;
+  // Gives each stream's loop the sleep it waits with, so a test can end it sooner; Bun.sleep when
+  // left out.
+  makeLoopSleep?: () => LoopSleep;
   // How long a run's changes count as read while a page is open on it, in ms; CHANGES_EVERY_MS
   // (worktree-changes.ts) when left out.
   changesEveryMs?: number;
@@ -839,10 +842,12 @@ const streamRun = async (
     seq: -1,
     byLoop: undefined,
   };
+  const { pollMs = POLL_MS } = deps;
+  const sleep = deps.makeLoopSleep?.() ?? Bun.sleep;
   while (!stream.isClosed() && !deps.stopping.aborted) {
     const page = await findViewedRun(deps.storage, id);
     if (page.kind === "missing") {
-      await Bun.sleep(deps.pollMs ?? POLL_MS);
+      await sleep(pollMs);
       continue;
     }
     const runFiles = await readRunFiles(deps.storage, page.run);
@@ -898,11 +903,13 @@ const streamRun = async (
       sent.set("plain comments", plain);
       await sendEvent(stream, "comments", withEntryHtml(comments));
     }
-    await Bun.sleep(deps.pollMs ?? POLL_MS);
+    await sleep(pollMs);
   }
 };
 
 const streamRuns = async (stream: LiveStream, deps: ViewerDeps): Promise<void> => {
+  const { pollMs = POLL_MS } = deps;
+  const sleep = deps.makeLoopSleep?.() ?? Bun.sleep;
   let sent = "";
   while (!stream.isClosed() && !deps.stopping.aborted) {
     const json = JSON.stringify({
@@ -912,7 +919,7 @@ const streamRuns = async (stream: LiveStream, deps: ViewerDeps): Promise<void> =
       sent = json;
       await stream.send("runs", json);
     }
-    await Bun.sleep(deps.pollMs ?? POLL_MS);
+    await sleep(pollMs);
   }
 };
 

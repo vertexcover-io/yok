@@ -24,7 +24,13 @@ import type {
   Result,
 } from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
-import { openSessionStore, openStorage, processEnv, VERSION } from "@yok/sdk/internal";
+import {
+  HOST_TIMEOUT_MS,
+  openSessionStore,
+  openStorage,
+  processEnv,
+  VERSION,
+} from "@yok/sdk/internal";
 import { Hono, type MiddlewareHandler } from "hono";
 import { websocket } from "hono/bun";
 import { except } from "hono/combine";
@@ -34,12 +40,7 @@ import prettyFactory from "pino-pretty";
 import type { Vars } from "./api.ts";
 import { type ApiDeps, createApi } from "./app.ts";
 import { createYokClient } from "./client.ts";
-import {
-  deliverLeftQuestions,
-  LEFT_QUESTIONS_CHECK_MS,
-  resumeDeliveries,
-  stopDeliveries,
-} from "./delivery.ts";
+import { resumeDeliveries, stopDeliveries } from "./delivery.ts";
 import { identityRoutes, missingSignInKeys, requireCaller } from "./identity.ts";
 import { integrationRoutes } from "./integrations.ts";
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
@@ -70,9 +71,6 @@ export type Runtime = Readonly<{
   checkCheckout: CheckCheckout;
 }>;
 
-// The PR tab's gh calls, as long as pull-requests.ts gives its own.
-const GH_TIMEOUT_MS = 60_000;
-
 // The PR tab's GitHub: as the server's own gh login, or as one person when env carries their token,
 // which is laid over the server's env.
 export const openPullRequestHost = (
@@ -80,7 +78,7 @@ export const openPullRequestHost = (
   env: Readonly<Record<string, string>>,
   storage: IStorage,
 ) => {
-  const exec = execWithTimeout(GH_TIMEOUT_MS, {
+  const exec = execWithTimeout(HOST_TIMEOUT_MS, {
     GIT_TERMINAL_PROMPT: "0",
     GH_PROMPT_DISABLED: "1",
     ...env,
@@ -249,13 +247,7 @@ export const startServer = async ({
   const { host, providerFor, checkCheckout } = runtime ?? defaultRuntime(log);
   const version = VERSION;
   const viewerLog = log.child({ component: "viewer" });
-  const deliveryDeps = { storage, providerFor, host, home, log: viewerLog };
-  void resumeDeliveries(deliveryDeps);
-  const leftQuestionsCheck = setInterval(() => {
-    deliverLeftQuestions(deliveryDeps).catch((error: unknown) =>
-      viewerLog.error({ err: error }, "left questions not checked"),
-    );
-  }, LEFT_QUESTIONS_CHECK_MS);
+  void resumeDeliveries({ storage, providerFor, host, home, log: viewerLog });
   const triggersLog = log.child({ component: "triggers" });
   const stopping = new AbortController();
   const gitExec = execWithTimeout(CLONE_TIMEOUT_MS, { GIT_TERMINAL_PROMPT: "0" });
@@ -310,7 +302,6 @@ export const startServer = async ({
 
   const stop = async (): Promise<void> => {
     stopDeliveries();
-    clearInterval(leftQuestionsCheck);
     await stopScheduler();
     await stopSessionSync();
     await closeSessionReaders();

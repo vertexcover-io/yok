@@ -1362,6 +1362,10 @@ export const lineIcon = (name: IconName): DocumentFragment => {
   return template.content;
 };
 
+// How long a copy button says what came of a press. viewer.html and plan-page.html, which import
+// nothing, repeat it.
+export const COPIED_MS = 1500;
+
 // Copies TEXT, which LABEL names for a screen reader, and says beside itself whether it did. A page
 // served over plain http from another machine has no clipboard to write to.
 export const createCopyButton = (text: string, label: string): HTMLButtonElement => {
@@ -1382,7 +1386,7 @@ export const createCopyButton = (text: string, label: string): HTMLButtonElement
     );
     button.dataset.tip = isCopied ? "Copied" : "Could not copy";
     button.dataset.state = isCopied ? "copied" : "failed";
-    setTimeout(clear, 1500);
+    setTimeout(clear, COPIED_MS);
   });
   return button;
 };

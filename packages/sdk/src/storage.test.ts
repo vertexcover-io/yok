@@ -295,21 +295,18 @@ describe("api tokens and revoked access", () => {
     );
   });
 
-  test("last use is written on the first use and then at most every 5 minutes", async () => {
+  test("a token's last use is the one written last", async () => {
     storage = memoryStorage();
     const [id] = await storage.users.saveGitHubUser(RITESH);
     const made = await storage.users.createToken(id, "laptop", "hash-1");
     if (made === undefined) throw new Error("token not made");
     const lastUsed = async () => (await storage.users.findToken("hash-1"))?.lastUsedAt;
-    const first = new Date("2026-11-19T10:00:00.000Z");
+    expect(await lastUsed()).toBeNull();
 
-    await storage.users.touchToken(made.id, first);
-    await storage.users.touchToken(made.id, new Date(first.getTime() + 4 * 60_000));
-    expect(await lastUsed()).toBe(first.toISOString());
-
-    const later = new Date(first.getTime() + 6 * 60_000);
-    await storage.users.touchToken(made.id, later);
-    expect(await lastUsed()).toBe(later.toISOString());
+    for (const at of ["2026-11-19T10:00:00.000Z", "2026-11-19T10:01:00.000Z"]) {
+      await storage.users.touchToken(made.id, new Date(at));
+      expect(await lastUsed()).toBe(at);
+    }
   });
 
   test("access revoked is stamped on the user and cleared again, and the user stays in list and find", async () => {

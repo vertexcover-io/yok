@@ -8,7 +8,7 @@ import {
 } from "@yok/sdk/internal";
 import { isAgentAlive, readStateOrNull } from "./delivery.ts";
 
-export const SYNC_MS = 3_000;
+const SYNC_MS = 3_000;
 
 // The agents whose logs the library reads.
 const SYNCED_AGENTS: readonly string[] = ["claude", "codex"];
@@ -19,6 +19,8 @@ export type SessionSyncDeps = Readonly<{
   host: ITerminalHost;
   log: ILogger;
   read: typeof readSession;
+  // How long after one tick ends the next starts, in ms; SYNC_MS when left out.
+  syncMs?: number;
 }>;
 
 const isSynced = (ref: SessionRef): ref is SessionRef & { agent: SessionLog["agent"] } =>
@@ -118,7 +120,7 @@ const tickThenWait = (deps: SessionSyncDeps): void => {
   current = syncTick(deps)
     .catch((error: unknown) => deps.log.error({ err: error }, "session sync tick failed"))
     .then(() => {
-      if (syncing) timer = setTimeout(tickThenWait, SYNC_MS, deps);
+      if (syncing) timer = setTimeout(tickThenWait, deps.syncMs ?? SYNC_MS, deps);
     });
 };
 
