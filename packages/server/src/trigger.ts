@@ -7,7 +7,7 @@ import { Cron } from "croner";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
-import { isRunGoing } from "./delivery.ts";
+import { deliverLeftQuestions, isRunGoing } from "./delivery.ts";
 import { checkWaitingRuns } from "./pr-watch.ts";
 import { pickProject } from "./projects.ts";
 import {
@@ -201,7 +201,7 @@ const TICK_MS = 15_000;
 let timer: Timer | undefined;
 let scheduling = false;
 let firing: Promise<unknown> = Promise.resolve();
-// every check of the waiting runs so far
+// every check beside a tick so far: of the waiting runs, and of the questions left open
 let checking: Promise<unknown> = Promise.resolve();
 
 // A one-slot lock: jobs run one at a time, in order. Ticks and `yok trigger fire` both go
@@ -213,13 +213,16 @@ const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
 };
 
 // The next tick is scheduled only after this one ends, so a slow tick never stacks up behind
-// another (setInterval would). The waiting runs are checked beside it, outside the lock: a slow
-// GitHub must not hold up a firing.
+// another (setInterval would). The waiting runs and the questions left open are checked beside it,
+// outside the lock: a slow GitHub must not hold up a firing.
 const tickThenWait = (deps: TriggerDeps): void => {
-  const checked = checkWaitingRuns(deps).catch((error: unknown) =>
+  const waitingRuns = checkWaitingRuns(deps).catch((error: unknown) =>
     deps.log.error({ err: error }, "waiting runs not checked"),
   );
-  checking = Promise.all([checking, checked]).then(() => undefined);
+  const leftQuestions = deliverLeftQuestions(deps).catch((error: unknown) =>
+    deps.log.error({ err: error }, "left questions not checked"),
+  );
+  checking = Promise.all([checking, waitingRuns, leftQuestions]).then(() => undefined);
   void inTurn(() => tick(deps))
     .catch((error: unknown) => deps.log.error({ err: error }, "trigger tick failed"))
     .then(() => {
