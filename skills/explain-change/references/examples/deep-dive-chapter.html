@@ -1,8 +1,11 @@
 <!-- An excerpt, cut short: chapters/2.html, the deep-dive block of the chapter "One way to send"
-     (6 files, read with care) of one real change. Two of its four check lines, most of the second
-     hunk and three of the six files are left out. The figures have the shape the
-     hunk command prints, and only the notes are added by hand. -->
-<h4>Check</h4>
+     (6 files, read with care) of one real change. Two of its four check lines and most of the
+     second hunk are left out. Its check lines and its tests are each a fold, the check lines open
+     since the chapter is read with care. It holds no file list: the chapter's row lists every file
+     once. The figures are as the hunk command prints them, notes included, each note given to it
+     as --note=LINE=TEXT. -->
+<details open>
+<summary>4 check lines</summary>
 
 <div class="check"><code>agent.ts:144</code><span>The contract: <code>sent</code> is the socket, <code>typed</code> is the keyboard, and <code>not-ready</code> means nothing happened.</span></div>
 <details open>
@@ -43,16 +46,12 @@
 </ol>
 </figure>
 </details>
+</details>
 
-<h4>Tests</h4>
+<details>
+<summary>2 test files</summary>
 <ul>
 <li><code>packages/core/src/agents/common.test.ts</code> drives <code>typeOver</code> over a fake terminal: a draft is cleared, and a screen with no input box types nothing. No test runs against a real agent.</li>
 <li><code>packages/core/src/runs.test.ts:917</code> now expects the session's <code>/rename</code> to clear a draft.</li>
 </ul>
-
-<h4>Files</h4>
-<ul class="files">
-<li><code>packages/sdk/src/agent.ts</code> <span class="muted">the contract: promptWhenReady goes, sendMessage and readScreen come</span></li>
-<li><code>packages/core/src/agents/common.ts</code> <span class="muted">typeOver and writeToInbox, the two shared helpers</span></li>
-<li><code>packages/core/src/runs.ts</code> <span class="muted">the /rename at the start of a run now goes through sendMessage</span></li>
-</ul>
+</details>

@@ -1,9 +1,11 @@
-<!-- An excerpt, cut short: the skim of one real change of 57 files. The second drawing, three of the
-     five status chips and six of the eight chapters are left out. -->
+<!-- An excerpt, cut short: the skim of one real change of 57 files. The after drawing, two rows of
+     the ready table, six of the seven low findings, four of the five "look here first" items,
+     chapter 1's review line and files, and six of the eight chapters are left out. The headings
+     carry no number: the page script numbers the sections the level shown holds. The chapters are
+     written stacked; the script turns them into a strip over one open chapter, beside the map. -->
 <h1>A page comment reaches the agent at once, even behind a menu</h1>
 <div class="row">
 <span class="chip info">Merged</span>
-<a class="chip warn reported" href="#open-items">3 findings open, plus 7 low, as reported</a>
 <span class="counts" data-files="57" data-added="3695" data-removed="322"></span>
 </div>
 <nav class="levels" aria-label="Level of detail">
@@ -12,49 +14,86 @@
 <button data-show="deep-dive">Deep-dive</button>
 </nav>
 
-<section id="at-a-glance" data-level="skim">
-<h2>At a glance</h2>
-<p class="why"><span class="label">Why</span> A comment from the run's page was typed into the agent's terminal, so it waited while a menu was open or the input box held text.</p>
+<section id="problem" data-level="skim">
+<h2>The problem</h2>
+<p>A reviewer's comment on the run's page was typed into the agent's terminal, as a person would type it. So it waited whenever a menu was open or the input box already held text: a reviewer wrote "Stop, we're dropping caching" and the agent went on asking "Redis or Postgres for the cache?".</p>
+</section>
+
+<section id="change" data-level="skim">
+<h2>The change</h2>
+<p>yok now hands the comment to the agent's inbox, which takes a message whatever the terminal shows. When a menu still covers the input box, a fast model decides whether the comment makes the menu pointless, and yok closes it.</p>
 <div class="grid">
-<figure>
-<span class="label">Before</span>
-<div class="flow">
-<div class="box"><b>Run page</b>comment, status sent</div>
-<div class="box"><b>yok server</b>types into an empty input box, else retries every 2 s</div>
-<div class="box new"><b>Inbox socket</b>not there</div>
-<div class="box"><b>Agent's terminal</b>a menu or a draft keeps the comment out</div>
+<div data-example>
+<span class="label">Before, drawn</span>
+<div class="mock">
+<div class="mock-bar">Run · checkout-cache</div>
+<div class="mock-body">
+<div class="panel"><p>Stop, we're dropping caching</p><span class="chip">Sent, waiting</span> <span class="chip new">why it waits</span></div>
+<pre>Redis or Postgres for the cache?
+&gt; 1. Redis   2. Postgres</pre>
 </div>
-<figcaption>yok typed the comment, and only into an empty input box with no menu open.</figcaption>
-</figure>
-<!-- After: the same four boxes in the same places, "yok server" and "Inbox socket" lit. -->
 </div>
-<div class="grid">
+</div>
 <div>
+<span class="label">After</span>
+<figure class="shot">
+<img data-picture="comment-delivered.jpg" alt="The run page: the comment's card reads Delivered, and the terminal beside it shows the agent's reply">
+<figcaption>The card reads "Delivered" while the menu is still open. QA scenario SC9734, step 4.</figcaption>
+</figure>
+</div>
+<!-- The after is QA's own screenshot, printed with explain picture. No picture of the old screen
+     exists, so the before is drawn, and its label says so. -->
+</div>
 <h3>What changes for people</h3>
 <ul>
 <li><span class="chip ok">Gain</span> text in Claude's or pi's input box no longer holds a comment back</li>
-<li><span class="chip ok">Gain</span> a comment's card says why it waits behind a menu</li>
 <li><span class="chip bad">Loss</span> when yok has to type, always for Codex, it erases the draft in the input box</li>
 <li><span class="chip info">Changed decision</span> yok may press Escape in a menu, which ADR 0005 had ruled out</li>
 </ul>
+</section>
+
+<section id="ready" data-level="skim">
+<h2>Is it ready?</h2>
+<p class="why">It is merged, with one high finding still open, as reported.</p>
+<table class="ready">
+<tr><th>QA</th><td><span class="chip warn reported">16 of 22</span></td><td>16 of 22 scenarios, and not run again, as reported.</td></tr>
+<tr><th>Open findings</th><td><span class="chip bad reported">1 high, 1 medium</span></td><td>Plus 1 from QA and 7 low, as reported. They are listed below.</td></tr>
+</table>
+<ul class="open">
+<li id="open-1"><span class="chip bad">high</span> A comment can be lost in a Claude session that skips permission prompts through the person's own settings: the page says "Delivered" and the agent never reads it. <a href="#chapter-3">Chapter 3</a></li>
+</ul>
+<details><summary>7 low findings, as reported</summary>
+<ul class="open">
+<li id="open-3"><span class="chip">low</span> The card on the run's page can read "Sent, waiting" for a moment after the agent has answered. <a href="#chapter-6">Chapter 6</a> <span data-level="tour"><code>packages/server/src/viewer.html:2210</code></span></li>
+<!-- Six more lines follow, one per finding. The tour adds each one's place to its line here. -->
+</ul>
+</details>
+</section>
+
+<section id="where-to-look" data-level="skim">
+<h2>Where to look</h2>
+<p>Most of this change is tests. 757 lines change what the product does, and 436 of them need care, in chapters 2 and 4.</p>
+<div class="bar labelled" role="img" aria-label="Added lines: product code 757, tests 2873, docs and generated 65">
+<span style="flex-grow: 757" data-label="read: 757"></span>
+<span style="flex-grow: 2873" data-label="tests: 2,873"></span>
+<span style="flex-grow: 65" data-label="docs: 65"></span>
 </div>
-<div>
-<h3>Status</h3>
-<div class="row">
-<a class="chip warn reported" href="#not-verified">QA: 16 of 22, not run again, as reported</a>
-<a class="chip bad reported" href="#open-items">Findings open: 1 high, 1 medium, 1 from QA, as reported</a>
-</div>
-<h3>Where the code is</h3>
-<div class="bar" role="img" aria-label="Added lines: product code 757, tests 2873, docs and generated 65">
-<span style="flex-grow: 757"></span><span style="flex-grow: 2873"></span><span style="flex-grow: 65"></span>
-</div>
-<p class="muted">Product code 757, tests 2,873, docs and generated 65. The code to read with care is 436 lines, in chapters 2 and 4.</p>
-</div>
-</div>
+<ol class="look">
+<li><span class="chip warn">contract</span> Every agent's send now has three answers where it had two, and each caller must handle the new one. <code>packages/sdk/src/agent.ts:144</code> <a href="#chapter-2">Chapter 2</a></li>
+</ol>
 </section>
 
 <section id="chapters">
-<h2>Chapters, in the order the change flows</h2>
+<h2>Chapters</h2>
+<figure class="chapter-map">
+<div class="flow">
+<div class="box" data-chapter="6"><b>Run page</b></div>
+<div class="box" data-chapter="3"><b>yok server</b></div>
+<div class="box" data-chapter="2"><b>Inbox</b></div>
+<div class="box" data-chapter="4"><b>Fast model</b></div>
+</div>
+<figcaption>The pieces a comment passes through, each marked with the chapter that changes it. Chapters 1, 5, 7 and 8 change no piece.</figcaption>
+</figure>
 <section class="chapter" id="chapter-1" data-effort="normal read">
 <header>
 <span class="number">1</span>
@@ -72,6 +111,21 @@
 <span class="counts" data-files="6" data-added="98" data-removed="25"></span>
 </header>
 <p>Every agent gets one sendMessage: write a line to the socket, or clear the input box and type.</p>
+<dl>
+<dt>Review</dt><dd>That nothing is typed, and Enter is never pressed, when no input box shows on the screen.</dd>
+<dt>Connects to</dt><dd>Sends through the inbox chapter 1 stores; chapters 3 and 4 call it for every comment.</dd>
+<dt>Tests</dt><dd>The typing path over a fake terminal. No test runs against a real agent.</dd>
+</dl>
+<ul class="files">
+<li><code>packages/sdk/src/agent.ts</code> <span class="delta">+41 −6</span> the contract: sendMessage and readScreen replace promptWhenReady <span class="chip warn">contract</span></li>
+<li><code>packages/core/src/agents/common.ts</code> <span class="delta">+38 −12</span> the two shared helpers, one that types and one that writes to the inbox</li>
+</ul>
+<details><summary>4 more files</summary>
+<ul class="files">
+<li><code>packages/core/src/runs.ts</code> <span class="delta">+6 −4</span> the /rename at the start of a run now goes through sendMessage</li>
+<!-- Three more files follow, each with its delta, so the six add up to the chapter's +98 −25. -->
+</ul>
+</details>
 </section>
 <!-- Chapters 3 to 8 follow, the last one "Mechanical": 5 files, effort skim. -->
 </section>
