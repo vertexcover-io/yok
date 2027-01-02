@@ -9,6 +9,7 @@ import {
   chromium,
   type Locator,
   type Page,
+  type Response,
 } from "playwright";
 import { expect as playwrightExpect } from "playwright/test";
 import { seedRun } from "./fake-host.ts";
@@ -111,14 +112,25 @@ export const until = async (js: string, ms = 5000): Promise<void> => {
 
 // For what expectPage has no check for, such as how far a page is scrolled, the clipboard or
 // localStorage: reads until the answer equals WANTED, and fails with the last one. READ only looks:
-// it runs many times.
-export const becomes = async (read: () => unknown, wanted: unknown, ms = 10_000): Promise<void> => {
+// it runs many times. A place on the page is given a SLACK: then a number that near WANTED will do,
+// twice in a row, since a place can move for a frame while code is drawn.
+export const becomes = async (
+  read: () => unknown,
+  wanted: unknown,
+  { ms = 10_000, slack }: Readonly<{ ms?: number; slack?: number }> = {},
+): Promise<void> => {
   const deadline = Date.now() + ms;
+  const times = slack === undefined ? 1 : 2;
+  let held = 0;
   for (;;) {
     try {
-      expect(await read()).toEqual(wanted);
-      return;
+      const found = await read();
+      if (slack === undefined) expect(found).toEqual(wanted);
+      else expect(Math.abs(Number(found) - Number(wanted))).toBeLessThanOrEqual(slack);
+      held += 1;
+      if (held === times) return;
     } catch (error) {
+      held = 0;
       if (Date.now() > deadline) throw error;
     }
     await Bun.sleep(50);
@@ -132,6 +144,18 @@ export const waitFor = async (check: () => boolean, ms = 10_000): Promise<void> 
     if (Date.now() > deadline) throw new Error("timed out waiting");
     await Bun.sleep(100);
   }
+};
+
+// Waits until the page has drawn what it was told before, for a check that nothing changed by it.
+export const waitDrawn = (): Promise<void> =>
+  page.evaluate(
+    () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn()))),
+  );
+
+// The same, for an answer to a request of the page.
+export const waitUsed = async (answer: Promise<Response>): Promise<void> => {
+  await (await answer).finished();
+  await waitDrawn();
 };
 
 // Scrolls to a line of a diff and waits until it is drawn and coloured, ready for the mouse. The
@@ -148,9 +172,7 @@ export const bringIntoView = async (line: Locator): Promise<void> => {
     });
   await becomes(isColoured, true);
   await scroll();
-  await page.evaluate(
-    () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))),
-  );
+  await waitDrawn();
 };
 
 // Selects words in the open file, on screen as they are for the person who selects them.
