@@ -765,6 +765,9 @@ export const codeTab = {
     codeTab.code(path).getByRole("tab", { name }),
   // the room on each side of the + beside a line, to the line's number and to its code
   roomAroundPlus: async (file: Locator, line: number) => {
+    await codeTab.rests();
+    // the colours draw the lines anew, and the + is gone from under a still mouse
+    await codeTab.row(file, line).locator("span[style]").first().waitFor();
     await codeTab.row(file, line).hover();
     const [plus, number, code] = await Promise.all([
       file.locator("[data-utility-button]").boundingBox(),
@@ -832,7 +835,7 @@ export const codeTab = {
             starts.push(letter.getBoundingClientRect().left - edge);
           }
         }
-        return Math.round(Math.min(...starts.filter((start) => start > -1)));
+        return Math.min(...starts.filter((start) => start > -1));
       }),
     ),
   foundLines: () => page.locator(".found-line"),

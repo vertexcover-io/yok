@@ -5060,7 +5060,8 @@ describe("a run's page", () => {
 
       await codeTab.searchBox().fill("plain");
       await expectPage(codeTab.foundNames()).toHaveCount(2);
-      expect(await codeTab.nameStarts()).toEqual([0, 0]);
+      // a cut path stands about a pixel in, by the font; a part of a letter would leave a gap to see
+      expect(Math.max(...(await codeTab.nameStarts()))).toBeLessThan(2);
 
       await codeTab.searchBox().fill("keep20 =");
       await codeTab.foundLine("src/keep.ts:20").click();
