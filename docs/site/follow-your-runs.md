@@ -100,11 +100,13 @@ The box over the list searches all of them. File names that hold your words show
 
 Press **+** beside any line to ask the agent about it. Once there is a pull request, you can also write to your team there, on the lines of a change that GitHub has.
 
-A new file that git ignores never shows here. yok lists a file that may hold secrets, such as `.env`, and shows its change, but does not open or search it.
+A new file that git ignores never shows here. yok lists a file that may hold secrets, such as `.env`, and shows its change, but does not open, preview or search it.
+
+Pictures, videos, sound and PDFs show as they look. A picture or video that changed stands beside what it was before. A Markdown, JSON or SVG file has two buttons on its header: **Preview** shows the finished page, a tree you can open and close, or the picture, and **Raw** shows its lines, with the two tabs and the **+** to comment. Markdown and JSON open on **Raw**; so does an SVG with comments on its lines. A file kept in Git LFS says so, as yok does not open it. Any other file that is not text has a **Download** link.
 
 **Commits**, beside the code, lists the commits of the run's branch, the newest first, 20 to a page. An arrow marks a commit with more to its message: press it to read the rest. The button beside a commit's id copies the whole id. Until there is a pull request, a line on top says how many changed files are not committed yet.
 
-Once a repository has a pull request on GitHub, its description, checks and comments stand around the code, with a button to merge it. The code stays the run's own: a file that differs from the pull request is marked **not pushed**, and a line on top counts them. Merging takes what is on GitHub, and says so when something here would be left behind. Each pushed commit with more to its message also has a link to GitHub. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request. When the run's copy was removed, the tab shows its last pushed commits.
+Once a repository has a pull request on GitHub, its description, checks and comments stand around the code, with a button to merge it. The code shows at once, and the rest joins it when GitHub answers. When GitHub cannot be read, the reason stands over the code. The code stays the run's own: a file that differs from the pull request is marked **not pushed**, and a line on top counts them. Merging takes what is on GitHub, and says so when something here would be left behind. Each pushed commit with more to its message also has a link to GitHub. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request. When the run's copy was removed, the tab shows its last pushed commits.
 
 ### Merge a pull request
 

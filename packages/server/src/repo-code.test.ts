@@ -11,6 +11,7 @@ import {
   pinCommits,
   pushedWorktree,
   seedPullRequestRun,
+  type TreeFile,
   writeTree,
 } from "./fake-host.ts";
 import { type CodeMatches, type CommentAnchor, repoCodeRoutes } from "./repo-code.ts";
@@ -34,12 +35,14 @@ type Asked = readonly [
   how?: Readonly<{ side?: "old" | "new"; isForTeam?: boolean }>,
 ];
 
-// Run r-1 on a worktree of alpha, whose pull request changed line 20 of src/a.ts, or made CHANGE.
+// Run r-1 on a worktree of alpha, whose pull request changed line 20 of src/a.ts, or made CHANGE. BEFORE:
+// more files that were there when the run started.
 const openRun = async (
-  change: Readonly<Record<string, string | null>> = { "src/a.ts": PUSHED },
+  change: Readonly<Record<string, TreeFile | null>> = { "src/a.ts": PUSHED },
   hasPull = true,
+  before: Readonly<Record<string, TreeFile>> = {},
 ) => {
-  const made = pushedWorktree("alpha", FILES, change);
+  const made = pushedWorktree("alpha", { ...FILES, ...before }, change);
   const { clone, worktree, pull } = made;
   const storage = memoryStorage();
   const run: WorkflowRun & { name: string } = {
@@ -76,10 +79,13 @@ const openRun = async (
     if (res.status !== 200) throw new Error(`${res.status}: ${await res.text()}`);
     return res.json();
   };
-  const read = async (path: string, side: "old" | "new" = "new") => {
-    const res = await app.request(
-      `/runs/r-1/code/alpha/file?${new URLSearchParams({ side, path })}`,
-    );
+  // the file on disk, or at the commit AT
+  const fetchFile = (
+    { path, at = "worktree" }: Readonly<{ path: string; at?: string }>,
+    headers: Readonly<Record<string, string>> = {},
+  ) => app.request(`/runs/r-1/code/alpha/file?${new URLSearchParams({ at, path })}`, { headers });
+  const read = async (path: string, at?: string) => {
+    const res = await fetchFile({ path, ...(at === undefined ? {} : { at }) });
     return [res.status, await res.text()] as const;
   };
   const list = async (): Promise<readonly string[]> => {
@@ -94,29 +100,42 @@ const openRun = async (
     if (res.status !== 200) throw new Error(`${res.status}: ${await res.text()}`);
     return res.json();
   };
-  return { ...made, app, storage, run, postAnchor, anchor, named, read, list, ask, search };
+  const asking = { postAnchor, anchor, named, read, fetchFile, list, ask, search };
+  return { ...made, app, storage, run, ...asking };
 };
 
 describe("GET /runs/:id/code/:repo/file", () => {
   const NOT_THERE = [404, "There is no such file here now."] as const;
 
-  test("SC10: a file reads as it is on disk and as it was where the branch started, and as the pull request's commit has it once the worktree is gone", async () => {
-    const { clone, worktree, read } = await openRun();
+  test("SC10: a file reads as it is on disk, and as any commit of the run's branch or its pull request has it, also once the worktree is gone", async () => {
+    const { clone, worktree, pull, read } = await openRun();
     const edited = "export const b = 2;\n";
     writeTree(worktree, { "src/b.ts": edited, "new.md": "new\n" });
 
     expect(await read("src/a.ts")).toEqual([200, PUSHED]);
-    expect(await read("src/a.ts", "old")).toEqual([200, TEXT]);
+    expect(await read("src/a.ts", pull.mergeBase)).toEqual([200, TEXT]);
     expect(await read("src/b.ts")).toEqual([200, edited]);
-    expect(await read("src/b.ts", "old")).toEqual([200, FILES["src/b.ts"]]);
+    expect(await read("src/b.ts", pull.head)).toEqual([200, FILES["src/b.ts"]]);
     expect(await read("new.md")).toEqual([200, "new\n"]);
-    expect(await read("new.md", "old")).toEqual(NOT_THERE);
+    expect(await read("new.md", pull.head)).toEqual(NOT_THERE);
 
     git(clone, "worktree", "remove", "--force", worktree);
-    expect(await read("src/a.ts")).toEqual([200, PUSHED]);
-    expect(await read("src/a.ts", "old")).toEqual([200, TEXT]);
-    expect(await read("src/b.ts")).toEqual([200, FILES["src/b.ts"]]);
-    expect(await read("new.md")).toEqual(NOT_THERE);
+    expect(await read("src/a.ts")).toEqual(NOT_THERE);
+    expect(await read("src/a.ts", pull.head)).toEqual([200, PUSHED]);
+    expect(await read("src/a.ts", pull.mergeBase)).toEqual([200, TEXT]);
+  });
+
+  test("a commit outside the history of the run's branch and its pull request is not read, nor a commit by another name than its whole id", async () => {
+    const { clone, worktree, pull, read } = await openRun();
+    git(clone, "checkout", "-q", "-b", "private");
+    writeTree(clone, { "private.md": "mine\n" });
+    const own = commitAll(clone, "private work");
+    const names = [own, "0".repeat(40), "HEAD", pull.head.slice(0, 10), `${pull.head}^`, ""];
+    for (const at of names) expect([at, await read("same.md", at)]).toEqual([at, [...NOT_THERE]]);
+
+    git(clone, "worktree", "remove", "--force", worktree);
+    // the folder read now is the project's own checkout, which stands on that commit
+    expect(await read("private.md", own)).toEqual(NOT_THERE);
   });
 
   test("with the worktree gone and no pull request, the file, the list and the search each say the code is gone", async () => {
@@ -130,12 +149,6 @@ describe("GET /runs/:id/code/:repo/file", () => {
     }
   });
 
-  test("a committed file over 2 MB is refused as too big once the worktree is gone", async () => {
-    const { clone, worktree, read } = await openRun({ "big.txt": "x".repeat(2_000_001) });
-    git(clone, "worktree", "remove", "--force", worktree);
-    expect(await read("big.txt")).toEqual([413, "This file is over 2 MB, too big to show."]);
-  });
-
   const ODD_NAME = "it's a [x].ts";
   test.each<readonly [string, string, readonly [number, string]]>([
     ["an ignored file is not found", "z.log", NOT_THERE],
@@ -143,12 +156,6 @@ describe("GET /runs/:id/code/:repo/file", () => {
       "a tracked .env is refused as one that may hold secrets",
       ".env",
       [403, "yok does not open a file that may hold secrets."],
-    ],
-    ["a binary file is refused as one", "logo.bin", [415, "This is a binary file."]],
-    [
-      "a file over 2 MB is refused as too big",
-      "big.txt",
-      [413, "This file is over 2 MB, too big to show."],
     ],
     ["a link reads as the path it points to", "link", [200, "/etc"]],
     ["a path under a link out of the worktree is not found", "link/hosts", NOT_THERE],
@@ -160,14 +167,120 @@ describe("GET /runs/:id/code/:repo/file", () => {
     writeTree(worktree, {
       ".gitignore": "*.log\n",
       "z.log": "ignored\n",
-      "logo.bin": "PNG\0\0",
-      "big.txt": "x".repeat(2_000_001),
       "../x": "outside\n",
       "gone.md": null,
       [ODD_NAME]: "odd\n",
     });
     symlinkSync("/etc", join(worktree, "link"));
     expect(await read(path)).toEqual(answer);
+  });
+
+  // bytes that are no UTF-8, which reading them as text would change
+  const BEFORE = new Uint8Array([0x89, 0x50, 0xff, 0x00, 0x01]);
+  const AFTER = new Uint8Array([0x89, 0x50, 0xfe, 0x00, 0x02, 0x03]);
+  const readAll = async (res: Response) => [res.status, new Uint8Array(await res.arrayBuffer())];
+
+  test("a picture's bytes are read unchanged on disk and at a commit", async () => {
+    const { worktree, pull, fetchFile } = await openRun({ "a.png": AFTER }, true, {
+      "a.png": BEFORE,
+    });
+    writeTree(worktree, { "a.png": new Uint8Array([0xff]) });
+    const now = await fetchFile({ path: "a.png" });
+    expect(now.headers.get("content-type")).toBe("image/png");
+    expect(await readAll(now)).toEqual([200, new Uint8Array([0xff])]);
+    expect(await readAll(await fetchFile({ path: "a.png", at: pull.head }))).toEqual([200, AFTER]);
+    const before = await fetchFile({ path: "a.png", at: pull.mergeBase });
+    expect(await readAll(before)).toEqual([200, BEFORE]);
+  });
+
+  test("no ignored file is read, no file under a linked folder, none that may hold secrets, none out of the worktree and none at a commit that lacks it", async () => {
+    const { worktree, pull, fetchFile } = await openRun({ "docs/shot.png": AFTER });
+    writeTree(worktree, {
+      ".gitignore": "/hidden/\n",
+      "hidden/shot.png": BEFORE,
+      "new.png": AFTER,
+      "card.pem": "words\n",
+      "../shot.png": BEFORE,
+      "gone.md": null,
+    });
+    rmSync(join(worktree, "docs"), { recursive: true });
+    symlinkSync("hidden", join(worktree, "docs"));
+    const cases = [
+      [{ path: "new.png" }, 200],
+      [{ path: "gone.md", at: pull.mergeBase }, 200],
+      [{ path: "new.png", at: pull.mergeBase }, 404],
+      [{ path: "gone.md" }, 404],
+      [{ path: "hidden/shot.png" }, 404],
+      [{ path: "docs/shot.png" }, 404],
+      [{ path: "../shot.png" }, 404],
+      [{ path: "*.png" }, 404],
+      [{ path: "" }, 404],
+      [{ path: "card.pem" }, 403],
+      [{ path: ".env", at: pull.mergeBase }, 403],
+    ] as const;
+    const answered = await Promise.all(
+      cases.map(async ([query]) => [query, (await fetchFile(query)).status]),
+    );
+    expect(answered).toEqual(cases.map(([query, status]) => [query, status]));
+  });
+
+  test.each(["on disk", "in a commit"])(
+    "a player that asks for part of a video %s gets that part, and one past its end is refused",
+    async (place) => {
+      const { pull, fetchFile } = await openRun({ "demo.mp4": "0123456789" });
+      const at = place === "on disk" ? "worktree" : pull.head;
+      const part = async (range: string) => {
+        const res = await fetchFile({ path: "demo.mp4", at }, { range });
+        return [res.status, res.headers.get("content-range"), await res.text()];
+      };
+      expect(await part("bytes=2-4")).toEqual([206, "bytes 2-4/10", "234"]);
+      expect(await part("bytes=7-")).toEqual([206, "bytes 7-9/10", "789"]);
+      expect(await part("bytes=-2")).toEqual([206, "bytes 8-9/10", "89"]);
+      expect(await part("bytes=10-")).toEqual([416, "bytes */10", ""]);
+    },
+  );
+
+  test("each kind of file says what it is, a page and any other text come as plain text, and only a PDF comes without the rule that stops scripts, which its reader needs", async () => {
+    const { worktree, fetchFile } = await openRun();
+    const kinds = [
+      ["card.pdf", "application/pdf", null],
+      ["ring.mp3", "audio/mpeg", "sandbox"],
+      ["logo.svg", "image/svg+xml", "sandbox"],
+      ["page.html", "text/plain; charset=utf-8", "sandbox"],
+      ["page.xhtml", "text/plain; charset=utf-8", "sandbox"],
+      ["cards.json", "text/plain; charset=utf-8", "sandbox"],
+    ] as const;
+    writeTree(worktree, Object.fromEntries(kinds.map(([path]) => [path, "<script>1</script>"])));
+    const answered = await Promise.all(
+      kinds.map(async ([path]) => {
+        const { headers } = await fetchFile({ path });
+        expect(headers.get("x-content-type-options")).toBe("nosniff");
+        return [path, headers.get("content-type"), headers.get("content-security-policy")];
+      }),
+    );
+    expect(answered).toEqual(kinds.map((kind) => [...kind]));
+  });
+
+  test("a file the browser holds is not sent again until it changes", async () => {
+    const { worktree, pull, fetchFile } = await openRun({ "shot.png": AFTER });
+    for (const query of [{ path: "shot.png" }, { path: "gone.md", at: pull.mergeBase }]) {
+      const etag = (await fetchFile(query)).headers.get("etag") ?? "";
+      expect(etag).not.toBe("");
+      // compressing an answer marks its tag as weak
+      expect((await fetchFile(query, { "if-none-match": `W/${etag}` })).status).toBe(304);
+    }
+    const etag = (await fetchFile({ path: "shot.png" })).headers.get("etag") ?? "";
+    writeTree(worktree, { "shot.png": new Uint8Array([1]) });
+    const again = await fetchFile({ path: "shot.png" }, { "if-none-match": etag });
+    expect(await readAll(again)).toEqual([200, new Uint8Array([1])]);
+  });
+
+  test("the browser keeps a file at a commit for good, and asks again for one on disk", async () => {
+    const { pull, fetchFile } = await openRun();
+    const cached = async (at: string) =>
+      (await fetchFile({ path: "same.md", at })).headers.get("cache-control");
+    expect(await cached(pull.head)).toBe("private, max-age=31536000, immutable");
+    expect(await cached("worktree")).toBeNull();
   });
 });
 

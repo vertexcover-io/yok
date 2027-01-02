@@ -392,7 +392,7 @@ describe("PR tab in a browser", () => {
     await expectPage(page.locator(".pr-about")).toHaveText("by ann · #3 on GitHub");
     await expectPage(description.locator("h1")).toHaveText("Why this change");
     await expectPage(description.locator("img")).toHaveCount(0);
-    await expectPage(description).toContainText("<img src=x onerror=alert(1)>");
+    await expectPage(description.locator("[onerror]")).toHaveCount(0);
     const chart = description.locator("a", { hasText: "a chart" });
     await expectPage(chart).toHaveAttribute("href", "https://images.example/chart.png");
     await expectPage(description.locator("a", { hasText: "the plain page" })).toHaveCount(0);
@@ -968,7 +968,9 @@ describe("PR tab in a browser", () => {
           120,
         ),
       ],
-      reviews: [{ ...prComment("PRR_1", "Looks right.", 100), state: "APPROVED" }],
+      reviews: [
+        { ...prComment("PRR_1", "Looks right.\n\n- [x] Tried it", 100), state: "APPROVED" },
+      ],
     };
     await openTab("threads");
 
@@ -1007,9 +1009,11 @@ describe("PR tab in a browser", () => {
     await expectPage(top.locator(".card-foot button")).toHaveText(["Reply", "Reply"]);
     const review = top.filter({ has: page.locator(".chip", { hasText: "Approved" }) });
     await expectPage(review.locator(".md p")).toHaveText("Looks right.");
+    await expectPage(review.locator(".md input")).toBeChecked();
+    await expectPage(review.locator(".md li")).toHaveCSS("list-style-type", "none");
     const unsafe = top.filter({ has: page.locator(".who", { hasText: "eve" }) });
     await expectPage(unsafe.locator("img")).toHaveCount(0);
-    await expectPage(unsafe).toContainText("<img src=x onerror=alert(1)>");
+    await expectPage(unsafe.locator("[onerror]")).toHaveCount(0);
     await expectPage(unsafe.locator("a", { hasText: "a chart" })).toHaveAttribute(
       "href",
       "https://images.example/chart.png",
@@ -1166,7 +1170,14 @@ describe("PR tab in a browser", () => {
     const source = threadsOrigin;
     if (source === null) throw new Error("no threads origin");
     discussion = { threads: [rangeThread()], comments: [], reviews: [] };
-    await openTab("threads");
+    // the page reads them as it opens, unless the tab is open by then, which reads them itself
+    const opened = page.waitForResponse(/\/threads\?latest$/);
+    await page.goto(`${origin}/runs/threads`);
+    await opened;
+    const read = page.waitForResponse(/\/threads$/);
+    await page.locator("#tabPr").click();
+    await page.locator('.pr-tab[data-tab="code"]').click();
+    await read;
     await markIn("annotation-additions-20").waitFor();
     await openTeam();
     discussionReads = 0;
@@ -1186,7 +1197,7 @@ describe("PR tab in a browser", () => {
     await refresh().click();
     await diffBox("src/b.ts").waitFor();
     await markIn("annotation-additions-20").waitFor();
-    expect(discussionReads).toBe(2);
+    await becomes(() => discussionReads, 2);
     await expectPage(outdatedFold()).toHaveCount(0);
 
     discussion = { ...discussion, threads: [prThread({ line: null, outdated: true })] };
@@ -2337,16 +2348,20 @@ describe("posting on the PR tab in a browser", () => {
     await aTs().locator('[slot="annotation-additions-18"] .code-mark').waitFor();
     // a mark is small, so something wide stands in its place
     await page.addStyleTag({ content: ".code-mark { min-width: 400px; }" });
-    const widths = await Promise.all(
-      ["deletions", "additions"].map((side) =>
-        aTs()
-          .locator(`code[data-${side}] [data-line]`)
-          .first()
-          .evaluate((line) => line.getBoundingClientRect().width),
-      ),
-    );
-    expect(widths[0]).toBeGreaterThan(80);
-    expect(Math.abs((widths[0] ?? 0) - (widths[1] ?? 0))).toBeLessThanOrEqual(1);
+    const widthOf = (selector: string) =>
+      aTs()
+        .locator(selector)
+        .first()
+        .evaluate((box) => Math.round(box.getBoundingClientRect().width));
+    // a line measured as the code is drawn anew has no width
+    await becomes(async () => {
+      const [mark, old, added] = await Promise.all([
+        widthOf(".code-mark"),
+        widthOf("code[data-deletions] [data-line]"),
+        widthOf("code[data-additions] [data-line]"),
+      ]);
+      return mark >= 400 && old > 80 && Math.abs(old - added) <= 1;
+    }, true);
   }, 30000);
 
   test("a GitHub thread in the panel answers from there, and Go to line shows it in the code", async () => {
@@ -2778,9 +2793,7 @@ describe("posting on the PR tab in a browser", () => {
 
   test("CI checks that cannot be fetched say so instead of reading for good", async () => {
     seedGitHub();
-    for (const read of ["status", "checks"]) {
-      await page.route(`**/pull-requests/alpha/${read}`, (route) => route.abort());
-    }
+    await page.route("**/pull-requests/alpha/status", (route) => route.abort());
     try {
       await openTab();
       const sum = page.locator(".pr-checks-sum");

@@ -95,14 +95,30 @@ const appOver = async (
   return changesRoutes({ storage, log: noopLogger });
 };
 
-const readRepos = async (res: Response): Promise<readonly RepoChanges[]> => {
+const readOk = async <T>(res: Response): Promise<T> => {
   if (res.status !== 200) throw new Error(`${res.status}: ${await res.text()}`);
-  const { repos }: { repos: readonly RepoChanges[] } = await res.json();
-  return repos;
+  return res.json();
+};
+
+// The list of a run's repositories, then the changes of each that has some, as the Code tab reads them.
+const readRepos = async (
+  app: Hono,
+  id = "r-1",
+  headers: Readonly<Record<string, string>> = {},
+): Promise<readonly RepoChanges[]> => {
+  const listed = await app.request(`/runs/${id}/changes`, { headers });
+  const { repos } = await readOk<ChangesSummary>(listed);
+  return Promise.all(
+    repos
+      .filter(({ version }) => version !== null)
+      .map(async ({ repo }) =>
+        readOk<RepoChanges>(await app.request(`/runs/${id}/code/${repo}/changes`)),
+      ),
+  );
 };
 
 const changesIn = async (path: string, options?: RunOptions): Promise<readonly RepoChanges[]> =>
-  readRepos(await (await appOver({ alpha: path }, options)).request("/runs/r-1/changes"));
+  readRepos(await appOver({ alpha: path }, options));
 
 describe("GET /runs/:id/changes", () => {
   test("SC14: committed, uncommitted, new, deleted, renamed and staged changes are each listed once with their lines, per repo, and the index and git status stay as they were", async () => {
@@ -137,7 +153,7 @@ describe("GET /runs/:id/changes", () => {
       { alpha: worktree, beta: beta.worktree },
       { repos: { alpha: "acme/al_pha" } },
     );
-    const repos = await readRepos(await app.request("/runs/r-1/changes"));
+    const repos = await readRepos(app);
 
     // O33
     expect(look()).toEqual(before);
@@ -193,7 +209,7 @@ describe("GET /runs/:id/changes", () => {
 
     const app = await appOver({ alpha: worktree });
     const read = await app.request("/runs/r-1/changes");
-    const [shown] = await readRepos(read.clone());
+    const [shown] = await readRepos(app);
     expect(shown?.commits.map(({ sha, title }) => [sha, title])).toEqual([
       [last, "Cache it"],
       [merge, "Merge main"],
@@ -262,7 +278,7 @@ describe("GET /runs/:id/changes", () => {
     writeTree(fine.worktree, { "src/edited.ts": "export const b = 9;\n" });
 
     const app = await appOver({ alpha: broken.worktree, beta: fine.worktree });
-    const [alpha, beta] = await readRepos(await app.request("/runs/r-1/changes"));
+    const [alpha, beta] = await readRepos(app);
 
     expect(alpha).toMatchObject({ repo: "alpha", gone: false, files: [], patch: "" });
     expect(alpha?.error).toMatch(/./);
@@ -382,8 +398,37 @@ describe("GET /runs/:id/changes", () => {
 
     writeTree(worktree, { "src/edited.ts": "export const b = 9;\n" });
     const third = await app.request("/runs/r-1/changes", { headers });
-    expect((await readRepos(third))[0]?.files).toHaveLength(1);
+    expect((await readOk<ChangesSummary>(third)).repos[0]?.counts?.files).toBe(1);
     rmSync(worktree, { recursive: true, force: true });
+  });
+});
+
+describe("GET /runs/:id/code/:repo/changes", () => {
+  test("an edit in one repo gives a new version to that repo alone, and its changes carry the version as their ETag", async () => {
+    const [alpha, beta] = [checkoutWithWorktree("alpha"), checkoutWithWorktree("beta")];
+    const app = await appOver({ alpha: alpha.worktree, beta: beta.worktree });
+    const list = async () => {
+      const { repos } = await readOk<ChangesSummary>(await app.request("/runs/r-1/changes"));
+      return repos.map(({ version }) => version);
+    };
+    const before = await list();
+    writeTree(alpha.worktree, { "src/edited.ts": "export const b = 9;\n" });
+    const after = await list();
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+
+    const read = await app.request("/runs/r-1/code/alpha/changes");
+    expect(read.headers.get("etag")).toBe(after[0] ?? "");
+    expect((await readOk<RepoChanges>(read)).patch).toContain("+export const b = 9;");
+  });
+
+  test("a repo the run does not have, and one with no code of the run's own, have no changes to read", async () => {
+    const { clone } = checkoutWithWorktree("checkout");
+    const app = await appOver({ alpha: clone });
+    for (const repo of ["alpha", "other"]) {
+      const res = await app.request(`/runs/r-1/code/${repo}/changes`);
+      expect([res.status, await res.text()]).toEqual([404, "This run's code is gone."]);
+    }
   });
 });
 
@@ -665,16 +710,15 @@ describe("the changes event of a run's stream", () => {
       await sse.waitFor(isChanges);
       const about = { remote: null, branch: "feat", base: "main", unread: false };
       const counts = { files: 2, additions: 3, deletions: 1 };
-      const etag = (await app.request(`/runs/${id}/changes`)).headers.get("etag") ?? "";
-      expect(changesOf(sse)).toEqual([
-        {
-          etag,
-          repos: [
-            { ...about, repo: "alpha", gone: false, counts },
-            { ...about, repo: "beta", gone: true, counts: null },
-          ],
-        },
-      ]);
+      const version = expect.any(String);
+      const repos = [
+        { ...about, repo: "alpha", gone: false, counts, version },
+        { ...about, repo: "beta", gone: true, counts: null, version },
+      ];
+      const listed = await app.request(`/runs/${id}/changes`);
+      const etag = listed.headers.get("etag") ?? "";
+      expect(await listed.json()).toEqual({ etag, repos });
+      expect(changesOf(sse)).toEqual([{ etag, repos }]);
 
       await Bun.sleep(3 * EVERY_MS);
       expect(changesOf(sse)).toHaveLength(1);
@@ -830,7 +874,7 @@ describe("the changes event of a run's stream", () => {
     await emit({ type: "workflow.completed", source: "workflow", payload: {} });
     const anew = async () => {
       const headers = { "cache-control": "no-cache" };
-      const [changes] = await readRepos(await app.request(`/runs/${id}/changes`, { headers }));
+      const [changes] = await readRepos(app, id, headers);
       return changes?.files.map(({ path }) => path);
     };
     const sse = await openPage();
@@ -839,7 +883,7 @@ describe("the changes event of a run's stream", () => {
       writeTree(worktree, { "late.md": "x\n" });
       expect(await anew()).toContain("late.md");
       writeTree(worktree, { "later.md": "x\n" });
-      const [kept] = await readRepos(await app.request(`/runs/${id}/changes`));
+      const [kept] = await readRepos(app, id);
       expect(kept?.files.map(({ path }) => path)).not.toContain("later.md");
       expect(await anew()).toContain("later.md");
       // the open page hears of it too

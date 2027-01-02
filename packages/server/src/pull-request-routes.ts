@@ -1,5 +1,6 @@
 import { basename } from "node:path";
-import { renderHostMarkdown, unwrap } from "@yok/core";
+import { unwrap } from "@yok/core";
+import { renderHostMarkdown } from "@yok/core/host-markdown";
 import type {
   EmitInput,
   Event,
@@ -149,11 +150,12 @@ const pinLatest = async (deps: PullRequestDeps, found: FoundPullRequest): Promis
 
 type PRThread = PRDiscussion["threads"][number];
 type PRReview = PRDiscussion["reviews"][number];
+// html still holds the tags its author wrote: only drawMarkdown (comment-card.ts) may draw it.
 type WithHtml<T> = T & Readonly<{ html: string }>;
 type PullRequestPlace = Readonly<{ repo: string; url: string }>;
 
 // The threads route's reply: the discussion, each thread outdated when GitHub says so, with each
-// comment's markdown rendered with HTML off.
+// comment's markdown rendered.
 export type ThreadsBody = Readonly<{
   // the pull request's address
   url: string;
@@ -395,11 +397,6 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       if (!(await isFolder(found.entry.folder))) return c.json({ ...view, head: pr.head });
       const { head } = await pinPullRequest(deps, found, pr);
       return c.json({ ...view, head } satisfies PullRequestView);
-    })
-    .get("/runs/:id/pull-requests/:repo/checks", async (c) => {
-      const found = await findPullRequest(c, deps);
-      if (found instanceof Response) return found;
-      return c.json({ checks: unwrap(await found.host.checks(found.entry.url)) });
     })
     .get("/runs/:id/pull-requests/:repo/status", async (c) => {
       const found = await findPullRequest(c, deps);

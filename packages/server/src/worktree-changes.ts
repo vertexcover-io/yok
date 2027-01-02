@@ -72,9 +72,15 @@ type Counts = Readonly<{ files: number; additions: number; deletions: number }>;
 // pull request once the commits of one are stored, else the worktree's; null when neither was read.
 // For a pull request that was there before the run, they are what the run changed on it.
 export type RepoSummary = Pick<RepoChanges, "repo" | "remote" | "branch" | "base" | "gone"> &
-  Readonly<{ unread: boolean; counts: Counts | null }>;
+  Readonly<{
+    unread: boolean;
+    counts: Counts | null;
+    // the ETag of GET /runs/:id/code/:repo/changes, which is another once anything in it changed; null
+    // for a repository with no changes to show there
+    version: string | null;
+  }>;
 
-// The stream's "changes" event; etag is the one GET /runs/:id/changes gives with the same snapshot.
+// What GET /runs/:id/changes and the stream's "changes" event say; etag changes with anything in repos.
 export type ChangesSummary = Readonly<{ etag: string; repos: readonly RepoSummary[] }>;
 
 type ChangesDeps = Pick<ViewerDeps, "storage" | "log">;
@@ -421,7 +427,14 @@ const inspectRun = async ({ storage }: ChangesDeps, { run }: ReadyRun) => {
 };
 
 type CodeByRepo = ReadonlyMap<string, CodeHere>;
-type ChangesSnapshot = Readonly<{ body: string; summary: ChangesSummary; code: CodeByRepo }>;
+type ChangesSnapshot = Readonly<{
+  summary: ChangesSummary;
+  // the RepoChanges of each repository that has some, as JSON
+  bodies: ReadonlyMap<string, string>;
+  code: CodeByRepo;
+}>;
+
+const hashTag = (text: string): string => `"${Bun.hash(text).toString(16)}"`;
 
 const mapCode = (found: readonly (readonly [string, CodeHere | null])[]): CodeByRepo =>
   new Map(found.flatMap(([repo, code]) => (code === null ? [] : [[repo, code] as const])));
@@ -442,6 +455,7 @@ const buildSnapshot = async (
     })),
   );
   const read = found.flatMap(({ changes }) => (changes === null ? [] : [changes]));
+  const bodies = new Map(read.map((changes) => [changes.repo, JSON.stringify(changes)]));
   const summaries = await Promise.all(
     Object.entries(repositories).map(async ([repo, at]): Promise<RepoSummary | null> => {
       const changes = read.find((item) => item.repo === repo);
@@ -452,6 +466,7 @@ const buildSnapshot = async (
       const isOnDisk = isRead && changes.head === null;
       const inPull =
         pull === undefined ? null : await countPullRequest(pull, at, { isRead: isOnDisk, log });
+      const body = bodies.get(repo);
       return {
         repo,
         remote: at.repo ?? null,
@@ -460,13 +475,13 @@ const buildSnapshot = async (
         gone,
         unread: error !== null,
         counts: inPull ?? (isRead ? countFiles(files) : null),
+        version: body === undefined ? null : hashTag(body),
       };
     }),
   );
-  const body = JSON.stringify({ repos: read });
-  const etag = `"${Bun.hash(body).toString(16)}"`;
+  const repos = summaries.filter((repo) => repo !== null);
   const code = mapCode(found.map(({ repo, code }) => [repo, code]));
-  return { body, summary: { etag, repos: summaries.filter((repo) => repo !== null) }, code };
+  return { summary: { etag: hashTag(JSON.stringify(repos)), repos }, bodies, code };
 };
 
 // What the streams open on one run share: the latest snapshot, the refresh in flight, and the one
@@ -500,9 +515,6 @@ const evictIfUnused = (id: string): void => {
   if (openStreams === 0 && inFlight === null && queued === null) cacheByRun.delete(id);
 };
 
-const hasSameSummary = (a: ChangesSnapshot, b: ChangesSnapshot): boolean =>
-  JSON.stringify(a.summary) === JSON.stringify(b.summary);
-
 // The refresh in flight, else a new one: a run never has two at once. A reading that finds nothing
 // new keeps the snapshot, so a stream that holds an older one knows that a page may have read others
 // since, even when the code is back as it was.
@@ -514,7 +526,7 @@ const refreshSnapshot = (deps: ChangesDeps, page: ReadyRun): Promise<ChangesSnap
     const { stamp, repositories } = await inspectRun(deps, page);
     cache.lastRefresh = { startedAt, stamp };
     const next = await buildSnapshot(deps, page, repositories);
-    if (cache.snapshot === null || !hasSameSummary(cache.snapshot, next)) cache.snapshot = next;
+    if (cache.snapshot?.summary.etag !== next.summary.etag) cache.snapshot = next;
     return cache.snapshot;
   };
   cache.inFlight ??= refresh().finally(() => {
@@ -619,8 +631,8 @@ export const locateShownCode = async (
   return { code: await locateCode(deps, page), state: crypto.randomUUID() };
 };
 
-// createRoot (server.ts) puts hostGuard and requireCaller in front of this route. A request with
-// "cache-control: no-cache" reads git; any other may get the snapshot the open streams share.
+// createRoot (server.ts) puts hostGuard and requireCaller in front of these routes. Asking for the list
+// with "cache-control: no-cache" reads git; any other request may get the snapshot the open streams share.
 export const changesRoutes = (deps: ChangesDeps) =>
   new Hono()
     .onError((error, c) => {
@@ -631,11 +643,16 @@ export const changesRoutes = (deps: ChangesDeps) =>
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
       const wantsFresh = c.req.header("cache-control") === "no-cache";
-      const { body, summary } = await (wantsFresh ? getFreshSnapshot : getCachedSnapshot)(
-        deps,
-        page,
-      );
+      const { summary } = await (wantsFresh ? getFreshSnapshot : getCachedSnapshot)(deps, page);
       const { etag } = summary;
       if (c.req.header("if-none-match") === etag) return c.body(null, 304, { etag });
-      return c.body(body, 200, { etag, "content-type": "application/json" });
+      return c.json(summary, 200, { etag });
+    })
+    .get("/runs/:id/code/:repo/changes", async (c) => {
+      const page = await requireReadyRun(c, deps);
+      if (page instanceof Response) return page;
+      const { bodies } = await getCachedSnapshot(deps, page);
+      const body = bodies.get(c.req.param("repo"));
+      if (body === undefined) return c.text("This run's code is gone.", 404);
+      return c.body(body, 200, { etag: hashTag(body), "content-type": "application/json" });
     });

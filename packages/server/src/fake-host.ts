@@ -311,15 +311,17 @@ export const git = (cwd: string, ...args: string[]): string =>
     encoding: "utf8",
   }).trim();
 
-// Writes each file under root; a null text deletes the file.
-export const writeTree = (root: string, files: Readonly<Record<string, string | null>>): void => {
-  for (const [rel, text] of Object.entries(files)) {
-    if (text === null) {
+export type TreeFile = string | Uint8Array;
+
+// Writes each file under root; a null deletes it.
+export const writeTree = (root: string, files: Readonly<Record<string, TreeFile | null>>): void => {
+  for (const [rel, content] of Object.entries(files)) {
+    if (content === null) {
       rmSync(join(root, rel));
       continue;
     }
     mkdirSync(dirname(join(root, rel)), { recursive: true });
-    writeFileSync(join(root, rel), text);
+    writeFileSync(join(root, rel), content);
   }
 };
 
@@ -327,8 +329,8 @@ export const writeTree = (root: string, files: Readonly<Record<string, string | 
 // source; clone is a checkout of origin on main, named NAME, as a run's workspace keeps one.
 export const gitOrigin = (
   name: string,
-  main: Readonly<Record<string, string>>,
-  feat: Readonly<Record<string, string | null>>,
+  main: Readonly<Record<string, TreeFile>>,
+  feat: Readonly<Record<string, TreeFile | null>>,
 ) => {
   const temp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), `yok-${prefix}-`)));
   const source = temp("source");
@@ -360,8 +362,8 @@ export const commitAll = (folder: string, message: string): string => {
 // pushed as a pull request. PUSH: more flags of that push.
 export const pushedWorktree = (
   name: string,
-  main: Readonly<Record<string, string>>,
-  change: Readonly<Record<string, string | null>>,
+  main: Readonly<Record<string, TreeFile>>,
+  change: Readonly<Record<string, TreeFile | null>>,
   push: readonly string[] = [],
 ) => {
   const { source, bare, clone, mainSha } = gitOrigin(name, main, { "unrelated.md": "x\n" });

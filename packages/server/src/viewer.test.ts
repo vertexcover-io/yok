@@ -134,13 +134,14 @@ const BUNDLES = [
   "comment-card.js",
   "diagrams.js",
   "highlight-worker.js",
+  "host-markdown.js",
   "live.js",
   "pr-page.js",
   "question-form.js",
 ];
 
 describe("the pages' bundles", () => {
-  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, diagrams.js, highlight-worker.js, live.js, pr-page.js and question-form.js, pr-page.js loads the card from /assets/comment-card.js and the card loads the diagrams from /assets/diagrams.js, at paths git ignores", () => {
+  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, diagrams.js, highlight-worker.js, host-markdown.js, live.js, pr-page.js and question-form.js, pr-page.js loads the card from /assets/comment-card.js and the Markdown code from /assets/host-markdown.js, and the card loads the diagrams from /assets/diagrams.js, at paths git ignores", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     const out = tempDir("bundle");
     const built = spawnSync("bun", ["scripts/build-bundles.ts", out], {
@@ -155,6 +156,7 @@ describe("the pages' bundles", () => {
     expect(readFileSync(join(out, "comment-card.js"), "utf8")).toContain("/assets/diagrams.js");
     const prPage = readFileSync(join(out, "pr-page.js"), "utf8");
     expect(prPage).toContain("/assets/comment-card.js");
+    expect(prPage).toContain("/assets/host-markdown.js");
     expect(prPage).not.toContain("Write a reply on GitHub");
     expect(readdirSync(join(import.meta.dir, "generated")).toSorted()).toEqual(BUNDLES);
     for (const file of BUNDLES) {

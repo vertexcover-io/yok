@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { renderHostMarkdown, renderMarkdown } from "./markdown.ts";
+import { renderMarkdown } from "./markdown.ts";
 
 describe("SC701 (regression): renderMarkdown", () => {
   test("SC1: each block carries the source lines it came from, and raw HTML is escaped", () => {
@@ -226,52 +226,5 @@ describe("SC701 (regression): renderMarkdown", () => {
     );
     expect(html).toContain('<img src="https://example.com/c.png" alt="web">');
     expect(html).toContain('<img src="/d.png" alt="root">');
-  });
-});
-
-describe("renderHostMarkdown", () => {
-  test("a git host's comment keeps the tags GitHub shows, each rebuilt with only its safe attributes, hides HTML comments and leaves every other tag as text", () => {
-    const html = renderHostMarkdown(
-      [
-        "<!-- yok:pr-reply -->",
-        "",
-        '<picture><source srcset="https://x.example/dark.svg"><img alt="Medium" src="https://x.example/medium.svg" align="absmiddle" onerror="alert(1)"></picture> **Bold**',
-        "",
-        '<a href="https://app.example/t" onclick="x()"><img src="https://x.example/badge.svg" alt="Guided Review" width="300"></a>',
-        "",
-        "<details open><summary>Commands</summary>",
-        "",
-        "Re-review: `@bot review`",
-        "",
-        "</details>",
-        "",
-        '<sub>Reviewed by <a href="javascript:alert(1)">X</a></sub>',
-        "",
-        '<script>alert(1)</script> <iframe src="https://evil.example"></iframe> <img src=x onerror=alert(1)>',
-      ].join("\n"),
-    );
-    expect(html).toContain(
-      '<picture><img alt="Medium" src="https://x.example/medium.svg"></picture> <strong>Bold</strong>',
-    );
-    expect(html).toContain(
-      '<a href="https://app.example/t"><img src="https://x.example/badge.svg" alt="Guided Review"></a>',
-    );
-    expect(html).toContain("<details open><summary>Commands</summary>");
-    expect(html).toContain("<code>@bot review</code>");
-    expect(html).toContain("<sub>Reviewed by <a>X</a></sub>");
-    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-    expect(html).toContain("&lt;iframe src=&quot;https://evil.example&quot;&gt;");
-    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
-    expect(html).not.toMatch(/<[a-z][^>]*\son\w+=/i);
-    expect(html).not.toMatch(/srcset|yok:pr-reply|<script|<iframe/);
-  });
-
-  test("a mermaid block in a git host's comment is marked as a diagram, as in any other comment, and a host's own <pre class> is not", () => {
-    const fence = "```mermaid\ngraph TD; A-->B\n```\n";
-    expect(renderHostMarkdown(fence)).toBe('<pre class="mermaid">graph TD; A--&gt;B\n</pre>\n');
-    expect(renderHostMarkdown('<pre class="mermaid">graph TD</pre>')).toBe("<pre>graph TD</pre>");
-    expect(renderHostMarkdown("```ts\nconst a = 1;\n```\n")).toContain(
-      '<code class="language-ts">',
-    );
   });
 });

@@ -14,27 +14,58 @@ import {
 import { takeStep } from "./pr-threads.ts";
 import type { CodeMatch, CodeMatches, CommentAnchor } from "./repo-code.ts";
 
+const codeUrl = (runId: string, repo: string, what: string): string =>
+  `/runs/${encodeURIComponent(runId)}/code/${encodeURIComponent(repo)}/${what}`;
+
+export type Side = "old" | "new";
+
+// A file at a commit, by its whole id, or on disk.
+export const ON_DISK = "worktree";
+export type FileAt = Readonly<{ at: string; path: string }>;
+
+// Where a file is read, by a picture or a player too. v: names what a file on disk holds, for the browser.
+export const fileUrl = (
+  runId: string,
+  repo: string,
+  file: FileAt & Readonly<{ v?: string }>,
+): string => codeUrl(runId, repo, `file?${new URLSearchParams(file)}`);
+
 // Asks for WHAT of the code of a run's repository. Throws the server's words, caused by its status.
-const askCode = async (
+export const askCode = async (
   runId: string,
   repo: string,
   what: string,
   init: RequestInit = {},
 ): Promise<Response> => {
-  const path = `/runs/${encodeURIComponent(runId)}/code/${encodeURIComponent(repo)}/${what}`;
-  const res = await fetchSignedIn(path, init);
+  const res = await fetchSignedIn(codeUrl(runId, repo, what), init);
   if (!res.ok) throw new Error(await res.text(), { cause: res.status });
   return res;
 };
 
-type Side = "old" | "new";
+const MAX_TEXT_BYTES = 2_000_000;
 
-// A whole file as it is now, or as it was before the run.
-export const readCode = async (
-  runId: string,
-  repo: string,
-  file: Readonly<{ side: Side; path: string }>,
-): Promise<string> => (await askCode(runId, repo, `file?${new URLSearchParams(file)}`)).text();
+// The text of a file, to show as lines or to draw. The server sends any file whole, so one too big for
+// the page is stopped on its way.
+export const readText = async ({ body }: Response): Promise<string> => {
+  if (body === null) return "";
+  const reader = body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    chunks.push(read.value);
+    size += read.value.length;
+    if (size <= MAX_TEXT_BYTES) continue;
+    await reader.cancel();
+    throw new Error("This file is over 2 MB, too big to show.");
+  }
+  const text = await new Blob(chunks).text();
+  if (text.includes("\0")) throw new Error("This is a binary file.");
+  return text;
+};
+
+// A whole file, as text.
+export const readCode = async (runId: string, repo: string, file: FileAt): Promise<string> =>
+  readText(await askCode(runId, repo, `file?${new URLSearchParams(file)}`));
 
 // Names the code as it is now for a comment, with the lines the comment is on.
 export const nameCode = async (

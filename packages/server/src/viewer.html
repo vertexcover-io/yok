@@ -904,15 +904,34 @@ button.folder:hover { color: var(--fg); }
 .file-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .file-action { position: relative; min-height: 32px; padding: 0 10px; border-color: var(--line); font-size: 14px; font-weight: 400; }
 .file-action::after { content: ""; position: absolute; inset: -6px 0; }
-.file-action[role="tab"] { color: var(--muted); }
+.file-action:is([role="tab"], [aria-pressed]) { color: var(--muted); }
 .file-action + .file-action { margin-left: -1px; }
-.file-action[aria-selected="true"] { z-index: 1; border-color: var(--fg); background: var(--panel-2); color: var(--fg); }
+.file-action:is([aria-selected="true"], [aria-pressed="true"]) { z-index: 1; border-color: var(--fg); background: var(--panel-2); color: var(--fg); }
+.file-preview { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 20px; padding: 16px; }
+.file-preview[hidden] { display: none; }
+/* the library keeps a header over the lines it draws, and a preview has none of those */
+.diffbox:has(> .file-preview:not([hidden])) > diffs-container { position: sticky; top: var(--code-top, 0px); z-index: 2; }
+.file-preview figure { flex: 1 1 240px; min-width: 0; margin: 0; }
+.file-preview figcaption { margin-bottom: 6px; }
+.file-preview :is(img, video) { max-width: 100%; max-height: 70vh; border: 1px solid var(--line); border-radius: 2px; }
+.file-preview iframe { width: 100%; height: 70vh; border: 1px solid var(--line); }
+.file-preview .doc { flex: 1; min-width: 0; max-width: 740px; padding: 0; }
+/* a wide table scrolls by itself, with its words whole */
+.file-preview .doc table { display: block; overflow-x: auto; overflow-wrap: normal; }
+.json-tree { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; line-height: 1.7; font-variant-ligatures: none; overflow-wrap: anywhere; }
+.json-tree summary { cursor: pointer; }
+.json-tree .hint { font-size: inherit; }
+.json-inside { padding-left: 18px; }
+/* where a part that opens has its arrow */
+.json-leaf { padding-left: 14px; }
+.json-key { color: var(--info); }
+.json-value[data-type="string"] { color: var(--ok); }
 .segmented { display: inline-flex; }
 .segmented .icon-btn:last-child { margin-left: -1px; }
 .push-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .push-tag { padding: 0 7px; border: 1px solid var(--accent); border-radius: 2px; color: var(--accent); font-size: 13px; }
 .push-line { margin: 0; padding: 9px 14px; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 2px; background: var(--panel); }
-.push-line:empty { display: none; }
+.push-line:empty, .pr-checks:empty { display: none; }
 .push-warning { margin: 10px 0 0; color: var(--accent); }
 .icon-btn { padding: 0 8px; color: var(--muted); }
 .icon-btn:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--fg); }
@@ -958,9 +977,10 @@ button.folder:hover { color: var(--fg); }
   .doc-head { position: static; }
   .files, .doc-pane, .sessions-pane, .ses-rail, .pr-files, .pr-body { max-height: none; }
   /* a box that could scroll would keep the header and the pager to itself */
-  .pr-pane[data-tab="commits"] .pr-body { overflow: visible; }
+  .pr-pane:is([data-tab="code"], [data-tab="commits"]) .pr-body { --code-top: var(--bar-h); overflow: visible; }
   /* the bar is a few pixels less than --bar-h: no row shows between the two */
-  .commits-head { top: var(--bar-h); box-shadow: 0 -4px var(--bg); }
+  .commits-head { top: var(--bar-h); }
+  :is(.commits-head, .file-header) { box-shadow: 0 -4px var(--bg); }
   .pr-commits .pager { bottom: calc(var(--menu-h) + var(--comments-h)); flex-wrap: wrap; justify-content: flex-start; gap: 6px 12px; }
   .terminal-pane { height: max(420px, calc(100vh - 230px)); }
 }
@@ -4102,6 +4122,8 @@ function renderActivity() {
   if (focused !== undefined && !list.contains(document.activeElement)) {
     nodes.find((node) => node.dataset.key === focused)?.querySelector("summary")?.focus({ preventScroll: true });
   }
+  // now: a message that grows later would push the live step out of view of someone who is at it
+  cards?.fitMessages(list);
   if (wasFollowing && arriving === null && !$("#activityPane").hidden) showLatest();
   else syncLatest();
 }
@@ -4203,7 +4225,7 @@ $("#miniBtn").addEventListener("click", () => mainButton()?.click());
   addEventListener("resize", markStuck);
 }
 
-const askPulls = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
+const askPulls = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then(async (res) => (res.ok ? res.json() : { error: await res.text() })).catch((error) => ({ error: String(error) }));
 
 // counts the reads, so a slow answer from GitHub never lands over one that was asked for later
 let pullReads = 0;
@@ -4211,7 +4233,7 @@ const landedReads = new Map();
 async function readPullState({ repo, url }) {
   const read = ++pullReads;
   const status = await askPulls(`/${encodeURIComponent(repo)}/status`);
-  if (status === null) return null;
+  if ("error" in status) return status;
   if (read < (landedReads.get(url) ?? 0)) return pullStates.get(url);
   landedReads.set(url, read);
   pullStates.set(url, status);
@@ -4238,7 +4260,7 @@ let readingPulls = false;
 async function readPullStates() {
   if (run === null || readingPulls || run.pullRequests.every(({ url }) => isSettled(url))) return;
   readingPulls = true;
-  const { pullRequests = [] } = (await askPulls("")) ?? {};
+  const { pullRequests = [] } = await askPulls("");
   await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(readPullState));
   readingPulls = false;
   undecidedReads = [...pullStates.values()].some(isUndecided) ? undecidedReads + 1 : 0;
@@ -4254,7 +4276,7 @@ async function readPullStateNow(pull) {
   clearTimeout(pullsTimer);
   const status = await readPullState(pull);
   tabReads -= 1;
-  if (status !== null && isUndecided(status)) undecidedReads = 1;
+  if (!("error" in status) && isUndecided(status)) undecidedReads = 1;
   planPullRead();
   return status;
 }

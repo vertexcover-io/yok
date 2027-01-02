@@ -19,6 +19,7 @@
     "@yok/core": "workspace:*",
     "@yok/sdk": "workspace:*",
     "croner": "^10.0.1",
+    "dompurify": "^3.5.2",
     "entities": "^4.5.0",
     "hono": "^4.13.9",
     "partysocket": "^1.3.0",

@@ -1,10 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 import { runDirOf } from "@yok/sdk";
 import { appendRunEvent } from "@yok/sdk/internal";
 import { API_URL, addWorktree, commitAll, fakeGitHub, git, since, writeTree } from "./fake-host.ts";
-import { addRunOn, JOURNEY_MS, openPullRequest, start, stopAppsAfterEach } from "./test-app.ts";
+import {
+  addRunOn,
+  addTwoRepoRun,
+  JOURNEY_MS,
+  openPullRequest,
+  start,
+  stopAppsAfterEach,
+} from "./test-app.ts";
 import { becomes, expectPage, openBrowser, page, tempDir } from "./test-browser.ts";
 import { agentPanel, codeTab, filePage, notices, runPage, standsAt } from "./test-pages.ts";
 
@@ -479,7 +487,7 @@ describe("a run's files", () => {
         await expectPage(codeTab.opened()).toHaveCount(0);
       }
 
-      // a push draws the code anew while the file is still read, and the reader had scrolled the changes
+      // Refresh draws the code anew while the file is still read, and the reader had scrolled the changes
       await codeTab.scrollTo(200);
       await codeTab.searchBox().fill("rate250 =");
       await codeTab.foundLine("src/rates.ts:250").waitFor();
@@ -490,6 +498,7 @@ describe("a run's files", () => {
       const askedAgain = page.waitForRequest(FILE_READ);
       writeTree(api.path, { "src/new.ts": asText(fresh.with(0, "export const fresh1 = 0;")) });
       pushAll(github, api, API_URL);
+      await codeTab.refresh();
       await askedAgain;
       release();
       await expectPage(found).toBeInViewport();
@@ -513,12 +522,14 @@ describe("a run's files", () => {
         "true",
       );
 
-      // a push draws the code anew, and the file still shows every line
+      // after a push, and once Refresh drew the code anew, the file still shows every line
       await codeTab.fileTab("src/big.ts", "Whole file").click();
       const pullRead = page.waitForResponse(/\/pull-requests\/checkout-api$/);
       writeTree(api.path, { "src/new.ts": asText(fresh.with(0, "export const fresh1 = 2;")) });
       pushAll(github, api, API_URL);
       await (await pullRead).finished();
+      await codeTab.rests();
+      await codeTab.refresh();
       await codeTab.rests();
       await expectPage(codeTab.fileTab("src/big.ts", "Whole file")).toHaveAttribute(
         "aria-selected",
@@ -647,6 +658,319 @@ describe("a run's files", () => {
       await expectPage(filePage.sendComment()).toBeDisabled();
       await filePage.closeComposer();
       expect(await app.storage.comments.list(run.id)).toEqual([]);
+    },
+    JOURNEY_MS,
+  );
+
+  // a grey picture one pixel high
+  const pngOf = (width: number): Uint8Array => {
+    const chunk = (type: string, data: Uint8Array): Uint8Array => {
+      const body = Buffer.concat([Buffer.from(type), data]);
+      const edges = Buffer.alloc(8);
+      edges.writeUInt32BE(data.length, 0);
+      edges.writeUInt32BE(crc32(body), 4);
+      return Buffer.concat([edges.subarray(0, 4), body, edges.subarray(4)]);
+    };
+    const size = Buffer.alloc(13);
+    size.writeUInt32BE(width, 0);
+    size.writeUInt32BE(1, 4);
+    size.writeUInt8(8, 8);
+    return Buffer.concat([
+      Buffer.from("89504e470d0a1a0a", "hex"),
+      chunk("IHDR", size),
+      chunk("IDAT", deflateSync(new Uint8Array(width + 1))),
+      chunk("IEND", new Uint8Array()),
+    ]);
+  };
+
+  test(
+    "a person sees the pictures, documents and data a run made as they look, turns each to its lines and back, downloads what has no picture, and all of it follows the agent's next edit",
+    async () => {
+      const app = await start();
+      const { run, api } = await addTwoRepoRun(app);
+      const font = new Uint8Array([0, 1, 0, 0, 255]);
+      writeTree(api.path, { "docs/old.png": pngOf(9), "docs/plan.md": "# Plan\n" });
+      git(api.path, "add", "docs");
+      git(api.path, "commit", "-qm", "Before the run");
+      git(api.path, "push", "-q", "origin", "cards:main");
+      git(api.path, "mv", "docs/plan.md", "docs/moved.md");
+      symlinkSync("shot.png", join(api.path, "docs/link.png"));
+      const wideRow = `|${"a_long_word_that_stays_whole|".repeat(12)}\n`;
+      // half a second of silence
+      const sound = Buffer.alloc(44 + 4000);
+      sound.write("RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0", "latin1");
+      sound.writeUInt32LE(36 + 4000, 4);
+      sound.writeUInt32LE(8000, 24);
+      sound.writeUInt32LE(8000, 28);
+      sound.writeUInt16LE(1, 32);
+      sound.writeUInt16LE(8, 34);
+      sound.write("data", 36);
+      sound.writeUInt32LE(4000, 40);
+      writeTree(api.path, {
+        "docs/shot.png": pngOf(2),
+        "docs/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"/>\n',
+        "docs/notes.md": `---\nowner: cards\n---\n\n# Gift cards\n\n[![The card](./shot.png)](./shot.png)\n\n![Not here](./none.png)\n\n![Odd](%ff.png)\n\n![Before the run](./old.png)\n\n<img src="./shot.png" width="300"> <img src="//a.example/b.png" alt="Elsewhere">\n\n<details><summary>More</summary>\n\nHidden words\n\n</details>\n\n${wideRow}|${"-|".repeat(12)}\n${wideRow}`,
+        "data/cards.json":
+          '{"cards":[{"code":"A-1","balance":20}],"empty":{},"id":1234567890123456789}\n',
+        "data/broken.json": "{ oops\n",
+        "docs/empty.md": "",
+        "data/credentials.json": '{"key":1}\n',
+        "media/card.p12": font,
+        "media/clip.mp4": new Uint8Array([0, 0, 0, 1, 255]),
+        "media/card.woff2": font,
+        "media/card.pdf": "%PDF-1.4\n",
+        "media/ring.wav": sound,
+        "media/kept.png":
+          "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12345\n",
+      });
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+
+      await codeTab.openFile("docs/shot.png");
+      await becomes(() => codeTab.pictureWidths("docs/shot.png"), [2]);
+      await expectPage(codeTab.view("docs/shot.png", "Raw")).toHaveCount(0);
+      await codeTab.openFile("docs/logo.svg");
+      await becomes(() => codeTab.pictureWidths("docs/logo.svg"), [7]);
+      await codeTab.view("docs/logo.svg", "Raw").click();
+      await codeTab.line("docs/logo.svg", "<svg").waitFor();
+
+      await codeTab.openFile("docs/notes.md");
+      await codeTab.line("docs/notes.md", "# Gift cards").waitFor();
+      const notes = codeTab.preview("docs/notes.md");
+      await page.route(/file\?.*notes\.md/, (route) => route.abort(), { times: 1 });
+      await codeTab.view("docs/notes.md", "Preview").press("Enter");
+      await expectPage(notes).toContainText("could not be read");
+      await page.route(/old\.png/, (route) => route.abort(), { times: 1 });
+      await codeTab.view("docs/notes.md", "Preview").press("Enter");
+      await expectPage(notes).toContainText("Before the run");
+      await codeTab.view("docs/notes.md", "Preview").press("Enter");
+      await notes.getByRole("heading", { name: "Gift cards" }).waitFor();
+      // the header is drawn anew under a person who works by keyboard
+      await expectPage(codeTab.view("docs/notes.md", "Preview")).toBeFocused();
+      await becomes(() => codeTab.pictureWidths("docs/notes.md"), [2, 9, 2]);
+      await expectPage(notes).toContainText("Elsewhere");
+      await expectPage(notes).toContainText("Not here");
+      await expectPage(notes.locator("pre")).toHaveText("owner: cards\n");
+      const scrolled = await notes.locator("table").evaluate((table) => {
+        table.scrollLeft = 50;
+        return table.scrollLeft;
+      });
+      expect(scrolled).toBe(50);
+      await expectPage(codeTab.code("docs/notes.md").locator("[data-line]")).toHaveCount(0);
+
+      await notes.getByText("More", { exact: true }).click();
+      await expectPage(notes.getByText("Hidden words")).toBeVisible();
+
+      await codeTab.openFile("docs/empty.md");
+      await expectPage(codeTab.preview("docs/empty.md")).toContainText("This file is empty.");
+      // a document the run only moved has no lines to open on, and a link is no picture
+      await codeTab.openFile("docs/moved.md");
+      await codeTab.preview("docs/moved.md").getByRole("heading", { name: "Plan" }).waitFor();
+      await codeTab.openFile("docs/link.png");
+      await codeTab.line("docs/link.png", "shot.png").waitFor();
+
+      await codeTab.openFile("data/cards.json");
+      await codeTab.view("data/cards.json", "Preview").click();
+      const cards = codeTab.preview("data/cards.json");
+      await expectPage(cards).toContainText("empty: {}");
+      await expectPage(cards).toContainText("id: 1234567890123456789");
+      await expectPage(cards.getByText("balance")).toHaveCount(0);
+      await cards.getByText("0: ").click();
+      await expectPage(cards).toContainText('code: "A-1"');
+      await expectPage(cards).toContainText("balance: 20");
+
+      await codeTab.openFile("data/broken.json");
+      await codeTab.view("data/broken.json", "Preview").click();
+      await expectPage(codeTab.preview("data/broken.json")).toContainText("is not valid JSON");
+
+      // a file that may hold secrets is not opened, nor offered
+      await codeTab.openFile("data/credentials.json");
+      await codeTab.view("data/credentials.json", "Preview").click();
+      await expectPage(codeTab.preview("data/credentials.json")).toContainText("may hold secrets");
+      await codeTab.openFile("media/card.p12");
+      await expectPage(codeTab.preview("media/card.p12")).toContainText("may hold secrets");
+
+      await codeTab.openFile("media/clip.mp4");
+      const clip = codeTab.preview("media/clip.mp4");
+      await expectPage(clip).toContainText("could not show");
+      await clip.getByRole("link", { name: "Download" }).waitFor();
+      await codeTab.openFile("media/card.pdf");
+      await expectPage(codeTab.preview("media/card.pdf").locator("iframe")).toBeVisible();
+      await codeTab.openFile("media/ring.wav");
+      const sounds = codeTab.preview("media/ring.wav").locator("audio");
+      await expectPage(sounds).toHaveJSProperty("duration", 0.5);
+      await codeTab.openFile("media/kept.png");
+      await expectPage(codeTab.preview("media/kept.png")).toContainText("kept in Git LFS");
+      await codeTab.openFile("media/card.woff2");
+      const download = page.waitForEvent("download");
+      const link = codeTab.preview("media/card.woff2").getByRole("link", { name: "Download" });
+      await link.click();
+      const saved = await (await download).path();
+      expect(new Uint8Array(readFileSync(saved))).toEqual(font);
+
+      writeTree(api.path, {
+        "docs/shot.png": pngOf(3),
+        "docs/none.png": pngOf(4),
+        "data/cards.json": '{"cards":[{"code":"A-1","balance":35}]}\n',
+        "docs/moved.md": "# Plan\n\nStep two\n",
+      });
+      await becomes(() => codeTab.pictureWidths("docs/shot.png"), [3]);
+      await becomes(() => codeTab.pictureWidths("docs/notes.md"), [3, 4, 9, 3]);
+      // what a person opened stays open
+      await expectPage(cards.getByText("balance: 35")).toBeVisible();
+      await expectPage(notes.getByText("Hidden words")).toBeVisible();
+      await codeTab.openFile("docs/moved.md");
+      await codeTab.line("docs/moved.md", "Step two").waitFor();
+      await codeTab.view("data/cards.json", "Raw").click();
+      await codeTab.line("data/cards.json", '"balance":35').waitFor();
+      await expectPage(cards).toBeHidden();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a long list in a JSON file comes a part at a time, its file's header stays over it, and a press on Raw there shows the lines from the first",
+    async () => {
+      const app = await start();
+      const { run, api } = await addTwoRepoRun(app);
+      const codes = Array.from({ length: 450 }, (_, i) => `card-${i}`);
+      writeTree(api.path, { "codes.json": `${JSON.stringify({ codes }, null, 2)}\n` });
+      // in the second one the page is what scrolls
+      for (const size of [
+        { width: 1280, height: 800 },
+        { width: 390, height: 844 },
+      ]) {
+        await page.setViewportSize(size);
+        await runPage.open(app.origin, run.id);
+        await runPage.openTab("Code");
+        await codeTab.openFile("codes.json");
+        await codeTab.view("codes.json", "Preview").click();
+        const list = codeTab.preview("codes.json");
+        await list.getByText("codes: ").click();
+        await list.getByRole("button", { name: "Show more (250 left)" }).click();
+        await list.getByRole("button", { name: "Show more (50 left)" }).click();
+        await list.getByText("card-449").scrollIntoViewIfNeeded();
+        // a scroll draws the header anew, and the button measured may be the one just taken out
+        const isUnderTabs = async () => {
+          const raw = await codeTab.view("codes.json", "Raw").boundingBox();
+          const tabs = await page.locator("#runBar").boundingBox();
+          if (raw === null || tabs === null) return false;
+          return raw.y > tabs.y + tabs.height && raw.y < size.height / 2;
+        };
+        await becomes(isUnderTabs, true);
+        await codeTab.view("codes.json", "Raw").click();
+        await expectPage(codeTab.line("codes.json", '"codes"')).toBeInViewport();
+      }
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a pull request shows a changed picture before and after, a removed one as it was, and a document that folds away with its file and turns to its lines for a comment on one",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const { run, api } = await addTwoRepoRun(app);
+      const commit = (...args: readonly string[]) => {
+        git(api.path, "add", "-A");
+        git(api.path, "commit", "-qm", "Work");
+        git(api.path, "push", "-q", "origin", ...args);
+      };
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"/>\n';
+      writeTree(api.path, {
+        "a.png": pngOf(2),
+        "gone.png": pngOf(5),
+        "notes.md": "# One\n",
+        "same.png": pngOf(6),
+      });
+      commit("cards:main");
+      writeTree(api.path, {
+        "a.png": pngOf(3),
+        "gone.png": null,
+        "notes.md": "# Two\n\n![Same](same.png)\n",
+        "logo.svg": svg,
+        "last.md": "# Last\n",
+      });
+      commit("cards");
+      const head = git(api.path, "rev-parse", "HEAD");
+      github.heads.set(API_URL, head);
+      await openPullRequest(app, run, ["checkout-api", API_URL]);
+      const ask = async (path: string, snippet: string, text: string) => {
+        const line = { side: "new", startLine: 1, endLine: 1, commit: head, snippet } as const;
+        const anchor = { repo: "checkout-api", path, ...line };
+        const artifacts = await app.storage.artifacts.list(run.id);
+        const artifactId = artifacts.find(({ url }) => url === API_URL)?.id ?? null;
+        const question = { artifactId, audience: "agent", kind: "comment", text, anchor } as const;
+        await app.storage.comments.add(run.id, [question], { runState: "running" });
+      };
+      await ask("logo.svg", svg.trim(), "Why so small?");
+
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Code");
+      await codeTab.show("checkout-api");
+      await codeTab.openCode();
+      await codeTab.openFile("a.png");
+      await becomes(() => codeTab.pictureWidths("a.png"), [2, 3]);
+      // a picture with a comment on its lines opens on them, until the person picks the other
+      await codeTab.openFile("logo.svg");
+      await codeTab.line("logo.svg", "<svg").waitFor();
+      await codeTab.view("logo.svg", "Preview").click();
+      await becomes(() => codeTab.pictureWidths("logo.svg"), [7]);
+      await expectPage(codeTab.preview("a.png").locator("figcaption")).toHaveText([
+        "Before",
+        "After",
+      ]);
+      await codeTab.openFile("gone.png");
+      await becomes(() => codeTab.pictureWidths("gone.png"), [5]);
+
+      await codeTab.openFile("notes.md");
+      await codeTab.fileTab("notes.md", "Whole file").click();
+      await codeTab.view("notes.md", "Preview").click();
+      const notes = codeTab.preview("notes.md");
+      // these two pick which lines show, and a preview shows none
+      await expectPage(codeTab.tabs(codeTab.code("notes.md"))).toHaveCount(0);
+      await notes.getByRole("heading", { name: "Two" }).waitFor();
+      await becomes(() => codeTab.pictureWidths("notes.md"), [6]);
+      await codeTab
+        .code("notes.md")
+        .getByRole("button", { name: /^Collapse/ })
+        .click();
+      await expectPage(notes).toBeHidden();
+      await codeTab
+        .code("notes.md")
+        .getByRole("button", { name: /^Expand/ })
+        .click();
+      await expectPage(notes).toBeVisible();
+
+      await ask("notes.md", "# Two", "Why two?");
+      await agentPanel.place("Why two?").click();
+      await codeTab.line("notes.md", "# Two").waitFor();
+      await expectPage(notes).toBeHidden();
+      await expectPage(codeTab.fileTab("notes.md", "Whole file")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expectPage(codeTab.view("logo.svg", "Preview")).toHaveAttribute("aria-pressed", "true");
+
+      const last = codeTab.preview("last.md");
+      await codeTab.openFile("last.md");
+      await page.route(/file\?.*last\.md/, (route) => route.fulfill({ status: 404 }), { times: 1 });
+      await codeTab.view("last.md", "Preview").click();
+      await expectPage(last).toContainText("press Refresh");
+
+      // Refresh draws the code anew, and each file shows as the person left it
+      const drawn = await codeTab.code("logo.svg").elementHandle();
+      writeTree(api.path, { "last.md": "# Newest\n" });
+      commit("cards");
+      github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      await last.getByRole("heading", { name: "Newest" }).waitFor();
+      await codeTab.refresh();
+      await becomes(async () => drawn?.evaluate((box) => box.isConnected), false);
+      await last.getByRole("heading", { name: "Newest" }).waitFor();
+      await codeTab.openFile("logo.svg");
+      await becomes(() => codeTab.pictureWidths("logo.svg"), [7]);
+      await codeTab.openFile("notes.md");
+      await codeTab.line("notes.md", "# Two").waitFor();
     },
     JOURNEY_MS,
   );

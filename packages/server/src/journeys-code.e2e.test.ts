@@ -58,7 +58,7 @@ describe("a run's code", () => {
       github.heads.set(url, git(path, "rev-parse", "HEAD"));
       await openPullRequest(app, run, [repo, url]);
     }
-    return { app, run, github };
+    return { app, run, api, github };
   };
 
   // Holds each request back until UNTIL is there.
@@ -111,6 +111,47 @@ describe("a run's code", () => {
       await runPage.openTab("Overview");
       await runPage.openRepo("checkout-web");
       await standsAt("Code checkout-web code");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a pull request's code shows before GitHub answers, what GitHub says joins it without drawing the code anew, and an error from GitHub stands over the code",
+    async () => {
+      const { app, run, api } = await openTwoPullRequests();
+      writeTree(api.path, { "src/a.ts": `${LONG_CODE.join("\n")}\n` });
+      const pull = /\/pull-requests\/checkout-api$/;
+      const answered = Promise.withResolvers<void>();
+      await page.route(pull, hold(answered.promise));
+      await runPage.open(app.origin, run.id, "#code/checkout-api/files/src/a.ts");
+      await codeTab.line("src/a.ts", "line1 = 1").waitFor();
+      await expectPage(codeTab.card("checkout-api")).toContainText("Reading the pull request…");
+      await expectPage(codeTab.mergePlace()).toHaveCount(0);
+      await codeTab.rests();
+      await codeTab.scrollTo(400);
+      await codeTab.rests();
+      expect(await codeTab.scrollTop()).toBeGreaterThan(0);
+      const place = await codeTab.rowBelowTop(codeTab.code("src/a.ts"), 30);
+      const drawn = await codeTab.code("src/a.ts").elementHandle();
+
+      answered.resolve();
+      await codeTab.mergeButton().waitFor();
+      await expectPage(codeTab.card("checkout-api")).toContainText("Not merged");
+      await codeTab.rests();
+      expect(await codeTab.rowBelowTop(codeTab.code("src/a.ts"), 30)).toBe(place);
+      expect(await drawn?.evaluate((box) => box.isConnected)).toBe(true);
+
+      const why = "gh: not logged in";
+      await page.route(pull, (route) => route.fulfill({ status: 502, body: why }));
+      await codeTab.refresh();
+      await expectPage(codeTab.refusal()).toHaveText(why);
+      await expectPage(codeTab.mergePlace()).toHaveCount(0);
+      await becomes(() => codeTab.rowBelowTop(codeTab.code("src/a.ts"), 30), place, { slack: 4 });
+
+      await page.unroute(pull);
+      await codeTab.refresh();
+      await codeTab.mergeButton().waitFor();
+      await expectPage(codeTab.refusal()).toHaveText("");
     },
     JOURNEY_MS,
   );
@@ -636,13 +677,19 @@ describe("a run's code", () => {
   });
 
   test(
-    "a pull request's status is read again after one answer that broke off",
+    "a pull request whose status cannot be read says why beside its checks, and is read again after one answer that broke off",
     async () => {
       const github = fakeGitHub();
       const app = await start({ gitHost: github.host });
       const { run, api } = await addTwoRepoRun(app);
       await openPullRequest(app, run, ["checkout-api", API_URL]);
       github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      const why = "gh: not logged in";
+      await page.route("**/status", (route) => route.fulfill({ status: 502, body: why }));
+      await runPage.open(app.origin, run.id, "#code/checkout-api");
+      await expectPage(codeTab.self()).toContainText(`CI checks could not be read: ${why}`);
+
+      await page.unroute("**/status");
       const broken = page.waitForResponse("**/status");
       await page.route("**/status", (route) => route.fulfill({ status: 200, body: "{" }));
       await runPage.open(app.origin, run.id);

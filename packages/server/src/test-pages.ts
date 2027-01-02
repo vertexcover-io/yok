@@ -722,6 +722,18 @@ export const codeTab = {
       }),
   line: (path: string, words: string) =>
     codeTab.code(path).locator("[data-line]", { hasText: words }).first(),
+  // a file as it looks rather than as its lines, and the button that picks one of the two
+  preview: (path: string) => codeTab.code(path).locator(".file-preview"),
+  view: (path: string, as: "Preview" | "Raw") =>
+    codeTab.code(path).getByRole("button", { name: as, exact: true }),
+  // how wide each picture of a file's preview is in itself: 0 for one that did not load
+  pictureWidths: (path: string) =>
+    codeTab
+      .preview(path)
+      .locator("img")
+      .evaluateAll((found) =>
+        found.map((image) => (image instanceof HTMLImageElement ? image.naturalWidth : -1)),
+      ),
   // the file with no changes that stands in place of the changes, and its header
   opened: () => page.locator(".pr-file .diffbox"),
   openedHeader: () => page.locator(".pr-file .file-about"),
@@ -766,6 +778,9 @@ export const codeTab = {
     codeTab.code(path).getByRole("tab", { name }),
   // the room on each side of the + beside a line, to the line's number and to its code
   roomAroundPlus: async (file: Locator, line: number) => {
+    await codeTab.rests();
+    // the colours draw the lines anew, and the + is gone from under a still mouse
+    await codeTab.row(file, line).locator("span[style]").first().waitFor();
     await codeTab.row(file, line).hover();
     const [plus, number, code] = await Promise.all([
       file.locator("[data-utility-button]").boundingBox(),

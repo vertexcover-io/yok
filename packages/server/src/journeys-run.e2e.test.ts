@@ -234,7 +234,7 @@ describe("a run's page", () => {
 
       const reads: string[] = [];
       page.on("request", (request) => {
-        if (request.url().endsWith("/changes")) reads.push(request.url());
+        if (request.url().endsWith("/changes")) reads.push(new URL(request.url()).pathname);
       });
       writeTree(api.path, { "src/a.ts": "export const a = 2;\n", "src/c.ts": "one\ntwo\n" });
       writeTree(web.path, { "src/b.ts": "export const b = 2;\n" });
@@ -255,6 +255,11 @@ describe("a run's page", () => {
       expect(reads.length).toBe(before);
       writeTree(api.path, { "src/a.ts": "export const a = 3;\n" });
       await codeTab.line("src/a.ts", "a = 3").waitFor();
+      // the code of the repo that did not change is not sent again
+      expect(reads.slice(before)).toEqual([
+        "/runs/r-gift-cards/changes",
+        "/runs/r-gift-cards/code/checkout-api/changes",
+      ]);
       await runPage.back();
       await standsAt("Overview");
       // read again once it is on screen, and not before

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import hljs from "highlight.js/lib/common";
 import MarkdownIt, { type Token } from "markdown-it";
 import DOC_CSS from "./doc.css" with { type: "text" };
+import { addTaskItems, highlight, markDiagram, nameFence } from "./host-markdown.ts";
 import TOKENS_CSS from "./tokens.css" with { type: "text" };
 import { isInsideDir } from "./workflow/done.ts";
 
@@ -109,11 +110,6 @@ const highlightDiff = (
   return `${pieces.join("\n")}\n`;
 };
 
-const highlight = (code: string, lang: string): string =>
-  hljs.getLanguage(lang)
-    ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
-    : "";
-
 const markdown: MarkdownIt = new MarkdownIt({ html: false, linkify: true, highlight });
 // Only a URL written with its scheme links: a bare plan.md is a file name, not the .md domain.
 markdown.linkify.set({ fuzzyLink: false });
@@ -133,26 +129,7 @@ markdown.core.ruler.push("source-lines", (state) => {
   }
   return true;
 });
-// A list item starting with [ ] or [x] shows a checkbox, which the page lets a person click only
-// while its file waits for approval.
-const TASK_MARK = /^\[([ xX])\] /;
-markdown.core.ruler.push("task-items", (state) => {
-  state.tokens.forEach((token, index) => {
-    const inline = state.tokens[index + 2];
-    const first = inline?.children?.[0];
-    if (token.type !== "list_item_open" || inline?.type !== "inline" || first?.type !== "text") {
-      return;
-    }
-    const mark = TASK_MARK.exec(first.content);
-    if (mark === null) return;
-    first.content = first.content.slice(mark[0].length);
-    token.attrJoin("class", "task");
-    const box = new state.Token("html_inline", "", 0);
-    box.content = `<input type="checkbox" class="task-box" disabled${mark[1] === " " ? "" : " checked"}>`;
-    inline.children = [box, ...(inline.children ?? [])];
-  });
-  return true;
-});
+addTaskItems(markdown);
 
 export type RepoFiles = Readonly<{
   read: (path: string) => string | null;
@@ -208,13 +185,6 @@ markdown.renderer.rules.code_inline = (tokens, index, _options, env) => {
   return `<code data-path="${html(target.path)}"${at}>${html(content)}</code>`;
 };
 
-// The run page draws the diagram from this source.
-const markDiagram = (source: string, attributes = ""): string =>
-  `<pre class="mermaid"${attributes}>${markdown.utils.escapeHtml(source)}</pre>\n`;
-
-// A fence's first word names its language.
-const nameFence = (info: string): string | undefined => info.trim().split(/\s+/)[0];
-
 const defaultFence = markdown.renderer.rules.fence;
 markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
   const token = tokens[index];
@@ -255,113 +225,7 @@ markdown.renderer.rules.image = (tokens, index, options, env, self) => {
 export const renderMarkdown = (source: string, repo: RepoFiles = NO_REPO, imageBase = ""): string =>
   markdown.render(source, { repo, imageBase });
 
-// A git host's text keeps the raw HTML GitHub shows: these tags, each rebuilt with only the listed
-// attributes, a link or picture only with an https address. Any other tag stays text, and an HTML
-// comment is dropped, as GitHub hides it. A <source> goes too: its srcset would load a picture.
-const HOST_TAGS: Readonly<Record<string, readonly string[]>> = Object.fromEntries([
-  ["a", ["href"]],
-  ["img", ["src", "alt"]],
-  ["details", ["open"]],
-  ...[
-    "picture",
-    "summary",
-    "sub",
-    "sup",
-    "b",
-    "i",
-    "em",
-    "strong",
-    "kbd",
-    "br",
-    "p",
-    "div",
-    "span",
-    "ul",
-    "ol",
-    "li",
-    "code",
-    "pre",
-    "blockquote",
-    "hr",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "table",
-    "thead",
-    "tbody",
-    "tr",
-    "th",
-    "td",
-    "del",
-    "s",
-    "ins",
-  ].map((tag) => [tag, []]),
-]);
-const HOST_TAG = /<!--[\s\S]*?-->|<\/?([A-Za-z][A-Za-z0-9-]*)\b([^>]*)>/g;
-const ATTRIBUTE = /([A-Za-z_:][-A-Za-z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-const isHttpsUrl = (value: string | undefined): boolean => /^https:\/\//i.test(value ?? "");
-
-const hostAttributes = (
-  tag: string,
-  rest: string,
-): readonly (readonly [string, string | undefined])[] =>
-  [...rest.matchAll(ATTRIBUTE)].flatMap(([, name = "", double, single, bare]) => {
-    const key = name.toLowerCase();
-    const value = double ?? single ?? bare;
-    if (!(HOST_TAGS[tag] ?? []).includes(key)) return [];
-    if ((key === "href" || key === "src") && !isHttpsUrl(value)) return [];
-    return [[key, value] as const];
-  });
-
-const cleanHostTag = (raw: string, name: string | undefined, rest: string): string => {
-  if (name === undefined) return "";
-  const tag = name.toLowerCase();
-  if (tag === "source") return "";
-  if (HOST_TAGS[tag] === undefined) return markdown.utils.escapeHtml(raw);
-  if (raw.startsWith("</")) return `</${tag}>`;
-  const attributes = hostAttributes(tag, rest);
-  if (tag === "img" && !attributes.some(([key]) => key === "src")) {
-    return markdown.utils.escapeHtml(raw);
-  }
-  const written = attributes.map(([key, value]) =>
-    value === undefined ? ` ${key}` : ` ${key}="${markdown.utils.escapeHtml(value)}"`,
-  );
-  return `<${tag}${written.join("")}>`;
-};
-
-// Every tag is rebuilt or escaped, and the text between tags escaped, so nothing raw passes.
-const cleanHostHtml = (html: string): string => {
-  const matches = [...html.matchAll(HOST_TAG)];
-  const ends = [0, ...matches.map((match) => (match.index ?? 0) + match[0].length)];
-  return [
-    ...matches.flatMap((match, at) => [
-      markdown.utils.escapeHtml(html.slice(ends[at], match.index)),
-      cleanHostTag(match[0], match[1], match[2] ?? ""),
-    ]),
-    markdown.utils.escapeHtml(html.slice(ends.at(-1))),
-  ].join("");
-};
-
-const hostMarkdown: MarkdownIt = new MarkdownIt({ html: true, linkify: true, highlight });
-hostMarkdown.linkify.set({ fuzzyLink: false });
-hostMarkdown.renderer.rules.html_inline = (tokens, index) =>
-  cleanHostHtml(tokens[index]?.content ?? "");
-hostMarkdown.renderer.rules.html_block = (tokens, index) =>
-  cleanHostHtml(tokens[index]?.content ?? "");
-const defaultHostFence = hostMarkdown.renderer.rules.fence;
-hostMarkdown.renderer.rules.fence = (tokens, index, options, env, self) => {
-  const token = tokens[index];
-  if (token === undefined || defaultHostFence === undefined) return "";
-  if (nameFence(token.info) === "mermaid") return markDiagram(token.content);
-  return defaultHostFence(tokens, index, options, env, self);
-};
-
-export const renderHostMarkdown = (source: string): string => hostMarkdown.render(source);
-
-const MAX_SOURCE_BYTES = 2_000_000;
+export const MAX_SOURCE_BYTES = 2_000_000;
 
 export const resolveRepoPath = (cwd: string, relPath: string): string | null => {
   const root = resolve(cwd);
