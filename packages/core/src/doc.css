@@ -110,14 +110,14 @@ button {
 .doc li > p {
   margin: 0 0 8px;
 }
-.doc li.task {
+li.task {
   list-style: none;
 }
-.doc .task-box {
+.task-box {
   margin: 0 0.5em 0 -1.4em;
   vertical-align: middle;
 }
-.doc .task-box:enabled {
+.task-box:enabled {
   cursor: pointer;
 }
 .doc strong {

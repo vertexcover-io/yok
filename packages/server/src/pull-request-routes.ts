@@ -150,11 +150,12 @@ const pinLatest = async (deps: PullRequestDeps, found: FoundPullRequest): Promis
 
 type PRThread = PRDiscussion["threads"][number];
 type PRReview = PRDiscussion["reviews"][number];
+// html still holds the tags its author wrote: only drawMarkdown (comment-card.ts) may draw it.
 type WithHtml<T> = T & Readonly<{ html: string }>;
 type PullRequestPlace = Readonly<{ repo: string; url: string }>;
 
 // The threads route's reply: the discussion, each thread outdated when GitHub says so, with each
-// comment's markdown rendered with HTML off.
+// comment's markdown rendered.
 export type ThreadsBody = Readonly<{
   // the pull request's address
   url: string;

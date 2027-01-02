@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import hljs from "highlight.js/lib/common";
 import MarkdownIt, { type Token } from "markdown-it";
 import DOC_CSS from "./doc.css" with { type: "text" };
-import { highlight, markDiagram, nameFence } from "./host-markdown.ts";
+import { addTaskItems, highlight, markDiagram, nameFence } from "./host-markdown.ts";
 import TOKENS_CSS from "./tokens.css" with { type: "text" };
 import { isInsideDir } from "./workflow/done.ts";
 
@@ -129,26 +129,7 @@ markdown.core.ruler.push("source-lines", (state) => {
   }
   return true;
 });
-// A list item starting with [ ] or [x] shows a checkbox, which the page lets a person click only
-// while its file waits for approval.
-const TASK_MARK = /^\[([ xX])\] /;
-markdown.core.ruler.push("task-items", (state) => {
-  state.tokens.forEach((token, index) => {
-    const inline = state.tokens[index + 2];
-    const first = inline?.children?.[0];
-    if (token.type !== "list_item_open" || inline?.type !== "inline" || first?.type !== "text") {
-      return;
-    }
-    const mark = TASK_MARK.exec(first.content);
-    if (mark === null) return;
-    first.content = first.content.slice(mark[0].length);
-    token.attrJoin("class", "task");
-    const box = new state.Token("html_inline", "", 0);
-    box.content = `<input type="checkbox" class="task-box" disabled${mark[1] === " " ? "" : " checked"}>`;
-    inline.children = [box, ...(inline.children ?? [])];
-  });
-  return true;
-});
+addTaskItems(markdown);
 
 export type RepoFiles = Readonly<{
   read: (path: string) => string | null;

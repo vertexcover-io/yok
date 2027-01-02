@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import type { Comment, CommentDraft } from "@yok/sdk/internal";
+import DOMPurify, { type Config } from "dompurify";
 import type { PlacedComment } from "./comment-places.ts";
 import { drawDiagrams, isHttps } from "./diagrams.ts";
 import {
@@ -409,18 +410,64 @@ export const openComposer = (parts: ComposerParts): void => {
   text.focus();
 };
 
-// Markdown the server rendered with HTML off. A template parses it inert, so nothing loads: a link
-// that is not https becomes what it holds, and a picture becomes a link to it, since the page makes no
-// request off the yok server for what a person wrote. A picture inside a link becomes its words, so
-// the link still goes where it pointed. A diagram is drawn, unless it names a picture.
+// What HTML written by anyone may keep: the tags GitHub shows, and input for yok's own checkboxes.
+const ALLOWED: Config = {
+  ALLOWED_TAGS: [
+    ...["a", "img", "picture", "details", "summary", "p", "div", "span", "br", "hr", "blockquote"],
+    ...["h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "input", "pre", "code", "kbd"],
+    ...["b", "i", "em", "strong", "sub", "sup", "del", "s", "ins"],
+    ...["table", "thead", "tbody", "tr", "th", "td"],
+  ],
+  ALLOWED_ATTR: [
+    "href",
+    "src",
+    "alt",
+    "title",
+    "open",
+    "start",
+    "type",
+    "checked",
+    "class",
+    "style",
+  ],
+  ALLOW_DATA_ATTR: false,
+  ALLOW_ARIA_ATTR: false,
+};
+// The classes yok's Markdown renderers write. Any other could dress a comment up as a part of the page.
+const RENDERED_CLASS =
+  /^(?:hljs(?:-[\w-]+)?|[a-z]+_{1,2}|language-.+|diff-line|mermaid|task|task-box)$/;
+
+const cleanHtml = (html: string): DocumentFragment => {
+  const template = el("template");
+  template.innerHTML = DOMPurify.sanitize(html, ALLOWED);
+  for (const node of template.content.querySelectorAll<HTMLElement>("[class], [style]")) {
+    const classes = [...node.classList].filter((name) => RENDERED_CLASS.test(name));
+    const { textAlign } = node.style;
+    node.removeAttribute("class");
+    node.removeAttribute("style");
+    if (classes.length > 0) node.className = classes.join(" ");
+    // a table's columns
+    if (textAlign !== "") node.style.textAlign = textAlign;
+  }
+  for (const box of template.content.querySelectorAll("input")) {
+    box.disabled = true;
+    if (box.type !== "checkbox") box.remove();
+  }
+  return template.content;
+};
+
+// The one way rendered Markdown gets on the page: a git host's text and a repository's files still hold
+// the HTML their authors wrote. A template parses it inert, so nothing loads: a link that is not https
+// becomes what it holds, and a picture becomes a link to it, since the page makes no request off the yok
+// server for what a person wrote. A picture inside a link becomes its words, so the link still goes where
+// it pointed. A diagram is drawn, unless it names a picture.
 // findOwnImage gives the address yok itself serves a picture at, or null; that one is shown.
 export const drawMarkdown = (
   html: string,
   findOwnImage: (src: string) => string | null = () => null,
 ): DocumentFragment => {
-  const template = el("template");
-  template.innerHTML = html;
-  for (const image of template.content.querySelectorAll("img")) {
+  const content = cleanHtml(html);
+  for (const image of content.querySelectorAll("img")) {
     const src = image.getAttribute("src");
     const words = image.getAttribute("alt") || src || "";
     const own = findOwnImage(src ?? "");
@@ -432,15 +479,15 @@ export const drawMarkdown = (
     const linked = isHttps(src) && image.closest("a") === null;
     image.replaceWith(linked ? Object.assign(el("a", "", words), { href: src }) : words);
   }
-  for (const link of template.content.querySelectorAll("a")) {
+  for (const link of content.querySelectorAll("a")) {
     if (isHttps(link.getAttribute("href"))) {
       Object.assign(link, { target: "_blank", rel: "noreferrer" });
       continue;
     }
     link.replaceWith(...link.childNodes);
   }
-  drawDiagrams(template.content, "anyone");
-  return template.content;
+  drawDiagrams(content, "anyone");
+  return content;
 };
 
 // "You" only where nobody signs in: such an entry has no user id.

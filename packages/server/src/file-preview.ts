@@ -107,6 +107,9 @@ const drawSides = (place: HTMLElement, file: PreviewedFile): readonly HTMLElemen
   });
 };
 
+// Whether each part a person opened or closed stands open, so a new drawing of the file keeps it so.
+type OpenedParts = Map<string, boolean>;
+
 // ---- JSON, as a tree that opens
 
 // how many entries a list shows before it is asked for more
@@ -121,8 +124,14 @@ class NumberText {
 const keepNumber = (_: string, value: unknown, at?: Readonly<{ source?: string }>): unknown =>
   typeof value === "number" && at?.source !== undefined ? new NumberText(at.source) : value;
 
-const drawJson = (key: string | null, value: unknown, depth = 0): HTMLElement => {
-  const name = key === null ? [] : [el("span", "json-key", key), ": "];
+// PATH: the keys that lead to VALUE from the top of the file.
+const drawJson = (
+  value: unknown,
+  opened: OpenedParts,
+  path: readonly string[] = [],
+): HTMLElement => {
+  const depth = path.length;
+  const name = path.slice(-1).flatMap((key) => [el("span", "json-key", key), ": "]);
   const isNumber = value instanceof NumberText;
   const opens = typeof value === "object" && value !== null && !isNumber;
   const entries = opens ? Object.entries(value) : [];
@@ -134,7 +143,7 @@ const drawJson = (key: string | null, value: unknown, depth = 0): HTMLElement =>
   const inside = el("div", "json-inside");
   const showFrom = (start: number): void => {
     const end = start + ENTRIES_SHOWN;
-    inside.append(...entries.slice(start, end).map(([k, v]) => drawJson(k, v, depth + 1)));
+    inside.append(...entries.slice(start, end).map(([k, v]) => drawJson(v, opened, [...path, k])));
     if (end >= entries.length) return;
     const more = el("button", "link", `Show more (${entries.length - end} left)`);
     more.type = "button";
@@ -146,11 +155,13 @@ const drawJson = (key: string | null, value: unknown, depth = 0): HTMLElement =>
   };
   const count = Array.isArray(value) ? `[${entries.length}]` : `{${entries.length}}`;
   const tree = el("details", "", el("summary", "", ...name, el("span", "hint", count)), inside);
+  const part = JSON.stringify(path);
   // a closed part is drawn once it opens, so a file of any size opens at once
   tree.addEventListener("toggle", () => {
+    opened.set(part, tree.open);
     if (tree.open && inside.childElementCount === 0) showFrom(0);
   });
-  tree.open = depth === 0 || (depth === 1 && entries.length <= 20);
+  tree.open = opened.get(part) ?? (depth === 0 || (depth === 1 && entries.length <= 20));
   if (tree.open) showFrom(0);
   return tree;
 };
@@ -176,21 +187,31 @@ const resolveFrom = (path: string, src: string): string | null => {
   }
 };
 
-const drawDocument = async ({ path, kind, sides, urlAt }: PreviewedFile): Promise<HTMLElement> => {
+const keepParts = (shown: HTMLElement, opened: OpenedParts): void => {
+  for (const part of shown.querySelectorAll("details")) {
+    const name = part.querySelector("summary")?.textContent ?? "";
+    part.open = opened.get(name) ?? part.open;
+    part.addEventListener("toggle", () => opened.set(name, part.open));
+  }
+};
+
+const drawDocument = async (
+  { path, kind, sides, urlAt }: PreviewedFile,
+  opened: OpenedParts,
+): Promise<HTMLElement> => {
   const [side = "new"] = sides;
   const url = urlAt(path, side);
+  const res = await askFile(url);
+  const text = await (kind === "json" ? res.text() : readText(res));
+  if (text.trim() === "") return el("p", "hint", "This file is empty.");
   if (kind === "json") {
-    const text = await (await askFile(url)).text();
     try {
-      return el("div", "json-tree", drawJson(null, JSON.parse(text, keepNumber)));
+      return el("div", "json-tree", drawJson(JSON.parse(text, keepNumber), opened));
     } catch (error) {
       return el("p", "hint", `This file is not valid JSON: ${String(error)}`);
     }
   }
-  const [{ renderRepoMarkdown }, text] = await Promise.all([
-    import("@yok/core/host-markdown"),
-    askFile(url).then(readText),
-  ]);
+  const { renderRepoMarkdown } = await import("@yok/core/host-markdown");
   const shown = el("div", "doc");
   shown.append(
     drawMarkdown(renderRepoMarkdown(text), (src) => {
@@ -198,11 +219,13 @@ const drawDocument = async ({ path, kind, sides, urlAt }: PreviewedFile): Promis
       return at === null ? null : urlAt(at, side);
     }),
   );
+  keepParts(shown, opened);
   return shown;
 };
 
 // The drawing each place holds or waits for, so a slow read never covers a newer one.
 const latest = new WeakMap<HTMLElement, PreviewedFile>();
+const openedIn = new WeakMap<HTMLElement, OpenedParts>();
 
 // What stands there stays until the new drawing is ready. data-failed: some of it did not load.
 export const drawPreview = async (place: HTMLElement, file: PreviewedFile): Promise<void> => {
@@ -210,7 +233,9 @@ export const drawPreview = async (place: HTMLElement, file: PreviewedFile): Prom
   delete place.dataset.failed;
   if (!isDocument(file.kind)) return place.replaceChildren(...drawSides(place, file));
   if (place.childElementCount === 0) place.append(el("p", "hint", "Reading the file…"));
-  const shown = await drawDocument(file).catch(describeError);
+  const opened = openedIn.get(place) ?? new Map();
+  openedIn.set(place, opened);
+  const shown = await drawDocument(file, opened).catch(describeError);
   if (latest.get(place) !== file) return;
   if (typeof shown === "string") {
     place.dataset.failed = "";

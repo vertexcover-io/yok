@@ -153,6 +153,6 @@ The release binary and the dev build never share a home, so they never share a s
 | test a web page in a browser | `packages/server/src/journeys.e2e.test.ts`, on the pages in `test-pages.ts` and the server in `test-app.ts` |
 | change how a comment card or the agent panel looks, on any tab | `packages/server/src/comment-card.ts` (built by `scripts/build-bundles.ts` into `/assets/comment-card.js`), its styles in `viewer.html` |
 | change how mermaid diagrams are drawn on the run page | `packages/server/src/diagrams.ts` (built by `scripts/build-bundles.ts` into `/assets/diagrams.js`) |
-| change how markdown renders, in the viewer and in plan.html | `packages/core/src/markdown.ts`, `doc.css`, `plan-page.ts`, `plan-page.html`; `host-markdown.ts` for a pull request's words and a repository's own Markdown files |
+| change how markdown renders, in the viewer and in plan.html | `packages/core/src/markdown.ts`, `doc.css`, `plan-page.ts`, `plan-page.html`; `host-markdown.ts` for a pull request's words and a repository's own Markdown files, whose HTML `drawMarkdown` in `packages/server/src/comment-card.ts` cleans with DOMPurify |
 
 Next: [One task, end to end](./one-task.md).

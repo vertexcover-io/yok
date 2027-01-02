@@ -4146,10 +4146,11 @@ describe("a run's page", () => {
       writeTree(api.path, {
         "docs/shot.png": pngOf(2),
         "docs/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"/>\n',
-        "docs/notes.md": `---\nowner: cards\n---\n\n# Gift cards\n\n[![The card](./shot.png)](./shot.png)\n\n![Not here](./none.png)\n\n![Odd](%ff.png)\n\n![Before the run](./old.png)\n\n<img src="./shot.png" width="300">\n\n${wideRow}|${"-|".repeat(12)}\n${wideRow}`,
+        "docs/notes.md": `---\nowner: cards\n---\n\n# Gift cards\n\n[![The card](./shot.png)](./shot.png)\n\n![Not here](./none.png)\n\n![Odd](%ff.png)\n\n![Before the run](./old.png)\n\n<img src="./shot.png" width="300"> <img src="//a.example/b.png" alt="Elsewhere">\n\n<details><summary>More</summary>\n\nHidden words\n\n</details>\n\n${wideRow}|${"-|".repeat(12)}\n${wideRow}`,
         "data/cards.json":
           '{"cards":[{"code":"A-1","balance":20}],"empty":{},"id":1234567890123456789}\n',
         "data/broken.json": "{ oops\n",
+        "docs/empty.md": "",
         "data/credentials.json": '{"key":1}\n',
         "media/card.p12": font,
         "media/clip.mp4": new Uint8Array([0, 0, 0, 1, 255]),
@@ -4184,6 +4185,7 @@ describe("a run's page", () => {
       // the header is drawn anew under a person who works by keyboard
       await expectPage(codeTab.view("docs/notes.md", "Preview")).toBeFocused();
       await becomes(() => codeTab.pictureWidths("docs/notes.md"), [2, 9, 2]);
+      await expectPage(notes).toContainText("Elsewhere");
       await expectPage(notes).toContainText("Not here");
       await expectPage(notes.locator("pre")).toHaveText("owner: cards\n");
       const scrolled = await notes.locator("table").evaluate((table) => {
@@ -4193,6 +4195,11 @@ describe("a run's page", () => {
       expect(scrolled).toBe(50);
       await expectPage(codeTab.code("docs/notes.md").locator("[data-line]")).toHaveCount(0);
 
+      await notes.getByText("More", { exact: true }).click();
+      await expectPage(notes.getByText("Hidden words")).toBeVisible();
+
+      await codeTab.openFile("docs/empty.md");
+      await expectPage(codeTab.preview("docs/empty.md")).toContainText("This file is empty.");
       // a document the run only moved has no lines to open on, and a link is no picture
       await codeTab.openFile("docs/moved.md");
       await codeTab.preview("docs/moved.md").getByRole("heading", { name: "Plan" }).waitFor();
@@ -4241,13 +4248,18 @@ describe("a run's page", () => {
       writeTree(api.path, {
         "docs/shot.png": pngOf(3),
         "docs/none.png": pngOf(4),
-        "data/cards.json": '{"balance":35}\n',
+        "data/cards.json": '{"cards":[{"code":"A-1","balance":35}]}\n',
+        "docs/moved.md": "# Plan\n\nStep two\n",
       });
       await becomes(() => codeTab.pictureWidths("docs/shot.png"), [3]);
       await becomes(() => codeTab.pictureWidths("docs/notes.md"), [3, 4, 9, 3]);
-      await expectPage(cards).toContainText("balance: 35");
+      // what a person opened stays open
+      await expectPage(cards.getByText("balance: 35")).toBeVisible();
+      await expectPage(notes.getByText("Hidden words")).toBeVisible();
+      await codeTab.openFile("docs/moved.md");
+      await codeTab.line("docs/moved.md", "Step two").waitFor();
       await codeTab.view("data/cards.json", "Raw").click();
-      await codeTab.line("data/cards.json", '{"balance":35}').waitFor();
+      await codeTab.line("data/cards.json", '"balance":35').waitFor();
       await expectPage(cards).toBeHidden();
     },
     JOURNEY_MS,

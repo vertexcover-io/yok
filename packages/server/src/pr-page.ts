@@ -2631,8 +2631,10 @@ const updateFiles = (view: CodeView, next: RepoChanges, diffs: HTMLElement): voi
     const drawn = view.files.get(path);
     if (drawn !== undefined && drawn.text !== file.text) {
       view.files.set(path, { ...drawn, ...file });
-      if (file.kind === null) view.previewed.delete(path);
-      else if (file.hunks.length === 0) view.previewed.add(path);
+      const hasLines = file.hunks.length > 0;
+      const isPicked = hasLines && view.chosen.has(path);
+      if (!isPicked && opensOnPreview(file.kind, hasLines)) view.previewed.add(path);
+      else if (!isPicked) view.previewed.delete(path);
     }
     const isMoved = wasNotPushed.has(path) !== isNotPushed(view, path);
     if (drawn !== undefined && (drawn.text !== file.text || isMoved)) redraw(view, path);

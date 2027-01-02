@@ -392,7 +392,7 @@ describe("PR tab in a browser", () => {
     await expectPage(page.locator(".pr-about")).toHaveText("by ann · #3 on GitHub");
     await expectPage(description.locator("h1")).toHaveText("Why this change");
     await expectPage(description.locator("img")).toHaveCount(0);
-    await expectPage(description).toContainText("<img src=x onerror=alert(1)>");
+    await expectPage(description.locator("[onerror]")).toHaveCount(0);
     const chart = description.locator("a", { hasText: "a chart" });
     await expectPage(chart).toHaveAttribute("href", "https://images.example/chart.png");
     await expectPage(description.locator("a", { hasText: "the plain page" })).toHaveCount(0);
@@ -968,7 +968,9 @@ describe("PR tab in a browser", () => {
           120,
         ),
       ],
-      reviews: [{ ...prComment("PRR_1", "Looks right.", 100), state: "APPROVED" }],
+      reviews: [
+        { ...prComment("PRR_1", "Looks right.\n\n- [x] Tried it", 100), state: "APPROVED" },
+      ],
     };
     await openTab("threads");
 
@@ -1007,9 +1009,11 @@ describe("PR tab in a browser", () => {
     await expectPage(top.locator(".card-foot button")).toHaveText(["Reply", "Reply"]);
     const review = top.filter({ has: page.locator(".chip", { hasText: "Approved" }) });
     await expectPage(review.locator(".md p")).toHaveText("Looks right.");
+    await expectPage(review.locator(".md input")).toBeChecked();
+    await expectPage(review.locator(".md li")).toHaveCSS("list-style-type", "none");
     const unsafe = top.filter({ has: page.locator(".who", { hasText: "eve" }) });
     await expectPage(unsafe.locator("img")).toHaveCount(0);
-    await expectPage(unsafe).toContainText("<img src=x onerror=alert(1)>");
+    await expectPage(unsafe.locator("[onerror]")).toHaveCount(0);
     await expectPage(unsafe.locator("a", { hasText: "a chart" })).toHaveAttribute(
       "href",
       "https://images.example/chart.png",

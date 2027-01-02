@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { basename, join } from "node:path";
+import { renderMarkdown } from "@yok/core";
+import { renderHostMarkdown, renderRepoMarkdown } from "@yok/core/host-markdown";
 import { type Browser, chromium, type Page, type Route } from "playwright";
 import {
   arrangePanel,
@@ -422,6 +424,107 @@ describe("a card drawn in a browser", () => {
     await page.close();
     return drawn;
   };
+
+  // What drawMarkdown puts on the page for HTML, and how long it takes. A picture at own/ is yok's to serve.
+  const drawHtml = async (html: string): Promise<Readonly<{ shown: string; tookMs: number }>> => {
+    const page = await openCardPage((route) => route.abort());
+    const drawn = await page.evaluate(
+      async ([text, src]) => {
+        const cards: typeof import("./comment-card.ts") = await import(src);
+        const box = document.createElement("div");
+        const startedAt = performance.now();
+        box.append(
+          cards.drawMarkdown(text, (at) => (at.startsWith("own/") ? `/served/${at}` : null)),
+        );
+        document.body.append(box);
+        return { shown: box.innerHTML, tookMs: performance.now() - startedAt };
+      },
+      [html, "/comment-card.js"] as const,
+    );
+    await page.close();
+    return drawn;
+  };
+
+  test.each([
+    [
+      "the tags GitHub shows stay, without what is not theirs",
+      '<details open onclick="x()"><summary id="tabPr">More</summary><kbd>K</kbd> <sub>s</sub></details>',
+      '<details open=""><summary>More</summary><kbd>K</kbd> <sub>s</sub></details>',
+    ],
+    ["a tag GitHub drops leaves its words", "<form>a <button>b</button></form>", "a b"],
+    ["an HTML comment is hidden", "<div>a<!-- yok:pr-reply --></div>", "<div>a</div>"],
+    [
+      "a script and a frame show as text, and what follows them stays",
+      "<div>The <script>alert(1)</script> and <iframe src='https://evil.example'> tags</div>",
+      "<div>The &lt;script&gt;alert(1)&lt;/script&gt; and &lt;iframe src='https://evil.example'&gt; tags</div>",
+    ],
+    [
+      "a link that is not https becomes its words",
+      "<div><a href='javascript:alert(1)'>X</a> <a href='http://a.example'>Y</a></div>",
+      "<div>X Y</div>",
+    ],
+    [
+      "a picture becomes a link to it, whatever its words hold",
+      '<div><img alt="a < b" src="https://x.example/b.png" onerror="alert(1)"></div>',
+      '<div><a href="https://x.example/b.png" target="_blank" rel="noreferrer">a &lt; b</a></div>',
+    ],
+    [
+      "a picture at no https address becomes its words, and its other sizes go",
+      '<picture><source srcset="https://x.example/dark.svg"><img alt="Dark" src="data:image/png,x"></picture>',
+      "<p><picture>Dark</picture></p>",
+    ],
+    [
+      "a class or a style of yok's own page goes",
+      '<div class="btn primary" style="position:fixed;inset:0" data-key="x">Merge</div>',
+      "<div>Merge</div>",
+    ],
+  ])("the HTML in a git host's comment is cleaned: %s", async (_what, source, wanted) => {
+    expect((await drawHtml(renderHostMarkdown(source))).shown.trim()).toBe(wanted);
+  });
+
+  test("what yok's own renderers write is drawn whole: colours, a table's alignment, a list's first number, a checkbox, a line break and a diff", async () => {
+    const code = await drawHtml(renderHostMarkdown("```ts\nclass A {}\n```\n"));
+    expect(code.shown).toContain(
+      '<code class="language-ts"><span class="hljs-keyword">class</span>',
+    );
+    expect(code.shown).toContain('<span class="hljs-title class_">A</span>');
+    const table = await drawHtml(renderHostMarkdown("| a |\n|--:|\n| 1 |\n\n3. c\n"));
+    expect(table.shown).toMatch(/<td style="text-align: ?right;?">1<\/td>/);
+    expect(table.shown).toContain('<ol start="3">');
+    const task = await drawHtml(renderMarkdown("- [x] a<br>b\n\n```diff\n+ c\n```\n"));
+    expect(task.shown).toMatch(/<li class="task"><input [^>]*class="task-box"[^>]*>a<br>\nb/);
+    expect(task.shown).toContain('<span class="diff-line hljs-addition">');
+  });
+
+  test("a checkbox in a comment is one nobody can press, and any other field goes", async () => {
+    const fields =
+      '<input type="password" name="p" value="x"><input><input type="checkbox" checked>';
+    const { shown } = await drawHtml(fields);
+    expect(shown).toBe('<input type="checkbox" checked="" disabled="">');
+  });
+
+  test("a picture in a repository's own file shows from the address yok serves it at", async () => {
+    const source = '<p><img src="own/a.png" width="300"></p>';
+    expect((await drawHtml(renderRepoMarkdown(source))).shown).toBe(
+      '<p><img src="/served/own/a.png"></p>',
+    );
+  });
+
+  test.each([
+    ["tags that never close", "<a "],
+    ["comments that never close", "<!--"],
+    ["a tag name that never ends", "a-"],
+    ["attributes", "a=b "],
+  ])(
+    "half a megabyte of %s is rendered and drawn at once",
+    async (_what, part) => {
+      const startedAt = performance.now();
+      const html = renderHostMarkdown(`<div>\n<a${part.repeat(500_000 / part.length)}`);
+      expect(performance.now() - startedAt).toBeLessThan(1000);
+      expect((await drawHtml(html)).tookMs).toBeLessThan(2000);
+    },
+    30_000,
+  );
 
   test("SC9716: a yok thread with a resolved time becomes a resolved card with Unresolve, and one without offers Resolve, with Reply giving way to the reply box", async () => {
     const resolved = fromYokComment({ ...c1, resolvedAt: hoursBefore(0.5) }, place());
