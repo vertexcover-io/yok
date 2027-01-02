@@ -1170,10 +1170,14 @@ describe("PR tab in a browser", () => {
     const source = threadsOrigin;
     if (source === null) throw new Error("no threads origin");
     discussion = { threads: [rangeThread()], comments: [], reviews: [] };
-    // the page reads them as it opens, and the tab once GitHub gave the pull request
-    discussionReads = 0;
-    await openTab("threads");
-    await becomes(() => discussionReads, 2);
+    // the page reads them as it opens, unless the tab is open by then, which reads them itself
+    const opened = page.waitForResponse(/\/threads\?latest$/);
+    await page.goto(`${origin}/runs/threads`);
+    await opened;
+    const read = page.waitForResponse(/\/threads$/);
+    await page.locator("#tabPr").click();
+    await page.locator('.pr-tab[data-tab="code"]').click();
+    await read;
     await markIn("annotation-additions-20").waitFor();
     await openTeam();
     discussionReads = 0;
