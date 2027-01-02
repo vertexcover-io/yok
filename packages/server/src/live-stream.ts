@@ -10,6 +10,9 @@ export type LiveStream = Readonly<{
   send: (event: string, json: string) => Promise<void>;
 }>;
 
+// How a stream's loop sleeps between two looks.
+export type LoopSleep = (ms: number) => Promise<void>;
+
 // The close code for a server that failed; the page connects again, as after any other.
 const FAILED = 1011;
 

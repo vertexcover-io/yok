@@ -47,11 +47,14 @@ import {
   type LiveEvent,
   liveReader,
   RULE,
+  seedPullRequestRun,
   seedRun,
   seedState,
   seedUser,
+  wakingSleeps,
 } from "./fake-host.ts";
 import type { Caller } from "./identity.ts";
+import type { LoopSleep } from "./live-stream.ts";
 import { readNowLine } from "./now-line.ts";
 import { folderSlug } from "./protocol.ts";
 import {
@@ -414,12 +417,16 @@ describe("resolveArtifactPath", () => {
 // With a screen, the named run gets a live session showing it, so posted comments are really typed.
 // delivery.ts remembers each run's last delivery by id, so a test that reads it passes its own id.
 // headless: what the agent's headless call answers a finished run's questions with.
+const SHORT_POLL_MS = 100;
+
+// A null pollMs leaves the streams on the poll a server has of its own.
 const setup = async (
   screen?: string,
   alive = true,
   namedId = "r-named",
   headless?: HeadlessCall,
-  pollMs?: number,
+  pollMs: number | null = SHORT_POLL_MS,
+  makeLoopSleep?: () => LoopSleep,
 ) => {
   const cwd = tempDir("viewer-cwd");
   const storage = memoryStorage();
@@ -446,7 +453,8 @@ const setup = async (
       opened.push(target);
       return { ok: true, value: null };
     },
-    ...(pollMs === undefined ? {} : { pollMs }),
+    ...(pollMs === null ? {} : { pollMs }),
+    ...(makeLoopSleep === undefined ? {} : { makeLoopSleep }),
   });
   const get = (path: string, headers: Record<string, string> = { host: "localhost:4000" }) =>
     app.request(path, { headers });
@@ -1097,14 +1105,10 @@ describe("answering a question on Overview: the route", () => {
 });
 
 describe("run stream", () => {
-  // Tests pass a short poll so they need not wait out a second; a server that names none keeps
-  // looking every second.
-  const SHORT_POLL_MS = 100;
-
   // A look is a pass of the stream, which lists the run's sessions once.
   test.each([
     [SHORT_POLL_MS, SHORT_POLL_MS],
-    [undefined, 1000],
+    [null, 1000],
   ] as const)(
     "a stream given a poll of %p ms looks at the run again every %p ms",
     async (pollMs, every) => {
@@ -1130,13 +1134,7 @@ describe("run stream", () => {
   );
 
   test("SC321 (SC30): the stream sends the run's state at once and again when something changes", async () => {
-    const { live, storage, cwd } = await setup(
-      undefined,
-      true,
-      "r-named",
-      undefined,
-      SHORT_POLL_MS,
-    );
+    const { live, storage, cwd } = await setup();
     await seedRun(storage, runRecord("r-late", cwd, null));
     const sse = await live("/runs/r-late/stream");
     try {
@@ -1188,13 +1186,7 @@ describe("run stream", () => {
   }, 20000);
 
   test("while the page is open, a teammate who never commented answers and another merges: the stream sends the answers and both names, and the comments reply has the names too", async () => {
-    const { storage, cwd, get, live, handOver } = await setup(
-      undefined,
-      true,
-      "r-named",
-      undefined,
-      SHORT_POLL_MS,
-    );
+    const { storage, cwd, get, live, handOver } = await setup();
     await handOver();
     const ann = await seedUser(storage, { name: "Ann", github: { id: 1, login: "ann" } });
     const bo = await seedUser(storage, { name: "Bo", github: { id: 2, login: "bo" } });
@@ -1231,13 +1223,7 @@ describe("run stream", () => {
   });
 
   test("SC9703: every thread entry is served with its markdown rendered, a person's raw HTML as text, and the stream renders each once per change", async () => {
-    const { live, storage, get } = await setup(
-      undefined,
-      true,
-      "r-named",
-      undefined,
-      SHORT_POLL_MS,
-    );
+    const { live, storage, get } = await setup();
     await storage.comments.add(
       "r-named",
       [{ artifactId: null, audience: "agent", kind: "global", text: "hi **there**" }],
@@ -1746,6 +1732,7 @@ const listRoutes = (storage: IStorage, host: ITerminalHost = fakeHost("").host) 
     sessions: memorySessionStore(),
     stopping: new AbortController().signal,
     openInEditor: () => ({ ok: true, value: null }),
+    pollMs: SHORT_POLL_MS,
   });
 };
 
@@ -1929,6 +1916,123 @@ describe("a live connection", () => {
     const left = looks.mock.calls.length;
     await Bun.sleep(6 * POLL_MS);
     expect(looks.mock.calls.length).toBe(left);
+  });
+
+  test.each(PATHS)("%s waits out its poll when nothing tells it of a change", async (path) => {
+    const { live, storage } = await setup(undefined, true, "r-named", undefined, 400);
+    const looks = spyOn(storage.users, "list");
+    const page = await live(path);
+    try {
+      await until(async () => looks.mock.calls.length === 1);
+      await seedRun(storage, runRecord("r-late", tempDir("late"), "late"));
+      await Bun.sleep(200);
+      expect(looks.mock.calls.length).toBe(1);
+      await until(async () => looks.mock.calls.length === 2);
+    } finally {
+      await page.close();
+    }
+  });
+
+  describe("told of a change", () => {
+    // longer than the test may take, so only a wake brings another look
+    const NEVER_MS = 60_000;
+    const openWoken = async (path: string, onLook: (looks: number, wake: () => void) => void) => {
+      const { makeLoopSleep, wake } = wakingSleeps();
+      const { live, storage } = await setup(
+        undefined,
+        true,
+        "r-named",
+        undefined,
+        NEVER_MS,
+        makeLoopSleep,
+      );
+      const list = storage.users.list.bind(storage.users);
+      const looks = spyOn(storage.users, "list").mockImplementation(() => {
+        onLook(looks.mock.calls.length, wake);
+        return list();
+      });
+      return { page: await live(path), storage, wake, countLooks: () => looks.mock.calls.length };
+    };
+
+    test.each(PATHS)("%s looks again at once, not after its poll", async (path) => {
+      const { page, storage, wake, countLooks } = await openWoken(path, () => {});
+      const isWoken = ({ data }: LiveEvent) => JSON.stringify(data).includes('"woken"');
+      try {
+        await until(async () => countLooks() === 1);
+        await seedRun(storage, runRecord("r-woken", tempDir("woken"), "woken"));
+        const comment = {
+          artifactId: null,
+          audience: "team",
+          kind: "global",
+          text: "woken",
+        } as const;
+        await storage.comments.add("r-named", [comment], { runState: "running" });
+        wake();
+        await page.waitFor(isWoken);
+        expect(countLooks()).toBe(2);
+      } finally {
+        await page.close();
+      }
+    });
+
+    test.each(PATHS)("%s looks once more when it is told during a look", async (path) => {
+      const { page, countLooks } = await openWoken(path, (looks, wake) => {
+        if (looks === 1) wake();
+      });
+      try {
+        await until(async () => countLooks() >= 2);
+        await Bun.sleep(100);
+        expect(countLooks()).toBe(2);
+      } finally {
+        await page.close();
+      }
+    });
+
+    test("a loop that did not sleep through a change another loop woke for looks at its next sleep", async () => {
+      const { makeLoopSleep, wake } = wakingSleeps();
+      const [sleepFirst, sleepSecond] = [makeLoopSleep(), makeLoopSleep()];
+      const woken = sleepFirst(NEVER_MS);
+      wake();
+      await woken;
+      await sleepSecond(NEVER_MS);
+      const again = Promise.race([sleepFirst(NEVER_MS), Bun.sleep(50).then(() => "asleep")]);
+      expect(await again).toBe("asleep");
+    });
+
+    test("a run's page gets its changes at once, not after the poll", async () => {
+      const { page, storage, wake } = await openWoken("/runs/r-named/stream", () => {});
+      const isChanges = ({ event }: LiveEvent) => event === "changes";
+      try {
+        await page.waitFor(isChanges);
+        const run = runRecord("r-named", tempDir("woken"), "demo");
+        await storage.runs.removeRun(run.id);
+        // a worktree that is gone is listed too, and needs no git
+        await seedPullRequestRun(storage, run, { woken: join(run.cwd, "gone") }, []);
+        wake();
+        await page.waitFor((e) => isChanges(e) && JSON.stringify(e.data).includes('"woken"'));
+      } finally {
+        await page.close();
+      }
+    });
+
+    test("a run's page whose run was missing at one look shows it at once when it is back", async () => {
+      const { page, storage, wake, countLooks } = await openWoken("/runs/r-named/stream", () => {});
+      const finds = spyOn(storage.runs, "findRun");
+      try {
+        await until(async () => countLooks() === 1);
+        const run = runRecord("r-named", tempDir("woken"), "woken");
+        await storage.runs.removeRun(run.id);
+        finds.mockClear();
+        wake();
+        // the page's two loops each look for the run
+        await until(async () => finds.mock.calls.length >= 2);
+        await seedRun(storage, run);
+        wake();
+        await page.waitFor(({ data }) => JSON.stringify(data).includes('"woken"'));
+      } finally {
+        await page.close();
+      }
+    });
   });
 
   test.each(PATHS)(
