@@ -253,9 +253,9 @@ export type ComposerParts = Readonly<{
   refusal: string | null;
   // what happens to a comment for the agent now, or null before the run is read
   use: string | null;
-  // null where a comment goes to the agent alone
+  // null where the team cannot be written to, which leaves the agent
   team: Readonly<{ placeholder: string; send: string }> | null;
-  // the words for the agent's side, when they are not the usual ones
+  // the agent's side in the words of a page that has no team to write to
   agent?: Readonly<{ placeholder: string; send: string }>;
   post: (audience: Audience, text: string) => Promise<Posted>;
   // the comment is stored and the box is gone
@@ -318,6 +318,8 @@ export const openComposer = (parts: ComposerParts): void => {
   );
   off.id = "composerAgentOff";
   const use = el("p", "message-use", parts.use ?? "");
+  const agentHint = parts.agent === undefined ? "To the agent" : null;
+  const hint = team === null ? agentHint : "To";
   const form = el(
     "form",
     "composer",
@@ -325,7 +327,8 @@ export const openComposer = (parts: ComposerParts): void => {
       "div",
       "composer-head",
       title,
-      ...(team === null ? [] : [el("span", "hint", "To"), audiences]),
+      ...(hint === null ? [] : [el("span", "hint", hint)]),
+      ...(team === null ? [] : [audiences]),
     ),
     ...(refusal === null ? [use] : [off]),
     ...(parts.quote === null ? [] : [quote]),
@@ -337,18 +340,20 @@ export const openComposer = (parts: ComposerParts): void => {
   form.setAttribute("aria-labelledby", title.id);
 
   const showAudience = (): void => {
-    const isForTeam = toTeam.checked;
-    form.classList.toggle("to-team", isForTeam);
-    form.classList.toggle("to-agent", !isForTeam);
-    use.hidden = isForTeam;
-    const side = (isForTeam ? team : null) ?? agent;
-    text.placeholder = side.placeholder;
-    send.textContent = side.send;
+    const side = toTeam.checked ? team : null;
+    form.classList.toggle("to-team", side !== null);
+    form.classList.toggle("to-agent", side === null);
+    use.hidden = side !== null;
+    text.placeholder = (side ?? agent).placeholder;
+    send.textContent = (side ?? agent).send;
   };
   toAgent.disabled = refusal !== null;
   // the line in the box shows the reason's last clause; this has it whole
   if (toAgent.parentElement !== null) toAgent.parentElement.title = refusal ?? "";
-  (refusal === null ? toAgent : toTeam).checked = true;
+  (refusal === null || team === null ? toAgent : toTeam).checked = true;
+  const isShut = refusal !== null && team === null;
+  send.disabled = isShut;
+  text.disabled = isShut;
   showAudience();
   audiences.onchange = () => {
     showAudience();
@@ -356,7 +361,8 @@ export const openComposer = (parts: ComposerParts): void => {
   };
 
   const close = (): void => {
-    if (send.disabled) return;
+    // the comment is on its way
+    if (cancel.disabled) return;
     closeOpenComposer = null;
     form.remove();
     parts.closed?.();

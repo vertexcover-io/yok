@@ -11,6 +11,7 @@ import {
   showCard,
 } from "./comment-card.ts";
 import type { CodeNow } from "./comment-places.ts";
+import { type Changes, followLines } from "./follow-lines.ts";
 import { el, fetchSignedIn, lineIcon } from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
@@ -44,12 +45,12 @@ export type ThreadAnnotation = {
 export type ThreadsView = {
   readonly runId: string;
   readonly repo: string;
-  // the PR head the diff on screen was drawn from
-  readonly head: string;
-  // false with no checkout to diff: no line or file header to hang a mark on
-  readonly hasDiff: boolean;
+  // how the pull request's lines moved to the code on screen
+  moves: Changes;
+  // false with no code to show: no line or file header to hang a mark on
+  hasDiff: boolean;
   // opens a file and brings a line of it on screen, then calls SHOWN; the whole file for null
-  readonly showLine: (path: string, at: CodeLine | null, shown: () => void) => void;
+  readonly showLine: (path: string, at: CodeLine | null, shown: () => void) => Promise<void>;
   // asks the run's agent about a place; null when it went out, else why it did not
   readonly ask: (place: CodePlace, text: string) => Promise<string | null>;
   readonly showCode: () => void;
@@ -76,6 +77,11 @@ let hostReads: ReadonlyMap<string, HostRead> = new Map();
 // The read under way for each repository, the one started last where two overlap.
 const newestRead = new Map<string, Promise<void>>();
 const readBody = (repo: string): ThreadsBody => hostReads.get(repo)?.body ?? EMPTY;
+// The same, with each thread where its lines stand in the code on screen.
+const readPlaced = (repo: string): ThreadsBody => {
+  const body = readBody(repo);
+  return shownView?.repo === repo ? followThreads(body, shownView.moves) : body;
+};
 
 // The run's comments come from viewer.html's live stream and the refusal from the page, not from
 // GitHub, so they outlive a repository pick; the view on screen redraws when either changes.
@@ -135,27 +141,15 @@ export type PlacedQuestions = Readonly<{
 const isAgentQuestion = (c: ShownComment): c is AgentQuestion =>
   c.audience === "agent" && c.anchor !== undefined && "path" in c.anchor;
 
-// Where a question's code stands in the diff on screen, or null once it is outdated. The server
-// tells it at the head stored last; a diff of the commit the question was asked on, still on screen
-// after a push, has the code where it was asked.
-const standsAt = (q: AgentQuestion, head: string): CodeNow | null => {
-  if (q.anchor.commit !== head) return q.now;
-  const { path } = q.anchor;
-  if (!("startLine" in q.anchor)) return { path, startLine: null, endLine: null };
-  return { path, startLine: q.anchor.startLine, endLine: q.anchor.endLine };
-};
-
+// The server says where each question's code stands in the run's code now, or that it is outdated.
 export const placeQuestions = (
   comments: readonly ShownComment[],
-  { repo, head }: Pick<ThreadsView, "repo" | "head">,
+  { repo }: Pick<ThreadsView, "repo">,
 ): PlacedQuestions => {
   const current = comments
     .filter(isAgentQuestion)
-    .filter((q) => q.anchor.repo === repo)
-    .flatMap((question) => {
-      const at = standsAt(question, head);
-      return at === null ? [] : [{ question, at }];
-    });
+    .filter((question) => question.anchor.repo === repo)
+    .flatMap((question) => (question.now === null ? [] : [{ question, at: question.now }]));
   return {
     current,
     lines: Map.groupBy(
@@ -181,6 +175,26 @@ const threadLines = (
   const end = thread.outdated ? originalLine : (thread.line ?? originalLine);
   if (end === null || startLine === null || originalLine === null) return { start: null, end };
   return { start: end - (originalLine - startLine), end };
+};
+
+// GitHub tells a thread's place in the pull request, and the code on screen may have been edited
+// since. A thread whose lines or file changed here is told as an outdated one, with GitHub's code.
+export const followThreads = (body: ThreadsBody, moves: Changes): ThreadsBody => {
+  const follow = (thread: ShownThread): ShownThread => {
+    const moved = moves.get(thread.path);
+    if (thread.outdated || moved === undefined) return thread;
+    const { path } = moved;
+    if (path === null) return { ...thread, outdated: true };
+    const { start, end } = threadLines(thread);
+    // the old side is the code before the run, which no edit moves
+    if (end === null || thread.side === "old") return { ...thread, path };
+    const from = { path: thread.path, startLine: start ?? end, endLine: end };
+    const now = followLines(from, moves);
+    if (now === null) return { ...thread, outdated: true };
+    const startLine = start === null ? null : now.startLine;
+    return { ...thread, path, startLine, line: now.endLine, originalLine: now.endLine };
+  };
+  return { ...body, threads: body.threads.map(follow) };
 };
 
 const byPlace = (a: ShownThread, b: ShownThread): number =>
@@ -214,13 +228,13 @@ export const placeLabel = (thread: ShownThread): string => {
 };
 
 // Opens the file a comment is on and rings its mark; an outdated or whole-PR comment has none.
-export const goToMark = (view: ThreadsView, id: string): void => {
+export const goToMark = async (view: ThreadsView, id: string): Promise<void> => {
   const path = view.paths.get(id);
   if (path === undefined || !view.hasDiff) return;
   view.showCode();
   const node = view.marks.get(id);
   const line = annotateLines(view, path).find(({ metadata }) => metadata.node === node);
-  view.showLine(path, line ?? null, () => {
+  await view.showLine(path, line ?? null, () => {
     const mark = view.marks.get(id);
     if (mark !== undefined) showCard(mark);
   });
@@ -262,7 +276,9 @@ const hostCard = (runId: string, repo: string, thread: ShownThread): CardThread 
 };
 
 const listTeamThreads = (repo: string, { runId, body }: HostRead): readonly CardThread[] => {
-  const { overall, current, outdated } = placeThreads(body);
+  const { overall, current, outdated } = placeThreads(
+    shownView?.repo === repo ? followThreads(body, shownView.moves) : body,
+  );
   const base = pullRequestPath(runId, repo);
   return [
     ...overall.map((comment) => fromHostComment(comment, base)),
@@ -324,7 +340,7 @@ const markQuestion = ({ question: q, at }: PlacedQuestion): Marked => ({
 });
 
 const drawMarks = (view: ThreadsView): void => {
-  const placed = placeThreads(readBody(view.repo));
+  const placed = placeThreads(readPlaced(view.repo));
   const questions = placeQuestions(agentComments, view);
   view.marks.clear();
   view.paths.clear();
@@ -354,7 +370,7 @@ export const drawThreads = (): void => {
 
 // The marks under a file's lines.
 export const annotateLines = (view: ThreadsView, path: string): ThreadAnnotation[] => {
-  const threads = placeThreads(readBody(view.repo)).lines.get(path) ?? [];
+  const threads = placeThreads(readPlaced(view.repo)).lines.get(path) ?? [];
   const fromGitHub = threads.flatMap((thread): ThreadAnnotation[] => {
     const node = view.marks.get(thread.id);
     const { end } = threadLines(thread);

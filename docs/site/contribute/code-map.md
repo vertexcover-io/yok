@@ -151,6 +151,7 @@ The release binary and the dev build never share a home, so they never share a s
 | change what **Activity** says of a step | `packages/server/src/activity.ts` |
 | change the **Now** line over **Activity** | `packages/server/src/now-line.ts`, which reads the agent's log and stores nothing |
 | change the Code tab | `packages/server/src/pr-page.ts` and `pr-threads.ts` (built by `scripts/build-bundles.ts` into `/assets/pr-page.js`; `highlight-worker.ts` colours its code in a worker), its styles in `viewer.html`; `conflict-fix.ts` is the run **Resolve conflicts** starts |
+| change the Code tab's list of files, its search, or how it reads code | `packages/server/src/code-files.ts` in the page; `repo-code.ts`, the routes that list, read and search a repository's files; `worktree-changes.ts`, the reading of its changes and how they differ from the pull request |
 | test a web page in a browser | `packages/server/src/journeys.e2e.test.ts`, on the pages in `test-pages.ts` and the server in `test-app.ts` |
 | change how a comment card or the agent panel looks, on any tab | `packages/server/src/comment-card.ts` (built by `scripts/build-bundles.ts` into `/assets/comment-card.js`), its styles in `viewer.html` and `parts.css` |
 | change how mermaid diagrams are drawn on the run page | `packages/server/src/diagrams.ts` (built by `scripts/build-bundles.ts` into `/assets/diagrams.js`) |

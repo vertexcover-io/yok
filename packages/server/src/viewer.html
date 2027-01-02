@@ -716,8 +716,34 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
 .pr-layout { --files-w: 320px; position: relative; display: grid; grid-template-columns: min(var(--files-w), 45%) minmax(0, 1fr); gap: 20px; align-items: start; }
 .pr-grip { position: absolute; top: 0; bottom: 0; left: calc(min(var(--files-w), 45%) + 6px); width: 8px; height: auto; margin: 0; border: 0; cursor: col-resize; touch-action: none; }
 .pr-grip:hover { background: var(--panel-2); }
-.pr-files { max-height: var(--pane-h); overflow: auto; border: 1px solid var(--line); border-radius: 2px; padding-bottom: 10px; }
-.pr-files .side-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); font-size: 16px; font-weight: 500; color: var(--fg); }
+.pr-files { max-height: var(--pane-h); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; }
+.file-filter { flex: none; display: flex; gap: 20px; padding: 0 14px; border-bottom: 1px solid var(--line); }
+.file-filter .pr-tab { font-size: 15px; }
+.file-tree { flex: 1; min-height: 0; overflow: auto; padding-bottom: 10px; }
+.find-box { flex: none; display: flex; margin: 10px 10px 4px; border: 1px solid var(--border); border-radius: 2px; }
+.find-box:focus-within { border-color: var(--fg); }
+.find-box input { flex: 1; min-width: 0; min-height: 38px; padding: 0 4px 0 10px; border: 0; outline: 0; background: none; }
+/* the browser's own × shows only while the box has the focus or the mouse */
+.find-box input::-webkit-search-cancel-button { display: none; }
+.find-box input:placeholder-shown + .find-clear { display: none; }
+.find-switch { min-width: 32px; border: 0; background: none; color: var(--faint); font-family: var(--mono); font-size: 13px; }
+.find-switch:hover { color: var(--fg); }
+.find-switch[aria-pressed="true"] { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
+.found-head { display: flex; justify-content: space-between; padding: 10px 14px 4px; font-size: 14px; color: var(--muted); }
+.found-path { flex: 1; min-width: 0; }
+/* right to left, a path too wide gives way at its start; its bdi still reads left to right. A width of
+   whole letters leaves no gap before the "…", and the half pixel is for rounding. */
+.found-path > span { display: block; width: calc(round(down, 100%, 1ch) + .5px); overflow: hidden; direction: rtl; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.found-more { padding: 6px 14px; border: 0; background: none; font-size: 14px; }
+.found-file { display: flex; justify-content: space-between; gap: 8px; padding: 8px 14px 2px; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.found-file span:first-child { flex: 1; min-width: 0; }
+.found-line { width: 100%; display: grid; grid-template-columns: minmax(4ch, max-content) minmax(0, 1fr); gap: 8px; min-height: 28px; align-items: center; padding: 0 14px 0 8px; border: 0; border-left: 2px solid transparent; background: none; color: var(--muted); font-family: var(--mono); font-size: 13px; text-align: left; }
+.found-line:hover { color: var(--fg); }
+.found-line[aria-current="true"] { border-left-color: var(--fg); background: var(--panel); color: var(--fg); }
+.found-number { color: var(--faint); text-align: right; }
+.found-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-files mark { background: color-mix(in srgb, var(--accent-fill) 38%, transparent); color: inherit; }
+.changed-mark { flex: none; color: var(--info); font-weight: 600; }
 .pr-files .pr-counts { font-family: var(--mono); font-size: 13px; font-weight: 400; white-space: nowrap; }
 .pr-files .file-btn { gap: 6px; min-height: 34px; padding: 0 14px 0 calc(14px + var(--depth, 0) * 14px); }
 .add { color: var(--ok); }
@@ -725,6 +751,7 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
 .pr-body { min-width: 0; max-height: var(--pane-h); overflow: auto; }
 .pr-layout.no-files, .pr-pane:not([data-tab="code"]) .pr-layout { grid-template-columns: minmax(0, 1fr); }
 .pr-layout.no-files :is(.pr-files, .pr-grip), .pr-pane:not([data-tab="code"]) :is(.pr-code-only, .pr-files, .pr-grip, .pr-diffs), .pr-pane:not([data-tab="description"]) .pr-desc-pane, .pr-pane:not([data-tab="commits"]) .pr-commits { display: none; }
+.pr-pane[data-file] .pr-diffs, .pr-pane:not([data-file]) .pr-file, .pr-pane:not([data-tab="code"]) .pr-file, .pr-pane[data-file] .pr-code-only > :is(.segmented, .fold-all) { display: none; }
 /* commits that undo each other leave no change to show */
 .pr-diffs:empty::before { content: "No changes"; color: var(--muted); }
 .pr-desc-pane { max-width: 740px; }
@@ -762,7 +789,7 @@ html:has(.whole[open]) { overflow: hidden; padding-right: var(--scroll-bar-w, 0p
   --diffs-bg-context-override: var(--bg); --diffs-bg-separator-override: var(--bg);
   --diffs-bg-addition-override: color-mix(in srgb, var(--ok) 60%, var(--bg)); --diffs-bg-deletion-override: color-mix(in srgb, var(--del) 60%, var(--bg));
   --diffs-bg-selection-override: var(--accent-soft); }
-.diffbox:last-child { margin-bottom: 0; }
+.file-place:last-child > .diffbox { margin-bottom: 0; }
 /* the library's own "light dark" goes by the computer's setting, not by the page's mode */
 diffs-container { color-scheme: inherit; }
 button.folder { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; cursor: pointer; padding: 9px 14px 3px calc(14px + var(--depth, 0) * 14px); overflow-wrap: anywhere; }
@@ -773,12 +800,21 @@ button.folder:hover { color: var(--fg); }
 .file-about { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .file-about .pr-counts { font-family: var(--mono); font-size: 13px; white-space: nowrap; }
 .file-fold { min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 0; border: 0; background: none; color: var(--fg); text-align: left; }
-.file-fold code { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
+.file-about code { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
 .fold-arrow { color: var(--faint); font-size: 12px; }
-.file-comment { position: relative; min-height: 32px; padding: 0 10px; border-color: var(--line); font-size: 14px; font-weight: 400; }
-.file-comment::after { content: ""; position: absolute; inset: -6px 0; }
+.file-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.file-action { position: relative; min-height: 32px; padding: 0 10px; border-color: var(--line); font-size: 14px; font-weight: 400; }
+.file-action::after { content: ""; position: absolute; inset: -6px 0; }
+.file-action[role="tab"] { color: var(--muted); }
+.file-action + .file-action { margin-left: -1px; }
+.file-action[aria-selected="true"] { z-index: 1; border-color: var(--fg); background: var(--panel-2); color: var(--fg); }
 .segmented { display: inline-flex; }
 .segmented .icon-btn:last-child { margin-left: -1px; }
+.push-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.push-tag { padding: 0 7px; border: 1px solid var(--accent); border-radius: 2px; color: var(--accent); font-size: 13px; }
+.push-line { margin: 0; padding: 9px 14px; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 2px; background: var(--panel); }
+.push-line:empty { display: none; }
+.push-warning { margin: 10px 0 0; color: var(--accent); }
 .icon-btn { padding: 0 8px; color: var(--muted); }
 .icon-btn:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--fg); }
 
@@ -844,8 +880,8 @@ button.folder:hover { color: var(--fg); }
   .ses-calls tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 2px 12px; padding: 9px 16px; border-bottom: 1px solid var(--line); }
   .ses-calls td, .ses-calls td:first-child { padding: 0; border: 0; }
   .ses-calls :is(td.ses-sum, td.ses-because) { grid-column: 1 / -1; order: 1; width: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-  .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .pr-split .button { min-height: 44px; }
-  .pr-split .pr-merge-arrow { width: 44px; }
+  .tab, .btn:not(.file-action), .ses-stab, .pr-tab, .find-switch, .reply-ways .button, .pr-split .button { min-height: 44px; }
+  .pr-split .pr-merge-arrow, .find-switch { width: 44px; }
   .pr-commits .pager span { flex: 1 0 100%; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
 }

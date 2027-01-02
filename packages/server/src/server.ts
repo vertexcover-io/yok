@@ -45,6 +45,7 @@ import { integrationRoutes } from "./integrations.ts";
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
 import { isGated, pidPath, portPath, publicOrigin, readPort, serverDomain } from "./protocol.ts";
 import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.ts";
+import { repoCodeRoutes } from "./repo-code.ts";
 import { startSessionSync, stopSessionSync } from "./session-sync.ts";
 import { slackHookRoutes } from "./slack.ts";
 import { startScheduler, stopScheduler } from "./trigger.ts";
@@ -173,7 +174,8 @@ export const createRoot = (deps: RootDeps) => {
     .route("/", integrationRoutes({ ...identityDeps, exec: deps.gitExec }))
     .route("/", viewerRoutes({ ...deps, log: deps.log.child({ component: "viewer" }) }))
     .route("/", pullRequestRoutes({ ...deps, log: deps.log.child({ component: "pull-requests" }) }))
-    .route("/", changesRoutes({ ...deps, log: deps.log.child({ component: "changes" }) }));
+    .route("/", changesRoutes({ ...deps, log: deps.log.child({ component: "changes" }) }))
+    .route("/", repoCodeRoutes({ ...deps, log: deps.log.child({ component: "code" }) }));
 };
 
 // A port the caller names must be free: a service manager or a TLS proxy points at it. The saved

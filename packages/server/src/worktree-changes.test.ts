@@ -14,15 +14,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IStorage, WorkflowRun } from "@yok/sdk";
 import { execWithTimeout, noopLogger } from "@yok/sdk";
-import { appendRunEvent, memorySessionStore, memoryStorage } from "@yok/sdk/internal";
+import {
+  appendRunEvent,
+  memorySessionStore,
+  memoryStorage,
+  type PullRequestCommits,
+} from "@yok/sdk/internal";
 import { Hono } from "hono";
 import {
   claudeOver,
+  commitAll,
   fakeHost,
   git,
   gitOrigin,
   type LiveEvent,
   liveReader,
+  pinCommits,
+  pushedWorktree,
   seedPullRequestRun,
   writeTree,
 } from "./fake-host.ts";
@@ -66,14 +74,24 @@ const runRecord = (id: string, cwd: string): WorkflowRun => ({
   createdAt: "2026-01-01T00:00:00.000Z",
 });
 
-type RunOptions = Readonly<{ repos?: Record<string, string>; cwd?: string; startSha?: string }>;
+type RunOptions = Readonly<{
+  repos?: Record<string, string>;
+  cwd?: string;
+  startSha?: string;
+  workspacePath?: string;
+  // the commits stored of alpha's pull request; with none the run has no pull request
+  pull?: PullRequestCommits;
+}>;
 
 const appOver = async (
   repositories: Readonly<Record<string, string>>,
-  { cwd = tempDir("run"), ...stored }: RunOptions = {},
+  { cwd = tempDir("run"), pull, ...stored }: RunOptions = {},
 ) => {
   const storage: IStorage = memoryStorage();
-  await seedPullRequestRun(storage, runRecord("r-1", cwd), repositories, [], stored);
+  const run = runRecord("r-1", cwd);
+  const pulls = pull === undefined ? [] : [["alpha", "https://github.com/o/alpha/pull/1"] as const];
+  await seedPullRequestRun(storage, run, repositories, pulls, stored);
+  if (pull !== undefined) await pinCommits(storage, { ...run, name: "r-1" }, "alpha", pull);
   return changesRoutes({ storage, log: noopLogger });
 };
 
@@ -143,6 +161,14 @@ describe("GET /runs/:id/changes", () => {
       expect(first?.patch).toContain(line);
     }
     expect(second?.files.map((file) => file.path)).toEqual(["page.css"]);
+    // every line of each file as it is now, a changed one's as much as a new one's
+    expect(first?.lineCounts).toEqual({
+      "docs/a note.md": 2,
+      "src/committed.ts": 1,
+      "src/edited.ts": 1,
+      "src/new-name.ts": 10,
+      "src/staged.ts": 2,
+    });
     // the renamed, staged, edited, new and deleted files
     expect([first?.uncommitted, second?.uncommitted]).toEqual([5, 1]);
     expect(first?.commits.map(({ title }) => title)).toEqual(["work"]);
@@ -189,13 +215,19 @@ describe("GET /runs/:id/changes", () => {
       remote: null,
       branch: "feat",
       base: "main",
+      mergeBase: null,
+      head: null,
+      pull: null,
+      pullUnread: false,
       error: null,
       files: [],
+      lineCounts: {},
       patch: "",
       commits: [],
       uncommitted: 0,
     };
-    expect(await changesIn(clean.worktree)).toEqual([{ ...none, gone: false }]);
+    const mergeBase = git(clean.worktree, "rev-parse", "origin/main");
+    expect(await changesIn(clean.worktree)).toEqual([{ ...none, mergeBase, gone: false }]);
 
     const gone = { ...none, gone: true };
     const { clone, worktree } = checkoutWithWorktree("removed");
@@ -355,6 +387,202 @@ describe("GET /runs/:id/changes", () => {
   });
 });
 
+describe("GET /runs/:id/changes with a pull request", () => {
+  const changed = {
+    "src/committed.ts": "export const a = 2;\n",
+    "src/edited.ts": "export const b = 2;\n",
+  };
+
+  const readOne = async (path: string, options?: RunOptions): Promise<RepoChanges> => {
+    const [shown] = await changesIn(path, options);
+    if (shown === undefined) throw new Error("the reply leaves the repository out");
+    return shown;
+  };
+
+  test.each([
+    ["follows origin", ["-u"]],
+    ["follows nothing", []],
+  ] as const)(
+    "SC1: with a branch that %s, the diff is the worktree's as with no pull request, and the edited, new, removed and put back files are not pushed until the agent pushes",
+    async (_label, push) => {
+      const { worktree, pull } = pushedWorktree("alpha", FILES, changed, push);
+      writeTree(worktree, {
+        "src/edited.ts": "export const b = 3;\n",
+        "src/committed.ts": FILES["src/committed.ts"],
+        "new.md": "new\n",
+        "gone.md": null,
+      });
+      const notPushed = ["gone.md", "new.md", "src/committed.ts", "src/edited.ts"];
+
+      // O1
+      const shown = await readOne(worktree, { pull });
+      const { pull: _, ...withPull } = shown;
+      const { pull: none, ...withoutPull } = await readOne(worktree);
+      expect(withPull).toEqual(withoutPull);
+      expect(none).toBeNull();
+      expect(shown).toMatchObject({ mergeBase: pull.mergeBase, head: null, gone: false });
+      expect(shown.files.map(({ path }) => path).toSorted()).toEqual([
+        "gone.md",
+        "new.md",
+        "src/edited.ts",
+      ]);
+      // O2
+      expect(shown.pull?.notPushed.toSorted()).toEqual(notPushed);
+      commitAll(worktree, "more");
+      const committed = await readOne(worktree, { pull });
+      expect(committed.pull?.notPushed.toSorted()).toEqual(notPushed);
+      git(worktree, "push", "-q", "origin", "feat");
+      const pushed = await readOne(worktree, { pull });
+      expect(pushed.pull).toMatchObject({
+        head: pull.head,
+        pushed: git(worktree, "rev-parse", "HEAD"),
+        behind: 0,
+        notPushed: [],
+      });
+    },
+  );
+
+  // Two commits on main, on GitHub and fetched, one of a new file and one of a file of main's own.
+  const moveMain = ({ source, bare, clone }: ReturnType<typeof pushedWorktree>): void => {
+    writeTree(source, { "on-main.md": "new on main\n" });
+    commitAll(source, "first on main");
+    writeTree(source, { "src/staged.ts": "export const c = 2;\n" });
+    commitAll(source, "second on main");
+    git(source, "push", "-q", bare, "main");
+    git(clone, "fetch", "-q", "origin");
+  };
+
+  test.each([
+    ["merged into the branch", ["merge", "-q", "--no-edit"], {}, []],
+    ["under the rebased branch", ["rebase", "-q"], {}, []],
+    [
+      "under the rebased branch with a file edited since",
+      ["rebase", "-q"],
+      { "src/edited.ts": "export const b = 3;\n" },
+      ["src/edited.ts"],
+    ],
+  ] as const)(
+    "SC2: main %s marks no file but the run's own edit",
+    async (_label, bring, edits, notPushed) => {
+      const made = pushedWorktree("alpha", FILES, changed);
+      moveMain(made);
+      git(made.worktree, ...bring, "origin/main");
+      writeTree(made.worktree, edits);
+
+      const shown = await readOne(made.worktree, { pull: made.pull });
+
+      expect(shown.error).toBeNull();
+      expect(readFileSync(join(made.worktree, "on-main.md"), "utf8")).toBe("new on main\n");
+      expect(shown.pull?.notPushed).toEqual(notPushed);
+    },
+  );
+
+  test("a pushed rename that the agent takes back is one file that is not pushed, as is a rename made since", async () => {
+    const lines = { "src/old-name.ts": null, "src/new-name.ts": FILES["src/old-name.ts"] };
+    const { worktree, pull } = pushedWorktree("alpha", FILES, lines);
+    git(worktree, "mv", "src/new-name.ts", "src/old-name.ts");
+    const undone = await readOne(worktree, { pull });
+    expect(undone.files).toEqual([]);
+    expect(undone.pull?.notPushed).toEqual(["src/old-name.ts"]);
+
+    git(worktree, "mv", "src/old-name.ts", "src/third.ts");
+    const renamed = await readOne(worktree, { pull });
+    expect(renamed.files.map(({ path }) => path)).toEqual(["src/third.ts"]);
+    expect(renamed.pull?.notPushed).toEqual(["src/third.ts"]);
+  });
+
+  test("a merge commit that brings the branch into main leaves its files and commits on show, until the worktree itself moves to main", async () => {
+    const { source, bare, clone, worktree, pull } = pushedWorktree("alpha", FILES, changed);
+    const before = await readOne(worktree, { pull });
+    git(source, "fetch", "-q", bare, "feat");
+    git(source, "merge", "-q", "--no-ff", "-m", "Merge feat", "FETCH_HEAD");
+    git(source, "push", "-q", bare, "main");
+    git(clone, "fetch", "-q", "origin");
+
+    expect(before.commits).toHaveLength(1);
+    expect(await readOne(worktree, { pull })).toEqual(before);
+
+    git(worktree, "merge", "-q", "--ff-only", "origin/main");
+    expect(await readOne(worktree, { pull })).toMatchObject({ files: [], commits: [] });
+  });
+
+  test("SC3: with the worktree removed, removed with its folder left behind, or never made, the reply is the pull request's commits and nothing of the checkout's own edit", async () => {
+    const { clone, worktree, pull } = pushedWorktree("alpha", FILES, changed);
+    const inWorktree = await readOne(worktree, { pull });
+    writeTree(worktree, { "src/edited.ts": "never pushed\n" });
+    git(clone, "worktree", "remove", "--force", worktree);
+    writeTree(clone, { "src/edited.ts": "a person's private work\n" });
+
+    const options = { pull, cwd: clone };
+    const removed = await readOne(worktree, { ...options, workspacePath: worktree });
+    mkdirSync(join(worktree, "dist"), { recursive: true });
+    const leftBehind = await readOne(worktree, { ...options, workspacePath: worktree });
+    const inCheckout = await readOne(clone, options);
+
+    expect(removed).toEqual({
+      ...inWorktree,
+      head: pull.head,
+      pull: { head: pull.head, pushed: pull.head, behind: 0, notPushed: [], moves: [] },
+    });
+    expect(removed.files.map(({ path }) => path)).toEqual(["src/committed.ts", "src/edited.ts"]);
+    expect(removed.commits.map(({ title }) => title)).toEqual(["the pull request"]);
+    expect(removed.patch).toContain("+export const b = 2;");
+    expect(removed.patch).not.toContain("private work");
+    expect(leftBehind).toEqual(removed);
+    expect(inCheckout).toEqual(removed);
+  });
+
+  test("SC3: with no pull request, a removed worktree is gone and a run in the checkout is left out", async () => {
+    const { clone, worktree } = pushedWorktree("alpha", FILES, changed);
+    git(clone, "worktree", "remove", worktree);
+    expect(await readOne(worktree, { cwd: clone, workspacePath: worktree })).toMatchObject({
+      gone: true,
+      mergeBase: null,
+      head: null,
+      pull: null,
+      files: [],
+    });
+    expect(await changesIn(clone, { cwd: clone })).toEqual([]);
+  });
+
+  test("SC4: a teammate's commit that is not here counts as behind and marks none of its files", async () => {
+    const { source, bare, clone, worktree, pull } = pushedWorktree("alpha", FILES, changed);
+    git(source, "fetch", "-q", bare, "feat");
+    git(source, "checkout", "-q", "-B", "feat", "FETCH_HEAD");
+    writeTree(source, { "teammate.md": "theirs\n" });
+    commitAll(source, "a teammate's");
+    git(source, "push", "-q", bare, "feat");
+    git(clone, "fetch", "-q", "origin");
+    writeTree(worktree, { "src/edited.ts": "export const b = 3;\n" });
+
+    const head = git(source, "rev-parse", "HEAD");
+    const shown = await readOne(worktree, { pull: { ...pull, head } });
+
+    expect(shown.pull).toMatchObject({
+      head,
+      pushed: pull.head,
+      behind: 1,
+      notPushed: ["src/edited.ts"],
+    });
+  });
+
+  test("a pull request whose commit git no longer has leaves the worktree's code on show, and the reply says the two were not compared", async () => {
+    const { worktree, pull } = pushedWorktree("alpha", FILES, changed);
+    const { pull: _, ...whole } = await readOne(worktree, { pull });
+    const lost = await readOne(worktree, { pull: { ...pull, head: "5".repeat(40) } });
+    expect(whole.pullUnread).toBe(false);
+    expect(lost).toEqual({ ...whole, pull: null, pullUnread: true });
+  });
+
+  test("SC4: the agent's pushed commit that a rebase on main made again is not missing here", async () => {
+    const made = pushedWorktree("alpha", FILES, changed);
+    moveMain(made);
+    git(made.worktree, "rebase", "-q", "origin/main");
+    expect(git(made.worktree, "rev-parse", "HEAD")).not.toBe(made.pull.head);
+    expect((await readOne(made.worktree, { pull: made.pull })).pull?.behind).toBe(0);
+  });
+});
+
 describe("the changes event of a run's stream", () => {
   const EVERY_MS = 400;
 
@@ -371,7 +599,7 @@ describe("the changes event of a run's stream", () => {
   const openRun = async (
     repositories: Readonly<Record<string, string>>,
     pulls: readonly (readonly [string, string])[] = [],
-    startSha?: string,
+    { startSha, pollMs = 50 }: Readonly<{ startSha?: string | undefined; pollMs?: number }> = {},
   ) => {
     const storage: IStorage = memoryStorage();
     // the server keeps one cache per run id, which tests with the same id would share
@@ -391,7 +619,7 @@ describe("the changes event of a run's stream", () => {
       now: () => new Date(),
       stopping: new AbortController().signal,
       openInEditor: () => ({ ok: true, value: null }) as const,
-      pollMs: 50,
+      pollMs,
       changesEveryMs: EVERY_MS,
     };
     const app = new Hono().route("/", viewerRoutes(deps)).route("/", changesRoutes(deps));
@@ -458,6 +686,32 @@ describe("the changes event of a run's stream", () => {
     }
   });
 
+  test("a page that read a change undone before the stream told of it is told of the code as it is again", async () => {
+    const { worktree } = checkoutWithWorktree("undone");
+    const { id, app, openPage, emit } = await openRun({ alpha: worktree }, [], { pollMs: 1000 });
+    // once the run is over, only a page that asks has the worktree read again
+    await emit({ type: "workflow.completed", source: "workflow", payload: {} });
+    const sse = await openPage();
+    const readAnew = async (): Promise<string | null> => {
+      const headers = { "cache-control": "no-cache" };
+      return (await app.request(`/runs/${id}/changes`, { headers })).headers.get("etag");
+    };
+    try {
+      await sse.waitFor(isChanges);
+      const before = changesOf(sse).length;
+      writeTree(worktree, { "new.md": "one\n" });
+      const changed = await readAnew();
+      writeTree(worktree, { "new.md": null });
+      const undone = await readAnew();
+      expect(undone).not.toBe(changed);
+      await waitUntil(
+        () => changesOf(sse).length > before && changesOf(sse).at(-1)?.etag === undone,
+      );
+    } finally {
+      await sse.close();
+    }
+  });
+
   test("two pages share one reading, no page means no reading, and a page that opens later reads anew", async () => {
     const { worktree, reads } = watchedWorktree("shared");
     const { id, app, openPage } = await openRun({ alpha: worktree });
@@ -509,6 +763,44 @@ describe("the changes event of a run's stream", () => {
     await Bun.sleep(3 * EVERY_MS);
     expect(reads()).toBe(ended + once);
     await later.close();
+  });
+
+  test("an open page asks where a question's code is again and again, and git is run for it once", async () => {
+    const { worktree, reads } = watchedWorktree("asked");
+    const { id, storage, openPage, emit } = await openRun({ alpha: worktree });
+    const commit = git(worktree, "rev-parse", "HEAD");
+    const anchor = { repo: "alpha", path: "src/edited.ts", commit };
+    const note = { artifactId: null, audience: "agent", kind: "global" } as const;
+    const write = (text: string, on = {}) =>
+      storage.comments.add(id, [{ ...note, ...on, text }], { runState: "running" });
+    await write("Why?", { anchor });
+    // only a run that goes on has its changes read every so often
+    await emit({ type: "workflow.completed", source: "workflow", payload: {} });
+    const sse = await openPage();
+    // the stream sends the comments once it has placed them all
+    const placeAnew = async (text: string): Promise<void> => {
+      await write(text);
+      await sse.waitFor(
+        ({ event, data }) => event === "comments" && JSON.stringify(data).includes(text),
+        15_000,
+      );
+    };
+    try {
+      await sse.waitFor(isChanges, 15_000);
+      await placeAnew("first");
+      const known = reads();
+      // git writes a line there for every command
+      const trace = join(tempDir("trace"), "log");
+      writeFileSync(trace, "");
+      process.env.GIT_TRACE = trace;
+      await placeAnew("second");
+      await placeAnew("third");
+      expect(reads()).toBe(known);
+      expect(readFileSync(trace, "utf8")).toBe("");
+    } finally {
+      delete process.env.GIT_TRACE;
+      await sse.close();
+    }
   });
 
   test("a git that takes seconds delays no other event, and no second reading starts beside it", async () => {
@@ -615,7 +907,7 @@ describe("the changes event of a run's stream", () => {
         ["alpha", "https://github.com/o/alpha/pull/1"],
         ["own", "https://github.com/o/own/pull/2"],
       ],
-      startSha,
+      { startSha },
     );
     for (const { id: artifactId } of await storage.artifacts.list(id)) {
       const metadata = { mergeBase: mergeBase ?? "", head };
