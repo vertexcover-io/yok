@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Check, IStorage, ITriggerRepository, LaunchOptions } from "@yok/sdk";
+import type { Check, IStorage, ITriggerRepository, LaunchOptions, WorkflowRun } from "@yok/sdk";
 import { createGit, fail, noopLogger, ok } from "@yok/sdk";
 import {
   memorySessionStore,
@@ -18,6 +18,7 @@ import {
   fakeProvider,
   fakePullRequests,
   MERGE_WAIT,
+  seedRun,
   seedState,
 } from "./fake-host.ts";
 import { checkCheckoutWith } from "./server.ts";
@@ -640,6 +641,44 @@ describe("tick", () => {
 });
 
 describe("scheduler", () => {
+  test(
+    "a question left open by a run that has ended is taken up by the scheduler's tick, with no other trigger",
+    async () => {
+      const { cwd, storage, deps } = await setup();
+      const run: WorkflowRun = {
+        id: "r-left",
+        project: "web",
+        workflow: "w",
+        workflowPath: "/w.yaml",
+        inputs: {},
+        cwd,
+        sessions: [],
+        name: "left",
+        terminal: null,
+        config: null,
+        tiers: null,
+        createdAt: "2026-10-23T08:00:00.000Z",
+      };
+      await seedRun(storage, run, { ...seedState(cwd, {}), runId: run.id, status: "completed" });
+      const question = {
+        artifactId: null,
+        audience: "agent",
+        kind: "global",
+        text: "Why?",
+      } as const;
+      await storage.comments.add(run.id, [question], { runState: "finished" });
+      const readStatus = async () => (await storage.comments.list(run.id))[0]?.status;
+
+      startScheduler(deps("2026-10-23T08:30:00.000Z"));
+      await stopScheduler();
+      for (let i = 0; i < 100 && (await readStatus()) === "sent"; i++) await Bun.sleep(10);
+
+      // the run has no agent session to ask as, so taking the question up declines it
+      expect(await readStatus()).toBe("declined");
+    },
+    TIMEOUT_MS,
+  );
+
   test(
     "a manual fire sent while the scheduler's first tick fires the same trigger waits its turn and logs skipped",
     async () => {

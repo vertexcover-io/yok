@@ -573,7 +573,7 @@ describe("asking a finished run's questions", () => {
     ]);
   });
 
-  test("SC9515: a question that failed to reach the run's stopped agent is asked on the minute check after the run ends, with no other trigger", async () => {
+  test("SC9515: a question that failed to reach the run's stopped agent is asked on the next check after the run ends, with no other trigger", async () => {
     const { run, home, storage, artifactId } = await seedAskedRun("r-9515-down", {}, "running");
     await storage.comments.add(
       run.id,
@@ -599,7 +599,7 @@ describe("asking a finished run's questions", () => {
     expect(await sessionsOf(storage, run.id)).toEqual([S1, chat("s-q")]);
   });
 
-  test("SC9515: a question typed into the run's agent waits while that agent's terminal is still up after the run ended, and is asked on the minute check once it is gone, once", async () => {
+  test("SC9515: a question typed into the run's agent waits while that agent's terminal is still up after the run ended, and is asked on the next check once it is gone, once", async () => {
     const { run, home, storage, artifactId } = await seedAskedRun("r-9515-ending", {}, "running");
     await storage.comments.add(
       run.id,
@@ -629,7 +629,7 @@ describe("asking a finished run's questions", () => {
     expect(await threadOf(storage, run.id)).toEqual([["c1", "answered", "Because."]]);
   });
 
-  test("SC4: the minute check asks only the ended run holding an open agent question", async () => {
+  test("SC4: the check of left questions asks only the ended run holding an open agent question", async () => {
     const storage = memoryStorage();
     const seed = (id: string, status: State["status"] = "completed") =>
       seedAskedRun(id, { project: id }, status, storage);
@@ -725,7 +725,7 @@ describe("comments on a run that waits for its merge", () => {
     expect([after?.status, after?.blockers]).toEqual([before?.status, before?.blockers]);
   });
 
-  test("a comment left delivered by a server that stopped during its call is asked again on the minute check", async () => {
+  test("a comment left delivered by a server that stopped during its call is asked again on the next check", async () => {
     const { run, storage, deps, asked } = await askWaiting("r-wait-left", ["Rename it."], {
       c1: ["requested", ""],
     });
@@ -849,7 +849,7 @@ describe("comments on a run that waits for its merge", () => {
     expect((await storage.comments.list(run.id))[0]).toMatchObject({ status: "requested" });
   });
 
-  test("a request the run never answered is declined on the minute check once the run has ended, with no call", async () => {
+  test("a request the run never answered is declined on the next check once the run has ended, with no call", async () => {
     const { run, storage, deps, asked } = await askWaiting("r-wait-ended", ["Rename it."], {
       c1: ["requested", ""],
     });
