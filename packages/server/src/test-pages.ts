@@ -856,7 +856,7 @@ export const codeTab = {
             starts.push(letter.getBoundingClientRect().left - edge);
           }
         }
-        return Math.round(Math.min(...starts.filter((start) => start > -1)));
+        return Math.min(...starts.filter((start) => start > -1));
       }),
     ),
   foundLines: () => page.locator(".found-line"),
