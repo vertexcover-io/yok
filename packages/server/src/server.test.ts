@@ -337,15 +337,18 @@ test("SC1010: on the one port in server.port, /runs/view is the dashboard page a
 
 type RunsEvent = { runs: { id: string }[] };
 
-test("SC1011: a dashboard /stream socket stays open through 11 idle seconds and delivers the next change", async () => {
+test("SC1011: a dashboard /stream socket has no idle limit and delivers the next change", async () => {
+  const serve = spyOn(Bun, "serve");
   const { home, server, origin } = await startedServer();
   try {
+    expect(serve.mock.calls.map(([options]) => options)).toEqual([
+      expect.objectContaining({ idleTimeout: 0 }),
+    ]);
     const socket = new WebSocket(`${origin.replace("http", "ws")}/stream`);
     const received: Readonly<{ data: RunsEvent }>[] = [];
     socket.addEventListener("message", ({ data }) => received.push(JSON.parse(String(data))));
 
-    // Bun checks its 10-second idle limit in coarse ticks and cuts at about 12 seconds.
-    await Bun.sleep(13_000);
+    for (let i = 0; i < 60 && received.length < 1; i++) await Bun.sleep(50);
     await withStorage(home, (storage) => seedRun(storage, namedRun("r-2")));
 
     for (let i = 0; i < 60 && received.length < 2; i++) await Bun.sleep(50);
@@ -353,11 +356,11 @@ test("SC1011: a dashboard /stream socket stays open through 11 idle seconds and 
       ["r-1"],
       ["r-1", "r-2"],
     ]);
-    expect(socket.readyState).toBe(WebSocket.OPEN);
   } finally {
+    serve.mockRestore();
     await server.stop();
   }
-}, 30_000);
+});
 
 test("SC17: a stop ends the Codex history process a session read started", async () => {
   const fixtures = join(import.meta.dir, "../../agent-sessions/src/fixtures");

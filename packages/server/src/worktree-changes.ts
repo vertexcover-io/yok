@@ -12,7 +12,6 @@ import { findViewedRun, type ReadyRun, requireReadyRun } from "./overview.ts";
 import {
   type Commit,
   GIT_ENV,
-  GIT_TIMEOUT_MS,
   isFolder,
   listStoredPullRequests,
   type PullRequestFile,
@@ -21,6 +20,7 @@ import {
   readCommits,
   runGit,
   type StoredPullRequest,
+  WORKTREE_GIT_TIMEOUT_MS,
 } from "./pull-request-rows.ts";
 import type { ViewerDeps } from "./viewer.ts";
 
@@ -111,7 +111,7 @@ export const withIndexCopy = async <T>(
     await copyFile(index, copy);
     await utimes(copy, atime, mtime);
     const env = { ...GIT_ENV, GIT_INDEX_FILE: copy };
-    const git = execWithTimeout(GIT_TIMEOUT_MS, env);
+    const git = execWithTimeout(WORKTREE_GIT_TIMEOUT_MS, env);
     const skipped = (await listEmptyRepositories(git, folder)).map(
       (path) => `:(exclude,literal)${path}`,
     );
@@ -564,6 +564,7 @@ export const streamChanges = async (
     pollMs = LOOK_EVERY_MS,
     changesEveryMs = CHANGES_EVERY_MS,
   } = deps;
+  const sleep = deps.makeLoopSleep?.() ?? Bun.sleep;
   const cache = findCache(id);
   cache.openStreams += 1;
   let sent: ChangesSnapshot | null = null;
@@ -581,7 +582,7 @@ export const streamChanges = async (
       await stream.send("changes", JSON.stringify(snapshot.summary));
     }
     sent = snapshot;
-    await Bun.sleep(pollMs);
+    await sleep(pollMs);
   }
   cache.openStreams -= 1;
   evictIfUnused(id);

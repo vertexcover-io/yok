@@ -34,6 +34,12 @@ export type DeliveryDeps = Readonly<{
   // the yok home the env and shim of a question's headless call name
   home: string;
   log: ILogger;
+  // How long a delivery that waits is put off, in ms; RETRY_MS when left out.
+  retryMs?: number;
+  // How long yok waits between looks at a menu comments wait behind, and at one it pressed Escape
+  // at, in ms; WATCH_MS and CLOSE_LOOK_MS (menu.ts) when left out.
+  watchMs?: number;
+  closeLookMs?: number;
 }>;
 
 const RETRY_MS = 2000;
@@ -152,7 +158,7 @@ export const deliverComments = async (
   if (sent.length === 0) return { kind: "nothing" };
 
   // Not retried: yok resume schedules a delivery once the session is back, the next comment or
-  // reply on the run tries again, and once the run ends or waits the minute check hands it on.
+  // reply on the run tries again, and once the run ends or waits the next check of left questions hands it on.
   if (run.terminal === null || !(await isAgentAlive(run, deps.host))) {
     return { kind: "failed", reason: "agent session is not running" };
   }
@@ -216,7 +222,7 @@ const attempt = async (runId: string, deps: DeliveryDeps): Promise<void> => {
     setTimeout(() => {
       retries.delete(runId);
       void scheduleDelivery(runId, deps);
-    }, RETRY_MS),
+    }, deps.retryMs ?? RETRY_MS),
   );
 };
 
@@ -245,9 +251,7 @@ export const resumeDeliveries = async (deps: DeliveryDeps): Promise<void> => {
   }
 };
 
-export const LEFT_QUESTIONS_CHECK_MS = 60 * 1000;
-
-// Checked once a minute by the server: nothing else schedules a delivery when a run ends or starts
+// Called on every tick of the trigger loop: nothing else schedules a delivery when a run ends or starts
 // to wait, so a question the run's agent never got or never answered, or one whose call the server
 // stopped during, would wait for the next comment. deliverQuestions picks which open ones are asked,
 // and declines the requests an ended run left.

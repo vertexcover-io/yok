@@ -42,8 +42,7 @@ export interface IUserRepository {
   listTokens(userId: string): Promise<readonly ApiToken[]>;
   // false when the user has no such token
   deleteToken(userId: string, tokenId: string): Promise<boolean>;
-  // Writes last-used only when it was never set or is over 5 minutes old, so a busy CLI does not
-  // write on every call.
+  // Writes last-used on every call; the caller decides how often to make one.
   touchToken(tokenId: string, at: Date): Promise<void>;
   // Only for `yok import-files`: stores the user under its old id. Deleted with that command.
   importUser(id: string, user: ImportedUser): Promise<Result<void>>;

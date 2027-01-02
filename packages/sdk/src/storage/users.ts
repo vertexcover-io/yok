@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { Result } from "../contracts.ts";
 import type { GitHubSignIn, ImportedUser, IUserRepository, UserAccount } from "../repositories.ts";
 import * as tables from "../schema.ts";
@@ -16,8 +16,6 @@ type UserRow = typeof tables.users.$inferSelect;
 type AccountRow = typeof tables.userAccounts.$inferSelect;
 
 const { users, userAccounts, apiTokens } = tables;
-// A busy CLI would otherwise write last_used_at on every call.
-const TOUCH_EVERY_MS = 5 * 60_000;
 const GITHUB = "github";
 const SLACK = "slack";
 const newUserId = (): string => `u_${randomBytes(4).toString("hex")}`;
@@ -236,15 +234,9 @@ export const userRepository = (db: Db): IUserRepository => ({
       .returning({ id: apiTokens.id })
       .all().length > 0,
   touchToken: async (tokenId, at) => {
-    const stale = new Date(at.getTime() - TOUCH_EVERY_MS).toISOString();
     db.update(apiTokens)
       .set({ lastUsedAt: at.toISOString() })
-      .where(
-        and(
-          eq(apiTokens.id, tokenId),
-          or(isNull(apiTokens.lastUsedAt), lt(apiTokens.lastUsedAt, stale)),
-        ),
-      )
+      .where(eq(apiTokens.id, tokenId))
       .run();
   },
 });

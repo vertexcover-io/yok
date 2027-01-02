@@ -1,5 +1,5 @@
 import type { Locator } from "playwright";
-import { bringIntoView, page, selectText, until, wordsPlus } from "./test-browser.ts";
+import { becomes, bringIntoView, page, selectText, until, wordsPlus } from "./test-browser.ts";
 
 // The web pages as a person sees them: how to find what is on each, and what a person does there.
 // An action that leads to another page waits until that page is open.
@@ -341,6 +341,16 @@ export const runPage = {
     await runPage.isOpen();
   },
   address: () => new URL(page.url()).hash,
+  // Waits until the page has written down how far PANE is scrolled, a moment after the scroll ends.
+  savesScroll: (pane: "#docPane" | ".pr-body") =>
+    becomes(
+      () =>
+        page.evaluate((name) => {
+          const top = document.querySelector(name)?.scrollTop;
+          return history.state?.scroll?.tops[name] === top;
+        }, pane),
+      true,
+    ),
   // Deletes the run, which the page asks about first, and waits for Runs.
   remove: async (): Promise<void> => {
     await page.locator("#deleteBtn").click();
@@ -716,10 +726,13 @@ export const codeTab = {
   rests: async (): Promise<void> => {
     const place = () =>
       page.evaluate(() => [document.querySelector(".pr-body")?.scrollTop, window.scrollY].join());
-    for (let last = ""; last !== (await place()); ) {
-      last = await place();
-      await page.waitForTimeout(700);
-    }
+    let [last, since] = ["", 0];
+    const restsSince = async (): Promise<boolean> => {
+      const now = await place();
+      if (now !== last) [last, since] = [now, Date.now()];
+      return Date.now() - since > 600;
+    };
+    await becomes(restsSince, true);
   },
   openFile: async (path: string): Promise<void> => {
     await codeTab.pressFile(path);
@@ -905,3 +918,6 @@ export const codeTab = {
     await page.locator(".pr-merge .pr-outcome").waitFor();
   },
 };
+
+// Waits until the reader stands at PLACE, as runPage.place words it, and fails with where they stand.
+export const standsAt = (place: string): Promise<void> => becomes(() => runPage.place(), place);

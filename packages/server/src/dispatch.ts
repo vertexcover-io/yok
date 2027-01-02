@@ -4,7 +4,7 @@ import { type ILogger, POLICY_NAMES, type Result } from "@yok/sdk";
 import { parsePolicyFlags, policyFlag, type UserEntry } from "@yok/sdk/internal";
 import * as z from "zod";
 import { apiErrorText, type YokClient } from "./client.ts";
-import { checkGitHubConnected, sessionSecret, signValue } from "./identity.ts";
+import { checkGitHubConnected, STATE_TTL_MS, sessionSecret, signValue } from "./identity.ts";
 import { type ApiError, StartRunBodySchema } from "./protocol.ts";
 import {
   doctorReply,
@@ -327,7 +327,6 @@ const showRun = async (args: Args, _thread: ChatThread, deps: DispatchDeps) => {
   };
 };
 
-const LINK_TTL_MS = 10 * 60 * 1000;
 const SIGN_IN_FIRST =
   "This server only runs commands for people signed in to yok. Type `@yok login` to link your Slack account.";
 const NOT_LINKED = "This Slack account is not linked to a yok user. Type `@yok login` to link it.";
@@ -339,7 +338,7 @@ const memberOf = (thread: ChatThread): string => {
 
 // A link the member opens signed in to yok; confirming it moves the Slack account to that person.
 const slackLinkUrl = async (member: string, deps: DispatchDeps): Promise<string> => {
-  const exp = deps.now().getTime() + LINK_TTL_MS;
+  const exp = deps.now().getTime() + STATE_TTL_MS;
   const state = signValue(await sessionSecret(deps.home), { sub: member, purpose: "link", exp });
   return `${deps.publicOrigin}/link/slack?state=${encodeURIComponent(state)}`;
 };

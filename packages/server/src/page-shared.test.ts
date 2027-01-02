@@ -785,18 +785,21 @@ describe("a run's one status", () => {
   });
 
   test.each([
-    ["ready", false, "ready"],
-    ["ready", true, "ready"],
-    ["conflicts", false, "held"],
-    ["review", false, "held"],
-    ["changes-requested", false, "held"],
-    ["behind", false, "held"],
-    ["blocked", true, "held"],
-    ["unknown", false, "checking"],
-    ["unknown", true, "unsure"],
-  ] as const)("a merge GitHub calls %s (asked for long: %p) is %s", (merge, isLate, kind) => {
-    expect(answerMerge(pull({ merge }), { base: "main", isLate }).kind).toBe(kind);
-  });
+    ["ready", false, { kind: "ready" }],
+    ["ready", true, { kind: "ready" }],
+    ["conflicts", false, { kind: "held", text: "Conflicts with main" }],
+    ["review", false, { kind: "held", text: "Needs a review" }],
+    ["changes-requested", false, { kind: "held", text: "Changes requested" }],
+    ["behind", false, { kind: "held", text: "Behind its base branch" }],
+    ["blocked", true, { kind: "held", text: "Can't be merged yet" }],
+    ["unknown", false, { kind: "checking", text: "Checking…" }],
+    ["unknown", true, { kind: "unsure", text: "Could not tell whether it can be merged" }],
+  ] as const)(
+    "a merge GitHub calls %s (asked for long: %p) answers %p",
+    (merge, isLate, answer) => {
+      expect(answerMerge(pull({ merge }), { base: "main", isLate })).toEqual(answer);
+    },
+  );
 
   test("a merge whose state could not be read is checked on, then left to the person", () => {
     expect(answerMerge(null, { base: "main", isLate: false }).kind).toBe("checking");

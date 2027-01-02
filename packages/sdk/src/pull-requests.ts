@@ -205,7 +205,8 @@ export type GitHostDeps = Readonly<{
   storage?: IStorage;
 }>;
 
-const HOST_TIMEOUT_MS = 60_000;
+// For a call to GitHub or Bitbucket, by command or by request.
+export const HOST_TIMEOUT_MS = 60_000;
 
 const defaultExec = (): Exec =>
   execWithTimeout(HOST_TIMEOUT_MS, { GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" });

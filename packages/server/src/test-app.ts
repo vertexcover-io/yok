@@ -1,8 +1,10 @@
+import { afterEach } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type DoctorRow, summarize } from "@yok/core";
 import type {
+  Blocker,
   IAgentProvider,
   IPullRequests,
   IStorage,
@@ -22,7 +24,9 @@ import {
 } from "@yok/sdk/internal";
 import type { Hono } from "hono";
 import { websocket } from "hono/bun";
+import { stopDeliveries } from "./delivery.ts";
 import {
+  addWorktree,
   claudeOver,
   EMPTY_BOX,
   fakeHost,
@@ -31,10 +35,12 @@ import {
   type HeadlessCall,
   seedRun,
   seedState,
+  since,
+  wakingSleeps,
 } from "./fake-host.ts";
 import { type GitHubCalls, sessionSecret, signValue } from "./identity.ts";
 import { createRoot } from "./server.ts";
-import { page, tempDir } from "./test-browser.ts";
+import { DESIGN, page, tempDir } from "./test-browser.ts";
 
 // The whole server as startServer builds it, over fakes of everything outside it: the agent, its
 // tmux sessions, GitHub and the doctor. The browser journeys and the sections open their pages here.
@@ -87,6 +93,32 @@ const answerAll =
     return { ok: true, sessionId: "s-question", output: JSON.stringify({ answers }) };
   };
 
+const READS = /^(close|find(?!OrAdd)|list|live|read|search|sync)/;
+
+// STORE, with WAKE called after each of its writes.
+const wakeOnWrite = <T extends object>(store: T, wake: () => void): T =>
+  new Proxy(store, {
+    get: (target, name) => {
+      const member: unknown = Reflect.get(target, name);
+      if (typeof member !== "function" || READS.test(String(name))) return member;
+      return async (...args: readonly unknown[]): Promise<unknown> => {
+        const answer: unknown = await Reflect.apply(member, target, args);
+        wake();
+        return answer;
+      };
+    },
+  });
+
+const wakingStorage = (storage: IStorage, wake: () => void): IStorage => ({
+  users: wakeOnWrite(storage.users, wake),
+  runs: wakeOnWrite(storage.runs, wake),
+  projects: wakeOnWrite(storage.projects, wake),
+  comments: wakeOnWrite(storage.comments, wake),
+  artifacts: wakeOnWrite(storage.artifacts, wake),
+  triggers: wakeOnWrite(storage.triggers, wake),
+  close: storage.close,
+});
+
 export const startTestApp = async ({
   gated = false,
   gitHost = fakePullRequests([]),
@@ -100,8 +132,10 @@ export const startTestApp = async ({
 }: Given = {}): Promise<TestApp> => {
   const home = tempDir();
   writeFileSync(join(home, ".env"), env);
-  const storage = memoryStorage();
-  const sessions = memorySessionStore();
+  // the pages' streams look again on each write, so no journey waits out the second between two looks
+  const { makeLoopSleep, wake } = wakingSleeps();
+  const storage = wakingStorage(memoryStorage(), wake);
+  const sessions = wakeOnWrite(memorySessionStore(), wake);
   const alive = new Set<string>();
   const launches: LaunchOptions[] = [];
   const { host: fake, calls } = fakeHost(agentScreen, (name) => alive.has(name));
@@ -159,6 +193,7 @@ export const startTestApp = async ({
     openInEditor: () => ({ ok: true, value: null }),
     // no journey waits out the half minute between two readings of a run's code
     changesEveryMs: 300,
+    makeLoopSleep,
   });
   server.reload({ fetch: root.fetch, websocket });
   const signSession = async (userId: string): Promise<string> => {
@@ -511,3 +546,101 @@ export const RUN_REQUEST = {
 };
 export const askForRun = (app: TestApp, chat: WorkflowRun) =>
   emitOn(app, chat, "agent.run.requested", RUN_REQUEST, "chat");
+
+// How long a journey may take.
+export const JOURNEY_MS = 60_000;
+
+const apps: TestApp[] = [];
+
+// A test app that stops with its test. Its file calls stopAppsAfterEach once at the top.
+export const start = async (given: Parameters<typeof startTestApp>[0] = {}): Promise<TestApp> => {
+  const app = await startTestApp(given);
+  apps.push(app);
+  return app;
+};
+
+export const stopAppsAfterEach = (): void => {
+  afterEach(async () => {
+    stopDeliveries();
+    for (const app of apps.splice(0)) await app.stop();
+  });
+};
+
+export const blockedOn = (blocker: Blocker): Partial<State> => ({
+  status: "blocked",
+  blockers: [blocker],
+});
+
+export const waitsFor = (file: string): Blocker => ({
+  reason: "approval",
+  node: "planning",
+  since,
+  details: { nodeRunId: "n-planning", file },
+});
+
+export const planning: NodeRun = {
+  nodeRunId: "n-planning",
+  nodeType: "agent",
+  status: "running",
+  startedAt: since,
+  completedAt: null,
+  artifacts: [],
+};
+
+export const addWaitingRun = async (app: TestApp): Promise<WorkflowRun> =>
+  addTestRun(app, {
+    name: "retry-bug",
+    project: "shop",
+    cwd: await addTestProject(app, "shop"),
+    live: true,
+    state: { ...blockedOn(waitsFor("artifacts/plan.md")), nodeRuns: { planning } },
+    files: { "artifacts/plan.md": DESIGN },
+  });
+
+// A step of RUN ends having opened REPO's pull request.
+export const openPullRequest = async (
+  app: TestApp,
+  { id, cwd, name }: WorkflowRun,
+  [repo, url]: readonly [string, string],
+): Promise<void> => {
+  const node = { source: "workflow", nodeId: `pr-${repo}`, nodeRunId: `n-pr-${repo}` };
+  const artifacts = [{ type: "pull-request", name: repo, url }];
+  const done = { nodeType: "exec", attempts: 1, artifacts };
+  for (const event of [
+    { ...node, type: "workflow.node.started", payload: { nodeType: "exec" } },
+    { ...node, type: "workflow.node.completed", payload: done },
+  ]) {
+    const added = await appendRunEvent(app.storage, { id, cwd, name: name ?? id }, event);
+    if (!added.ok) throw new Error(added.error);
+  }
+};
+
+// A live run on REPOSITORIES, each in its own worktree.
+export const addRunOn = async (
+  app: TestApp,
+  repositories: State["workspace"]["repositories"],
+  about: Pick<Parameters<typeof addTestRun>[1], "files" | "run"> = {},
+): Promise<WorkflowRun> => {
+  const cwd = await addTestProject(app, "shop");
+  const path = runDirOf(cwd, "gift-cards");
+  return addTestRun(app, {
+    name: "gift-cards",
+    project: "shop",
+    cwd,
+    live: true,
+    ...about,
+    state: { workspace: { type: "multi", path, repositories } },
+  });
+};
+
+// A run on two repositories with nothing changed yet.
+export const addTwoRepoRun = async (
+  app: TestApp,
+  files: Readonly<Record<string, string>> = {},
+  workflow = "task",
+) => {
+  const [api, web] = [addWorktree("checkout-api"), addWorktree("checkout-web")];
+  const repositories = { "checkout-api": api, "checkout-web": web };
+  const run = await addRunOn(app, repositories, { files, run: { workflow } });
+  return { run, api, web };
+};

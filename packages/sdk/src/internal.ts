@@ -18,7 +18,7 @@ export {
   SAVED_REPLY,
   STILL_SAVED_REPLY,
 } from "./comments.ts";
-export { PullRequestSettingsSchema, resolveTiers, uniqueNames } from "./config.ts";
+export { HOOK_TIMEOUT_S, PullRequestSettingsSchema, resolveTiers, uniqueNames } from "./config.ts";
 export {
   AgentModeSchema,
   fromOlderArtifact,
@@ -97,6 +97,7 @@ export {
   runScriptFile,
   stringifyYaml,
 } from "./files.ts";
+export { GIT_TIMEOUT_MS } from "./git.ts";
 export {
   type PolicyLayers,
   parsePolicyFlags,
@@ -113,6 +114,7 @@ export {
   selfArgv,
   writeShim,
 } from "./process.ts";
+export { HOST_TIMEOUT_MS } from "./pull-requests.ts";
 export {
   devPluginDir,
   findProjectConflict,

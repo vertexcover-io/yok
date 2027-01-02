@@ -31,6 +31,9 @@ export const withoutControls = (text: string): string =>
 // An agent's TUI never returns while it is waiting for Enter to submit; the spike found 150ms reliable.
 const SUBMIT_DELAY_MS = 150;
 
+// How often each agent's status line is drawn again.
+export const STATUSLINE_REFRESH_S = 5;
+
 export const shellQuote = (arg: string): string => `'${arg.replaceAll("'", `'\\''`)}'`;
 
 // A Result's value, or its error thrown: for a path that handles every failure in one catch.

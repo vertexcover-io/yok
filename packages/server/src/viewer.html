@@ -2005,9 +2005,13 @@ async function refreshFiles() {
 }
 
 async function refreshComments() {
+  const shown = comments;
   const res = await fetchSignedIn(`/runs/${runId}/comments`).catch(() => null);
   if (!res?.ok) return;
-  applyComments(await res.json());
+  const body = await res.json();
+  // the stream sends a list only once, so this one, maybe read before it, must not take its place
+  if (comments !== shown) return refreshComments();
+  applyComments(body);
 }
 
 function applyComments(body) {
