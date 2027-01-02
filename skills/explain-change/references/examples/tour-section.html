@@ -1,0 +1,101 @@
+<!-- An excerpt, cut short: what the tour adds to two sections of one real change, "The change" and
+     "How it works". The background, a second idea, the second story of the step-through, the
+     decisions and the open items are left out. The comment, the menu and the model's answer are
+     the ones the change's own test uses, so only the line written to the inbox, which no test
+     shows, is marked data-example. The pieces are an SVG, since their arrows carry labels; the
+     step-through's own copy is a plain chain, so it is a flow. -->
+<section id="change" data-level="skim">
+<h2>The change</h2>
+<!-- The skim's paragraph, its before and after and what changes for people stay here, above. -->
+<div data-level="tour">
+<article class="idea" id="idea-inbox">
+<h3><span class="number">1</span> The comment goes to the agent's inbox, and nothing is typed</h3>
+<div class="compare">
+<div><span class="label">Before</span><p>yok types the comment into the agent's terminal, as a person would. An open menu swallows what is typed.</p></div>
+<div class="lit"><span class="label">Now</span><p>yok writes one line to the agent's inbox, a socket the agent listens on. It arrives whatever the terminal shows.</p></div>
+</div>
+<figure>
+<pre> Redis or Postgres for the cache?
+ ❯ 1. Redis
+   2. Postgres
+ Enter to select · Esc to cancel</pre>
+<figcaption>The menu that test SC9734 leaves open while the comment "Stop, we're dropping caching" arrives. <code>packages/server/src/journeys.e2e.test.ts:5174</code></figcaption>
+</figure>
+<p>An inbox is a file two programs on one machine talk through. No key is pressed, so a menu no longer keeps the comment out.</p>
+<h4>What the test makes sure of</h4>
+<ul class="checklist">
+<li class="yes">The question leaves the run's page once the comment is sent. <code>packages/server/src/journeys.e2e.test.ts:5220</code></li>
+<li class="yes">Escape is the only key yok presses. <code>packages/server/src/journeys.e2e.test.ts:5223</code></li>
+<li>No test runs against a real agent.</li>
+</ul>
+</article>
+</div>
+</section>
+
+<section id="how-it-works" data-level="tour">
+<h2>How it works</h2>
+<h3 id="the-pieces">Which pieces take part?</h3>
+<figure>
+<svg viewBox="0 0 900 150" role="img" aria-label="The comment c1 goes from the run page through the yok server to the agent's inbox; the terminal's screen and c1 go to the fast model">
+<defs><marker id="pieces-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--muted)"/></marker></defs>
+<g class="box"><rect x="4" y="50" width="120" height="48" rx="6"/><text x="64" y="72" text-anchor="middle">Run page</text><text class="sub" x="64" y="87" text-anchor="middle">chapter 6</text></g>
+<g class="box lit"><rect x="198" y="50" width="120" height="48" rx="6"/><text x="258" y="72" text-anchor="middle">yok server</text><text class="sub" x="258" y="87" text-anchor="middle">chapter 3</text></g>
+<g class="box lit"><rect x="392" y="50" width="120" height="48" rx="6"/><text x="452" y="72" text-anchor="middle">Inbox</text><text class="sub" x="452" y="87" text-anchor="middle">chapter 2</text></g>
+<g class="box"><rect x="586" y="50" width="120" height="48" rx="6"/><text x="646" y="72" text-anchor="middle">Agent's terminal</text><text class="sub" x="646" y="87" text-anchor="middle">chapter 2</text></g>
+<g class="box lit"><rect x="776" y="50" width="120" height="48" rx="6"/><text x="836" y="72" text-anchor="middle">Fast model</text><text class="sub" x="836" y="87" text-anchor="middle">chapter 4</text></g>
+<path class="arrow" d="M124 74H196" marker-end="url(#pieces-tip)"/><text class="sub" x="160" y="42" text-anchor="middle">comment c1</text>
+<path class="arrow" d="M318 74H390" marker-end="url(#pieces-tip)"/><text class="sub" x="355" y="42" text-anchor="middle">c1, one line</text>
+<path class="arrow" d="M512 74H584" marker-end="url(#pieces-tip)"/><text class="sub" x="549" y="42" text-anchor="middle">read once the menu closes</text>
+<path class="arrow" d="M706 74H774" marker-end="url(#pieces-tip)"/><text class="sub" x="741" y="122" text-anchor="middle">the screen and c1</text>
+</svg>
+<figcaption>Lit: new or changed. Each arrow carries what the step-through below follows: the comment c1 of test SC9734.</figcaption>
+</figure>
+<dl class="pieces">
+<dt>Inbox</dt><dd>Holds a message for the agent whatever its terminal shows. <a href="#chapter-2">Chapter 2</a></dd>
+<dt>Fast model</dt><dd>Says whether a comment makes an open menu pointless. <a href="#chapter-4">Chapter 4</a></dd>
+<!-- The other three pieces follow. -->
+</dl>
+
+<h3 id="step-by-step">One comment, step by step</h3>
+<p>The steps follow test SC9734 (<code>packages/server/src/journeys.e2e.test.ts:5171</code>), with its comment, its menu and its model's answer.</p>
+<div class="stepper">
+<div class="stage">
+<figure>
+<div class="flow">
+<div class="box" data-box="page"><b>Run page</b></div>
+<div class="box" data-box="server"><b>yok server</b></div>
+<div class="box" data-box="inbox"><b>Inbox</b></div>
+<div class="box" data-box="terminal"><b>Agent's terminal</b></div>
+<div class="box" data-box="model"><b>Fast model</b></div>
+</div>
+</figure>
+<div class="views">
+<div class="view" data-view="typed"><span class="label">On the reviewer's screen</span>
+<div class="mock"><div class="mock-bar">Run · checkout-cache</div><div class="mock-body"><div class="panel lit"><p>Stop, we're dropping caching</p><span class="chip">Send</span></div></div></div>
+</div>
+<div class="view" data-view="line" data-example><span class="label">Written to the inbox</span>
+<pre>{"type":"comment","id":"c1","text":"Stop, we're dropping caching"}</pre>
+</div>
+<div class="view" data-view="menu"><span class="label">On the agent's terminal</span>
+<pre> Redis or Postgres for the cache?
+ ❯ 1. Redis
+   2. Postgres
+ Enter to select · Esc to cancel</pre>
+</div>
+<div class="view" data-view="answer"><span class="label">The fast model's answer</span>
+<pre>{"menuOpen":true,"decision":"cancel","reason":"The comment drops the cache."}</pre>
+</div>
+<div class="view" data-view="done"><span class="label">On the reviewer's screen</span>
+<div class="mock"><div class="mock-bar">Run · checkout-cache</div><div class="mock-body"><div class="panel"><p>Stop, we're dropping caching</p><span class="chip lit">Waiting for a reply</span></div></div></div>
+</div>
+</div>
+</div>
+<ol class="steps">
+<li data-lit="page" data-view="typed">A reviewer writes "Stop, we're dropping caching" on the run's page and sends it. yok stores it as comment c1.</li>
+<li data-lit="server inbox" data-view="line">The server writes c1 to the agent's inbox as one line (<code>sendMessage</code>). Nothing is typed. <a href="#chapter-2">Chapter 2</a></li>
+<li data-lit="terminal" data-view="menu">The agent is still showing a menu, so it has not read its inbox. yok looks at the terminal and finds no input box, which means something covers it.</li>
+<li data-lit="model" data-view="answer">yok shows the screen and the comment to a fast model and asks whether the comment makes the menu pointless. It answers: close the menu. <a href="#chapter-4">Chapter 4</a></li>
+<li data-lit="terminal page" data-view="done">yok presses Escape once. The menu closes, the agent reads c1, and the card on the run's page reads "Waiting for a reply".</li>
+</ol>
+</div>
+</section>
