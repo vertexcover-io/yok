@@ -87,7 +87,7 @@ export const EMPTY_BOX = `${RULE}\n❯\n${RULE}\n  Model: Opus`;
 
 // alive: one answer for every tmux session, or an answer per session name
 export const fakeHost = (
-  screen: string | (() => string),
+  screen: string | ((name: string) => string),
   alive: boolean | ((name: string) => boolean) = true,
 ) => {
   const calls: string[] = [];
@@ -105,7 +105,7 @@ export const fakeHost = (
       calls.push(`keys:${keys.join("+")}`);
       return { ok: true, value: undefined };
     },
-    capture: async () => ({ ok: true, value: typeof screen === "string" ? screen : screen() }),
+    capture: async () => ({ ok: true, value: typeof screen === "string" ? screen : screen(name) }),
     isAlive: async () => (typeof alive === "boolean" ? alive : alive(name)),
     kill: async () => {
       calls.push("kill");

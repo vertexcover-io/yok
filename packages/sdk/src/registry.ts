@@ -103,9 +103,10 @@ export const WorkflowRunSchema = z.strictObject({
   // resolved once at launch like systemPrompt; holds variable names, never their values
   mcpServers: McpServersSchema.optional(),
   // where it was started; absent on runs saved before this field, which all came through the API.
-  // A Slack run, and a web run with a yok user, is held to its starter's GitHub access; any other
+  // "chat" is a conversation of the Chats page, which no list of runs shows.
+  // A Slack run, and a web run or a chat with a yok user, is held to its starter's GitHub access; any other
   // keeps the server's login.
-  source: z.enum(["api", "cli", "web", "pr-comment", "slack", "trigger"]).optional(),
+  source: z.enum(["api", "cli", "web", "pr-comment", "slack", "trigger", "chat"]).optional(),
   // the yok user who started it; absent when no yok user did (yok run, a trigger, an unlinked
   // Slack member)
   user: NonEmptyStringSchema.optional(),

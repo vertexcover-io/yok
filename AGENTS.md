@@ -23,6 +23,7 @@ Rules for every agent and person who changes this repo.
 - Where code lives: `docs/site/contribute/code-map.md`. How to make common changes: `docs/site/contribute/change-yok.md`. Decisions that bind: `docs/adr/INDEX.md`
 
 ## While you work
+- Write new files with the Write and Edit tools, not a shell command, especially when a shell command that writes them is blocked
 - When something goes sideways, stop and re-plan; don't keep pushing
 - Explain the reasoning for non-obvious decisions
 - After finishing a task, run typecheck, tests and lint before calling it done

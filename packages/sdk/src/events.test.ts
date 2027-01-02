@@ -11,6 +11,7 @@ import {
   StateSchema,
 } from "./contracts.ts";
 import {
+  AgentResumedEvent,
   buildEvent,
   builtInHandlers,
   findNewestArtifacts,
@@ -1489,6 +1490,46 @@ describe("blocker", () => {
     const left = project([...both, menuCancelled(4)]);
     expect(left.status).toBe("blocked");
     expect(left.blockers).toEqual([approvalSince(2)]);
+  });
+
+  const runRequested = (seq: number, prompt: string) =>
+    runEvent(seq, "agent.run.requested", { workflow: "task", project: "billing", prompt });
+  const runRequestSince = (seq: number, prompt: string): Blocker => ({
+    reason: "run-request",
+    node: "design",
+    since: at(seq),
+    details: { workflow: "task", project: "billing", prompt },
+  });
+
+  test.each([
+    ["a started run", { outcome: "started", runId: "r-2", message: "yok: started run x" }],
+    ["a cancel", { outcome: "cancelled", message: "yok: you cancelled the run" }],
+  ])("a request to start a run blocks the chat until %s answers it", (_name, answer) => {
+    const requested = [designRunning, runRequested(2, "Build it")];
+    expect(project(requested).blockers).toEqual([runRequestSince(2, "Build it")]);
+    unblockedState(project([...requested, runEvent(3, "agent.run.answered", answer)]));
+  });
+
+  test("a second request to start a run takes the place of the first", () => {
+    const state = project([
+      designRunning,
+      runRequested(2, "Build it"),
+      runRequested(3, "Build both"),
+    ]);
+    expect(state.blockers).toEqual([runRequestSince(3, "Build both")]);
+  });
+
+  test("the run knows who closed its chat's agent until a session starts again", () => {
+    const closed = [designRunning, runEvent(2, "agent.closed", { by: "yok" })];
+    expect(project(closed).closedBy).toBe("yok");
+    const session = { agent: "claude", sessionId: "s1", source: "resume" };
+    const started = runEvent(3, "hooks.session-start.called", session);
+    expect(project([...closed, started])).not.toHaveProperty("closedBy");
+  });
+
+  test("an agent that works on does not clear its request to start a run", () => {
+    const resumed = { agent: "claude", sessionId: "s1", reason: "run-request", tool: "Bash" };
+    expect(AgentResumedEvent.safeParse({ payload: resumed }).success).toBe(false);
   });
 
   test("SC304: an automatic approval, with interaction off, leaves the run running with no blocker", () => {

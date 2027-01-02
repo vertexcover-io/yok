@@ -33,7 +33,6 @@ import {
 } from "./code-files.ts";
 import {
   drawMarkdown,
-  el,
   errorLine,
   markBusy,
   openComposer,
@@ -56,6 +55,7 @@ import {
   describeChecks,
   describeConflict,
   describeMessageUse,
+  el,
   fetchSignedIn,
   formatAgo,
   formatDuration,

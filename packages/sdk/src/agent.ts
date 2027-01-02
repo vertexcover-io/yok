@@ -119,6 +119,8 @@ export type AgentScreen = Readonly<{
   // what the input box holds: "" when it is empty, null when no input box shows. A hint an agent
   // draws in an empty box may read as text.
   draft: string | null;
+  // the screen shows a turn going on
+  isWorking: boolean;
 }>;
 
 export interface IAgentProvider {

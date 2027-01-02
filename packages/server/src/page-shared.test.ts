@@ -63,6 +63,7 @@ import {
   readPicked,
   readSaved,
   relaunchCommand,
+  resolveFileLink,
   SAVED,
   save,
   sortRuns,
@@ -143,6 +144,11 @@ const BLOCKERS: Readonly<Record<Blocker["reason"], Blocker>> = {
   "usage-limit": { reason: "usage-limit", since, details: { resumeAt } },
   "api-error": { reason: "api-error", since, details: { error: "529", resumeAt } },
   trigger: { reason: "trigger", since, details: { trigger: "pull-request", nodeRunId: "n" } },
+  "run-request": {
+    reason: "run-request",
+    since,
+    details: { workflow: "task", project: "shop", prompt: "Build it" },
+  },
 };
 
 const RUN: RunSummary = {
@@ -1106,6 +1112,25 @@ describe("what a browser remembers", () => {
     ];
     expect(others.map(parseStart)).toEqual(others.map(() => null));
   });
+});
+
+describe("resolveFileLink", () => {
+  test.each([
+    ["spec.md", "artifacts/notes/spec.md", ""],
+    ["../options.html#the%20vault", "artifacts/options.html", "the vault"],
+    ["#costs", "artifacts/notes/a b.md", "costs"],
+    ["100%.md", "artifacts/notes/100%.md", ""],
+    ["../../terminal", "terminal", ""],
+  ])("%s goes to %s", (href, file, section) => {
+    expect(resolveFileLink(href, "artifacts/notes/a b.md")).toEqual({ file, section });
+  });
+
+  test.each(["https://example.com/a.md", "mailto:ann@example.com", "/runs", "//example.com"])(
+    "%s is the browser's own",
+    (href) => {
+      expect(resolveFileLink(href, "artifacts/a.md")).toBeUndefined();
+    },
+  );
 });
 
 describe("the search of a run's code", () => {

@@ -1,0 +1,767 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chats · yok</title>
+<script>/* {{THEME_SCRIPT}} */</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* The Chats page: the list of chats, and the open one's live terminal beside the files it wrote. */
+/* {{DOC_STYLES}} */
+/* {{THEME}} */
+/* {{PARTS}} */
+
+p { margin: 0; }
+.quiet { color: var(--muted); }
+.meta { font-size: 14px; color: var(--muted); }
+.run-name { font-weight: 500; overflow-wrap: anywhere; }
+.none { color: var(--muted); overflow-wrap: anywhere; }
+#startBtn { margin-left: auto; padding: 0 26px; font-size: 16px; }
+
+/* the page has no title row: the list, the terminal and the artifacts start at the top and each scroll alone */
+.chats-frame .page { height: 100vh; padding: 20px 24px; gap: 0; }
+.chats-page { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; }
+
+/* the list of chats, the one used last first, under a search box */
+.rail { min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+.rail .cell-head { flex: none; align-items: center; padding: 8px 8px 8px 14px; }
+.rail h2 { font-size: 21px; }
+.rail-search { flex: none; display: flex; padding: 10px; border-bottom: 1px solid var(--line); }
+.rail-search .search { flex: 1 1 auto; min-height: 36px; }
+.rail ul { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.rail li + li { border-top: 1px solid var(--line); }
+.rail .none { padding: 16px 14px; }
+/* one chat: its name, then its status and where it is on one line */
+.chat-row { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px 11px; border: 0; border-left: 4px solid transparent; background: none; text-align: left; }
+.chat-row:hover { background: var(--panel); }
+/* the open chat is the list's one filled row, with a heavy edge */
+.chat-row[aria-current="true"] { border-left-color: var(--fg); background: var(--panel-2); }
+.chat-row .run-name { font-size: 15px; line-height: 1.3; }
+.chat-row[aria-current="true"] .run-name { font-weight: 600; }
+.chat-row .line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.chat-row .mark { font-size: 14px; }
+.chat-row .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a status reads in the text colour; only its shape carries the state's colour where that is grey */
+.chat-row .mark[data-state="none"], .chat-head .mark[data-state="none"] { color: var(--fg); font-weight: 500; }
+.chat-row .mark[data-state="none"] svg, .chat-head .mark[data-state="none"] svg { color: var(--muted); }
+
+/* the chat that is open: one line for what it is, then the terminal beside what it wrote */
+.chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.chat-head { flex: none; display: flex; align-items: center; gap: 6px 16px; min-height: 36px; }
+/* a long name is cut short, so the line over the terminal never grows */
+.chat-head .name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 2px 14px; }
+.chat-head h2 { min-width: 0; font-size: 24px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head .name > :not(h2) { flex: none; }
+/* the project gives way before the name does */
+.chat-head .name > .meta { flex: 0 9 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head .mark { font-size: 15px; }
+.chat-head .button { flex: none; }
+.chat > .start { max-width: 860px; margin: 14px 14px 0 0; }
+.chat-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.term, .arts { min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; }
+.term .term-host { overflow: auto; }
+.term .term-state { align-items: flex-start; }
+.term .term-state .dots { margin-top: 7px; }
+.pane { flex: 1; min-height: 0; overflow: auto; }
+/* the artifacts fold away to a strip at the right, and the terminal takes the room */
+.chat-cols.arts-hidden { grid-template-columns: minmax(0, 1fr) 38px; }
+.term .term-head, .arts .term-head { min-height: 47px; }
+.arts .term-head { padding: 6px 8px 6px 16px; }
+.arts-fold { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--muted); font-size: 19px; line-height: 1; }
+.arts-fold:hover { background: var(--panel); color: var(--fg); }
+.arts-open { min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px 0 14px; border: 1px solid var(--line); border-radius: 2px; background: none; color: var(--muted); font-size: 15px; }
+.arts-open:hover { border-color: var(--fg); color: var(--fg); }
+.arts-open .words { writing-mode: vertical-rl; }
+.arts .term-head h2 small { font-size: 14px; font-weight: 400; color: var(--muted); }
+.doc-back { padding: 0; border: 0; background: none; color: var(--muted); font-size: 14px; }
+.doc-back:hover { color: var(--fg); }
+.arts .doc-head { position: static; flex: none; padding: 10px 16px; }
+/* a page fills the pane, whose header names it already */
+.arts #docHost:has(.html-frame) { height: 100%; }
+.arts .html-frame { height: 100%; margin: 0; border: 0; }
+.arts .html-frame iframe { display: block; height: 100%; min-height: 380px; }
+.arts .html-chrome { display: none; }
+
+/* a modal: the run the agent asks to start, or why a chat cannot open */
+.modal { width: min(660px, calc(100% - 40px)); max-height: calc(100% - 40px); padding: 22px 24px 24px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow); }
+.modal::backdrop { background: rgba(19, 19, 19, 0.55); }
+.modal[open]:not(:has(form)), .modal form { display: flex; flex-direction: column; gap: 14px; }
+.modal.small { width: min(480px, calc(100% - 40px)); }
+.modal h2 { font-size: 24px; }
+.modal label.over { display: flex; flex-direction: column; gap: 6px; color: var(--muted); }
+.modal textarea { min-height: 170px; font-size: 15px; }
+.modal .ends { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+
+.chat-back, .pane-tabs { display: none; }
+/* with no chats yet the start box stands alone */
+.chats-page.is-first { display: block; }
+/* too narrow for two halves side by side: a tab for each */
+@media (max-width: 1100px) {
+  .chat-head .name { flex-wrap: wrap; }
+  .chat-head h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+  .pane-tabs { display: flex; flex: none; }
+  .chat-cols { display: flex; flex-direction: column; gap: 0; }
+  .term, .arts { flex: 1; border-top: 0; border-radius: 0 0 2px 2px; }
+  /* the tab over it already names it, and a tab is how it is hidden */
+  .arts > .term-head { display: none; }
+  .chat-cols[data-pane="terminal"] .arts, .chat-cols[data-pane="artifacts"] .term { display: none; }
+}
+/* a phone shows one thing at a time: the list, then one chat */
+@media (max-width: 760px) {
+  .chats-frame .page { height: auto; min-height: calc(100vh - var(--menu-h) - 49px); padding: 16px; }
+  .chats-page { grid-template-columns: minmax(0, 1fr); }
+  .chats-page[data-phone="chat"] .rail, .chats-page[data-phone="list"] .chat { display: none; }
+  .chats-page[data-phone="list"] .rail { min-height: calc(100vh - var(--menu-h) - 81px); }
+  .chats-page[data-phone="chat"] .chat { height: calc(100vh - var(--menu-h) - 81px); gap: 8px; }
+  .chat-back { display: inline-flex; padding: 0; border: 0; background: none; align-self: flex-start; min-height: 36px; align-items: center; color: var(--muted); }
+  .chat-head h2 { font-size: 21px; }
+  .doc-back { min-height: 36px; }
+  .search kbd { display: none; }
+  .chat-head .button { min-height: 38px; padding: 0 12px; font-size: 14px; }
+  .chat > .start { margin-right: 0; }
+  .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
+}
+</style>
+</head>
+<body>
+<div class="frame chats-frame" id="frame">
+<!-- {{MENU}} -->
+<main class="page">
+  <header class="page-head" id="pageHead"><h1>Chats</h1></header>
+  <div class="chats-page" id="chatsPage" data-phone="list" hidden>
+    <aside class="rail" id="rail" aria-label="Chats">
+      <div class="cell-head"><h2>Chats</h2><button type="button" class="button btn" id="newChat">New chat</button></div>
+      <div class="rail-search"><div class="field search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg><input id="search" type="search" placeholder="Search chats" aria-label="Search chats" aria-keyshortcuts="/" autocomplete="off"><kbd aria-hidden="true">/</kbd></div></div>
+      <ul id="chatList"></ul>
+    </aside>
+    <section class="chat" id="chat" aria-label="Open chat">
+      <button type="button" class="chat-back" id="backBtn">‹ Chats</button>
+
+      <form class="start" id="start" autocomplete="off">
+        <svg class="star" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 0c4 27 19 46 50 50-31 4-46 23-50 50-4-27-19-46-50-50C31 46 46 27 50 0z"/></svg>
+        <label for="task">What do you want to figure out?</label>
+        <p class="quiet">Think it through with an agent that can read the project. It writes specs and mockups beside the chat, and starts a run when you are ready to build.</p>
+        <textarea class="field" id="task" rows="3" placeholder="A rough idea, a problem, a question about the code"></textarea>
+        <div class="choices">
+          <div class="choice"><label for="project">Project</label><select class="field" id="project"></select></div>
+          <div class="choice"><label for="agent">Agent</label><select class="field" id="agent"><option value="claude">Claude</option><option value="codex">Codex</option><option value="pi">Pi</option></select></div>
+          <button type="submit" class="button primary" id="startBtn" disabled>Start chat</button>
+        </div>
+        <div class="start-error" id="startError" role="alert" hidden></div>
+      </form>
+
+      <header class="chat-head" id="chatHead" hidden>
+        <div class="name"><h2 id="chatName">New chat</h2><span id="chatStatus" role="status"></span><span class="meta" id="chatMeta"></span></div>
+        <button type="button" class="button btn" id="stopChat" title="Ends this chat's agent and frees its place. The chat stays in the list, and opening it resumes it.">Stop chat</button>
+      </header>
+      <nav class="tabs pane-tabs" id="paneTabs" aria-label="Parts of the chat" hidden>
+        <button type="button" class="tab" data-pane="terminal">Terminal</button>
+        <button type="button" class="tab" data-pane="artifacts">Artifacts <small id="tabCount"></small></button>
+      </nav>
+      <div class="chat-cols" id="chatCols" data-pane="terminal" hidden>
+        <section class="term" aria-label="Terminal">
+          <div class="term-head"><h2>Terminal</h2><span id="agentPill"></span></div>
+          <div class="term-state" id="termState" role="status" hidden>
+            <span class="dots" id="termDots" hidden><i></i><i></i><i></i></span>
+            <span id="termStateText"></span>
+            <button class="button btn" type="button" id="reattachBtn" hidden>Reattach</button>
+          </div>
+          <div class="term-host" id="termHost"></div>
+        </section>
+        <section class="arts" id="arts" aria-label="Artifacts">
+          <div class="term-head"><h2>Artifacts <small id="artsCount"></small></h2><button type="button" class="arts-fold" id="foldArts" title="Hide the artifacts" aria-label="Hide the artifacts">»</button></div>
+          <div class="pane" id="filesPane"><ul class="file-list" id="fileList"></ul><p class="empty" id="noFiles" hidden>No files yet. The specs, mockups and notes the agent writes in this chat show here.</p></div>
+          <div class="doc-head" id="docHead" hidden>
+            <div class="doc-name"><button type="button" class="doc-back" id="allFiles">‹ All files</button><span class="doc-path" id="docPath"></span></div>
+            <button type="button" class="button btn" id="commentOnFile">Comment on file</button>
+          </div>
+          <div class="pane doc-pane" id="docPane" hidden><div id="docHost"></div></div>
+        </section>
+        <button type="button" class="arts-open" id="openArts" title="Show the artifacts" hidden><span aria-hidden="true">«</span><span class="words">Artifacts <span id="stripCount"></span></span></button>
+      </div>
+    </section>
+  </div>
+</main>
+</div>
+
+<button class="plus" type="button" id="plusBtn" hidden>+</button>
+
+<dialog class="modal" id="runModal" aria-labelledby="runTitle">
+  <form id="runForm" autocomplete="off">
+    <h2 id="runTitle">Start run</h2>
+    <label class="over">Prompt<textarea class="field" id="runPrompt" required></textarea></label>
+    <div class="choices">
+      <div class="choice"><label for="runProject">Project</label><select class="field" id="runProject"></select></div>
+      <div class="choice"><label for="runWorkflow">Workflow</label><select class="field" id="runWorkflow"></select></div>
+    </div>
+    <label class="ask"><input type="checkbox" id="runAsk" checked>Ask me questions along the way</label>
+    <div class="start-error" id="runError" role="alert" hidden></div>
+    <div class="ends"><button type="button" class="button" id="cancelRun">Cancel</button><button type="submit" class="button primary" id="startRun">Start run</button></div>
+  </form>
+</dialog>
+
+<dialog class="modal small" id="limitModal" role="alertdialog" aria-labelledby="limitTitle" aria-describedby="limitWords">
+  <h2 id="limitTitle">This chat cannot open yet</h2>
+  <p id="limitWords"></p>
+  <div class="ends"><button type="button" class="button" id="limitCancel">Cancel</button><button type="button" class="button primary" id="limitRetry">Try again</button></div>
+</dialog>
+
+<script type="module">
+import { closeComposer, isComposerOpen, openComposer, postYokComment } from "/assets/comment-card.js";
+import { clearFile, dropSelection, findFileLink, markComments, mountDoc, showFile } from "/assets/doc-view.js";
+import { followLive } from "/assets/live.js";
+import {
+  fetchSignedIn, fetchWhenUp, formatAgo, mountFrame, notify, orderWorkflows, parseStart, readErrorMessage,
+  readRefusal, readSaved, replaceIfChanged, SAVED, save, showChatsBadge, statusMark,
+} from "/assets/shared.js";
+import { closeTerminal, openTerminal, reattachTerminal } from "/assets/terminal-view.js";
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, children = []) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const span = (className, text) => el("span", { className, textContent: text });
+const isPhone = () => matchMedia("(max-width: 760px)").matches;
+const narrow = matchMedia("(max-width: 1100px)");
+
+const view = {
+  // null until the stream has sent them, the one used last first
+  chats: null,
+  projects: [],
+  // the chat on screen, or null for the New chat box
+  open: null,
+  // the chat that is being resumed, while the one before it may still be on screen
+  opening: null,
+  query: "",
+  files: null,
+  comments: [],
+  // the open file's path, or null for the list
+  file: null,
+  // the files that were there when the chat was opened, and those looked at since
+  seen: null,
+  // the request the Start run box was filled in from, by its time
+  request: null,
+  isStarting: false,
+};
+// ends the open chat's own stream
+let leaveStream = () => {};
+
+const AGENTS = { claude: "Claude", codex: "Codex", pi: "Pi" };
+// each status as the list says it, and as the line over the terminal does
+const STATUSES = {
+  "your-turn": { mark: "none", word: "Your turn", agent: "Agent waits for you" },
+  working: { mark: "running", word: "Working", agent: "Agent working" },
+  asked: { mark: "needs", word: "Asked you a question", agent: "Agent asked a question" },
+  "wants-run": { mark: "needs", word: "Wants to start a run", agent: "Agent waits for your answer" },
+  stopped: { mark: "paused", word: "Stopped", agent: "Agent stopped" },
+  resuming: { mark: "starting", word: "Resuming", agent: "Resuming" },
+};
+const findChat = (id) => view.chats?.find((chat) => chat.id === id);
+const nameOf = ({ name }) => name ?? "New chat";
+const isOff = (chat) => chat === undefined || !chat.isRunning || chat.status === "resuming";
+
+const post = (path, body = {}) =>
+  fetchSignedIn(`/api/chats${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+
+const showError = (id, text) => {
+  $(id).hidden = text === "";
+  $(id).textContent = text;
+};
+
+// The list.
+
+const foundChats = () => {
+  const wanted = view.query.trim().toLowerCase();
+  return view.chats.filter((chat) => `${nameOf(chat)} ${chat.project} ${chat.agent}`.toLowerCase().includes(wanted));
+};
+
+const chatRow = (chat) => {
+  const { mark, word } = STATUSES[chat.status];
+  const row = el("button", { type: "button", className: "chat-row" }, [
+    span("run-name", nameOf(chat)),
+    el("span", { className: "line" }, [
+      statusMark(mark, word),
+      span("meta", `${chat.project} · ${formatAgo(Date.now() - Date.parse(chat.usedAt))}`),
+    ]),
+  ]);
+  row.dataset.chat = chat.id;
+  if (chat.id === view.open) row.setAttribute("aria-current", "true");
+  return el("li", {}, [row]);
+};
+
+const drawList = () => {
+  const found = foundChats();
+  const none = `No chat matches "${view.query.trim()}". Search looks at a chat's name, project and agent.`;
+  const held = document.activeElement?.closest?.("#chatList .chat-row")?.dataset.chat;
+  replaceIfChanged($("chatList"), found.length > 0 ? found.map(chatRow) : [el("li", {}, [el("p", { className: "none", textContent: none })])]);
+  if (held !== undefined) $("chatList").querySelector(`[data-chat="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+};
+
+// The open chat.
+
+const sayTerminal = (text, canReattach = false) => {
+  $("termState").hidden = text === null;
+  $("termStateText").textContent = text ?? "";
+  $("termDots").hidden = true;
+  $("reattachBtn").hidden = !canReattach;
+};
+
+// Attaches the terminal once its agent runs; on the chat it shows already it only fits it to its box.
+const drawTerminal = (chat) => {
+  const { id } = chat;
+  if (!isOff(chat)) {
+    const isLive = () => !isOff(findChat(id));
+    void openTerminal({ runId: id, host: $("termHost"), isLive, say: sayTerminal });
+    return;
+  }
+  closeTerminal();
+  sayTerminal("Resuming this chat. It picks up where it stopped.");
+  $("termDots").hidden = false;
+};
+
+const fileRow = ({ path, title }) => {
+  const isNew = !view.seen.has(path);
+  const words = el("span", { className: "title" }, [
+    el("b", { textContent: title ?? path.split("/").at(-1) }),
+    ...(isNew ? [el("sup", { textContent: "new" })] : []),
+  ]);
+  const button = el("button", { type: "button", className: "file-btn" }, [
+    el("span", { className: "name" }, [words, el("code", { textContent: path.replace(/^artifacts\//, "") })]),
+  ]);
+  button.dataset.path = path;
+  return el("li", {}, [button]);
+};
+
+const drawFiles = () => {
+  const files = view.files ?? [];
+  const count = view.files === null ? "" : String(files.length);
+  for (const id of ["tabCount", "artsCount", "stripCount"]) $(id).textContent = count;
+  replaceIfChanged($("fileList"), files.map(fileRow));
+  $("noFiles").hidden = view.files === null || files.length > 0;
+  $("filesPane").hidden = view.file !== null;
+  $("docHead").hidden = view.file === null;
+  $("docPane").hidden = view.file === null;
+  $("docPath").textContent = (view.file ?? "").replace(/^artifacts\//, "");
+};
+
+const openFile = (path) => {
+  closeComposer();
+  clearFile();
+  $("docHost").replaceChildren();
+  view.file = path;
+  if (path !== null) view.seen.add(path);
+  drawFiles();
+  if (path !== null) void showFile(path, { keepScroll: false });
+};
+
+const foldArtifacts = (isFolded) => {
+  $("chatCols").classList.toggle("arts-hidden", isFolded);
+  // in a narrow window a tab shows it or not
+  $("openArts").hidden = !isFolded || narrow.matches;
+  $("arts").hidden = isFolded && !narrow.matches;
+};
+
+const showPane = (pane) => {
+  $("chatCols").dataset.pane = pane;
+  for (const tab of $("paneTabs").children) tab.setAttribute("aria-pressed", String(tab.dataset.pane === pane));
+  render();
+};
+
+const drawChat = (chat) => {
+  const { mark, word, agent } = STATUSES[chat.status];
+  $("chatName").textContent = nameOf(chat);
+  $("chatName").title = nameOf(chat);
+  replaceIfChanged($("chatStatus"), [statusMark(mark, word)]);
+  $("chatMeta").textContent = `${chat.project} · ${AGENTS[chat.agent]}`;
+  $("stopChat").hidden = chat.status === "resuming";
+  replaceIfChanged($("agentPill"), [statusMark(mark, agent)]);
+  drawFiles();
+  drawTerminal(chat);
+};
+
+const render = () => {
+  if (view.chats === null) return;
+  const isFirst = view.chats.length === 0;
+  const chat = findChat(view.open);
+  $("frame").classList.toggle("chats-frame", !isFirst);
+  $("pageHead").classList.toggle("visually-hidden", !isFirst);
+  $("rail").hidden = isFirst;
+  $("backBtn").hidden = isFirst;
+  $("chatsPage").classList.toggle("is-first", isFirst);
+  $("chatsPage").hidden = false;
+  drawList();
+  $("start").hidden = view.open !== null;
+  for (const id of ["chatHead", "paneTabs", "chatCols"]) $(id).hidden = chat === undefined;
+  document.title = `${chat === undefined ? "Chats" : nameOf(chat)} · yok`;
+  if (chat !== undefined) drawChat(chat);
+  drawRequest(chat);
+};
+
+// Going from chat to chat.
+
+const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const onFiles = ({ files }) => {
+  view.seen ??= new Set(files.map(({ path }) => path));
+  if (isSame(files, view.files)) return;
+  view.files = files;
+  if (view.file !== null && !files.some(({ path }) => path === view.file)) return openFile(null);
+  drawFiles();
+};
+
+const followChat = (id) => followLive(`/runs/${id}/stream`, {
+  showConnection: () => {},
+  on: {
+    files: onFiles,
+    file: ({ path }) => { if (path === view.file) void showFile(path, { keepScroll: true }); },
+    comments: ({ comments }) => {
+      view.comments = comments;
+      if (view.file !== null) markComments();
+    },
+  },
+});
+
+const setPhone = (part) => { $("chatsPage").dataset.phone = part; };
+
+// Puts the chat on screen, or with null the New chat box.
+const show = (id, { part = "chat", isStep = true } = {}) => {
+  setPhone(part);
+  const path = id === null ? "/chats" : `/chats/${id}`;
+  if (isStep && location.pathname !== path) history.pushState(null, "", path);
+  if (!isStep) history.replaceState(null, "", path);
+  if (id === view.open) return render();
+  leaveStream();
+  closeTerminal();
+  Object.assign(view, { open: id, files: null, comments: [], seen: null });
+  openFile(null);
+  $("chatCols").dataset.pane = "terminal";
+  for (const tab of $("paneTabs").children) tab.setAttribute("aria-pressed", String(tab.dataset.pane === "terminal"));
+  leaveStream = id === null ? () => {} : followChat(id);
+  render();
+};
+
+// The chat used before the one that is left, when its agent still runs; else the New chat box.
+const leave = (left) => {
+  const before = view.chats.find((chat) => chat.id !== left && !isOff(chat));
+  show(before?.id ?? null, { part: isPhone() ? "list" : "chat", isStep: false });
+};
+
+const refuseOpen = (id, words) => {
+  $("limitWords").textContent = words;
+  $("limitModal").dataset.chat = id;
+  $("limitModal").showModal();
+};
+
+// The person goes to another place, so a chat that still resumes no longer comes on screen by itself.
+const showInstead = (id, options) => {
+  view.opening = null;
+  show(id, options);
+};
+
+// A chat that is not running is resumed first. The one on screen stays until its agent is starting.
+const openChat = async (id) => {
+  const chat = findChat(id);
+  if (chat === undefined) return leave(id);
+  if (!isOff(chat)) return showInstead(id);
+  if (chat.status === "resuming") show(id);
+  view.opening = id;
+  const res = await post(`/${id}/open`);
+  const isStillWanted = view.opening === id;
+  if (isStillWanted) view.opening = null;
+  if (!res?.ok) {
+    await readChats();
+    if (view.open === id) leave(id);
+    if (isStillWanted) refuseOpen(id, await readRefusal(res));
+    return;
+  }
+  const opened = await res.json();
+  await readChats();
+  if (isStillWanted) show(opened.id, { isStep: view.open !== id });
+};
+
+const onChats = ({ chats }) => {
+  view.chats = chats;
+  showChatsBadge(chats);
+  const wanted = view.opening;
+  if (wanted !== null && wanted !== view.open && findChat(wanted)?.status === "resuming") show(wanted);
+  const isOver = view.open !== null && findChat(view.open)?.isRunning !== true;
+  if (isOver && view.opening !== view.open) return leave(view.open);
+  render();
+};
+
+const readChats = async () => {
+  const res = await fetchSignedIn("/api/chats").catch(() => null);
+  if (res?.ok) onChats(await res.json());
+};
+
+// A new chat.
+
+const lastStart = () => parseStart(readSaved(SAVED.start));
+
+const options = (names, picked) =>
+  names.map((name) => el("option", { value: name, textContent: name, selected: name === picked }));
+
+const drawStartButton = () => {
+  $("startBtn").disabled = view.isStarting || view.projects.length === 0;
+  $("startBtn").textContent = view.isStarting ? "Starting…" : "Start chat";
+};
+
+const loadProjects = async () => {
+  const res = await fetchWhenUp("/api/projects");
+  if (!res.ok) return showError("startError", await readErrorMessage(res));
+  const { projects } = await res.json();
+  view.projects = projects.filter(({ status }) => status === "ready").map(({ name }) => name);
+  $("project").replaceChildren(...options(view.projects, lastStart()?.project));
+  drawStartButton();
+  if (view.projects.length === 0) showError("startError", "No projects yet. Add one with yok project add.");
+};
+
+const startChat = async () => {
+  const prompt = $("task").value.trim();
+  if (prompt === "") return $("task").focus();
+  view.isStarting = true;
+  drawStartButton();
+  showError("startError", "");
+  const res = await post("", { prompt, project: $("project").value, agent: $("agent").value });
+  view.isStarting = false;
+  drawStartButton();
+  if (!res?.ok) {
+    const reason = await readRefusal(res);
+    const again = "press Start chat again.";
+    return showError("startError", `This chat did not start. ${reason}${reason.endsWith(again) ? "" : `\nThen ${again}`}`);
+  }
+  const { id } = await res.json();
+  $("task").value = "";
+  await readChats();
+  show(id);
+};
+
+// The run the agent asks for.
+
+// The same workflows as Home offers, and the one that was asked for when the project has it.
+const loadWorkflows = async (wanted) => {
+  const project = $("runProject").value;
+  $("startRun").disabled = true;
+  const res = await fetchWhenUp(`/api/projects/${encodeURIComponent(project)}/workflows`);
+  if ($("runProject").value !== project) return;
+  const { workflows } = res.ok ? await res.json() : { workflows: [] };
+  const offered = workflows.filter(({ workflow, required }) =>
+    workflow === wanted || (required.length === 1 && required[0] === "prompt"));
+  $("runWorkflow").replaceChildren(...orderWorkflows(offered).map(({ name, workflow, steps }) =>
+    el("option", { value: workflow, textContent: `${name}, ${steps} ${steps === 1 ? "step" : "steps"}`, selected: workflow === wanted })));
+  $("startRun").disabled = offered.length === 0;
+  if (!res.ok) showError("runError", await readErrorMessage(res));
+};
+
+// Filled in once for each request, so what the person has changed stays as the page is drawn again.
+const drawRequest = (chat) => {
+  const request = chat?.request ?? null;
+  const key = request === null ? null : `${chat.id} ${request.since}`;
+  if (key === view.request) return;
+  view.request = key;
+  if (request === null) return $("runModal").close();
+  $("runPrompt").value = request.prompt;
+  $("runProject").replaceChildren(...options([...new Set([request.project, ...view.projects])], request.project));
+  $("runAsk").checked = true;
+  $("startRun").textContent = "Start run";
+  showError("runError", "");
+  void loadWorkflows(request.workflow);
+  if (!$("runModal").open) $("runModal").showModal();
+};
+
+const setAnswering = (word) => {
+  for (const id of ["cancelRun", "startRun"]) $(id).disabled = word !== null;
+  $("startRun").textContent = word ?? "Start run";
+};
+
+const startRun = async () => {
+  const [project, workflow] = [$("runProject").value, $("runWorkflow").value];
+  const key = view.request;
+  setAnswering("Starting…");
+  showError("runError", "");
+  const body = { prompt: $("runPrompt").value.trim(), project, workflow, interaction: $("runAsk").checked };
+  const res = await post(`/${view.open}/run/start`, body);
+  setAnswering(null);
+  if (!res?.ok) {
+    if (view.request === key) showError("runError", `The run did not start. ${await readRefusal(res)}\nThen press Start run again.`);
+    return;
+  }
+  const { run, name, note } = await res.json();
+  const words = `${name} · ${workflow} in ${project}`;
+  notify({
+    title: "Run started",
+    body: note === undefined ? words : `${words}. ${note}`,
+    button: { text: "Open run", link: `/runs/${encodeURIComponent(run.id)}` },
+    duration: 15000,
+  });
+  await readChats();
+};
+
+const cancelRun = async () => {
+  setAnswering("Start run");
+  const res = await post(`/${view.open}/run/cancel`);
+  setAnswering(null);
+  if (!res?.ok) showError("runError", await readRefusal(res));
+  await readChats();
+};
+
+// A comment on a file, which goes to the chat's agent as it is sent.
+
+const commentOn = (anchor, at, shown = anchor?.quote ?? null) => {
+  const [id, file] = [view.open, view.file];
+  dropSelection();
+  openComposer({
+    title: anchor === null ? `Comment on ${file.split("/").at(-1)}` : "Comment",
+    quote: shown !== null && shown.length > 160 ? `${shown.slice(0, 159)}…` : shown,
+    at: { left: at.left, top: at.bottom + 10 },
+    refusal: null,
+    use: null,
+    team: null,
+    agent: { placeholder: "What should change here?", send: "Send to terminal" },
+    post: (_audience, text) => postYokComment(id, {
+      place: { artifact: file },
+      audience: "agent",
+      kind: anchor === null ? "global" : "comment",
+      text,
+      ...(anchor === null ? {} : { anchor }),
+    }),
+    sent: () => {},
+  });
+};
+
+const isTyping = () => document.activeElement?.closest("input, textarea, select, .xterm") != null;
+const onKey = (event) => {
+  if (event.key === "Escape") return closeComposer();
+  if (event.key !== "/" || isTyping() || document.querySelector("dialog[open]") !== null) return;
+  event.preventDefault();
+  $("search").focus();
+};
+
+mountDoc({
+  runId: () => view.open,
+  path: () => view.file,
+  comments: () => view.comments.filter(({ file }) => file === view.file),
+  comment: commentOn,
+  isCommenting: isComposerOpen,
+  openComment: () => {},
+  // another site opens in a tab of its own, so the chat stays on screen
+  drawn: (doc) => {
+    for (const link of doc?.querySelectorAll('a[href^="http" i]') ?? []) {
+      Object.assign(link, { target: "_blank", rel: "noreferrer" });
+    }
+  },
+  changed: () => markComments(),
+  onKey,
+});
+
+const sayNoFile = (path) => notify({ title: `${path.split("/").at(-1)} is not one of this chat's files`, key: "link" });
+
+$("docHost").addEventListener("click", (event) => {
+  const to = findFileLink(event);
+  if (!to) return;
+  event.preventDefault();
+  if (to.file === view.file) return;
+  if (view.files.some(({ path }) => path === to.file)) return openFile(to.file);
+  sayNoFile(to.file);
+});
+// A link to the root of the project would take the page to an address yok does not have.
+$("docHost").addEventListener("click", (event) => {
+  const link = event.target.closest?.("#docRoot a[href^='/']:not([href^='//'])");
+  if (!link) return;
+  event.preventDefault();
+  sayNoFile(link.getAttribute("href"));
+});
+
+$("chatList").addEventListener("click", (event) => {
+  const id = event.target.closest(".chat-row")?.dataset.chat;
+  if (id !== undefined) void openChat(id);
+});
+$("search").addEventListener("input", () => {
+  view.query = $("search").value;
+  drawList();
+});
+$("newChat").addEventListener("click", () => {
+  showInstead(null);
+  $("task").focus();
+});
+$("backBtn").addEventListener("click", () => showInstead(null, { part: "list" }));
+$("start").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!view.isStarting) void startChat();
+});
+$("stopChat").addEventListener("click", async () => {
+  const id = view.open;
+  $("stopChat").disabled = true;
+  const res = await post(`/${id}/stop`);
+  $("stopChat").disabled = false;
+  if (!res?.ok) return notify({ title: "The chat did not stop", body: await readRefusal(res) });
+  await readChats();
+});
+$("paneTabs").addEventListener("click", (event) => {
+  const pane = event.target.closest(".tab")?.dataset.pane;
+  if (pane !== undefined) showPane(pane);
+});
+$("fileList").addEventListener("click", (event) => {
+  const path = event.target.closest(".file-btn")?.dataset.path;
+  if (path !== undefined) openFile(path);
+});
+$("allFiles").addEventListener("click", () => openFile(null));
+$("commentOnFile").addEventListener("click", (event) => commentOn(null, event.currentTarget.getBoundingClientRect()));
+$("foldArts").addEventListener("click", () => {
+  save(SAVED.chatArtifacts, "hidden");
+  foldArtifacts(true);
+});
+$("openArts").addEventListener("click", () => {
+  save(SAVED.chatArtifacts, null);
+  foldArtifacts(false);
+});
+$("reattachBtn").addEventListener("click", reattachTerminal);
+$("runForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void startRun();
+});
+$("runProject").addEventListener("change", () => loadWorkflows($("runWorkflow").value));
+$("cancelRun").addEventListener("click", cancelRun);
+// Escape must not answer the agent: only Cancel and Start run do
+$("runModal").addEventListener("cancel", (event) => event.preventDefault());
+$("limitCancel").addEventListener("click", () => $("limitModal").close());
+$("limitRetry").addEventListener("click", () => {
+  $("limitModal").close();
+  void openChat($("limitModal").dataset.chat);
+});
+
+// The chat the address names; with none, the one used last that runs. A phone starts on the list.
+const openAddress = () => {
+  const id = location.pathname.split("/")[2];
+  if (id !== undefined) return openChat(id);
+  if (isPhone()) return show(null, { part: "list", isStep: false });
+  return leave(null);
+};
+addEventListener("popstate", () => {
+  const id = location.pathname.split("/")[2];
+  if (id !== undefined) return openChat(id);
+  showInstead(null, { part: isPhone() ? "list" : "chat", isStep: false });
+});
+narrow.addEventListener("change", () => foldArtifacts(readSaved(SAVED.chatArtifacts) === "hidden"));
+
+foldArtifacts(readSaved(SAVED.chatArtifacts) === "hidden");
+void mountFrame();
+await loadProjects();
+await readChats();
+// before the chat the address names, which may take a while to resume
+followLive("/chats/stream", { showConnection: () => {}, on: { chats: onChats } });
+await openAddress();
+// the times in the list move on
+setInterval(render, 30000);
+</script>
+</body>
+</html>

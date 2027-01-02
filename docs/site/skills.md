@@ -41,6 +41,7 @@ Later, when someone comments on the pull request or starts the changes asked for
 | [mockup](https://github.com/vertexcover-io/yok/blob/main/skills/mockup/README.md) | Builds a working page of a new or changed screen on your app's own styles, holding only what you asked for, and revises it until you approve; ends at once when the task brings design frames or changes no screen |
 | [design](https://github.com/vertexcover-io/yok/blob/main/skills/design/README.md) | Reads the code, asks you the questions that shape the build, writes a one-page design you approve |
 | [brainstorm](https://github.com/vertexcover-io/yok/blob/main/skills/brainstorm/README.md) | Works a rough idea into a spec you approve: asks why, researches how others solve it, keeps one page current with a mockup or other supporting page where that helps, and asks in rounds; the `co-design` workflow then builds it |
+| [chat](https://github.com/vertexcover-io/yok/blob/main/skills/chat/README.md) | Thinks an idea through with you on the [Chats](./chats.md) page, writes files beside the conversation, and asks for runs |
 | [planning](https://github.com/vertexcover-io/yok/blob/main/skills/planning/README.md) | Turns an approved design into phases, each change as a diff with its test scenarios |
 | [adr](https://github.com/vertexcover-io/yok/blob/main/skills/adr/README.md) | Records one architecture decision in `docs/adr/` and adds it to the index |
 

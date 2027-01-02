@@ -4,6 +4,7 @@ import type { PlacedComment } from "./comment-places.ts";
 import { drawDiagrams, isHttps } from "./diagrams.ts";
 import {
   COPIED_MS,
+  el,
   fetchSignedIn,
   firstName,
   formatDuration,
@@ -181,17 +182,6 @@ const noteWait = ({ id, awaited, messages }: CardThread): void => {
   opened.add(id);
 };
 
-export const el = <K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = "",
-  ...children: readonly (Node | string)[]
-): HTMLElementTagNameMap[K] => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children);
-  return node;
-};
-
 // A button whose post is out says what it is doing, with the spinner the .button[aria-busy] rule
 // draws, and takes no second press; a null label puts its own label back.
 export const markBusy = (button: HTMLButtonElement, label: string | null): void => {
@@ -265,6 +255,8 @@ export type ComposerParts = Readonly<{
   use: string | null;
   // null where the team cannot be written to, which leaves the agent
   team: Readonly<{ placeholder: string; send: string }> | null;
+  // the agent's side in the words of a page that has no team to write to
+  agent?: Readonly<{ placeholder: string; send: string }>;
   post: (audience: Audience, text: string) => Promise<Posted>;
   // the comment is stored and the box is gone
   sent: (audience: Audience, id: string) => unknown;
@@ -291,7 +283,11 @@ const audienceOption = (value: Audience, label: string): HTMLInputElement => {
 };
 
 export const openComposer = (parts: ComposerParts): void => {
-  const { refusal } = parts;
+  const {
+    refusal,
+    team,
+    agent = { placeholder: "Ask or tell the agent…", send: "Send ⌘↵" },
+  } = parts;
   // words already typed go along to the new place
   const words = document.querySelector<HTMLTextAreaElement>(`#${COMPOSER_ID} textarea`)?.value;
   closeComposer();
@@ -322,6 +318,8 @@ export const openComposer = (parts: ComposerParts): void => {
   );
   off.id = "composerAgentOff";
   const use = el("p", "message-use", parts.use ?? "");
+  const agentHint = parts.agent === undefined ? "To the agent" : null;
+  const hint = team === null ? agentHint : "To";
   const form = el(
     "form",
     "composer",
@@ -329,8 +327,8 @@ export const openComposer = (parts: ComposerParts): void => {
       "div",
       "composer-head",
       title,
-      el("span", "hint", parts.team === null ? "To the agent" : "To"),
-      ...(parts.team === null ? [] : [audiences]),
+      ...(hint === null ? [] : [el("span", "hint", hint)]),
+      ...(team === null ? [] : [audiences]),
     ),
     ...(refusal === null ? [use] : [off]),
     ...(parts.quote === null ? [] : [quote]),
@@ -342,18 +340,18 @@ export const openComposer = (parts: ComposerParts): void => {
   form.setAttribute("aria-labelledby", title.id);
 
   const showAudience = (): void => {
-    const team = toTeam.checked ? parts.team : null;
-    form.classList.toggle("to-team", team !== null);
-    form.classList.toggle("to-agent", team === null);
-    use.hidden = team !== null;
-    text.placeholder = team?.placeholder ?? "Ask or tell the agent…";
-    send.textContent = team?.send ?? "Send ⌘↵";
+    const side = toTeam.checked ? team : null;
+    form.classList.toggle("to-team", side !== null);
+    form.classList.toggle("to-agent", side === null);
+    use.hidden = side !== null;
+    text.placeholder = (side ?? agent).placeholder;
+    send.textContent = (side ?? agent).send;
   };
   toAgent.disabled = refusal !== null;
   // the line in the box shows the reason's last clause; this has it whole
   if (toAgent.parentElement !== null) toAgent.parentElement.title = refusal ?? "";
-  (refusal === null || parts.team === null ? toAgent : toTeam).checked = true;
-  const isShut = refusal !== null && parts.team === null;
+  (refusal === null || team === null ? toAgent : toTeam).checked = true;
+  const isShut = refusal !== null && team === null;
   send.disabled = isShut;
   text.disabled = isShut;
   showAudience();

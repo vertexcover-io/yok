@@ -1,8 +1,8 @@
 /// <reference lib="dom" />
-import { el } from "./comment-card.ts";
 import {
   buildFileTree,
   type CodeQuery,
+  el,
   type FileTree,
   fetchSignedIn,
   findPaths,

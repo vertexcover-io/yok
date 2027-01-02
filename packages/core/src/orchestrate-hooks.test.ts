@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type AgentType,
   type IAgentProvider,
   type IStorage,
   type ITerminal,
@@ -25,6 +26,7 @@ import {
   linkRunSession,
   nextStep,
   requestApproval,
+  requestRun,
 } from "./runs.ts";
 import {
   endRuns,
@@ -399,6 +401,65 @@ nodes:
     const types = (await eventsIn(run)).map((event) => event.type);
     expect(types).not.toContain("orchestrate.question.allowed");
     expect(await stateIn(run)).not.toHaveProperty("questionAllowed");
+  });
+});
+
+describe("start-run: a chat's agent asks yok to start a run", () => {
+  const REQUEST = {
+    workflow: "task",
+    project: "repo",
+    prompt: "Build .yok/feat-x/artifacts/spec.md",
+  };
+  const openChat = async (agent: AgentType = "claude") => {
+    const sessions = [{ agent, sessionId: "s1" }];
+    const started = await startRun(ONE_AGENT, undefined, { source: "chat", sessions });
+    const step = onlyStep(await next(started));
+    useEnv(started.home, RUN_ENV);
+    return { ...started, nodeRunId: step.nodeRunId };
+  };
+
+  test("the request blocks the chat on the person, and the agent's turn may end", async () => {
+    const chat = await openChat();
+
+    const reply = await requestRun(chat.storage, chat.run, REQUEST);
+
+    expect(reply).toEqual({ ok: true, value: REQUEST });
+    expect(await stateIn(chat)).toMatchObject({
+      status: "blocked",
+      blockers: [{ reason: "run-request", node: "plan", details: REQUEST }],
+    });
+    expect(await stopHook(chat.storage)).toBe("");
+  });
+
+  test("a request that names no project is for the chat's own", async () => {
+    const chat = await openChat();
+    const { project: _, ...rest } = REQUEST;
+    expect(await requestRun(chat.storage, chat.run, rest)).toEqual({ ok: true, value: REQUEST });
+  });
+
+  test.each([
+    ["a workflow the project does not have", { workflow: "tsk" }, "task"],
+    ["a project yok does not know", { project: "billing" }, "repo"],
+  ])("%s is refused with the names there are, and blocks nothing", async (_name, wrong, names) => {
+    const chat = await openChat();
+    expect(await requestRun(chat.storage, chat.run, { ...REQUEST, ...wrong })).toEqual({
+      ok: false,
+      error: expect.stringContaining(names),
+    });
+    expect((await stateIn(chat)).blockers).toEqual([]);
+  });
+
+  test("a run that is not a chat is told to use yok run", async () => {
+    const run = await openNodeRun();
+    expect(await requestRun(run.storage, run.run, REQUEST)).toEqual({
+      ok: false,
+      error: expect.stringContaining("yok run"),
+    });
+  });
+
+  test("a chat's step is recorded as run by the agent the chat was started with", async () => {
+    const chat = await openChat("codex");
+    expect((await stateIn(chat)).nodeRuns.plan?.agentState?.agent).toBe("codex");
   });
 });
 

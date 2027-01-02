@@ -2,6 +2,7 @@
 import type { DoctorReport } from "@yok/core";
 import type { Blocker, PRCheck, PRStatus } from "@yok/sdk";
 import type { SessionSummary } from "@yok/sdk/internal";
+import type { ChatSummary } from "./chats.ts";
 import type { RunPullRequest, RunStatus, RunSummary, Step } from "./overview.ts";
 import type { CodePlace } from "./pr-threads.ts";
 import type { PullDrift, RepoChanges } from "./worktree-changes.ts";
@@ -127,6 +128,18 @@ export const formatRunAddress = (place: RunPlace): string => {
   if (place.file === null) return "#artifacts";
   const section = place.section === "" ? "" : `#${encodeURIComponent(place.section)}`;
   return `#${encodePath(place.file)}${section}`;
+};
+
+// The file of the run, and the section of it, that HREF in the file FROM goes to; undefined for a link
+// to another site or page, which is the browser's own.
+export const resolveFileLink = (
+  href: string,
+  from: string,
+): Readonly<{ file: string; section: string }> | undefined => {
+  if (/^([a-z][a-z0-9+.-]*:|\/)/i.test(href)) return undefined;
+  const { pathname, hash } = new URL(href, `http://run/${encodePath(from)}`);
+  const file = pathname.slice(1).split("/").map(decodePart).join("/");
+  return { file, section: decodePart(hash.slice(1)) };
 };
 
 // How far the window and each of PANES is scrolled, by the pane's selector.
@@ -779,6 +792,8 @@ export const describeBlocker = (blocker: Blocker): string => {
       return "The agent hit an error and stopped";
     case "trigger":
       return "Waiting for you to merge its pull request";
+    case "run-request":
+      return `The agent asks to start a ${blocker.details.workflow} run`;
     case "usage-limit":
     case "api-error":
       return `Paused, resumes ${formatClock(new Date(blocker.details.resumeAt))}`;
@@ -979,6 +994,7 @@ export const BLOCKER_WORDS: Readonly<Record<Blocker["reason"], string>> = {
   "usage-limit": "Usage limit",
   "api-error": "API error",
   trigger: "Merge",
+  "run-request": "Start run",
 };
 
 // What a blocked run waits for, after "Blocked: ".
@@ -989,6 +1005,7 @@ const NEED_WORDS: Readonly<Record<Exclude<Blocker["reason"], "approval">, string
   "usage-limit": "usage limit",
   "api-error": "API error",
   trigger: "merge",
+  "run-request": "a run to start",
 };
 
 // A list has room for a few words; a longer reason stands on the run's page.
@@ -1002,6 +1019,7 @@ const LIST_REASONS: Readonly<Record<Blocker["reason"], string>> = {
   "usage-limit": "Usage limit",
   "api-error": "API error",
   trigger: "Merge",
+  "run-request": "Start run",
 };
 
 // A run's state in the list, with the reason one that stands still does.
@@ -1419,6 +1437,17 @@ export const pullLink = (
   return link;
 };
 
+export const el = <K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className = "",
+  ...children: readonly (Node | string)[]
+): HTMLElementTagNameMap[K] => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children);
+  return node;
+};
+
 // 16×16 line marks, coloured by the state in theme.css. none is for what has not happened yet.
 const MARKS: Readonly<Record<RunState | "none" | "skipped", string>> = {
   needs: '<path d="M8 1.6 14.4 8 8 14.4 1.6 8z" class="solid"/>',
@@ -1594,6 +1623,7 @@ export const SAVED = {
   filesWidth: "yok-viewer:files-width",
   prTab: "yok-viewer:pr-tab",
   mergeMethod: "yok-viewer:merge-method",
+  chatArtifacts: "yok:chat-artifacts",
 } as const;
 type SavedKey = (typeof SAVED)[keyof typeof SAVED] | `yok-viewer:pull-request:${string}`;
 
@@ -1711,6 +1741,32 @@ const pollBadge = async (me: string | null): Promise<void> => {
   drawBadge(runs, me);
 };
 
+const CHATS_THAT_WAIT: ReadonlySet<ChatSummary["status"]> = new Set(["asked", "wants-run"]);
+
+let chatsBadgeTimer: ReturnType<typeof setInterval> | undefined;
+
+const drawChatsBadge = (chats: readonly Pick<ChatSummary, "status">[]): void => {
+  const badge = document.querySelector<HTMLElement>("#chatsBadge");
+  if (badge === null) return;
+  const count = chats.filter(({ status }) => CHATS_THAT_WAIT.has(status)).length;
+  badge.hidden = count === 0;
+  badge.textContent = String(count);
+  badge.setAttribute("aria-label", count === 1 ? "1 chat needs you" : `${count} chats need you`);
+};
+
+// For the page that streams the chats: it draws the badge from them, and the polling stops.
+export const showChatsBadge = (chats: readonly ChatSummary[]): void => {
+  clearInterval(chatsBadgeTimer);
+  drawChatsBadge(chats);
+};
+
+const pollChatsBadge = async (): Promise<void> => {
+  const res = await fetchSignedIn("/api/chats").catch(() => null);
+  if (!res?.ok) return;
+  const { chats }: Readonly<{ chats: readonly ChatSummary[] }> = await res.json();
+  drawChatsBadge(chats);
+};
+
 type Me = Readonly<{ id: string; name: string; login: string | null }>;
 
 const showPerson = ({ name, login }: Me): void => {
@@ -1728,7 +1784,7 @@ const showPerson = ({ name, login }: Me): void => {
   }
 };
 
-// Starts the menu: the signed-in person and Home's badge. Answers my user id, or null with no
+// Starts the menu: the signed-in person, and the badges of Home and Chats. Answers my user id, or null with no
 // sign-in.
 export const mountFrame = async (): Promise<string | null> => {
   noticeStack();
@@ -1738,5 +1794,7 @@ export const mountFrame = async (): Promise<string | null> => {
   const me = user?.id ?? null;
   void pollBadge(me);
   badgeTimer = setInterval(() => void pollBadge(me), BADGE_POLL_MS);
+  void pollChatsBadge();
+  chatsBadgeTimer = setInterval(() => void pollChatsBadge(), BADGE_POLL_MS);
   return me;
 };

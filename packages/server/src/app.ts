@@ -4,6 +4,7 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { errorResponse, type Vars } from "./api.ts";
+import { chatRoutes } from "./chats.ts";
 import type { GitHubCalls } from "./identity.ts";
 import { pullRequestStateRoutes } from "./pr-watch.ts";
 import { type ProjectDeps, projectRoutes } from "./projects.ts";
@@ -84,6 +85,7 @@ export const createApi = (deps: ApiDeps) =>
     .route("/runs", runRoutes(deps))
     .route("/runs", pullRequestStateRoutes(deps))
     .route("/runs", terminalRoutes(deps))
+    .route("/chats", chatRoutes(deps))
     .route("/projects", projectRoutes(deps))
     .route("/triggers", triggerRoutes(deps))
     .route("/doctor", doctorRoutes(deps));

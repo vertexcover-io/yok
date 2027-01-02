@@ -5,7 +5,6 @@ import {
   authorOf,
   type CardReply,
   type CardThread,
-  el,
   fromHostComment,
   fromHostThread,
   type ShownComment,
@@ -13,7 +12,7 @@ import {
 } from "./comment-card.ts";
 import type { CodeNow } from "./comment-places.ts";
 import { type Changes, followLines } from "./follow-lines.ts";
-import { fetchSignedIn, lineIcon } from "./page-shared.ts";
+import { el, fetchSignedIn, lineIcon } from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
 type ShownThread = ThreadsBody["threads"][number];

@@ -498,6 +498,42 @@ export const savedChanges = {
   start: () => page.locator("#startBtn"),
 };
 
+export const chatsPage = {
+  open: async (origin: string, id?: string): Promise<void> => {
+    await page.goto(`${origin}/chats${id === undefined ? "" : `/${id}`}`);
+    await page.locator("#chatsPage").waitFor();
+  },
+  row: (name: string) => page.locator(".chat-row", { hasText: name }),
+  names: () => page.locator(".chat-row .run-name"),
+  current: () => page.locator('.chat-row[aria-current="true"] .run-name'),
+  list: () => page.locator("#chatList"),
+  search: () => page.getByRole("searchbox", { name: "Search chats" }),
+  newChat: () => page.getByRole("button", { name: "New chat", exact: true }),
+  // the box that starts a chat
+  idea: () => page.getByLabel("What do you want to figure out?"),
+  project: () => page.locator("#project"),
+  agent: () => page.locator("#agent"),
+  start: () => page.getByRole("button", { name: "Start chat" }),
+  startError: () => page.locator("#startError"),
+  // the open chat
+  name: () => page.locator("#chatName"),
+  head: () => page.locator("#chatHead"),
+  stop: () => page.getByRole("button", { name: "Stop chat" }),
+  pill: () => page.locator("#agentPill"),
+  terminalLine: () => page.locator("#termState"),
+  terminal: () => page.locator("#termHost"),
+  artifacts: () => page.getByRole("region", { name: "Artifacts" }),
+  file: (title: string) => page.locator("#fileList .file-btn", { hasText: title }),
+  allFiles: () => page.getByRole("button", { name: "All files" }),
+  commentOnFile: () => page.getByRole("button", { name: "Comment on file" }),
+  sendToTerminal: () => page.getByRole("button", { name: "Send to terminal" }),
+  tab: (name: string) => page.locator("#paneTabs .tab", { hasText: name }),
+  back: () => page.locator("#backBtn"),
+  runBox: () => page.getByRole("dialog", { name: "Start run" }),
+  limit: () => page.getByRole("alertdialog", { name: "This chat cannot open yet" }),
+  badge: () => page.locator("#chatsBadge"),
+};
+
 // What any page says in its corner.
 export const notices = {
   all: () => page.locator(".notice"),
@@ -766,6 +802,8 @@ export const codeTab = {
     codeTab.code(path).getByRole("tab", { name }),
   // the room on each side of the + beside a line, to the line's number and to its code
   roomAroundPlus: async (file: Locator, line: number) => {
+    // the code is drawn again once its colours are there, which takes away the + under a still mouse
+    await codeTab.row(file, line).locator("span[style]").first().waitFor();
     await codeTab.row(file, line).hover();
     const [plus, number, code] = await Promise.all([
       file.locator("[data-utility-button]").boundingBox(),

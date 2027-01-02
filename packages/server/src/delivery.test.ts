@@ -340,6 +340,54 @@ const waitFor = async (isTrue: () => boolean | Promise<boolean>): Promise<void> 
 // No test waits out the seconds between a server's looks at a menu and its tries to deliver.
 const QUICK = { retryMs: 50, watchMs: 50, closeLookMs: 5 };
 
+describe("a chat's messages and the session's inbox", () => {
+  const ANSWER = "yok: you cancelled the run";
+  const addAnswer = (storage: IStorage, run: WorkflowRun) =>
+    appendRunEvent(
+      storage,
+      { id: run.id, cwd: run.cwd, name: run.name ?? "" },
+      {
+        type: "agent.run.answered",
+        source: "viewer",
+        payload: { outcome: "cancelled", message: ANSWER },
+      },
+    );
+
+  test.each([
+    ["a comment", [{ kind: "global", text: "one" }] as const, "one"],
+    ["an answer on a run", [], ANSWER],
+  ])(
+    "%s waits with yok while a menu is open, and is in the inbox once when the menu is gone",
+    async (_what, comments, words) => {
+      using inbox = await openInbox();
+      const sessions = [claudeSession(inbox.path)];
+      const { run, storage } = await setup({ source: "chat", sessions }, {}, comments);
+      if (comments.length === 0) await addAnswer(storage, run);
+      let screen = MENU;
+      const { host } = fakeHost(() => screen);
+      const deps = {
+        storage,
+        providerFor: () => claudeOver(host),
+        host,
+        home: HOME,
+        log: noopLogger,
+        ...QUICK,
+      };
+
+      void scheduleDelivery(run.id, deps);
+      await Bun.sleep(300);
+      expect(inbox.lines).toEqual([]);
+
+      screen = `✻ Reading… (3s · esc to interrupt)\n\n${EMPTY_BOX}`;
+      await scheduleDelivery(run.id, deps);
+      await waitFor(() => inbox.lines.length > 0);
+      await scheduleDelivery(run.id, deps);
+      expect(inbox.lines).toHaveLength(1);
+      expect(inbox.lines[0]).toContain(words);
+    },
+  );
+});
+
 describe("a menu open over the agent", () => {
   const ONE: readonly SeedComment[] = [{ kind: "global", text: "Stop, use green" }];
   const MOVED = MENU.replace("❯ 1. Red\n   2. Blue", "  1. Red\n ❯ 2. Blue");
@@ -1204,5 +1252,27 @@ describe("team comments", () => {
     expect(await statuses(storage, teamOnly.id)).toEqual(["sent"]);
     expect(calls.filter((c) => c.startsWith("text:"))).toHaveLength(1);
     expect(lastDelivery(teamOnly.id)).toBeUndefined();
+  });
+
+  test("a server that starts gives a chat's agent the answer on a run it never got", async () => {
+    const { run, storage } = await setup({ source: "chat" }, {}, []);
+    const ref = { id: run.id, cwd: run.cwd, name: run.name ?? "" };
+    const message = "yok: you cancelled the run";
+    const payload = { outcome: "cancelled", message };
+    await appendRunEvent(storage, ref, { type: "agent.run.answered", source: "viewer", payload });
+    const { host, calls } = fakeHost(EMPTY_BOX);
+    const deps = {
+      storage,
+      providerFor: () => claudeOver(host),
+      host,
+      home: HOME,
+      log: noopLogger,
+    };
+
+    await resumeDeliveries(deps);
+    await scheduleDelivery(run.id, deps);
+    await scheduleDelivery(run.id, deps);
+
+    expect(calls.filter((call) => call.startsWith("text:"))).toEqual([`text:${message}`]);
   });
 });

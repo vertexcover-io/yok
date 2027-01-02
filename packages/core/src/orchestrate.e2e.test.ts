@@ -1957,6 +1957,25 @@ nodes:
   });
 });
 
+describe("start-run: a chat's agent asks yok to start a run", () => {
+  test("the request is printed and blocks the chat, its prompt read whole from stdin", async () => {
+    const run = await startRun(HOOKS_ONE_AGENT, undefined, { source: "chat" });
+    expect(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).code).toBe(0);
+    const prompt = 'Build `spec.md`.\nKeep "Save card" and $5 as they are.';
+    const args = ["start-run", "--run", "feat-x", "--workflow", "task", "--name", "saved-cards"];
+
+    const asked = orchestrate(run.repo, run.home, [...args, "--prompt", "-"], {}, prompt);
+
+    expect(asked.code).toBe(0);
+    const request = { workflow: "task", project: "repo", prompt, name: "saved-cards" };
+    expect(JSON.parse(asked.stdout)).toEqual(request);
+    expect(await stateIn(run.home)).toMatchObject({
+      status: "blocked",
+      blockers: [{ reason: "run-request", details: request }],
+    });
+  });
+});
+
 describe("orchestrate model", () => {
   test("outside tmux, the helper for a requested switch and the session it names records that switch as failed: not inside tmux", async () => {
     const env = { YOK_SKILLS_DIR: stageSkills(), TMUX: undefined, TMUX_PANE: undefined };

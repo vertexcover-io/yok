@@ -98,8 +98,9 @@ export type RunSummary = Readonly<{
   // one sentence on what a finished run came to, from its last step that gave one, or the first line
   // of why a failed one stopped
   result: string | null;
-  // null for a run started through the API by something other than yok itself
-  source: Exclude<NonNullable<WorkflowRun["source"]>, "api"> | null;
+  // null for a run started through the API by something other than yok itself, and for a chat's, which
+  // no list of runs shows
+  source: Exclude<NonNullable<WorkflowRun["source"]>, "api" | "chat"> | null;
   // the path of the outermost loop the current step is in, such as "publish.merge-loop", and its pass
   loop: string | null;
   round: number | null;
@@ -372,7 +373,8 @@ export const summarizeRun = (
     repositories: [],
     worktrees: [],
     result: null,
-    source: run.source === undefined || run.source === "api" ? null : run.source,
+    source:
+      run.source === undefined || run.source === "api" || run.source === "chat" ? null : run.source,
     ...NO_LOOP,
     policies: run.policies ?? resolvePolicies({}),
     startedBy: resolveStartedBy(run, users),
@@ -482,9 +484,10 @@ export const listRunSummaries = async (
   storage: IStorage,
   host: ITerminalHost,
 ): Promise<readonly RunSummary[]> => {
-  const runs = [...(await storage.runs.listRuns())].sort((a, b) =>
-    b.createdAt.localeCompare(a.createdAt),
-  );
+  // a chat is a run only underneath: it shows on the Chats page alone
+  const runs = (await storage.runs.listRuns())
+    .filter(({ source }) => source !== "chat")
+    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
   const users = await usersById(storage);
   return Promise.all(runs.map((run) => summarizeLive(storage, run, host, users)));
 };

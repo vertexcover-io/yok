@@ -34,6 +34,7 @@ export default withMermaid(
         {
           text: "Work with runs",
           items: [
+            { text: "Chats", link: "/chats" },
             { text: "Start a run", link: "/start-a-run" },
             { text: "Follow your runs", link: "/follow-your-runs" },
             { text: "Comment and approve", link: "/comment-and-approve" },

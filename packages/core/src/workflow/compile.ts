@@ -333,10 +333,15 @@ export const findProjectWorkflows = async (
   return { ok: true, value: { root: checkout.value.root, dir } };
 };
 
+// The workflow behind a chat; the Chats page starts it, never a person or an agent by its name.
+export const CHAT_WORKFLOW = "chat";
+
 // yok's own workflows, then the project's. What cannot be read becomes a warning, so one broken
 // file or config never hides the rest.
 export const listWorkflows = async (cwd: string): Promise<WorkflowList> => {
-  const shipped = await listWorkflowsIn(yokWorkflowsDir(), (path) => basename(path, extname(path)));
+  const shipped = (
+    await listWorkflowsIn(yokWorkflowsDir(), (path) => basename(path, extname(path)))
+  ).filter((found) => !found.ok || found.value.name !== CHAT_WORKFLOW);
   const project = await findProjectWorkflows(cwd);
   const folder = project.ok ? project.value : null;
   const listed =

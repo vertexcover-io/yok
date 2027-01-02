@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
-import { basename, join, posix, resolve } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { basename, join, posix, relative, resolve } from "node:path";
 import {
   colorFile,
   DOC_STYLES,
@@ -45,6 +45,7 @@ import {
   type StoredDraft,
   workflowSessions,
 } from "@yok/sdk/internal";
+import { decodeHTML } from "entities";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import * as z from "zod";
@@ -58,6 +59,8 @@ import {
 import type { Vars } from "./api.ts";
 import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
 import { describeSavedChange, findAfterRunRefusal } from "./chat.ts";
+import CHATS_HTML from "./chats.html" with { type: "text" };
+import { countOpensAndStops, listChats, showChat } from "./chats.ts";
 import {
   type ArtifactWords,
   type PlacedComment,
@@ -72,11 +75,11 @@ import {
   scheduleDelivery,
 } from "./delivery.ts";
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
-import ANCHOR_JS from "./generated/anchor.js" with { type: "text" };
-// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import DIAGRAMS_JS from "./generated/diagrams.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import DOC_VIEW_JS from "./generated/doc-view.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import HIGHLIGHT_WORKER_JS from "./generated/highlight-worker.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
@@ -85,6 +88,8 @@ import LIVE_JS from "./generated/live.js" with { type: "text" };
 import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import QUESTION_FORM_JS from "./generated/question-form.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import TERMINAL_VIEW_JS from "./generated/terminal-view.js" with { type: "text" };
 import HOME_HTML from "./home.html" with { type: "text" };
 import { type LiveStream, type LoopSleep, streamLive } from "./live-stream.ts";
 import { menuReasons } from "./menu.ts";
@@ -116,7 +121,9 @@ import VIEWER_HTML from "./viewer.html" with { type: "text" };
 import { streamChanges } from "./worktree-changes.ts";
 
 // The document styles live in core, shared with the plan page; the viewer page carries a slot for them.
-const VIEWER_PAGE = (VIEWER_HTML as unknown as string).replace("/* {{DOC_STYLES}} */", DOC_STYLES);
+const withDocStyles = (html: string): string => html.replace("/* {{DOC_STYLES}} */", DOC_STYLES);
+const VIEWER_PAGE = withDocStyles(VIEWER_HTML as unknown as string);
+const CHATS_PAGE = withDocStyles(CHATS_HTML as unknown as string);
 const RUNS_PAGE = RUNS_HTML as unknown as string;
 const HOME_PAGE = HOME_HTML as unknown as string;
 const AUTOMATIONS_PAGE = AUTOMATIONS_HTML as unknown as string;
@@ -363,6 +370,71 @@ export const listArtifacts = async ({
       internal: file.internal && !isAwaited.has(file.path),
       awaitingApproval: isAwaited.has(file.path),
     }));
+};
+
+// Enough of a file to hold its heading.
+const HEAD_BYTES = 4096;
+
+// What a document calls itself: a page's title, or its first heading.
+const findDocTitle = async (path: string, type: FileType): Promise<string | null> => {
+  if (type !== "md" && type !== "html") return null;
+  const head = await Bun.file(path)
+    .slice(0, HEAD_BYTES)
+    .text()
+    .catch(() => "");
+  const html = type === "md" ? renderMarkdown(head) : head;
+  const title = /<title[^>]*>([^<]+)</i.exec(html) ?? /<h1[^>]*>(.*?)<\/h1>/is.exec(html);
+  const words = decodeHTML((title?.[1] ?? "").replace(/<[^>]+>/g, "")).trim();
+  return words === "" ? null : words;
+};
+
+// The open page of a chat asks for its files every second, so a title is kept until its file is
+// written again.
+const titles = new Map<string, Readonly<{ writtenAt: number; title: string | null }>>();
+const readDocTitle = async (
+  path: string,
+  type: FileType,
+  writtenAt: number,
+): Promise<string | null> => {
+  const kept = titles.get(path);
+  if (kept?.writtenAt === writtenAt) return kept.title;
+  const title = await findDocTitle(path, type);
+  titles.set(path, { writtenAt, title });
+  return title;
+};
+
+// A chat's agent writes what it likes and declares nothing, so each file under artifacts/ is one of
+// the chat's, the one written last first.
+export const listChatFiles = async (runDir: string): Promise<readonly ArtifactEntry[]> => {
+  const entries = await readdir(join(runDir, "artifacts"), {
+    recursive: true,
+    withFileTypes: true,
+  }).catch(() => []);
+  const paths = entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(runDir, join(entry.parentPath, entry.name)))
+    .filter((path) => !path.split("/").some((part) => part.startsWith(".")));
+  const files = await Promise.all(
+    paths.map(async (path) => {
+      const type = fileType(path);
+      const writtenAt = (await readWrittenAt(runDir, path)) ?? 0;
+      return {
+        writtenAt,
+        entry: {
+          path,
+          type,
+          kind: null,
+          title: await readDocTitle(join(runDir, path), type, writtenAt),
+          group: null,
+          internal: false,
+          stage: null,
+          status: "final",
+          awaitingApproval: false,
+        } as const,
+      };
+    }),
+  );
+  return files.toSorted((a, b) => b.writtenAt - a.writtenAt).map(({ entry }) => entry);
 };
 
 // A page another site serves to this machine's browser can reach the port, directly or through
@@ -637,6 +709,9 @@ const filesBody = async (
 ): Promise<FilesBody> => {
   const run = { id: page.run.id, name: page.run.name };
   if (page.kind === "starting") return { state: "starting", run, files: [] };
+  if (page.run.source === "chat") {
+    return { state: "ready", run, files: await listChatFiles(page.runDir) };
+  }
   const rows = await storage.artifacts.list(run.id);
   return {
     state: "ready",
@@ -905,6 +980,37 @@ const streamRun = async (
   }
 };
 
+// A chat counts as shown for as long as a page follows it here, which keeps its agent from being
+// closed to make room for another.
+const followRun = async (
+  stream: LiveStream,
+  deps: ViewerDeps,
+  id: string,
+  you: string | null,
+): Promise<void> => {
+  const hide = showChat(id);
+  await streamRun(stream, deps, id, you).finally(hide);
+};
+
+const streamChats = async (
+  stream: LiveStream,
+  deps: ViewerDeps,
+  userId: string | undefined,
+): Promise<void> => {
+  const { pollMs = POLL_MS } = deps;
+  const sleep = deps.makeLoopSleep?.() ?? Bun.sleep;
+  const sent = new Map<string, string>();
+  let seen = countOpensAndStops();
+  while (!stream.isClosed() && !deps.stopping.aborted) {
+    // The page reads the list itself after it stops or opens a chat. What it read may be over by now,
+    // so it gets the list again, also when that is the same as the one sent last.
+    if (seen !== countOpensAndStops()) sent.clear();
+    seen = countOpensAndStops();
+    await sendChanged(stream, sent, "chats", { chats: await listChats(userId, deps) });
+    await sleep(pollMs);
+  }
+};
+
 const streamRuns = async (stream: LiveStream, deps: ViewerDeps): Promise<void> => {
   const { pollMs = POLL_MS } = deps;
   const sleep = deps.makeLoopSleep?.() ?? Bun.sleep;
@@ -928,9 +1034,18 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs", (c) => c.html(renderPage(RUNS_PAGE, "runs", deps.gated)))
     .get("/automations", (c) => c.html(renderPage(AUTOMATIONS_PAGE, "automations", deps.gated)))
     .get("/stream", (c) => streamLive(c, deps, (stream) => streamRuns(stream, deps)))
+    .get("/chats/stream", (c) => {
+      const userId = c.get("caller")?.userId;
+      return streamLive(c, deps, (stream) => streamChats(stream, deps, userId));
+    })
     .get("/runs/:id", (c) => c.html(renderPage(VIEWER_PAGE, "runs", deps.gated)))
-    .get("/assets/anchor.js", (c) =>
-      c.body(ANCHOR_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
+    .get("/chats", (c) => c.html(renderPage(CHATS_PAGE, "chats", deps.gated)))
+    .get("/chats/:id", (c) => c.html(renderPage(CHATS_PAGE, "chats", deps.gated)))
+    .get("/assets/doc-view.js", (c) =>
+      c.body(DOC_VIEW_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
+    )
+    .get("/assets/terminal-view.js", (c) =>
+      c.body(TERMINAL_VIEW_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
     .get("/assets/shared.js", (c) =>
       c.body(SHARED_JS, 200, { "content-type": "text/javascript; charset=utf-8" }),
@@ -968,7 +1083,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       const id = c.req.param("id");
       if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
       const you = c.get("caller")?.userId ?? null;
-      return streamLive(c, deps, (stream) => streamRun(stream, deps, id, you));
+      return streamLive(c, deps, (stream) => followRun(stream, deps, id, you));
     })
     // What the Sessions tab shows of a log, with its text rendered. The API's log route has it whole.
     .get("/runs/:id/sessions/:sid/log", async (c) => {

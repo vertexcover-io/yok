@@ -238,11 +238,25 @@ const readDraft = (colored: string): string | null => {
   return draft.filter((line) => line !== "" && !RULE.test(line)).join("\n");
 };
 
+// Codex 0.164 says it works over the input box, with the time since it began and sometimes more words
+// after it; Codex 0.180 says it in the footer under the box.
+const WORKING_LINE = /^[•◦] .*\((?:\d+[hms] )+• esc to interrupt\)(?: · .+)?\s*$/;
+const WORKING_FOOTER = /· esc to interrupt\s*$/;
+
+const showsWork = (text: string): boolean => {
+  const lines = text.split("\n");
+  const box = lines.findLastIndex((line) => CURSOR.test(line));
+  return lines.some((line, i) => WORKING_LINE.test(line) || (i > box && WORKING_FOOTER.test(line)));
+};
+
 const readScreen: IAgentProvider["readScreen"] = async (terminal) => {
   const screen = await terminal.capture(0, { colors: true });
   if (!screen.ok) return screen;
   const text = screen.value.replace(COLOR_CODE, "");
-  return { ok: true, value: { text, draft: readDraft(screen.value) } };
+  return {
+    ok: true,
+    value: { text, draft: readDraft(screen.value), isWorking: showsWork(text) },
+  };
 };
 
 const statusLineOf = ({

@@ -62,6 +62,7 @@ import {
   type ProgressAttachments,
   type PullRequestUpdate,
   processEnv,
+  type StartRunRequest,
   type StepOutcome,
   type StepReport,
   syncState,
@@ -84,6 +85,7 @@ import {
   checkSkips,
   compileRunWorkflow,
   compileWorkflow,
+  listWorkflows,
   readWorkflowFile,
 } from "./workflow/compile.ts";
 import {
@@ -122,6 +124,7 @@ import {
   type PlanNode,
   type WaitNode,
   type WorkflowAgent,
+  WorkflowAgentSchema,
   WorkflowError,
   type WorkflowPlan,
 } from "./workflow/types.ts";
@@ -726,7 +729,10 @@ const walkToNextStep = async (
   ]);
   const config = await loadRecordedConfig(state.config, run.cwd);
   if (!config.ok) return config;
-  const plan = await compileRunWorkflow(run, config.value);
+  const compiled = await compileRunWorkflow(run, config.value);
+  // A chat runs on the agent the person picked, whatever its workflow names.
+  const session = WorkflowAgentSchema.safeParse(state.activeSessions.at(-1)?.agent);
+  const plan = { ...compiled, agent: session.data ?? compiled.agent };
   const emit: Emit = async (_state, event) => {
     const appended = await appendRunEvent(storage, run, event);
     if (!appended.ok) throw new Error(`${event.type} was not stored: ${appended.error}`);
@@ -1308,6 +1314,48 @@ export const allowQuestion = async (
     payload: gate,
   });
   return stored.ok ? { ok: true, value: gate } : stored;
+};
+
+// Records that a chat's agent wants a run started. The person confirms it on the Chats page, and the
+// server, which alone launches agents, starts it.
+export const requestRun = async (
+  storage: IStorage,
+  run: RunRef,
+  asked: Omit<StartRunRequest, "project"> & Readonly<{ project?: string | undefined }>,
+): Promise<Result<StartRunRequest>> => {
+  const chat = await storage.runs.findRun(run.id);
+  if (chat?.source !== "chat") {
+    return { ok: false, error: `run ${run.name} is not a chat; start the run with yok run` };
+  }
+  const leaf = findRunningNode((await readRunState(storage, run)).nodeRuns);
+  if (leaf === undefined) {
+    return { ok: false, error: `chat ${run.name} has no open step; run next first` };
+  }
+  const { workflow, prompt, name } = asked;
+  const request = {
+    workflow,
+    project: asked.project ?? chat.project,
+    prompt,
+    ...(name === undefined ? {} : { name }),
+  };
+  const project = await storage.projects.find(request.project);
+  if (project === undefined) {
+    const names = Object.keys(await storage.projects.list()).join(", ");
+    return { ok: false, error: `no project ${request.project}; the projects are ${names}` };
+  }
+  const { workflows } = await listWorkflows(project.path);
+  if (!workflows.some(({ workflow }) => workflow === request.workflow)) {
+    const names = workflows.map(({ workflow }) => workflow).join(", ");
+    return { ok: false, error: `no workflow ${request.workflow}; the workflows are ${names}` };
+  }
+  const stored = await appendRunEvent(storage, run, {
+    type: "agent.run.requested",
+    source: "orchestrate",
+    nodeId: leaf.path.slice(leaf.path.lastIndexOf(".") + 1),
+    nodeRunId: leaf.run.nodeRunId,
+    payload: request,
+  });
+  return stored.ok ? { ok: true, value: request } : stored;
 };
 
 type ContextLeaf = RunningLeaf & Readonly<{ node: PlanContextNode }>;

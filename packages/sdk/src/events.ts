@@ -3,6 +3,7 @@ import * as z from "zod";
 import { AgentTypeSchema } from "./agent.ts";
 import {
   AbsolutePathSchema,
+  AgentCloserSchema,
   AgentModeSchema,
   AgentStateSchema,
   AnsweredQuestionSchema,
@@ -35,6 +36,7 @@ import {
   ShaSchema,
   SkipOutputSchema,
   SlugSchema,
+  StartRunRequestSchema,
   type State,
   type TierModel,
   TierModelSchema,
@@ -153,6 +155,7 @@ export const StopReasonSchema = z.enum([
   "awaiting-approval",
   "trigger-wait",
   "background-task",
+  "chat",
 ]);
 export type StopReason = z.infer<typeof StopReasonSchema>;
 
@@ -377,7 +380,11 @@ export const AgentInputUnreachableEvent = z.object({
 });
 
 // A step waits on someone outside the session, so its end clears these and the agent's work does not.
-const STEP_BLOCKERS: ReadonlySet<Blocker["reason"]> = new Set(["approval", "trigger"]);
+const STEP_BLOCKERS: ReadonlySet<Blocker["reason"]> = new Set([
+  "approval",
+  "trigger",
+  "run-request",
+]);
 export const isStepBlocker = (reason: Blocker["reason"]): boolean => STEP_BLOCKERS.has(reason);
 
 // The agent is working again after a block of this reason; tool is the call that showed it.
@@ -394,6 +401,32 @@ export const AgentResumedEvent = z.object({
     // The one question call that is over; without it every blocker of the reason is.
     toolUseId: NonEmptyStringSchema.optional(),
   }),
+});
+
+export const AgentClosedEvent = z.object({ payload: z.strictObject({ by: AgentCloserSchema }) });
+
+// A chat's agent asks yok to start a run; the person confirms it on the Chats page.
+export const RunRequestedEvent = z.object({ payload: StartRunRequestSchema });
+
+// The person's answer to that request. message is what yok tells the agent.
+const runAnswerFields = {
+  message: NonEmptyStringSchema,
+  userId: NonEmptyStringSchema.optional(),
+};
+export const RunAnsweredEvent = z.object({
+  payload: z.discriminatedUnion("outcome", [
+    z.strictObject({
+      outcome: z.literal("started"),
+      runId: NonEmptyStringSchema,
+      ...runAnswerFields,
+    }),
+    z.strictObject({ outcome: z.literal("cancelled"), ...runAnswerFields }),
+  ]),
+});
+
+// The chat's agent took those messages; answers holds the seq of each answer's event.
+export const RunAnswerDeliveredEvent = z.object({
+  payload: z.strictObject({ answers: z.array(z.int().positive()).min(1) }),
 });
 
 // next found a stage it cannot hand out until the artifacts it consumes exist.
@@ -906,6 +939,10 @@ export const EVENT_SCHEMAS = {
   "agent.stuck": AgentStuckEvent,
   "agent.input.unreachable": AgentInputUnreachableEvent,
   "agent.resumed": AgentResumedEvent,
+  "agent.closed": AgentClosedEvent,
+  "agent.run.requested": RunRequestedEvent,
+  "agent.run.answered": RunAnsweredEvent,
+  "agent.run.answer.delivered": RunAnswerDeliveredEvent,
   "subscriber.called": SubscriberCalledEvent,
   "notification.thread.started": NotificationThreadStartedEvent,
   "custom.state.updated": CustomStateUpdatedEvent,
@@ -1469,6 +1506,11 @@ type TriggerBlocker = Extract<Blocker, { reason: "trigger" }>;
 export const findTriggerWait = (state: State): TriggerBlocker | undefined =>
   state.blockers.find((b): b is TriggerBlocker => b.reason === "trigger");
 
+type RunRequestBlocker = Extract<Blocker, { reason: "run-request" }>;
+
+export const findRunRequest = (state: State): RunRequestBlocker | undefined =>
+  state.blockers.find((b): b is RunRequestBlocker => b.reason === "run-request");
+
 const onQuestionAsked: EventHandler = (state, event) => {
   const parsed = QuestionAskedEvent.safeParse(event);
   if (!parsed.success) return state;
@@ -1606,6 +1648,20 @@ const onAgentResumed: EventHandler = (state, event) => {
   );
 };
 
+const onAgentClosed: EventHandler = (state, event) => {
+  const parsed = AgentClosedEvent.safeParse(event);
+  return parsed.success ? { ...state, closedBy: parsed.data.payload.by } : state;
+};
+
+const onSessionStarted: EventHandler = ({ closedBy: _, ...state }) => state;
+
+const onRunRequested: EventHandler = (state, event) => {
+  const parsed = RunRequestedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const details = parsed.data.payload;
+  return block(state, { ...blockerBase(state, event), reason: "run-request", details });
+};
+
 export const builtInHandlers: EventHandlers = {
   "workflow.started": onWorkflowStarted,
   "workflow.completed": (state, event) => onWorkflowEnded("completed", state, event),
@@ -1636,6 +1692,10 @@ export const builtInHandlers: EventHandlers = {
   "agent.stuck": onAgentStuck,
   "agent.stopped": onAgentStopped,
   "agent.resumed": onAgentResumed,
+  "agent.closed": onAgentClosed,
+  "hooks.session-start.called": onSessionStarted,
+  "agent.run.requested": onRunRequested,
+  "agent.run.answered": (state) => unblock(state, "run-request"),
   "workspace.created": onWorkspaceCreated,
   "workspace.repository.added": onRepositoryAdded,
   "workspace.repository.removed": onRepositoryRemoved,
