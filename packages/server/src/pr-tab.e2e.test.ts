@@ -2348,16 +2348,20 @@ describe("posting on the PR tab in a browser", () => {
     await aTs().locator('[slot="annotation-additions-18"] .code-mark').waitFor();
     // a mark is small, so something wide stands in its place
     await page.addStyleTag({ content: ".code-mark { min-width: 400px; }" });
-    const widths = await Promise.all(
-      ["deletions", "additions"].map((side) =>
-        aTs()
-          .locator(`code[data-${side}] [data-line]`)
-          .first()
-          .evaluate((line) => line.getBoundingClientRect().width),
-      ),
-    );
-    expect(widths[0]).toBeGreaterThan(80);
-    expect(Math.abs((widths[0] ?? 0) - (widths[1] ?? 0))).toBeLessThanOrEqual(1);
+    const widthOf = (selector: string) =>
+      aTs()
+        .locator(selector)
+        .first()
+        .evaluate((box) => Math.round(box.getBoundingClientRect().width));
+    // a line measured as the code is drawn anew has no width
+    await becomes(async () => {
+      const [mark, old, added] = await Promise.all([
+        widthOf(".code-mark"),
+        widthOf("code[data-deletions] [data-line]"),
+        widthOf("code[data-additions] [data-line]"),
+      ]);
+      return mark >= 400 && old > 80 && Math.abs(old - added) <= 1;
+    }, true);
   }, 30000);
 
   test("a GitHub thread in the panel answers from there, and Go to line shows it in the code", async () => {

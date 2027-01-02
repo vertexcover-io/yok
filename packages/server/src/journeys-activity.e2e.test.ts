@@ -612,20 +612,19 @@ describe("a run's activity", () => {
       await implement.getByRole("button", { name: "Show more" }).click();
       expect(await heightOf()).toBeGreaterThan(400);
       // the new line draws the step again: read at once, as the page does to keep a reader at its end
-      const drawn = page.evaluate(
-        () =>
-          new Promise<number | undefined>((done) => {
-            const list = document.querySelector("#activityList");
-            if (list === null) throw new Error("the page has no Activity list");
-            new MutationObserver(() => {
-              done(list.querySelector(".act-step[open]")?.getBoundingClientRect().height);
-            }).observe(list, { childList: true });
-          }),
-      );
+      const noted = await page.evaluateHandle(() => {
+        const list = document.querySelector("#activityList");
+        if (list === null) throw new Error("the page has no Activity list");
+        const heights: (number | undefined)[] = [];
+        new MutationObserver(() => {
+          heights.push(list.querySelector(".act-step[open]")?.getBoundingClientRect().height);
+        }).observe(list, { childList: true });
+        return heights;
+      });
       await emitOn(app, run, "workflow.node.progressed", { text: "Part 1 of 2 done" }, "implement");
       await implement.getByText("Part 1 of 2 done", { exact: true }).waitFor();
       await expectPage(implement.getByRole("button", { name: "Show less" })).toBeVisible();
-      expect((await implement.boundingBox())?.height).toBe(await drawn);
+      expect((await noted.jsonValue()).at(-1)).toBe((await implement.boundingBox())?.height);
       expect(await heightOf()).toBeGreaterThan(400);
 
       // a window that narrows under the reader can lose the live step, so the phone opens the run itself
