@@ -4221,7 +4221,7 @@ $("#miniBtn").addEventListener("click", () => mainButton()?.click());
   addEventListener("resize", markStuck);
 }
 
-const askPulls = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
+const askPulls = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then(async (res) => (res.ok ? res.json() : { error: await res.text() })).catch((error) => ({ error: String(error) }));
 
 // counts the reads, so a slow answer from GitHub never lands over one that was asked for later
 let pullReads = 0;
@@ -4229,7 +4229,7 @@ const landedReads = new Map();
 async function readPullState({ repo, url }) {
   const read = ++pullReads;
   const status = await askPulls(`/${encodeURIComponent(repo)}/status`);
-  if (status === null) return null;
+  if ("error" in status) return status;
   if (read < (landedReads.get(url) ?? 0)) return pullStates.get(url);
   landedReads.set(url, read);
   pullStates.set(url, status);
@@ -4256,7 +4256,7 @@ let readingPulls = false;
 async function readPullStates() {
   if (run === null || readingPulls || run.pullRequests.every(({ url }) => isSettled(url))) return;
   readingPulls = true;
-  const { pullRequests = [] } = (await askPulls("")) ?? {};
+  const { pullRequests = [] } = await askPulls("");
   await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(readPullState));
   readingPulls = false;
   undecidedReads = [...pullStates.values()].some(isUndecided) ? undecidedReads + 1 : 0;
@@ -4272,7 +4272,7 @@ async function readPullStateNow(pull) {
   clearTimeout(pullsTimer);
   const status = await readPullState(pull);
   tabReads -= 1;
-  if (status !== null && isUndecided(status)) undecidedReads = 1;
+  if (!("error" in status) && isUndecided(status)) undecidedReads = 1;
   planPullRead();
   return status;
 }

@@ -3961,13 +3961,19 @@ describe("a run's page", () => {
   });
 
   test(
-    "a pull request's status is read again after one answer that broke off",
+    "a pull request whose status cannot be read says why beside its checks, and is read again after one answer that broke off",
     async () => {
       const github = fakeGitHub();
       const app = await start({ gitHost: github.host });
       const { run, api } = await addTwoRepoRun(app);
       await openPullRequest(app, run, ["checkout-api", API_URL]);
       github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      const why = "gh: not logged in";
+      await page.route("**/status", (route) => route.fulfill({ status: 502, body: why }));
+      await runPage.open(app.origin, run.id, "#code/checkout-api");
+      await expectPage(codeTab.self()).toContainText(`CI checks could not be read: ${why}`);
+
+      await page.unroute("**/status");
       const broken = page.waitForResponse("**/status");
       await page.route("**/status", (route) => route.fulfill({ status: 200, body: "{" }));
       await runPage.open(app.origin, run.id);
@@ -5540,7 +5546,7 @@ describe("a run's page", () => {
 
       const reads: string[] = [];
       page.on("request", (request) => {
-        if (request.url().endsWith("/changes")) reads.push(request.url());
+        if (request.url().endsWith("/changes")) reads.push(new URL(request.url()).pathname);
       });
       writeTree(api.path, { "src/a.ts": "export const a = 2;\n", "src/c.ts": "one\ntwo\n" });
       writeTree(web.path, { "src/b.ts": "export const b = 2;\n" });
@@ -5559,6 +5565,11 @@ describe("a run's page", () => {
       expect(reads.length).toBe(before);
       writeTree(api.path, { "src/a.ts": "export const a = 3;\n" });
       await codeTab.line("src/a.ts", "a = 3").waitFor();
+      // the code of the repo that did not change is not sent again
+      expect(reads.slice(before)).toEqual([
+        "/runs/r-gift-cards/changes",
+        "/runs/r-gift-cards/code/checkout-api/changes",
+      ]);
       await runPage.back();
       await standsAt("Overview");
       // read again once it is on screen, and not before

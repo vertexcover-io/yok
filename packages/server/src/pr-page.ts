@@ -19,6 +19,7 @@ import {
 import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/diffs/worker";
 import type { MergeMethod, PRCheck, PRStatus } from "@yok/sdk";
 import {
+  askCode,
   createPanel,
   drawPanel,
   type FilePanel,
@@ -112,7 +113,7 @@ import {
 import type { PullRequestView } from "./pull-request-routes.ts";
 import type { Commit, PullRequestEntry, PullRequestFile } from "./pull-request-rows.ts";
 import type { CommentAnchor } from "./repo-code.ts";
-import type { RepoChanges } from "./worktree-changes.ts";
+import type { ChangesSummary, RepoChanges, RepoSummary } from "./worktree-changes.ts";
 
 // viewer.html hands the tab the run's comments, why its agent takes none, and the agent panel.
 export {
@@ -260,17 +261,21 @@ let run: Pick<RunSummary, "id" | "project" | "status" | "blocker"> | null = null
 
 // Where each pull request stands on GitHub, by its address. viewer.html keeps it and says it at the
 // top of the page, so the merge button never says something else. read asks GitHub now, and answers
-// null when it could not.
+// why when it could not.
 type PullStates = Readonly<{
   find: (url: string) => PRStatus | undefined;
-  read: (pull: Readonly<{ repo: string; url: string }>) => Promise<PRStatus | null>;
+  read: (
+    pull: Readonly<{ repo: string; url: string }>,
+  ) => Promise<PRStatus | Readonly<{ error: string }>>;
 }>;
-let pulls: PullStates = { find: () => undefined, read: async () => null };
+let pulls: PullStates = { find: () => undefined, read: async () => ({ error: "" }) };
 export const linkPullStates = (link: PullStates): void => {
   pulls = link;
 };
-// the worktrees' changes as last read, with their ETag
-let changes: Readonly<{ repos: readonly RepoChanges[]; etag: string }> = { repos: [], etag: "" };
+// version: the one the server names in its list
+type HeldChanges = RepoChanges & Readonly<{ version: string }>;
+// the worktrees' changes as last read, with the ETag of their list
+let changes: Readonly<{ repos: readonly HeldChanges[]; etag: string }> = { repos: [], etag: "" };
 // the ETag of the changes as the server last read them, which the run's stream names
 let newestEtag = "";
 // why the latest read of them failed, or null
@@ -1730,20 +1735,10 @@ const checkItem = (check: PRCheck): HTMLElement => {
 };
 
 // Checks load on their own, after the tab draws, so a slow CI host never holds the tab or its merge
-// button. They come with where the pull request stands; asked for alone, they say why they cannot be read.
-const readChecks = async (
-  runId: string,
-  { repo, url }: PullRequestEntry,
-): Promise<readonly PRCheck[] | string> => {
-  const status = await pulls.read({ repo, url });
-  if (status !== null) return status.checks;
-  try {
-    const res = await fetchSignedIn(`${pullRequestPath(runId, repo)}/checks`);
-    if (!res.ok) return await res.text();
-    return ((await res.json()) as { checks: readonly PRCheck[] }).checks;
-  } catch (error) {
-    return String(error);
-  }
+// button. They come with where the pull request stands.
+const readChecks = async (entry: PullRequestEntry): Promise<readonly PRCheck[] | string> => {
+  const status = await pulls.read(entry);
+  return "error" in status ? status.error : status.checks;
 };
 
 // The box above the files with every check of the pull request on screen.
@@ -1929,7 +1924,7 @@ const sendMerge = async (tab: Tab, wrap: HTMLElement, go: HTMLButtonElement): Pr
     // the person may have opened another pull request while the merge was out
     const drawn = findDrawn(entry.url);
     if (drawn === null) return;
-    tellRefusal(drawn, failed, status?.merge ?? "unknown");
+    tellRefusal(drawn, failed, status === null || "error" in status ? "unknown" : status.merge);
     drawMerge(drawn);
     return;
   }
@@ -2506,7 +2501,7 @@ const showView = (
   const tab = drawPullRequest(page, entry, view, queued);
   // Checks load on their own, so a slow CI host never holds the tab or its merge button.
   if (view.pr.state === "open") {
-    void readChecks(page.runId, entry).then((checks) => {
+    void readChecks(entry).then((checks) => {
       noteFacts(entry.url, { checks });
       if (current === tab) drawPicked(tab);
     });
@@ -2557,7 +2552,7 @@ const readCard = async (runId: string, entry: PullRequestEntry): Promise<void> =
   noteFacts(url, { view });
   if ("error" in view) return;
   void loadThreads(runId, repo);
-  if (view.pr.state === "open") noteFacts(url, { checks: await readChecks(runId, entry) });
+  if (view.pr.state === "open") noteFacts(url, { checks: await readChecks(entry) });
 };
 
 // ---- a worktree's changes, until its pull request exists
@@ -2761,6 +2756,19 @@ const buildCards = (entries: readonly PullRequestEntry[], isGitHub: boolean): Re
 // Compressing an answer marks its tag as weak; the stream names it without that mark.
 const readTag = (res: Response): string => (res.headers.get("etag") ?? "").replace(/^W\//, "");
 
+// One that cannot be read just now keeps the code already on screen.
+const readRepoChanges = async (
+  runId: string,
+  { repo, version }: RepoSummary,
+): Promise<HeldChanges> => {
+  const held = changes.repos.find((item) => item.repo === repo);
+  if (held?.version === version) return held;
+  const res = await askCode(runId, repo, "changes");
+  const read = { ...((await res.json()) as RepoChanges), version: readTag(res) };
+  if (read.error === null || held === undefined) return read;
+  return { ...held, error: read.error, version: read.version };
+};
+
 // Keeps the last read when nothing changed since, or when this one fails.
 const readChanges = async (runId: string, isAnew: boolean): Promise<void> => {
   const headers = {
@@ -2770,19 +2778,19 @@ const readChanges = async (runId: string, isAnew: boolean): Promise<void> => {
   const res = await fetchSignedIn(`/runs/${encodeURIComponent(runId)}/changes`, { headers });
   changesError = res.ok || res.status === 304 ? null : await res.text();
   if (!res.ok) return;
-  const { repos } = (await res.json()) as { repos: readonly RepoChanges[] };
-  // a repository that cannot be read just now keeps the code already on screen
-  const kept = repos.map((item) => {
-    const before = changes.repos.find(({ repo }) => repo === item.repo);
-    return item.error === null || before === undefined ? item : { ...before, error: item.error };
-  });
-  changes = { repos: kept, etag: readTag(res) };
+  const { etag, repos } = (await res.json()) as ChangesSummary;
+  const shown = repos.filter(({ version }) => version !== null);
+  changes = {
+    repos: await Promise.all(shown.map((item) => readRepoChanges(runId, item))),
+    etag,
+  };
 };
 
-// A connection can also drop while the body, which holds a whole patch, is on its way.
+// A connection can also drop while a body, which may hold a whole patch, is on its way. Only the server's
+// own refusal has a cause.
 const tryReadChanges = (runId: string, isAnew = false): Promise<void> =>
-  readChanges(runId, isAnew).catch(() => {
-    changesError = "the yok server did not answer";
+  readChanges(runId, isAnew).catch((error: Error) => {
+    changesError = error.cause === undefined ? "the yok server did not answer" : error.message;
   });
 
 type Listed = Readonly<{ entries: readonly PullRequestEntry[]; isGitHub: boolean }>;

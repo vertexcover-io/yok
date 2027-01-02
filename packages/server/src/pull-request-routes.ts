@@ -397,11 +397,6 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const { head } = await pinPullRequest(deps, found, pr);
       return c.json({ ...view, head } satisfies PullRequestView);
     })
-    .get("/runs/:id/pull-requests/:repo/checks", async (c) => {
-      const found = await findPullRequest(c, deps);
-      if (found instanceof Response) return found;
-      return c.json({ checks: unwrap(await found.host.checks(found.entry.url)) });
-    })
     .get("/runs/:id/pull-requests/:repo/status", async (c) => {
       const found = await findPullRequest(c, deps);
       if (found instanceof Response) return found;

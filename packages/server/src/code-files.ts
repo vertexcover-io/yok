@@ -31,7 +31,7 @@ export const fileUrl = (
 ): string => codeUrl(runId, repo, `file?${new URLSearchParams(file)}`);
 
 // Asks for WHAT of the code of a run's repository. Throws the server's words, caused by its status.
-const askCode = async (
+export const askCode = async (
   runId: string,
   repo: string,
   what: string,

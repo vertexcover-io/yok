@@ -1132,24 +1132,6 @@ describe("posting to GitHub", () => {
     expect(resolves()).toEqual([expect.stringMatching(/resolveReviewThread.* -f id=PRRT_1$/s)]);
   });
 
-  test("the checks route gives each CI check on the pull request's head with a link to its run", async () => {
-    const { app } = await postSetup({ gated: true });
-
-    const res = await app.request("/runs/r1/pull-requests/app/checks");
-
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      checks: [
-        {
-          name: "CI / test",
-          state: "failed",
-          url: "https://github.com/o/r/actions/runs/1/job/2",
-          tookMs: null,
-        },
-      ],
-    });
-  });
-
   const mergeEvents = async (storage: IStorage): Promise<readonly Event[]> =>
     (await storage.runs.readEvents("r1")).filter(
       (event) => event.type === "forge.pull-request.merge-accepted",
