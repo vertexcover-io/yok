@@ -21,7 +21,7 @@ import {
 } from "@yok/sdk";
 import { isCompiled, processEnv } from "@yok/sdk/internal";
 
-import { shellQuote, withoutControls } from "./common.ts";
+import { STATUSLINE_REFRESH_S, shellQuote, withoutControls } from "./common.ts";
 // Bundled as text, so a compiled yok binary carries it too.
 import TMUX_CONFIG from "./tmux.conf" with { type: "text" };
 
@@ -145,7 +145,7 @@ const showStatusLine = async (
 ): Promise<void> => {
   const options: readonly (readonly [string, string])[] = [
     ["status", "on"],
-    ["status-interval", "5"],
+    ["status-interval", String(STATUSLINE_REFRESH_S)],
     // tmux's default bar is green, which would hide the status line's green text
     ["status-style", "bg=colour236,fg=colour250"],
     ["status-right-length", "120"],

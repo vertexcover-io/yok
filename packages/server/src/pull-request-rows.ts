@@ -39,7 +39,7 @@ export type Commit = Readonly<{
 
 const git = createGit();
 
-export const GIT_TIMEOUT_MS = 60_000;
+export const WORKTREE_GIT_TIMEOUT_MS = 60_000;
 // The agent writes the worktree's git config, which can name programs for git to run, and these
 // reads run as the server. Its hooks and its file monitor stay off, DIFF (worktree-changes.ts) turns
 // off its diff programs and LOG its signature checker. A clean filter still runs: without it, every
@@ -52,7 +52,7 @@ export const GIT_ENV = {
   GIT_CONFIG_KEY_1: "core.fsmonitor",
   GIT_CONFIG_VALUE_1: "false",
 } as const;
-export const plainGit = execWithTimeout(GIT_TIMEOUT_MS, GIT_ENV);
+export const plainGit = execWithTimeout(WORKTREE_GIT_TIMEOUT_MS, GIT_ENV);
 
 const isSameRepo = (a: string | null | undefined, b: string): boolean =>
   a?.toLowerCase() === b.toLowerCase();

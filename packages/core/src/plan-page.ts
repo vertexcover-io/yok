@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { indexedFrames, planFrameTable, type RunRef, runDirOf } from "@yok/sdk";
+import { GIT_TIMEOUT_MS } from "@yok/sdk/internal";
 import {
   colorFile,
   DOC_STYLES,
@@ -40,7 +41,6 @@ type Page = Readonly<{
 const MAX_FRAME_BYTES = 20_000_000;
 // 60 MB of frames is about 80 MB as base64, which keeps the page under Slack's 100 MB upload cap.
 const FRAME_BUDGET_BYTES = 60_000_000;
-const GIT_TIMEOUT_MS = 10_000;
 // The most source a file may add to the page, as in yok view.
 const MAX_SOURCE_BYTES = 2_000_000;
 const MIME: Readonly<Record<string, string>> = {

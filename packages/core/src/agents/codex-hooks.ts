@@ -13,6 +13,7 @@ import {
   type ToolVerdict,
   type TranscriptEntry,
 } from "@yok/sdk";
+import { HOOK_TIMEOUT_S } from "@yok/sdk/internal";
 import * as z from "zod";
 import { parseStdin, preToolUseReply, runSessionStartHook, stopReply } from "../hooks/common.ts";
 import { questionGuard, recordGuard, recordResumed, runPreToolUse } from "../hooks/pre-tool-use.ts";
@@ -20,7 +21,6 @@ import { sessionStartHandlers } from "../hooks/session-start.ts";
 import { continueWorkflow, offerLearn, runStop } from "../hooks/stop.ts";
 import { parseQuestionCall, shellQuote } from "./common.ts";
 
-const HOOK_TIMEOUT_S = 30;
 const SHELL_TOOLS = ["Bash", "shell", "exec_command", "local_shell"] as const;
 const PATCH_TOOL = "apply_patch";
 const QUESTION_TOOL = "request_user_input";

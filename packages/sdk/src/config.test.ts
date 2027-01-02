@@ -7,11 +7,14 @@ import * as z from "zod";
 import {
   type Config,
   ConfigSchema,
+  HOOK_TIMEOUT_S,
   loadConfig,
   loadConfigAt,
   loadConfigFile,
   type Notifier,
   resolveTiers,
+  SUBSCRIBER_TIMEOUT_S,
+  SubscriberEntrySchema,
 } from "./config.ts";
 
 const exampleYaml = `version: 2
@@ -385,6 +388,17 @@ subscribers:
       blocking: false,
       timeoutSeconds: 5,
     });
+  });
+
+  test("a blocking subscriber ends before the agent kills the hook it runs in, whether it names a timeout or not", () => {
+    const naming = (timeoutSeconds: number) =>
+      SubscriberEntrySchema.safeParse({ name: "a", command: "true", timeoutSeconds }).success;
+    const longest = Array.from({ length: 60 }, (_, i) => 60 - i).find(naming);
+
+    expect(longest).toBe(25);
+    expect(longest).toBeLessThan(HOOK_TIMEOUT_S);
+    expect(SUBSCRIBER_TIMEOUT_S.blocking).toBe(20);
+    expect(SUBSCRIBER_TIMEOUT_S.blocking).toBeLessThan(HOOK_TIMEOUT_S);
   });
 
   const started = (entries: readonly object[]) => ({ "workflow.started": entries });

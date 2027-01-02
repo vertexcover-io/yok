@@ -18,9 +18,9 @@ import {
   OLD_PASSWORD_KEYS,
   openForPerson,
   parseRemoteSettings,
+  REQUEST_TIMEOUT_MS,
 } from "./client.ts";
 
-const REQUEST_TIMEOUT_MS = 10_000;
 const EXPIRED = "the login was not approved in time; run yok login again";
 const TOKEN_PATH = "/api/auth/device/token";
 
