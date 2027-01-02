@@ -739,7 +739,7 @@ describe("viewer in a browser", () => {
     });
     // a late drawing in light would land in this time
     await page.waitForTimeout(1000);
-    await becomes(fill, dark, 0);
+    await becomes(fill, dark, { ms: 0 });
     await expectPage(colours.button("Light")).toBeVisible();
   }, 30000);
 
@@ -809,7 +809,7 @@ describe("viewer in a browser", () => {
     await page.goto(`${url}#artifacts/mock.html`);
     const opening = page.locator(".html-frame .opening");
     await opening.waitFor();
-    await becomes(colours.seenInFrame, "dark", 1000);
+    await becomes(colours.seenInFrame, "dark", { ms: 1000 });
     file.resolve();
     await page.frameLocator("#htmlFrame").getByText("A plain page").waitFor();
     await becomes(colours.seenInFrame, "light");
