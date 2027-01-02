@@ -6,6 +6,9 @@ import type { IStorage } from "./repositories.ts";
 export type HookDeps = Readonly<{
   storage: IStorage;
   log: ILogger;
+  // How long a hook that waits for answers sleeps between looks, in ms; POLL_MS (core's
+  // permission-request.ts) when left out.
+  pollMs?: number;
 }>;
 
 // What one agent answers: each takes the agent's raw hook input and the handler it was registered

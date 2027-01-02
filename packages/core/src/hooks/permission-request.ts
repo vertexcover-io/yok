@@ -39,7 +39,7 @@ type Wait = Readonly<{
   agentPid: number;
 }>;
 
-// Looks for new events once a second, each time in a read of its own, until the run holds answers
+// Looks for new events every POLL_MS, each time in a read of its own, until the run holds answers
 // or no longer waits on the question. Past the deadline it stores the automatic reply, unless a
 // person was first, and the next look finds whichever answer the run holds. It records the answers
 // as delivered just before it returns them. An agent that is killed leaves this process to another
@@ -77,7 +77,7 @@ const waitForAnswers = async (
       };
       await recordRunEvent(run, reply, deps, (state) => isUnanswered(state, toolUseId));
     }
-    await sleep(POLL_MS);
+    await sleep(deps.pollMs ?? POLL_MS);
   }
   return undefined;
 };

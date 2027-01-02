@@ -147,7 +147,7 @@ const isOpenOn = (menu: Lines, screen: AgentScreen | null): boolean =>
 // reads its comments when a menu closes, so a reason goes with its own menu, also when another opens
 // right after it.
 const waitBehind = (
-  { run, comments, terminal, provider }: WaitingComments,
+  { waiting: { run, comments, terminal, provider }, deps }: Check,
   menu: Lines,
   reason: string,
 ): false => {
@@ -160,7 +160,7 @@ const waitBehind = (
     if (watches.get(run.id)?.timer !== timer) return;
     if (!seen.ok || !isOpenOn(menu, seen.value)) stopWatch(run.id);
   };
-  const timer = setInterval(() => void look(), WATCH_MS);
+  const timer = setInterval(() => void look(), deps.watchMs ?? WATCH_MS);
   const added = Object.fromEntries(comments.map(({ id }) => [id, reason]));
   watches.set(run.id, { menu, reasons: { ...kept, ...added }, timer });
   return false;
@@ -183,7 +183,7 @@ type Closing = "closed" | "gone" | "replaced" | "in-use" | "still-open" | "faile
 // Escape, once, and only at the very menu the model read: with none open it would interrupt the
 // agent. A moved cursor means a person is using the menu.
 const pressEscape = async (
-  { terminal, provider }: WaitingComments,
+  { waiting: { terminal, provider }, deps }: Check,
   menu: Lines,
 ): Promise<Closing> => {
   const seen = await provider.readScreen(terminal);
@@ -194,7 +194,7 @@ const pressEscape = async (
   const pressed = await terminal.sendKeys(["Escape"]);
   if (!pressed.ok) return "failed";
   for (let look = 0; look < CLOSE_LOOKS; look++) {
-    await sleep(CLOSE_LOOK_MS);
+    await sleep(deps.closeLookMs ?? CLOSE_LOOK_MS);
     const now = await provider.readScreen(terminal);
     if (now.ok && !isOpenOn(withoutKeys(menu), now.value)) return "closed";
   }
@@ -223,16 +223,17 @@ const look = async ({ provider, terminal }: WaitingComments): Promise<AgentScree
 };
 
 const closeMenu = async (
-  { waiting, deps }: Check,
+  check: Check,
   menu: Lines,
   reason: string,
 ): Promise<boolean | "replaced"> => {
+  const { waiting, deps } = check;
   const { run, comments } = waiting;
   if (await isBeingAnswered(run.id, deps)) return false;
-  const closing = await pressEscape(waiting, menu);
+  const closing = await pressEscape(check, menu);
   if (closing === "gone") return true;
   if (closing === "replaced") return closing;
-  if (closing !== "closed") return waitBehind(waiting, withoutKeys(menu), LEFT_OPEN[closing]);
+  if (closing !== "closed") return waitBehind(check, withoutKeys(menu), LEFT_OPEN[closing]);
   const payload = { ids: comments.map(({ id }) => id), menu: menu.join("\n"), reason };
   const event = { type: "agent.menu.cancelled", source: "viewer", payload };
   const logged = await appendRunEvent(deps.storage, run, event);
@@ -256,17 +257,17 @@ const checkInTurn = async (
   if (await isBeingAnswered(run.id, deps)) return false;
   const whole = readLines(screen.text).filter((line) => !COUNTS_SECONDS.test(line));
   // the menu keeps changing under the model
-  if (asked === MAX_ASKED) return waitBehind(waiting, whole, CHANGED);
+  if (asked === MAX_ASKED) return waitBehind(check, whole, CHANGED);
   const answer = await decide(waiting, screen.text, deps, stopped);
   if (stopped.aborted) return false;
-  if (answer === null) return waitBehind(waiting, whole, UNDECIDED);
-  if (!answer.menuOpen) return waiting.isTyped && waitBehind(waiting, whole, NO_INPUT_BOX);
+  if (answer === null) return waitBehind(check, whole, UNDECIDED);
+  if (!answer.menuOpen) return waiting.isTyped && waitBehind(check, whole, NO_INPUT_BOX);
   const menu = findMenu(screen, answer);
   // The agent may have asked this because of the comment in its inbox, so it stands.
   const isNewer = menu !== undefined && !isShown(menu, sentOver.text, withoutMarks);
   if (isNewer && !waiting.isTyped) return true;
-  if (answer.decision === "wait") return waitBehind(waiting, menu ?? whole, answer.reason);
-  if (menu === undefined) return waitBehind(waiting, whole, UNDECIDED);
+  if (answer.decision === "wait") return waitBehind(check, menu ?? whole, answer.reason);
+  if (menu === undefined) return waitBehind(check, whole, UNDECIDED);
   const closed = await closeMenu(check, menu, answer.reason);
   if (closed !== "replaced") return closed;
   return waiting.isTyped ? checkInTurn(check, await look(waiting), asked + 1) : true;
