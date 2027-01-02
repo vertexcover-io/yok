@@ -21,7 +21,8 @@ const GITHUB = "https://github.com";
 const GITHUB_API = "https://api.github.com";
 const SESSION_COOKIE = "yok_session";
 const NONCE_COOKIE = "yok_login_nonce";
-const STATE_TTL_MS = 10 * 60 * 1000;
+// How long a person has to finish a sign-in, or to confirm a Slack link: the life of its signed state.
+export const STATE_TTL_MS = 10 * 60 * 1000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DEVICE_TTL_MS = 10 * 60 * 1000;
 const DEVICE_POLL_SECONDS = 2;

@@ -3,6 +3,7 @@ import type { Comment, CommentDraft } from "@yok/sdk/internal";
 import type { PlacedComment } from "./comment-places.ts";
 import { drawDiagrams, isHttps } from "./diagrams.ts";
 import {
+  COPIED_MS,
   fetchSignedIn,
   firstName,
   formatDuration,
@@ -144,7 +145,6 @@ const REVIEW_VERDICTS: Readonly<Record<string, string>> = {
 };
 const ON_GITHUB = { key: "github", label: "" } as const;
 const RING_MS = 2200;
-const COPIED_MS = 2000;
 
 // Each card's reply box state, kept across redraws: the run's stream redraws often.
 const typed = new Map<string, string>();

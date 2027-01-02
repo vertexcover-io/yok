@@ -210,10 +210,12 @@ const entryFields = {
   timeoutSeconds: z.int().positive().optional(),
 };
 
-// A subscriber's timeout when it names none. A blocking subscriber may run inside an agent's hook, which the
-// agent kills at 30 seconds, so it gets less.
-export const SUBSCRIBER_TIMEOUT_S = { blocking: 20, detached: 60 } as const;
-const BLOCKING_TIMEOUT_MAX_S = 25;
+// The timeout yok gives a hook in the agent's settings; the agent kills one that runs longer.
+export const HOOK_TIMEOUT_S = 30;
+// A subscriber's timeout when it names none. A blocking subscriber may run inside an agent's hook, so it
+// gets less.
+export const SUBSCRIBER_TIMEOUT_S = { blocking: HOOK_TIMEOUT_S - 10, detached: 60 } as const;
+const BLOCKING_TIMEOUT_MAX_S = HOOK_TIMEOUT_S - 5;
 
 // A subscriber runs a module's export, or a shell command that reads the subscriber input as JSON on
 // stdin. Relative paths resolve against the config's folder, or the workflow's for a workflow's
@@ -235,7 +237,7 @@ export const SubscriberEntrySchema = z
   )
   .refine(
     (entry) => entry.blocking === false || (entry.timeoutSeconds ?? 0) <= BLOCKING_TIMEOUT_MAX_S,
-    `a blocking subscriber's timeoutSeconds is at most ${BLOCKING_TIMEOUT_MAX_S}, under the agent's 30-second hook limit; set blocking: false for a longer one`,
+    `a blocking subscriber's timeoutSeconds is at most ${BLOCKING_TIMEOUT_MAX_S}, under the agent's ${HOOK_TIMEOUT_S}-second hook limit; set blocking: false for a longer one`,
   );
 export type SubscriberEntry = z.infer<typeof SubscriberEntrySchema>;
 

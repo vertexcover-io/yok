@@ -634,12 +634,12 @@ describe("a CLI token's last use", () => {
   };
 
   test.each([
-    ["a minute after the first writes the stamp once", 60_000, 1, NOW],
+    ["4 minutes after the first writes the stamp once", 4 * 60_000, 1, NOW],
     [
-      "ten minutes after the first writes it again",
-      10 * 60_000,
+      "6 minutes after the first writes it again",
+      6 * 60_000,
       2,
-      new Date(NOW.getTime() + 10 * 60_000),
+      new Date(NOW.getTime() + 6 * 60_000),
     ],
   ])("a second request %s", async (_label, gap, writes, stamped) => {
     const { s, ask, userId } = await withToken();
@@ -649,8 +649,6 @@ describe("a CLI token's last use", () => {
     s.setClock(new Date(NOW.getTime() + gap));
     expect((await ask()).status).toBe(200);
 
-    // The repository skips a fresh stamp too, so only the call count shows the server skipped
-    // the write, and its SQLite write lock, itself.
     expect(touch).toHaveBeenCalledTimes(writes);
     const [token] = await s.storage.users.listTokens(userId);
     expect(token?.lastUsedAt).toBe(stamped.toISOString());

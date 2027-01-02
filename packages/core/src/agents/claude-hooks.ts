@@ -16,7 +16,7 @@ import {
   type ToolUse,
   type TranscriptEntry,
 } from "@yok/sdk";
-import { processEnv } from "@yok/sdk/internal";
+import { HOOK_TIMEOUT_S, processEnv } from "@yok/sdk/internal";
 import * as z from "zod";
 import {
   parseStdin,
@@ -42,11 +42,11 @@ import {
   OTHER_TOOL,
   parseQuestionCall,
   QuestionInputSchema,
+  STATUSLINE_REFRESH_S,
   shellQuote,
   toolResultAnswers,
 } from "./common.ts";
 
-const HOOK_TIMEOUT_S = 30;
 // The answer-wait hook runs for as long as the question is open; Claude stops a hook with no timeout
 // of its own after 10 minutes.
 const ANSWER_WAIT_TIMEOUT_S = 7 * 24 * 60 * 60;
@@ -431,8 +431,6 @@ const hookEntry = (
     .join(" "),
   timeout,
 });
-
-const STATUSLINE_REFRESH_S = 5;
 
 const statusLineEntry = (orchestrateArgv: readonly string[]) => ({
   type: "command",

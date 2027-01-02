@@ -56,7 +56,7 @@ const parseWorktreeBlock = (block: string): WorktreeEntry => {
   };
 };
 
-const GIT_TIMEOUT_MS = 10_000;
+export const GIT_TIMEOUT_MS = 10_000;
 // A clone or pull that wants a password fails at once instead of asking on a terminal nobody reads.
 
 // Every helper runs one git command and parses its output; a rejected exec (a timeout) never

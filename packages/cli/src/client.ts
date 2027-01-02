@@ -113,7 +113,8 @@ export const OLD_PASSWORD_KEYS = ["YOK_SERVER_USER", "YOK_SERVER_PASSWORD"] as c
 
 export type RemoteSettings = Readonly<Record<keyof typeof ENV_KEYS, string>>;
 
-const REQUEST_TIMEOUT_MS = 10_000;
+// For a call to a remote yok server.
+export const REQUEST_TIMEOUT_MS = 10_000;
 
 export const parseRemoteSettings = (
   source: Readonly<Record<string, string | undefined>>,
