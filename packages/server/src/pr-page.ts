@@ -189,10 +189,11 @@ type CodeView = {
 type Tab = CodeView &
   Readonly<{
     entry: PullRequestEntry;
-    shown: PullRequestView;
-    // why the last merge or start of a run was refused
+    // why GitHub could not be read, or the last merge or start of a run was refused
     error: HTMLElement;
   }> & {
+    // what GitHub said of it since the code was drawn; null until it answers
+    shown: PullRequestView | null;
     refusal: Refusal | null;
     // GitHub's merge queue has it, until a conflict drops it out
     queued: boolean;
@@ -1279,7 +1280,7 @@ const commentOnPullRequest = (tab: Tab, button: HTMLElement): void => {
     sent: async (audience, id) => {
       if (audience === "team") {
         await refreshPullRequestTab();
-        await threadsRead;
+        await waitForNewest(() => threadsRead);
       }
       return showSentInPanel(audience, id);
     },
@@ -1765,6 +1766,8 @@ const refusalText = (failed: string): string =>
     ? "Not merged. New commits were pushed after you opened this page. Refresh, look again, then merge."
     : `Not merged. ${failed.replace(GH_PREFIX, "")}`;
 
+const baseOf = ({ shown, entry }: Tab): string => shown?.pr.base ?? entry.base;
+
 const tell = (tab: Tab, text: string, refusal: Refusal | null = null): void => {
   tab.refusal = refusal;
   tab.error.textContent = text;
@@ -1774,7 +1777,7 @@ const tell = (tab: Tab, text: string, refusal: Refusal | null = null): void => {
 const tellRefusal = (tab: Tab, failed: string, merge: PRStatus["merge"]): void => {
   const mayConflict = GH_PREFIX.test(failed) && !MOVED_HEAD.test(failed);
   if (mayConflict && merge === "conflicts") {
-    tell(tab, `Not merged. This now conflicts with ${tab.shown.pr.base}.`, { kind: "conflict" });
+    tell(tab, `Not merged. This now conflicts with ${baseOf(tab)}.`, { kind: "conflict" });
     return;
   }
   const isUndecided = mayConflict && merge === "unknown";
@@ -1851,8 +1854,8 @@ const warnOfUnpushed = (changes: RepoChanges | null): string => {
 
 // Asks GitHub whether the merge can go out, until it knows, the time is up or the box is closed.
 const drawMergeConfirm = (tab: Tab, wrap: HTMLElement): HTMLElement => {
-  const { entry, shown } = tab;
-  const { number, base } = shown.pr;
+  const { entry } = tab;
+  const base = baseOf(tab);
   const choice = chosenMerge();
   const go = goButton(choice.label);
   go.onclick = () => void sendMerge(tab, wrap, go);
@@ -1860,7 +1863,7 @@ const drawMergeConfirm = (tab: Tab, wrap: HTMLElement): HTMLElement => {
   hint.setAttribute("role", "status");
   const warning = warnOfUnpushed(tab.code);
   const box = drawConfirm(
-    { label: "Confirm merge", title: `Merge #${number} into ${base}?`, go },
+    { label: "Confirm merge", title: `Merge #${entry.number} into ${base}?`, go },
     hint,
     ...(warning === "" ? [] : [el("p", "push-warning", warning)]),
   );
@@ -1904,7 +1907,7 @@ const drawMergeConfirm = (tab: Tab, wrap: HTMLElement): HTMLElement => {
 
 // Merging goes out as the signed-in person, only while GitHub's head is still the one shown.
 const sendMerge = async (tab: Tab, wrap: HTMLElement, go: HTMLButtonElement): Promise<void> => {
-  const { runId, entry, shown } = tab;
+  const { runId, entry } = tab;
   const main = wrap.querySelector<HTMLButtonElement>(".pr-merge-main");
   const arrow = wrap.querySelector<HTMLButtonElement>(".pr-merge-arrow");
   // the confirm box closes on Escape, so the split button itself shows the merge is out
@@ -1916,7 +1919,7 @@ const sendMerge = async (tab: Tab, wrap: HTMLElement, go: HTMLButtonElement): Pr
   setBusy("Merging…");
   const { method } = chosenMerge();
   const path = `${pullRequestPath(runId, entry.repo)}/merge`;
-  const failed = await sendPost(path, { method, head: shown.head });
+  const failed = await sendPost(path, { method, head: tab.shown?.head });
   const status = failed === null ? null : await pulls.read(entry);
   setBusy(null);
   if (go.isConnected) closePops();
@@ -1935,7 +1938,7 @@ const sendMerge = async (tab: Tab, wrap: HTMLElement, go: HTMLButtonElement): Pr
 };
 
 const drawMergeButton = (tab: Tab, wrap: HTMLElement): HTMLElement => {
-  const { base } = tab.shown.pr;
+  const base = baseOf(tab);
   const main = el("button", "button pr-merge-main", "");
   main.type = "button";
   main.setAttribute("aria-expanded", "false");
@@ -1976,8 +1979,8 @@ const noteOutcome = (tone: string, text: string): HTMLElement => {
 };
 
 // What stands in the merge button's place once there is nothing to press.
-const mergeOutcome = ({ shown, entry, queued }: Tab): HTMLElement | null => {
-  const pr = withLatestState(shown.pr, entry.url);
+const mergeOutcome = ({ entry, queued }: Tab, shown: PullRequestView["pr"]): HTMLElement | null => {
+  const pr = withLatestState(shown, entry.url);
   if (pr.state === "merged") return noteOutcome("merged", `Merged into ${pr.base}`);
   if (pr.state === "closed") return noteOutcome("muted", "Closed without merging");
   // GitHub keeps a closed draft a draft, so Draft is shown only while the pull request is open
@@ -2060,7 +2063,7 @@ const drawFixButton = (tab: Tab, wrap: HTMLElement, project: string): HTMLElemen
     togglePop(wrap, button, () => {
       const go = goButton("Start run");
       go.onclick = () => void startFix(tab, project);
-      const title = `Start a run to resolve the conflicts with ${tab.shown.pr.base}?`;
+      const title = `Start a run to resolve the conflicts with ${baseOf(tab)}?`;
       const box = drawConfirm({ label: "Confirm run", title, go });
       box.classList.add("pr-start");
       return box;
@@ -2085,17 +2088,18 @@ const drawConflictWay = (tab: Tab, wrap: HTMLElement): readonly HTMLElement[] =>
 
 const drawConflict = (tab: Tab, wrap: HTMLElement): HTMLElement | null => {
   if (pulls.find(tab.entry.url)?.merge !== "conflicts") return null;
-  const said = noteOutcome("failed", describeConflict(tab.shown.pr.base));
+  const said = noteOutcome("failed", describeConflict(baseOf(tab)));
   return el("div", "pr-conflict", said, ...drawConflictWay(tab, wrap));
 };
 
 // The merge button's place. The box of a merge being confirmed stays open as the place changes,
-// since it says the same; a menu or box of what is no longer offered goes.
+// since it says the same; a menu or box of what is no longer offered goes. Empty until GitHub answers,
+// since a merge is pinned to the head it gives.
 const drawMerge = (tab: Tab): void => {
   const wrap = tab.root.querySelector<HTMLElement>(".pr-merge");
-  if (wrap === null) return;
+  if (wrap === null || tab.shown === null) return;
   const shown = wrap.querySelector<HTMLElement>(":scope > :not(.pr-pop)");
-  const instead = mergeOutcome(tab) ?? drawConflict(tab, wrap);
+  const instead = mergeOutcome(tab, tab.shown.pr) ?? drawConflict(tab, wrap);
   if (instead === null && shown?.classList.contains("pr-split")) {
     tuneMerge(shown, tab.entry);
     return;
@@ -2387,19 +2391,15 @@ const newCodeView = (page: Mounted, repo: string, held: RepoChanges | null): Cod
   return view;
 };
 
-const drawPullRequest = (
-  page: Mounted,
-  entry: PullRequestEntry,
-  shown: PullRequestView,
-  queued: boolean,
-): Tab => {
+// Draws the code, with the places of what GitHub says of it: joinView fills those.
+const drawPullRequest = (page: Mounted, entry: PullRequestEntry, queued: boolean): Tab => {
   const { root, detail } = page;
   cleanUp();
   const held = findCode(entry.repo);
   const view = newCodeView(page, entry.repo, held);
   const tab: Tab = Object.assign(view, {
     entry,
-    shown,
+    shown: null,
     queued,
     hadConflicts: pulls.find(entry.url)?.merge === "conflicts",
     askedFor: held?.pull?.pushed ?? null,
@@ -2409,14 +2409,15 @@ const drawPullRequest = (
   current = tab;
   code = tab;
   const diffs = el("div", "pr-diffs");
-  const description = el("div", "pr-desc-pane", ...drawBody(shown), commentButton(tab));
+  const description = el("div", "pr-desc-pane");
   const commits = el("section", "pr-commits");
   const layout = drawLayout(
     tab.panel.host,
     el("div", "pr-body", description, diffs, el("div", "pr-file"), commits),
   );
-  const checks = shown.pr.state === "open" ? [el("section", "pr-checks")] : [];
-  detail.replaceChildren(el("p", "push-line"), ...drawBar(tab), ...checks, layout);
+  const checks = el("section", "pr-checks");
+  detail.replaceChildren(el("p", "push-line"), ...drawBar(tab), checks, layout);
+  drawDescription(tab);
   drawPicked(tab);
   drawTools(tab, layout);
   showTab(root, savedTab());
@@ -2430,16 +2431,27 @@ const drawPullRequest = (
   }
   followScroll(tab, diffs);
   fillCode(tab, held, entry);
+  drawThreads();
   return tab;
+};
+
+const drawDescription = (tab: Tab): void => {
+  const { url, number } = tab.entry;
+  const { view } = readFacts(url);
+  const reading = view === null ? [el("p", "hint", `Reading pull request #${number}…`)] : [];
+  const shown = readShown(url);
+  tab.root
+    .querySelector(".pr-desc-pane")
+    ?.replaceChildren(...(shown === null ? reading : drawBody(shown)), commentButton(tab));
 };
 
 // The parts of the picked pull request that wait on its checks and on where it stands.
 const drawPicked = (tab: Tab): void => {
   const { root, entry } = tab;
-  const checks = root.querySelector<HTMLElement>(".pr-checks");
-  if (checks !== null) {
-    replaceIfChanged(checks, drawChecks(entry.number, readFacts(entry.url).checks));
-  }
+  const { view, checks } = readFacts(entry.url);
+  const hasChecks = view === null || readShown(entry.url)?.pr.state === "open";
+  const box = root.querySelector<HTMLElement>(".pr-checks");
+  if (box !== null) replaceIfChanged(box, hasChecks ? drawChecks(entry.number, checks) : []);
   drawMerge(tab);
 };
 
@@ -2472,60 +2484,96 @@ const readView = async (
   return res.ok ? ((await res.json()) as PullRequestView) : { error: await res.text() };
 };
 
+// Shows the code as last read, and what GitHub says of it once it answers, which takes seconds.
 const showPullRequest = async (
   page: Mounted,
   entry: PullRequestEntry,
   queued: boolean,
 ): Promise<void> => {
-  const load = ++loads;
+  loads += 1;
   noteFacts(entry.url, { checks: null });
-  showNote(page, `Reading pull request #${entry.number}…`);
-  const view = await readView(page.runId, entry.repo);
-  await refreshQuestions();
-  if (load !== loads) return;
-  noteFacts(entry.url, { view });
-  if ("error" in view) return showNote(page, view.error);
-  // reading the pull request fetched the commits that the code is compared with
-  await tryReadChanges(page.runId, true);
-  if (load !== loads) return;
-  showView(page, entry, view, queued);
-  if (code !== null) await reopenKept(code);
+  const place = findDrawn(entry.url) === null ? null : readCodeScroll();
+  const hasCode = findCode(entry.repo) !== null;
+  if (!hasCode) showNote(page, `Reading pull request #${entry.number}…`);
+  const tab = hasCode ? drawPullRequest(page, entry, queued) : null;
+  const joined = joinPullRequest(page, entry, queued);
+  threadsRead = joined.then((isRead) => (isRead ? loadThreads(page.runId, entry.repo) : undefined));
+  if (tab === null) {
+    await joined;
+    return;
+  }
+  await reopenKept(tab);
+  showPlaceAgain(place);
 };
 
-const showView = (
+// Answers whether GitHub could be read and nothing else shows by now.
+const joinPullRequest = async (
   page: Mounted,
   entry: PullRequestEntry,
-  view: PullRequestView,
   queued: boolean,
-): void => {
-  const tab = drawPullRequest(page, entry, view, queued);
-  // Checks load on their own, so a slow CI host never holds the tab or its merge button.
-  if (view.pr.state === "open") {
-    void readChecks(entry).then((checks) => {
-      noteFacts(entry.url, { checks });
-      if (current === tab) drawPicked(tab);
-    });
+): Promise<boolean> => {
+  const load = loads;
+  const view = await readView(page.runId, entry.repo);
+  await refreshQuestions();
+  if (load !== loads) return false;
+  noteFacts(entry.url, { view });
+  const drawn = findDrawn(entry.url);
+  if ("error" in view) {
+    if (drawn === null) showNote(page, view.error);
+    else showUnread(drawn, view.error);
+    return false;
   }
-  threadsRead = loadThreads(page.runId, entry.repo);
+  if (drawn !== null) joinView(drawn, view);
+  // reading the pull request fetched the commits that the code is compared with
+  await tryReadChanges(page.runId, true);
+  if (load !== loads) return false;
+  drawStrip();
+  if (drawn !== null && findCode(entry.repo) !== null) {
+    void followPullRequest(entry);
+    return true;
+  }
+  const tab = drawPullRequest(page, entry, queued);
+  joinView(tab, view);
+  await reopenKept(tab);
+  return true;
+};
+
+const showUnread = (tab: Tab, error: string): void => {
+  tell(tab, error);
+  drawDescription(tab);
+  drawPicked(tab);
+};
+
+// What GitHub says of the pull request on screen, around its code, which stays as it is.
+const joinView = (tab: Tab, view: PullRequestView): void => {
+  const { entry } = tab;
+  tab.shown = view;
+  tell(tab, "");
+  drawDescription(tab);
+  drawPicked(tab);
+  if (view.pr.state !== "open") return;
+  // Checks load on their own, so a slow CI host never holds the merge button.
+  void readChecks(entry).then((checks) => {
+    noteFacts(entry.url, { checks });
+    if (current === tab) drawPicked(tab);
+  });
 };
 
 // A push is what resolves most conflicts, and a merge goes out only at the head on screen: it would
 // be refused until the person pressed Refresh. Answers whether GitHub could be read.
 const followHead = async (tab: Tab): Promise<boolean> => {
-  const { entry, runId, root } = tab;
+  const { entry, runId } = tab;
   const load = loads;
   const view = await readView(runId, entry.repo);
   await refreshQuestions();
-  if (mounted === null || load !== loads || current !== tab || "error" in view) return false;
+  if (load !== loads || current !== tab || "error" in view) return false;
   tab.hadConflicts = false;
-  if (view.head === tab.shown.head) return true;
+  if (view.head === tab.shown?.head) return true;
   noteFacts(entry.url, { view });
-  const place = readCodeScroll();
-  save(SAVED.prTab, readTab(root));
-  showView(mounted, entry, view, tab.queued);
-  if (code !== null) await reopenKept(code);
-  // a file the reader asked for has a place of its own
-  if (place !== null && code?.panel.current === null) showCodeScroll(place);
+  // a box that asks about a merge asked it of the head before this one
+  closePops();
+  joinView(tab, view);
+  threadsRead = loadThreads(runId, entry.repo);
   return true;
 };
 
@@ -2705,12 +2753,12 @@ const drawChanges = (page: Mounted, shown: RepoChanges): void => {
 
 let loading: Promise<void> = Promise.resolve();
 
-// Resolves once nothing newer is being drawn: a load that a newer one overtook ends with the tab
-// still empty.
-const newestLoad = async (): Promise<void> => {
-  const last = loading;
+// Resolves once the newest load that READ names has ended: one that a newer one overtook ends with
+// nothing shown.
+const waitForNewest = async (read: () => Promise<void>): Promise<void> => {
+  const last = read();
   await last.catch(() => undefined);
-  if (last !== loading) await newestLoad();
+  if (last !== read()) await waitForNewest(read);
 };
 
 const showRepo = (repo: string, queued = false): Promise<void> => {
@@ -2937,6 +2985,8 @@ const followPullRequest = async ({ repo }: PullRequestEntry): Promise<void> => {
   if (tabs !== null) replaceIfChanged(tabs, [...drawPullTabs(tab).childNodes]);
   drawThreads();
   const pushed = next.pull?.pushed;
+  // GitHub's first answer is still on its way
+  if (tab.shown === null) return;
   if (pushed === undefined || pushed === tab.shown.head || pushed === tab.askedFor) return;
   await followPush(tab, pushed);
 };
@@ -2979,10 +3029,10 @@ export const readCodePlace = (): ReaderPlace | null => {
 // one would draw where nobody sees it.
 export const openRepo = async (repo: string, isCurrent: () => boolean): Promise<boolean> => {
   const isListed = mounted?.detail.isConnected && cards.some((card) => card.repo === repo);
-  if (!isListed) await newestLoad();
+  if (!isListed) await waitForNewest(() => loading);
   if (!isCurrent()) return false;
   if (picked !== repo) await showRepo(repo);
-  if (code === null) await newestLoad();
+  if (code === null) await waitForNewest(() => loading);
   return isCurrent() && picked === repo;
 };
 
@@ -3019,6 +3069,11 @@ export const readCodeScroll = (): CodeScroll | null => {
   return { path, past: top - box.getBoundingClientRect().top };
 };
 
+// A file the reader asked for has a place of its own.
+const showPlaceAgain = (place: CodeScroll | null): void => {
+  if (place !== null && code?.panel.current === null) showCodeScroll(place);
+};
+
 export const showCodeScroll = ({ path, past }: CodeScroll): void => {
   const box = code?.files.get(path)?.box;
   // a whole file has to be read before it is as tall as it was
@@ -3049,6 +3104,6 @@ export const showThread = async (
   isCurrent: () => boolean,
 ): Promise<void> => {
   if (!(await openRepo(repo, isCurrent))) return;
-  await threadsRead;
+  await waitForNewest(() => threadsRead);
   if (isCurrent() && code !== null) await goToMark(code.threads, id);
 };

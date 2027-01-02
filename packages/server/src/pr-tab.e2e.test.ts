@@ -2778,9 +2778,7 @@ describe("posting on the PR tab in a browser", () => {
 
   test("CI checks that cannot be fetched say so instead of reading for good", async () => {
     seedGitHub();
-    for (const read of ["status", "checks"]) {
-      await page.route(`**/pull-requests/alpha/${read}`, (route) => route.abort());
-    }
+    await page.route("**/pull-requests/alpha/status", (route) => route.abort());
     try {
       await openTab();
       const sum = page.locator(".pr-checks-sum");

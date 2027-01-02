@@ -3394,7 +3394,7 @@ describe("a run's page", () => {
       github.heads.set(url, git(path, "rev-parse", "HEAD"));
       await openPullRequest(app, run, [repo, url]);
     }
-    return { app, run, github };
+    return { app, run, api, github };
   };
   const slowly = (ms: number) => async (route: Route) => {
     await Bun.sleep(ms);
@@ -3445,6 +3445,50 @@ describe("a run's page", () => {
       await runPage.openTab("Overview");
       await runPage.openRepo("checkout-web");
       await standsAt("Code checkout-web code");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a pull request's code shows before GitHub answers, what GitHub says joins it without drawing the code anew, and an error from GitHub stands over the code",
+    async () => {
+      const { app, run, api } = await openTwoPullRequests();
+      writeTree(api.path, { "src/a.ts": `${LONG.join("\n")}\n` });
+      const pull = /\/pull-requests\/checkout-api$/;
+      const answered = Promise.withResolvers<void>();
+      await page.route(pull, async (route) => {
+        await answered.promise;
+        await route.continue();
+      });
+      await runPage.open(app.origin, run.id, "#code/checkout-api/files/src/a.ts");
+      await codeTab.line("src/a.ts", "line1 = 1").waitFor();
+      await expectPage(codeTab.card("checkout-api")).toContainText("Reading the pull request…");
+      await expectPage(codeTab.mergePlace()).toHaveCount(0);
+      await codeTab.rests();
+      await codeTab.scrollTo(400);
+      await codeTab.rests();
+      expect(await codeTab.scrollTop()).toBeGreaterThan(0);
+      const place = await codeTab.rowBelowTop(codeTab.code("src/a.ts"), 30);
+      const drawn = await codeTab.code("src/a.ts").elementHandle();
+
+      answered.resolve();
+      await codeTab.mergeButton().waitFor();
+      await expectPage(codeTab.card("checkout-api")).toContainText("Not merged");
+      await codeTab.rests();
+      expect(await codeTab.rowBelowTop(codeTab.code("src/a.ts"), 30)).toBe(place);
+      expect(await drawn?.evaluate((box) => box.isConnected)).toBe(true);
+
+      const why = "gh: not logged in";
+      await page.route(pull, (route) => route.fulfill({ status: 502, body: why }));
+      await codeTab.refresh();
+      await expectPage(codeTab.refusal()).toHaveText(why);
+      await expectPage(codeTab.mergePlace()).toHaveCount(0);
+      await comesTo(() => codeTab.rowBelowTop(codeTab.code("src/a.ts"), 30), place);
+
+      await page.unroute(pull);
+      await codeTab.refresh();
+      await codeTab.mergeButton().waitFor();
+      await expectPage(codeTab.refusal()).toHaveText("");
     },
     JOURNEY_MS,
   );
@@ -4339,11 +4383,13 @@ describe("a run's page", () => {
       await codeTab.view("last.md", "Preview").click();
       await expectPage(last).toContainText("press Refresh");
 
-      // the page draws the code anew for the agent's push, and each file shows as the person left it
+      // Refresh draws the code anew, and each file shows as the person left it
       const drawn = await codeTab.code("logo.svg").elementHandle();
       writeTree(api.path, { "last.md": "# Newest\n" });
       commit("cards");
       github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      await last.getByRole("heading", { name: "Newest" }).waitFor();
+      await codeTab.refresh();
       await becomes(async () => drawn?.evaluate((box) => box.isConnected), false);
       await last.getByRole("heading", { name: "Newest" }).waitFor();
       await codeTab.openFile("logo.svg");
@@ -4941,7 +4987,7 @@ describe("a run's page", () => {
         await expectPage(codeTab.opened()).toHaveCount(0);
       }
 
-      // a push draws the code anew while the file is still read, and the reader had scrolled the changes
+      // Refresh draws the code anew while the file is still read, and the reader had scrolled the changes
       await codeTab.scrollTo(200);
       await codeTab.searchBox().fill("rate250 =");
       await codeTab.foundLine("src/rates.ts:250").waitFor();
@@ -4952,6 +4998,7 @@ describe("a run's page", () => {
       const askedAgain = page.waitForRequest(FILE_READ);
       writeTree(api.path, { "src/new.ts": asText(fresh.with(0, "export const fresh1 = 0;")) });
       pushAll(github, api, API_URL);
+      await codeTab.refresh();
       await askedAgain;
       release();
       await expectPage(found).toBeInViewport();
@@ -4975,12 +5022,14 @@ describe("a run's page", () => {
         "true",
       );
 
-      // a push draws the code anew, and the file still shows every line
+      // after a push, and once Refresh drew the code anew, the file still shows every line
       await codeTab.fileTab("src/big.ts", "Whole file").click();
       const pullRead = page.waitForResponse(/\/pull-requests\/checkout-api$/);
       writeTree(api.path, { "src/new.ts": asText(fresh.with(0, "export const fresh1 = 2;")) });
       pushAll(github, api, API_URL);
       await (await pullRead).finished();
+      await codeTab.rests();
+      await codeTab.refresh();
       await codeTab.rests();
       await expectPage(codeTab.fileTab("src/big.ts", "Whole file")).toHaveAttribute(
         "aria-selected",
