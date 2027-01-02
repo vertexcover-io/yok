@@ -9,7 +9,6 @@ import { type ISessionStore, memorySessionStore, memoryStorage } from "@yok/sdk/
 import { fakeHost, seedRun, seedState } from "./fake-host.ts";
 import {
   type SessionSyncDeps,
-  SYNC_MS,
   startSessionSync,
   stopSessionSync,
   syncTick,
@@ -412,7 +411,7 @@ describe("a failing log", () => {
     expect(afterSecond.find((log) => log.id === "second")?.cursor).not.toBeNull();
   });
 
-  test("SC14: when listing the live logs throws once, the next tick runs 3 s later and saves the log", async () => {
+  test("SC14: when listing the live logs throws once, the next tick still runs and saves the log", async () => {
     const env = await setup();
     await liveRun(env.storage);
     let throwOnce = true;
@@ -427,10 +426,12 @@ describe("a failing log", () => {
       },
     };
 
-    startSessionSync({ ...env.deps, sessions });
-    await Bun.sleep(SYNC_MS + 1_500);
+    const countSaved = async () =>
+      (await env.sessions.readLog("r-live", SESSION))?.entries.length ?? 0;
+    startSessionSync({ ...env.deps, sessions, syncMs: 50 });
+    for (let i = 0; i < 100 && (await countSaved()) === 0; i++) await Bun.sleep(20);
     await stopSessionSync();
 
-    expect((await env.sessions.readLog("r-live", SESSION))?.entries.length).toBeGreaterThan(0);
-  }, 10_000);
+    expect(await countSaved()).toBeGreaterThan(0);
+  });
 });

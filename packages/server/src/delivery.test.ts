@@ -337,6 +337,9 @@ const waitFor = async (isTrue: () => boolean | Promise<boolean>): Promise<void> 
   for (let i = 0; i < 120 && !(await isTrue()); i++) await Bun.sleep(50);
 };
 
+// No test waits out the seconds between a server's looks at a menu and its tries to deliver.
+const QUICK = { retryMs: 50, watchMs: 50, closeLookMs: 5 };
+
 describe("a menu open over the agent", () => {
   const ONE: readonly SeedComment[] = [{ kind: "global", text: "Stop, use green" }];
   const MOVED = MENU.replace("❯ 1. Red\n   2. Blue", "  1. Red\n ❯ 2. Blue");
@@ -386,6 +389,7 @@ describe("a menu open over the agent", () => {
       host,
       home: HOME,
       log: noopLogger,
+      ...QUICK,
     };
     const readCancelled = async () =>
       (await made.storage.runs.readEvents(made.run.id))
@@ -395,6 +399,13 @@ describe("a menu open over the agent", () => {
   };
 
   type Opened = Awaited<ReturnType<typeof openMenu>>;
+
+  // By then yok has tried to deliver again more than once, each time with a look or two.
+  const untilTriedAgain = async ({ pane }: Opened): Promise<void> => {
+    const before = pane.looks;
+    await waitFor(() => pane.looks >= before + 12);
+    expect(pane.looks).toBeGreaterThanOrEqual(before + 12);
+  };
 
   // The model's decision is acted on after the delivery: by then its reason shows, or none will.
   const untilDecided = async (made: Opened, showsReason: boolean): Promise<void> => {
@@ -517,7 +528,7 @@ describe("a menu open over the agent", () => {
     await askColour(made);
 
     await scheduleDelivery(made.run.id, made.deps);
-    await Bun.sleep(4500);
+    await untilTriedAgain(made);
 
     expect(made.calls).toEqual(["keys:Escape"]);
     expect(made.asked).toHaveLength(1);
@@ -671,19 +682,19 @@ describe("a menu open over the agent", () => {
     expect(menuReasons(made.run.id)).toEqual({});
   });
 
-  test("a menu that takes a second and a half to close is recorded, once it is gone", async () => {
+  test("a menu that is still open at the first 19 looks after Escape is recorded, once it is gone", async () => {
     using inbox = await openInbox();
-    let closesAt: number | undefined;
+    let looks = 0;
     const made = await openMenu({
       inbox: inbox.path,
       afterEscape: () => {
-        closesAt ??= Date.now() + 1500;
-        return Date.now() < closesAt ? MENU : EMPTY_BOX;
+        looks += 1;
+        return looks < 20 ? MENU : EMPTY_BOX;
       },
       answer: () => CANCEL,
     });
     await deliverComments(made.run, made.deps);
-    await Bun.sleep(1000);
+    await waitFor(() => looks >= 3);
     expect(await made.readCancelled()).toEqual([]);
     await waitFor(async () => (await made.readCancelled()).length > 0);
     expect(await made.readCancelled()).toHaveLength(1);
@@ -701,7 +712,7 @@ describe("a menu open over the agent", () => {
     const made = await openMenu({ afterEscape: ticking(stays), answer: () => CANCEL });
 
     await scheduleDelivery(made.run.id, made.deps);
-    await Bun.sleep(4500);
+    await untilTriedAgain(made);
 
     expect(made.calls).toEqual(["keys:Escape"]);
     expect(made.asked).toHaveLength(1);
@@ -712,7 +723,7 @@ describe("a menu open over the agent", () => {
     { name: "says no menu is open", answer: () => ({ ...WAIT, menuOpen: false }) },
     { name: "fails", answer: () => new Error("exit code 1") },
   ])(
-    "when the model $name on a screen that counts seconds, it is asked once, not every 2 seconds",
+    "when the model $name on a screen that counts seconds, it is asked once, not on every try",
     async ({ answer }) => {
       const made = await openMenu({ answer });
       const show = ticking(MENU);
@@ -728,7 +739,7 @@ describe("a menu open over the agent", () => {
       );
 
       await scheduleDelivery(made.run.id, made.deps);
-      await Bun.sleep(4500);
+      await untilTriedAgain(made);
 
       expect(made.asked).toHaveLength(1);
       expect(made.calls).toEqual([]);
@@ -860,11 +871,11 @@ describe("a menu open over the agent", () => {
     ]);
   });
 
-  test("SC9749: while the menu stays for 5 seconds, a comment that could not be typed keeps the model's reason from one request", async () => {
+  test("SC9749: while the menu stays open, a comment that could not be typed keeps the model's reason from one request", async () => {
     const made = await openMenu({ answer: () => WAIT });
 
     await scheduleDelivery(made.run.id, made.deps);
-    await Bun.sleep(5000);
+    await untilTriedAgain(made);
 
     expect(await statuses(made.storage, made.run.id)).toEqual(["sent"]);
     expect(menuReasons(made.run.id)).toEqual({ c1: WAIT.reason });
@@ -901,7 +912,7 @@ describe("a menu open over the agent", () => {
     await scheduleDelivery(made.run.id, made.deps);
     if (later !== undefined) {
       made.pane.screen = later;
-      await Bun.sleep(2500);
+      await Bun.sleep(5 * QUICK.watchMs);
     }
 
     expect(await statuses(made.storage, made.run.id)).toEqual(["delivered"]);
@@ -944,8 +955,9 @@ describe("whole screens of the three agents", () => {
   ) => {
     const session = { agent, sessionId: "s1", ...(inbox === undefined ? {} : { inbox }) };
     const made = await setup({ sessions: [session] }, {}, [{ kind: "global", text: "Stop" }]);
-    let asked = 0;
+    let [asked, looks] = [0, 0];
     const fake = fakeHost(() => {
+      looks += 1;
       const isClear = fake.calls.some((call) => call === PRESSED || call.includes("C-u"));
       return isClear ? EMPTY[agent] : screen;
     });
@@ -962,13 +974,14 @@ describe("whole screens of the three agents", () => {
       host: fake.host,
       home: HOME,
       log: noopLogger,
+      ...QUICK,
     };
     await scheduleDelivery(made.run.id, deps);
     const readCancelled = async () =>
       (await made.storage.runs.readEvents(made.run.id)).flatMap((e) =>
         e.type === "agent.menu.cancelled" ? [e.payload] : [],
       );
-    return { ...made, calls: fake.calls, asked: () => asked, readCancelled };
+    return { ...made, calls: fake.calls, asked: () => asked, looks: () => looks, readCancelled };
   };
 
   const inboxOf = async (agent: WorkflowAgent) => {
@@ -1086,7 +1099,8 @@ describe("whole screens of the three agents", () => {
         menuLines: [],
         decision: "cancel",
       });
-      if (shown.agent === "codex") await Bun.sleep(2500);
+      const before = made.looks();
+      await waitFor(() => made.looks() >= before + 12);
 
       expect(made.calls).toEqual([]);
       expect(await statuses(made.storage, made.run.id)).toEqual(["sent"]);
@@ -1109,6 +1123,7 @@ describe("scheduleDelivery", () => {
       host,
       home: HOME,
       log: noopLogger,
+      ...QUICK,
     };
     return { ...made, deps, calls };
   };

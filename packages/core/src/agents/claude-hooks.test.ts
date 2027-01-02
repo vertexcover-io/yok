@@ -637,7 +637,7 @@ const linkedRun = async (stateIn?: (runDir: string) => State) => {
     const named = await storage.runs.initRun("r-1", "feat-x", stateIn(runDir));
     if (!named.ok) throw new Error(named.error);
   }
-  const deps = { storage, log: noopLogger };
+  const deps = { storage, log: noopLogger, pollMs: 20 };
   return { cwd, deps, events: () => storage.runs.readEvents("r-1") };
 };
 
@@ -915,7 +915,7 @@ describe("answering a question on Overview: the waiting hook", () => {
     ["is answered in Claude's menu", (run) => run.answerInClaude("SQLite")],
     ["is left behind by the main agent's Bash call", (run) => run.runBash()],
   ])(
-    "SC10: the hook ends with no output within 2 seconds, and records nothing delivered, once its question %s",
+    "SC10: the hook ends with no output at its next look, and records nothing delivered, once its question %s",
     async (_label, close) => {
       const run = await askedRun();
       const reply = run.wait();
@@ -927,7 +927,7 @@ describe("answering a question on Overview: the waiting hook", () => {
     },
   );
 
-  test("SC11: a hook whose Claude is killed while it records its wait ends within 2 seconds, with nothing delivered", async () => {
+  test("SC11: a hook whose Claude is killed while it records its wait ends at its next look, with nothing delivered", async () => {
     const run = await askedRun();
     const parent = Object.getOwnPropertyDescriptor(process, "ppid");
     if (parent === undefined) throw new Error("process has no ppid");
@@ -998,12 +998,18 @@ describe("answering a question on Overview: the waiting hook", () => {
       JSON.parse(reply ?? "").hookSpecificOutput.decision.updatedInput.answers;
     const within = (reply: Promise<string> | undefined, ms: number) =>
       Promise.race([reply, Bun.sleep(ms).then(() => "still waiting")]);
+    // The clock of a question asked 29 minutes ago goes past its 30 minutes.
+    const passMinute = () => setSystemTime(new Date(Date.now() + MINUTE));
+    afterEach(() => {
+      setSystemTime();
+    });
 
     test("a question asked 30 minutes ago gets the reply once its 30 minutes are over, not before, as delivered, and both records say it was automatic", async () => {
-      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 30 * MINUTE - 1500 });
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 29 * MINUTE });
       const reply = run.wait();
       await untilWaiting(run);
-      expect(await within(reply, 500)).toBe("still waiting");
+      expect(await within(reply, 200)).toBe("still waiting");
+      passMinute();
 
       expect(answersIn(await within(reply, 4000))).toEqual({ "Which databases?": REPLY });
       expect(await run.submitted()).toEqual([
@@ -1047,11 +1053,12 @@ describe("answering a question on Overview: the waiting hook", () => {
     test("a question asked again after the person dismissed it waits its own 30 minutes, and the reply stays marked as automatic", async () => {
       const run = await askedRun({ policies: waitingUpTo(30), agoMs: 31 * MINUTE });
       await run.dismiss();
-      await run.askAlso("toolu_2", toolInput, 30 * MINUTE - 1500);
+      await run.askAlso("toolu_2", toolInput, 29 * MINUTE);
       const reply = run.wait();
       await waitFor(async () => (await run.waits()).length > 1);
       expect((await run.waits()).at(-1)).toMatchObject({ toolUseId: "toolu_2" });
-      expect(await within(reply, 500)).toBe("still waiting");
+      expect(await within(reply, 200)).toBe("still waiting");
+      passMinute();
       expect(answersIn(await within(reply, 4000))).toEqual({ "Which databases?": REPLY });
 
       await run.answerInClaude(REPLY, "toolu_2");
@@ -1105,45 +1112,44 @@ describe("answering a question on Overview: the waiting hook", () => {
       const run = await askedRun({ policies: waitingUpTo(0), agoMs: 2880 * MINUTE });
       const reply = run.wait();
       await untilWaiting(run);
-      expect(await within(reply, 1500)).toBe("still waiting");
+      expect(await within(reply, 200)).toBe("still waiting");
 
       await run.submit("SQLite");
       expect(answersIn(await reply)).toEqual({ "Which databases?": "SQLite" });
     });
 
     test("a person's answer from the page just before the deadline is the one Claude gets", async () => {
-      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 30 * MINUTE - 800 });
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 29 * MINUTE });
       const reply = run.wait();
       await untilWaiting(run);
       await run.submit("Postgres");
-      await Bun.sleep(1000);
+      passMinute();
 
       expect(answersIn(await reply)).toEqual({ "Which databases?": "Postgres" });
       expect(await run.submitted()).toHaveLength(1);
     });
 
     test("a person's answer in the terminal just before the deadline leaves nothing to reply to", async () => {
-      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 30 * MINUTE - 800 });
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 29 * MINUTE });
       const reply = run.wait();
       await untilWaiting(run);
       await run.answerInClaude("Postgres");
-      await Bun.sleep(1000);
+      passMinute();
 
       expect(await reply).toBe("");
       expect(await run.submitted()).toEqual([]);
     });
 
     test("an answer from the page that lands between the hook's last look and its reply stands", async () => {
-      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 30 * MINUTE - 800 });
-      const deadline = Date.now() + 800;
+      const run = await askedRun({ policies: waitingUpTo(30), agoMs: 29 * MINUTE });
       const reply = run.wait();
       await untilWaiting(run);
       const { runs } = run.storage;
       const readEvents = runs.readEvents.bind(runs);
       const looks = spyOn(runs, "readEvents").mockImplementation(async (...args) => {
         const seen = await readEvents(...args);
-        if (Date.now() < deadline) return seen;
         looks.mockRestore();
+        passMinute();
         await run.submit("Postgres");
         return seen;
       });
