@@ -35,10 +35,10 @@ describe("renderDoctorReport", () => {
     const text = renderDoctorReport(
       report([
         row({ name: "gh", status: "warn", optional: true, detail: "not authenticated" }),
-        row({ name: "samskara", status: "warn", optional: true, detail: "not paired" }),
+        row({ name: "agent-device", status: "warn", optional: true, detail: "not on PATH" }),
       ]),
     );
-    expect(text).toContain("VERDICT\nDEGRADED gh samskara");
+    expect(text).toContain("VERDICT\nDEGRADED gh agent-device");
     expect(text.endsWith("Each WARN costs the one stage it unblocks.")).toBe(true);
   });
 });

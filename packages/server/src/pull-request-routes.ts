@@ -14,17 +14,12 @@ import { appendRunEvent, type PullRequestCommits, personEnv } from "@yok/sdk/int
 import { type Context, Hono } from "hono";
 import * as z from "zod";
 import type { Vars } from "./api.ts";
-import { findCommittedFile, isPicture, replyWithFile } from "./file-reply.ts";
 import { GITHUB_ONLY } from "./github-only.ts";
 import { type ReadyRun, requireReadyRun } from "./overview.ts";
 import {
-  type Commit,
   isFolder,
   listStoredPullRequests,
   type PullRequestEntry,
-  type PullRequestFile,
-  parseNumstat,
-  readCommits,
   runGit,
   type StoredPullRequest,
 } from "./pull-request-rows.ts";
@@ -38,19 +33,8 @@ export type PullRequestDeps = ViewerDeps &
     gated: boolean;
   }>;
 
-// GET /runs/:id/pull-requests/:repo. With no checkout there is no diff, and mergeBase is null
-// when the pull request's row holds no commits yet.
-export type PullRequestView = Readonly<{
-  pr: PullRequest;
-  descriptionHtml: string;
-  mergeBase: string | null;
-  head: string;
-  patch: string;
-  files: readonly PullRequestFile[];
-  // the newest first
-  commits: readonly Commit[];
-  checkout: boolean;
-}>;
+// GET /runs/:id/pull-requests/:repo: what GitHub knows. GET /runs/:id/changes reads the code.
+export type PullRequestView = Readonly<{ pr: PullRequest; descriptionHtml: string; head: string }>;
 
 export const listPullRequests = async (
   deps: PullRequestDeps,
@@ -407,69 +391,10 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const found = await findPullRequest(c, deps);
       if (found instanceof Response) return found;
       const pr = unwrap(await found.host.view(found.entry.url));
-      const descriptionHtml = renderHostMarkdown(pr.body);
-      if (!(await isFolder(found.entry.folder))) {
-        const shown: PullRequestView = {
-          pr,
-          descriptionHtml,
-          mergeBase: found.commits?.mergeBase ?? null,
-          head: pr.head,
-          patch: "",
-          files: [],
-          commits: [],
-          checkout: false,
-        };
-        return c.json(shown);
-      }
-      const pin = await pinPullRequest(deps, found, pr);
-      const range = [pin.mergeBase, pin.head];
-      const [patch, numstat, commits] = await Promise.all([
-        runGit(deps.gitExec, found.entry.folder, [
-          "diff",
-          "--no-color",
-          "--no-ext-diff",
-          "--no-textconv",
-          "-M",
-          ...range,
-        ]),
-        runGit(deps.gitExec, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
-        readCommits(found.entry.folder, { base: pin.mergeBase, head: pin.head }),
-      ]);
-      const files = parseNumstat(numstat);
-      const shown: PullRequestView = {
-        pr,
-        descriptionHtml,
-        mergeBase: pin.mergeBase,
-        head: pin.head,
-        patch,
-        files,
-        commits,
-        checkout: true,
-      };
-      return c.json(shown);
-    })
-    .get("/runs/:id/pull-requests/:repo/file", async (c) => {
-      const found = await findPullRequest(c, deps);
-      if (found instanceof Response) return found;
-      const pin = found.commits;
-      const commit = c.req.query("commit") ?? "";
-      const path = c.req.query("path") ?? "";
-      // only the two commits the tab diffs are readable here
-      if (pin === null || ![pin.mergeBase, pin.head].includes(commit) || path === "") {
-        return c.text("not found", 404);
-      }
-      // and only the files the diff touches, the new path at the head and the old one at the base,
-      // and the pictures beside them, which a document may show
-      const range = [pin.mergeBase, pin.head];
-      const files = parseNumstat(
-        await runGit(deps.gitExec, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
-      );
-      const atCommit = (f: PullRequestFile) =>
-        commit === pin.head ? f.path : (f.oldPath ?? f.path);
-      const isReadable = isPicture(path) || files.some((f) => atCommit(f) === path);
-      if (!isReadable) return c.text("not found", 404);
-      const file = await findCommittedFile(found.entry.folder, commit, path);
-      return file === null ? c.text("not found", 404) : replyWithFile(c, path, file);
+      const view = { pr, descriptionHtml: renderHostMarkdown(pr.body) };
+      if (!(await isFolder(found.entry.folder))) return c.json({ ...view, head: pr.head });
+      const { head } = await pinPullRequest(deps, found, pr);
+      return c.json({ ...view, head } satisfies PullRequestView);
     })
     .get("/runs/:id/pull-requests/:repo/checks", async (c) => {
       const found = await findPullRequest(c, deps);

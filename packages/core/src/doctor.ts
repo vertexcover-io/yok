@@ -28,14 +28,12 @@ import {
   ok,
   type Result,
   resolveAgentSettings,
-  type Samskara,
   warn,
 } from "@yok/sdk";
 import { checkSqliteVersion, processEnv, sqliteVersion } from "@yok/sdk/internal";
 import * as z from "zod";
 import { findMissingNotifierKeys } from "./notifier.ts";
 import { pickNotifier } from "./notifier-subscriber.ts";
-import { pickSamskara, UPLOAD_FLAG } from "./samskara.ts";
 import type { DoctorDeclaration, PlanNode, WorkflowPlan } from "./workflow/types.ts";
 
 export const DoctorRowSchema = z.object({
@@ -146,16 +144,6 @@ export const buildGitHostCheck = (hasPrStep?: boolean): Check => ({
   run: (context) => checkGitHost(context, hasPrStep),
 });
 
-const checkSamskara = async (context: CheckContext): Promise<Outcome> => {
-  const { root, exec } = context;
-  const installed = await checkBinary("samskara")(context);
-  if (installed.status !== "ok") return installed;
-  const status = await exec("samskara", ["status"], root);
-  return status.code === 0 && status.stdout.includes("paired as")
-    ? ok(`v${installed.detail} paired`)
-    : warn(`v${installed.detail} installed but not paired`);
-};
-
 // What the run's session will start with; the process environment fills the rest.
 type RunEnv = Result<Readonly<Record<string, string>>>;
 
@@ -234,35 +222,6 @@ export const buildNotifierCheck = (workflowNotifier: Notifier | undefined, env: 
   run: (context) => checkNotifier(context, workflowNotifier, env),
 });
 
-const checkSamskaraUpload = async (
-  context: CheckContext,
-  workflowSamskara: Samskara | undefined,
-): Promise<Outcome> => {
-  const config = await readConfig(context);
-  const configSamskara = config.ok ? config.value.config.samskara : undefined;
-  if (pickSamskara(workflowSamskara, configSamskara)?.enabled !== true) return ok("off");
-  const [ready, help] = await Promise.all([
-    checkSamskara(context),
-    context.exec("samskara", ["artifacts", "upload", "--help"], context.root),
-  ]);
-  if (ready.status !== "ok") return fail(`on, but ${ready.detail}`);
-  if (help.code !== 0) return fail(`on, but ${ready.detail} has no artifacts upload command`);
-  if (!help.stdout.includes(UPLOAD_FLAG))
-    return fail(`on, but ${ready.detail} upload has no ${UPLOAD_FLAG}`);
-  return ok(`on, ${ready.detail}`);
-};
-
-// The samskara upload a run would use: the workflow's block, else the config's.
-export const buildSamskaraCheck = (workflowSamskara: Samskara | undefined): Check => ({
-  name: "samskara-upload",
-  fix: [
-    "npm i -g samskara",
-    "samskara init (pairs the CLI, installs the hook, starts the watcher)",
-    "or turn it off in the workflow or the config: samskara: { enabled: false }",
-  ],
-  run: (context) => checkSamskaraUpload(context, workflowSamskara),
-});
-
 // yok.db needs SQLite 3.38; macOS ships it with the system, Linux with yok's own bun.
 export const checkSqlite = (found: string): Outcome => {
   const checked = checkSqliteVersion(found);
@@ -295,20 +254,17 @@ const hasPrStep = (nodes: readonly PlanNode[]): boolean =>
     }
   });
 
-// The rows for yok's built-in subscribers, from a workflow's blocks when there is one; yok run and
-// yok doctor both add them, so the two agree on what blocks a run. git-host checks the pull
+// The notifier, MCP server and git host rows, from a workflow's blocks when there is one; yok run
+// and yok doctor both add them, so the two agree on what blocks a run. git-host checks the pull
 // request host for a workflow that opens or reads a pull request.
 export const builtInChecks = (
-  plan:
-    | Pick<WorkflowPlan, "notifier" | "samskara" | "nodes" | "mcpServers" | "systemPrompt">
-    | undefined,
+  plan: Pick<WorkflowPlan, "notifier" | "nodes" | "mcpServers" | "systemPrompt"> | undefined,
   env: RunEnv,
   // a run being relaunched, whose saved settings are checked in place of the files'
   run?: Readonly<{ mcpServers?: McpServers }>,
 ): readonly Check[] => [
   buildNotifierCheck(plan?.notifier, env),
   buildMcpServersCheck({ workflow: plan?.mcpServers, systemPrompt: plan?.systemPrompt, run }, env),
-  buildSamskaraCheck(plan?.samskara),
   buildGitHostCheck(plan === undefined ? undefined : hasPrStep(plan.nodes)),
 ];
 
@@ -343,16 +299,6 @@ export const CHECKS: readonly Check[] = [
     optional: true,
     fix: ["npm i -g agent-device@latest", "agent-device doctor"],
     run: checkBinary("agent-device"),
-  },
-  {
-    name: "samskara",
-    optional: true,
-    fix: [
-      "npm i -g samskara",
-      "samskara init (pairs the CLI, installs the hook, starts the watcher)",
-      "samskara enable (turns on capture for this repo)",
-    ],
-    run: checkSamskara,
   },
 ];
 

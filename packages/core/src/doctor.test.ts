@@ -13,14 +13,12 @@ import {
   fail,
   type Notifier,
   type Result,
-  type Samskara,
 } from "@yok/sdk";
 import { checkSqliteVersion, sqliteVersion } from "@yok/sdk/internal";
 import {
   buildGitHostCheck,
   buildMcpServersCheck,
   buildNotifierCheck,
-  buildSamskaraCheck,
   builtInChecks,
   CHECKS,
   checkSqlite,
@@ -72,8 +70,6 @@ const allToolsOk = (root: string): Record<string, { code: number; stdout: string
   "agent-browser --version": { code: 0, stdout: "agent-browser 1.0.0" },
   "agent-device --version": { code: 0, stdout: "0.21.35" },
   "ffmpeg -version": { code: 0, stdout: "ffmpeg version 6.0" },
-  "samskara --version": { code: 0, stdout: "1.4.0" },
-  "samskara status": { code: 0, stdout: "paired as ritesh" },
 });
 
 const BUILT_IN_NAMES = [
@@ -85,7 +81,6 @@ const BUILT_IN_NAMES = [
   "yok-gitignored",
   "orchestrate-config",
   "agent-device",
-  "samskara",
 ];
 
 describe("runDoctor", () => {
@@ -201,25 +196,6 @@ describe("runDoctor", () => {
     expect(row).toMatchObject({ status: "warn", detail: "not on PATH" });
     expect(row?.fix).toEqual(["npm i -g agent-device@latest", "agent-device doctor"]);
     expect(verdict(report)).toBe("DEGRADED agent-device");
-  });
-
-  test("SC14: samskara is OK only when its status says it is paired", async () => {
-    const paired = await runDoctor({ cwd: cleanRoot, exec: fakeExec(allToolsOk(cleanRoot)) });
-    expect(paired.results.find((row) => row.name === "samskara")).toMatchObject({
-      status: "ok",
-      detail: "v1.4.0 paired",
-    });
-
-    const notPaired = await runDoctor({
-      cwd: cleanRoot,
-      exec: fakeExec({
-        ...allToolsOk(cleanRoot),
-        "samskara status": { code: 0, stdout: "not paired" },
-      }),
-    });
-    const row = notPaired.results.find((r) => r.name === "samskara");
-    expect(row).toMatchObject({ status: "warn", detail: "v1.4.0 installed but not paired" });
-    expect(row?.fix[0]).toBe("npm i -g samskara");
   });
 });
 
@@ -459,7 +435,6 @@ describe("runDoctor (integration)", () => {
       const checks = builtInChecks(
         {
           notifier: undefined,
-          samskara: undefined,
           nodes: [],
           mcpServers: CONFIG_SERVERS,
           systemPrompt: { mode: "append", file: "rules.md" },
@@ -743,81 +718,6 @@ describe("workflowChecks", () => {
   });
 });
 
-describe("the samskara-upload row", () => {
-  const UPLOAD_HELP = "Usage: samskara artifacts upload <session> <paths...> --base-dir <dir>";
-  const READY = {
-    "samskara --version": { code: 0, stdout: "0.5.0" },
-    "samskara status": { code: 0, stdout: "paired as ritesh" },
-    "samskara artifacts upload --help": { code: 0, stdout: UPLOAD_HELP },
-  };
-
-  const rowFor = async (
-    config: object,
-    workflowSamskara: Samskara | undefined,
-    entries: Parameters<typeof fakeExec>[0],
-  ) => {
-    const root = realpathSync(await mkdtemp(join(tmpdir(), "doctor-samskara-")));
-    const path = join(root, "orchestrate.config.json");
-    await writeFile(path, JSON.stringify({ version: 2, ...config }));
-    const check = buildSamskaraCheck(workflowSamskara);
-    return evaluate(check, { root, exec: fakeExec(entries), config: path });
-  };
-
-  test.each<[string, object, Samskara | undefined]>([
-    ["no block anywhere", {}, undefined],
-    ["a workflow's enabled: false alone", {}, { enabled: false }],
-    [
-      "a workflow's enabled: false over a config samskara: {}",
-      { samskara: {} },
-      { enabled: false },
-    ],
-  ])("SC413: %s is ok and off, without running samskara", async (_label, config, workflow) => {
-    const row = await rowFor(config, workflow, {});
-
-    expect(row).toMatchObject({ name: "samskara-upload", status: "ok", detail: "off" });
-  });
-
-  test.each<[string, Parameters<typeof fakeExec>[0], RegExp]>([
-    [
-      "samskara missing",
-      {
-        "samskara --version": { code: 127, stdout: "" },
-        "samskara artifacts upload --help": { code: 127, stdout: "" },
-      },
-      /not on PATH/,
-    ],
-    [
-      "samskara not paired",
-      { ...READY, "samskara status": { code: 0, stdout: "not paired" } },
-      /not paired/,
-    ],
-    [
-      "samskara without artifacts upload",
-      { ...READY, "samskara artifacts upload --help": { code: 1, stdout: "" } },
-      /no artifacts upload command/,
-    ],
-    [
-      "samskara whose upload has no --base-dir",
-      { ...READY, "samskara artifacts upload --help": { code: 0, stdout: "Usage: upload <p>" } },
-      /no --base-dir/,
-    ],
-  ])(
-    "SC414: with config samskara: {}, %s fails the row and blocks the run",
-    async (_label, entries, detail) => {
-      const row = await rowFor({ samskara: {} }, undefined, entries);
-
-      expect(row).toMatchObject({ status: "fail", detail: expect.stringMatching(detail) });
-      expect(verdict(summarize([row]))).toBe("BLOCKED samskara-upload");
-    },
-  );
-
-  test("SC415: a workflow's samskara: { enabled: true } with a paired 0.5.0 that has artifacts upload is ok", async () => {
-    const row = await rowFor({}, { enabled: true }, READY);
-
-    expect(row).toMatchObject({ status: "ok", detail: "on, v0.5.0 paired" });
-  });
-});
-
 // A real repo for the config and origin, with the given gitHost line.
 const hostRepo = (config: string, origin?: string): string => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "doctor-host-")));
@@ -872,7 +772,6 @@ describe("git-host row", () => {
   // A plan holding only the nodes the row looks at; a stage name is all a PR step needs.
   const planWith = (...stages: string[]): Parameters<typeof builtInChecks>[0] => ({
     notifier: undefined,
-    samskara: undefined,
     nodes: [
       {
         type: "loop",
@@ -903,7 +802,6 @@ describe("git-host row", () => {
     async (type) => {
       const plan = {
         notifier: undefined,
-        samskara: undefined,
         nodes: [{ type, nodes: [{ type: "agent", stage: { name: "visual-pr" } }] }] as never,
       };
       const row = await evaluate(hostRow(plan), { root: hostRepo(""), exec: noGh });

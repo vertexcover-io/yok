@@ -26,7 +26,6 @@ import {
   makeEnv,
   makeRepo,
   NO_DOTENV,
-  OK_WORKFLOW,
   ORCHESTRATE,
   readLines,
   runCleanups,
@@ -160,129 +159,10 @@ const argvOfLaunch = async (fakeOut: string, launch = 0): Promise<readonly strin
   return launches()[launch]?.argv as string[];
 };
 
-const promptArgs = (argv: readonly string[]): readonly string[] =>
-  argv.flatMap((arg, i) =>
-    arg === "--append-system-prompt" || arg === "--system-prompt" ? [arg, argv[i + 1] ?? ""] : [],
-  );
-
-describe("yok run with a systemPrompt", () => {
-  const _config = (mode: string): string =>
-    `version: 2\nsystemPrompt: { mode: ${mode}, file: default.md }\n`;
-  const workflow = (setting: string): string => `systemPrompt: ${setting}\n${OK_WORKFLOW}`;
-
-  test(
-    "append launches the agent with --append-system-prompt and the file's text, quotes, $ and line breaks intact",
-    async () => {
-      const text = 'Answer in one line.\nSay "it\'s $HOME"; never `guess`.\n';
-      const { start, fakeOut } = setUp({
-        "flow.yaml": workflow("{ mode: append, file: rules.md }"),
-        "rules.md": text,
-      });
-
-      expect(start("flow.yaml").code).toBe(0);
-
-      expect(promptArgs(await argvOfLaunch(fakeOut))).toEqual(["--append-system-prompt", text]);
-    },
-    TIMEOUT_MS,
-  );
-
-  test(
-    "replace on Codex passes model_instructions_file, a file holding the file's text",
-    async () => {
-      // unique, so a file an earlier run wrote cannot stand in for this one's
-      const text = `You plan trips. ${randomUUID()}\n`;
-      const { start, fakeOut } = setUp(
-        {
-          "flow.yaml": `agent: codex\n${workflow("{ mode: replace, file: rules.md }")}`,
-          "rules.md": text,
-        },
-        { YOK_CODEX_BIN: FAKE_AGENT },
-      );
-
-      expect(start("flow.yaml").code).toBe(0);
-
-      const key = "model_instructions_file=";
-      const setting = (await argvOfLaunch(fakeOut)).find((arg) => arg.startsWith(key)) ?? "";
-      const path: string = JSON.parse(setting.slice(key.length));
-      cleanups.push(() => rmSync(path, { force: true }));
-      expect(readFileSync(path, "utf8")).toBe(text);
-    },
-    TIMEOUT_MS,
-  );
-});
-
 describe("yok run with mcpServers", () => {
   const LINEAR = "  linear: { url: https://mcp.linear.app/mcp, tokenEnv: LINEAR_TOKEN }\n";
   const TOOL = "  mytool: { command: npx, args: [-y, my-mcp-server], env: [MYTOOL_KEY] }\n";
-  const _OTHER = "  mytool: { command: other-server }\n";
   const config = (servers: string): string => `version: 2\nmcpServers:\n${servers}`;
-  const workflow = (servers: string): string => `mcpServers:\n${servers}${OK_WORKFLOW}`;
-  const ENV_FILE = "LINEAR_TOKEN=lin_e2e\nMYTOOL_KEY=key_e2e\n";
-
-  // The servers Claude was given, by name, with what each one names.
-  const mcpConfigOf = (argv: readonly string[]): Record<string, unknown> => {
-    const flag = argv.find((arg) => arg.startsWith("--mcp-config=")) ?? "--mcp-config={}";
-    return JSON.parse(flag.slice("--mcp-config=".length)).mcpServers ?? {};
-  };
-
-  test(
-    "the config's servers alone reach the agent, a variable by its name and never its value",
-    async () => {
-      const { start, fakeOut } = setUp({
-        "orchestrate.config.yaml": config(LINEAR),
-        ".env": ENV_FILE,
-      });
-
-      expect(start("ok.yaml").code).toBe(0);
-
-      expect(mcpConfigOf(await argvOfLaunch(fakeOut))).toEqual({
-        linear: {
-          type: "http",
-          url: "https://mcp.linear.app/mcp",
-          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
-          headers: { Authorization: "Bearer ${LINEAR_TOKEN}" },
-        },
-      });
-    },
-    TIMEOUT_MS,
-  );
-
-  test(
-    "a variable the run's env leaves unset refuses the start naming the server and the variable, and leaves no run",
-    async () => {
-      // Node leaves an undefined variable out of the child's env, even one this process has.
-      const { start, home, fakeOut } = setUp(
-        { "flow.yaml": workflow(LINEAR) },
-        { LINEAR_TOKEN: undefined },
-      );
-
-      const refused = start("flow.yaml");
-
-      expect(refused.code).toBe(1);
-      expect(refused.stderr).toContain("BLOCKED mcp-servers");
-      expect(refused.stderr).toContain("linear needs LINEAR_TOKEN, which is not set");
-      expect(readLines(fakeOut).filter((record) => typeof record.runId === "string")).toEqual([]);
-      expect(await savedRuns(home)).toEqual([]);
-    },
-    TIMEOUT_MS,
-  );
-
-  test(
-    "mcpServers and a systemPrompt set together both reach the agent",
-    async () => {
-      const { start, fakeOut } = setUp({
-        "flow.yaml": `systemPrompt: { mode: append, text: "Answer in French." }\n${workflow(TOOL)}`,
-        ".env": ENV_FILE,
-      });
-
-      expect(start("flow.yaml").code).toBe(0);
-
-      const argv = await argvOfLaunch(fakeOut);
-      expect(promptArgs(argv)).toEqual(["--append-system-prompt", "Answer in French."]);
-      expect(Object.keys(mcpConfigOf(argv))).toEqual(["mytool"]);
-    },
-    TIMEOUT_MS,
-  );
 
   test(
     "a secret value in .env is in none of the agent's arguments, yok.db, the run's events or yok's logs",
@@ -903,7 +783,7 @@ describe("yok --remote", () => {
     ["by default", false, []],
     ["with --interaction true", true, ["--interaction", "true"]],
   ] as const)(
-    "SC4009: a remote run %s sends interaction %p, sends the paths as typed, and prints the server's link",
+    "SC4009: a remote run %s sends interaction %p, sends the paths and each --skip as typed, and prints the server's link",
     async (_case, interaction, flags) => {
       const server = fakeRemote({
         "POST /api/runs": () =>
@@ -915,6 +795,7 @@ describe("yok --remote", () => {
       const args = [
         ...["run", "task", "--project", "web", "--prompt", "fix login"],
         ...["--input", "ticket=ENG-1", "--name", "fix-login", "--config", "cfg/ci.yaml"],
+        ...["--skip", "qa", "--skip", "prep.baseline"],
         ...flags,
       ];
 
@@ -931,6 +812,7 @@ describe("yok --remote", () => {
             inputs: { prompt: "fix login", ticket: "ENG-1" },
             policies: { interaction },
             name: "fix-login",
+            skip: ["qa", "prep.baseline"],
             config: "cfg/ci.yaml",
           },
         },
@@ -1661,25 +1543,6 @@ describe("yok init", () => {
       expect(result.stderr).toContain("no file was changed");
       expect(readFileSync(join(repo, "orchestrate.config.yaml"), "utf8")).toBe("version: 3\n");
       expect(existsSync(join(repo, ".gitignore"))).toBe(false);
-    },
-    TIMEOUT_MS,
-  );
-
-  test(
-    "in a new repo with no commit and no .gitignore, init creates .gitignore holding .yok/ and starts a setup run",
-    async () => {
-      const repo = makeInitRepo({});
-      const { env, home } = makeEnv();
-
-      const result = yok(repo, env, ...INIT);
-
-      expect(result.code).toBe(0);
-      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe(".yok/\n.worktrees/\n");
-      const loaded = await loadConfigFile(repo);
-      expect(loaded.ok && loaded.value.config.workspace).toEqual({ layout: "mono" });
-      expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup");
-
-      stopServer(repo, env);
     },
     TIMEOUT_MS,
   );

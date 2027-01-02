@@ -400,7 +400,14 @@ export const resolveRepoPath = (cwd: string, relPath: string): string | null => 
 // uploaded to chat: its diff still renders, but it gets no "show more lines".
 const SECRET_FILE =
   /(^|\/)(\.env($|\.)|\.npmrc$|\.netrc$|id_(rsa|dsa|ecdsa|ed25519)$|credentials)|\.(pem|key|p12|pfx)$|(^|\/)\.(ssh|aws|gnupg)\//i;
-const isSecretFile = (path: string): boolean => SECRET_FILE.test(path);
+export const isSecretFile = (path: string): boolean => SECRET_FILE.test(path);
+
+// The same files as SECRET_FILE names, for a git command to leave out. Change the two together.
+export const WITHOUT_SECRET_FILES: readonly string[] = [
+  ...[".env", ".env.*", ".env.*/**", ".npmrc", ".netrc", "credentials*", "credentials*/**"],
+  ...["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "*.pem", "*.key", "*.p12", "*.pfx"],
+  ...[".ssh/**", ".aws/**", ".gnupg/**"],
+].map((name) => `:(exclude,glob,icase)**/${name}`);
 
 export const repoFiles = (cwd: string): RepoFiles => ({
   exists: (path) => {

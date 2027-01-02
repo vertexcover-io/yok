@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import type {
   Event,
   Exec,
@@ -13,18 +13,18 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { emitRunEvent, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
-import { appendRunEvent, memorySessionStore, memoryStorage } from "@yok/sdk/internal";
+import { memorySessionStore, memoryStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import * as z from "zod";
 import type { Vars } from "./api.ts";
 import {
-  ALPHA_A_TS,
   alphaOrigin,
   claudeOver,
   fakeHost,
   fakePullRequests,
   git,
-  gitOrigin,
+  pinCommits,
+  pullRequestRow,
   seedPullRequestRun,
   seedRun,
   writeTree,
@@ -32,10 +32,11 @@ import {
 import type { Caller } from "./identity.ts";
 import {
   type PullRequestDeps,
+  type PullRequestView,
   pullRequestRoutes,
   type ThreadsBody,
 } from "./pull-request-routes.ts";
-import { type Commit, parseCommits, parseNumstat } from "./pull-request-rows.ts";
+import { parseCommits, parseNumstat } from "./pull-request-rows.ts";
 
 const tempDir = (prefix: string): string =>
   realpathSync(mkdtempSync(join(tmpdir(), `yok-${prefix}-`)));
@@ -89,31 +90,6 @@ const buildApp = (
 
 const ALPHA_URL = "https://github.com/o/alpha/pull/3";
 
-const pullRequestRow = async (storage: IStorage, runId: string, repo: string) => {
-  const row = (await storage.artifacts.list(runId)).findLast(
-    (r) => r.type === "pull-request" && r.name === repo,
-  );
-  if (row === undefined) throw new Error(`no pull-request row for ${repo}`);
-  return row;
-};
-
-// Stores COMMITS on REPO's newest pull-request row, as the PR tab's first show does.
-const pinCommits = async (
-  storage: IStorage,
-  run: Readonly<{ id: string; cwd: string; name: string }>,
-  repo: string,
-  commits: Readonly<{ mergeBase: string; head: string }>,
-): Promise<void> => {
-  const { id } = await pullRequestRow(storage, run.id, repo);
-  const event = {
-    type: "artifact.updated",
-    source: "viewer",
-    payload: { artifactId: id, metadata: commits },
-  };
-  const pinned = await appendRunEvent(storage, run, event);
-  if (!pinned.ok) throw new Error(pinned.error);
-};
-
 const alphaPr = (head: string): PullRequest => ({
   repo: "o/alpha",
   number: 3,
@@ -129,17 +105,6 @@ const alphaPr = (head: string): PullRequest => ({
   author: "ann",
 });
 
-type Shown = Readonly<{
-  pr: PullRequest;
-  descriptionHtml: string;
-  mergeBase: string | null;
-  head: string;
-  patch: string;
-  files: readonly { path: string; oldPath: string | null; additions: number; deletions: number }[];
-  commits: readonly Commit[];
-  checkout: boolean;
-}>;
-
 // SC9107's setup: run r-1 over a clone of a local origin, with alpha's pull request at feat's head.
 const pinnedSetup = async () => {
   const origin = alphaOrigin();
@@ -149,10 +114,10 @@ const pinnedSetup = async () => {
   const app = buildApp(storage, () =>
     fakePullRequests(prs, "github", () => ({ threads: [], comments: [], reviews: [] })),
   );
-  const show = async (): Promise<Shown> => {
+  const show = async (): Promise<PullRequestView> => {
     const res = await app.request("/runs/r-1/pull-requests/alpha");
     if (res.status !== 200) throw new Error(`${res.status}: ${await res.text()}`);
-    return (await res.json()) as Shown;
+    return res.json();
   };
   const pins = async () =>
     (await storage.runs.readEvents("r-1")).filter((event) => event.type === "artifact.updated");
@@ -375,22 +340,12 @@ describe("which pull request belongs to which repository", () => {
 });
 
 describe("GET /runs/:id/pull-requests/:repo", () => {
-  test("SC9107: the first show stores merge base and head on the pull request's artifacts row with one artifact.updated event, the same head writes nothing, a new head replaces them, and a merge keeps the diff", async () => {
+  test("SC9107: the first show stores merge base and head on the pull request's artifacts row with one artifact.updated event, the same head writes nothing, a new head replaces them, and a merge keeps them; the reply holds only what GitHub knows", async () => {
     const { origin, show, pins, stored, setHead } = await pinnedSetup();
 
     const first = await show();
-    expect(first.checkout).toBe(true);
-    expect(first.commits).toMatchObject([
-      { sha: origin.featSha, author: "t", title: "feat", message: "" },
-    ]);
+    expect(Object.keys(first).toSorted()).toEqual(["descriptionHtml", "head", "pr"]);
     expect(first.head).toBe(origin.featSha);
-    expect(first.mergeBase).toBe(origin.mainSha);
-    expect(first.patch).toContain("+export const line20 = 2000;");
-    expect([...first.files].sort((a, b) => a.path.localeCompare(b.path))).toEqual([
-      { path: "docs/y.md", oldPath: "docs/x.md", additions: 0, deletions: 0 },
-      { path: "lib/tool.rb", oldPath: null, additions: 2, deletions: 0 },
-      { path: "src/a.ts", oldPath: null, additions: 2, deletions: 1 },
-    ]);
     expect(first.pr.author).toBe("ann");
     expect(first.descriptionHtml).toMatch(/<h1[^>]*>Plan<\/h1>/);
     expect(first.descriptionHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
@@ -419,18 +374,17 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(await pins()).toHaveLength(2);
     expect(await stored()).toEqual({ repo: "o/alpha", mergeBase: origin.mainSha, head: newHead });
     expect(moved.head).toBe(newHead);
-    expect(moved.patch).toContain("+export const b = 1;");
 
     git(origin.source, "checkout", "-q", "main");
     git(origin.source, "merge", "-q", "--no-ff", "-m", "merge", "feat");
     git(origin.source, "push", "-q", origin.bare, "main");
     git(origin.source, "push", "-q", origin.bare, "--delete", "feat");
-    const merged = await show();
-    expect(merged.patch).toBe(moved.patch);
-    expect(merged.files).toEqual(moved.files);
+    await show();
+    expect(await pins()).toHaveLength(2);
+    expect(await stored()).toEqual({ repo: "o/alpha", mergeBase: origin.mainSha, head: newHead });
   });
 
-  test("SC9107: a PR merged with a merge commit before its first show pins the merge base it branched from, so its diff is not empty", async () => {
+  test("SC9107: a PR merged with a merge commit before its first show pins the merge base it branched from, not the merge", async () => {
     const origin = alphaOrigin();
     git(origin.source, "checkout", "-q", "main");
     writeTree(origin.source, { "later.md": "on main after feat branched\n" });
@@ -444,20 +398,9 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     const merged: PullRequest = { ...alphaPr(origin.featSha), state: "merged" };
     const app = buildApp(storage, () => fakePullRequests([merged]));
 
-    const res = await app.request("/runs/r-1/pull-requests/alpha");
-    const shown = (await res.json()) as Shown;
-
-    expect(shown.mergeBase).toBe(origin.mainSha);
-    expect(shown.patch).toContain("+export const line20 = 2000;");
-    expect(shown.patch).not.toContain("later.md");
-  });
-
-  test("a text converter named in the checkout's git config does not change the code shown", async () => {
-    const { origin, show } = await pinnedSetup();
-    const { patch } = await show();
-    git(origin.clone, "config", "diff.words.textconv", "wc -l <");
-    writeFileSync(join(origin.clone, ".git", "info", "attributes"), "*.ts diff=words\n");
-    expect((await show()).patch).toBe(patch);
+    expect((await app.request("/runs/r-1/pull-requests/alpha")).status).toBe(200);
+    const { metadata } = await pullRequestRow(storage, "r-1", "alpha");
+    expect(metadata).toMatchObject({ mergeBase: origin.mainSha, head: origin.featSha });
   });
 
   test("reading the comments for the latest head stores a head pushed since, once, though the view asks at the same moment; a plain read stores none", async () => {
@@ -497,15 +440,14 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect([await readLatest(), (await pins()).length]).toEqual([200, 2]);
   });
 
-  test("SC9108: a new head that cannot be fetched logs no event and keeps the row's stored commits and the diff", async () => {
+  test("SC9108: a new head that cannot be fetched logs no event and keeps the row's stored commits", async () => {
     const { origin, show, pins, stored, setHead } = await pinnedSetup();
-    const first = await show();
+    await show();
 
     setHead("f".repeat(40));
     const again = await show();
 
     expect(again.head).toBe(origin.featSha);
-    expect(again.patch).toBe(first.patch);
     expect(await pins()).toHaveLength(1);
     expect(await stored()).toEqual({
       repo: "o/alpha",
@@ -514,38 +456,16 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     });
   });
 
-  test("SC9109: with the checkout gone, the reply has the description, the pinned merge base and no diff", async () => {
-    const { origin, show } = await pinnedSetup();
+  test("SC9109: with the checkout gone, the reply still has the description and the newest head", async () => {
+    const { origin, show, setHead } = await pinnedSetup();
     await show();
     rmSync(origin.clone, { recursive: true, force: true });
+    setHead("f".repeat(40));
 
     const gone = await show();
 
-    expect(gone.checkout).toBe(false);
-    expect(gone.patch).toBe("");
-    expect(gone.files).toEqual([]);
-    expect(gone.commits).toEqual([]);
     expect(gone.descriptionHtml).toMatch(/<h1[^>]*>Plan<\/h1>/);
-    expect(gone.mergeBase).toBe(origin.mainSha);
-  });
-
-  test("with the run's worktree gone, the diff is read from the project's own checkout at the repository's place in the workspace", async () => {
-    const origin = alphaOrigin();
-    const storage = memoryStorage();
-    const project = dirname(origin.clone);
-    const workspace = tempDir("workspace");
-    const removed = join(workspace, basename(origin.clone));
-    const run = runRecord("r-1", project, "r-1");
-    await seedPullRequestRun(storage, run, { alpha: removed }, [["alpha", ALPHA_URL]], {
-      workspacePath: workspace,
-    });
-    const app = buildApp(storage, () => fakePullRequests([alphaPr(origin.featSha)]));
-
-    const res = await app.request("/runs/r-1/pull-requests/alpha");
-
-    const shown = (await res.json()) as Shown;
-    expect(shown.checkout).toBe(true);
-    expect(shown.files.map((file) => file.path)).toContain("src/a.ts");
+    expect(gone.head).toBe("f".repeat(40));
   });
 
   test("SC9111: a failed gh view and an unreachable origin answer 502 with the command's error", async () => {
@@ -563,100 +483,6 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     const unreachable = await app.request("/runs/r-1/pull-requests/alpha");
     expect(unreachable.status).toBe(502);
     expect(await unreachable.text()).toStartWith("git fetch failed");
-  });
-});
-
-describe("GET /runs/:id/pull-requests/:repo/file", () => {
-  test("SC9110: reads a file at the pinned merge base or head only", async () => {
-    const { origin, app, show } = await pinnedSetup();
-    const read = (commit: string, path: string) =>
-      app.request(`/runs/r-1/pull-requests/alpha/file?${new URLSearchParams({ commit, path })}`);
-
-    expect((await read(origin.mainSha, "src/a.ts")).status).toBe(404);
-
-    await show();
-    expect(await (await read(origin.mainSha, "src/a.ts")).text()).toBe(
-      `${ALPHA_A_TS.join("\n")}\n`,
-    );
-    expect(await (await read(origin.featSha, "src/a.ts")).text()).toContain(
-      "export const added = 1;",
-    );
-    expect((await read(origin.featSha, "docs/x.md")).status).toBe(404);
-    const other = git(origin.clone, "rev-parse", "origin/main^{tree}");
-    expect((await read(other, "src/a.ts")).status).toBe(404);
-  });
-
-  test("SC5: reads only the files the diff touches: a renamed file's old path at the base, its new path at the head", async () => {
-    const { origin, app, show } = await pinnedSetup();
-    const status = async (commit: string, path: string) =>
-      (
-        await app.request(
-          `/runs/r-1/pull-requests/alpha/file?${new URLSearchParams({ commit, path })}`,
-        )
-      ).status;
-    await show();
-    const base = origin.mainSha;
-    const head = origin.featSha;
-
-    const cases = [
-      ["the changed file at the base", base, "src/a.ts", 200],
-      ["the changed file at the head", head, "src/a.ts", 200],
-      ["the renamed file's old path at the base", base, "docs/x.md", 200],
-      ["the renamed file's new path at the head", head, "docs/y.md", 200],
-      ["a tracked file outside the diff at the head", head, "README.md", 404],
-      ["a tracked file outside the diff at the base", base, "README.md", 404],
-      ["the renamed file's new path at the base", base, "docs/y.md", 404],
-      ["the renamed file's old path at the head", head, "docs/x.md", 404],
-    ] as const;
-    const answered = await Promise.all(
-      cases.map(async ([name, commit, path]) => [name, await status(commit, path)]),
-    );
-    expect(answered).toEqual(cases.map(([name, , , code]) => [name, code]));
-  });
-});
-
-describe("a picture in a pull request", () => {
-  const BEFORE = new Uint8Array([0x89, 0x50, 0xff, 0x00, 0x01]);
-  const AFTER = new Uint8Array([0x89, 0x50, 0xfe, 0x00, 0x02]);
-
-  const openPictures = async () => {
-    const origin = gitOrigin(
-      "alpha",
-      { "a.png": BEFORE, "same.png": BEFORE, "b.md": "b\n" },
-      { "a.png": AFTER },
-    );
-    const storage = memoryStorage();
-    await storeRun(storage, "r-1", { alpha: origin.clone }, [["alpha", ALPHA_URL]]);
-    const app = buildApp(storage, () => fakePullRequests([alphaPr(origin.featSha)]));
-    await app.request("/runs/r-1/pull-requests/alpha");
-    const read = (commit: string, path: string, headers: Record<string, string> = {}) => {
-      const query = new URLSearchParams({ commit, path });
-      return app.request(`/runs/r-1/pull-requests/alpha/file?${query}`, { headers });
-    };
-    return { origin, read };
-  };
-
-  test("its bytes are read unchanged at the base and at the head, and so are those of one the pull request left alone, which a document may show", async () => {
-    const { origin, read } = await openPictures();
-    const readBytes = async (commit: string, path: string) => {
-      const res = await read(commit, path);
-      return [res.headers.get("content-type"), new Uint8Array(await res.arrayBuffer())];
-    };
-    expect(await readBytes(origin.mainSha, "a.png")).toEqual(["image/png", BEFORE]);
-    expect(await readBytes(origin.featSha, "a.png")).toEqual(["image/png", AFTER]);
-    expect(await readBytes(origin.featSha, "same.png")).toEqual(["image/png", BEFORE]);
-    expect((await read(origin.featSha, "none.png")).status).toBe(404);
-    expect((await read(origin.featSha, "b.md")).status).toBe(404);
-  });
-
-  test("a part of it is sent alone, one past its end is refused, and one the browser holds is not sent again", async () => {
-    const { origin, read } = await openPictures();
-    const part = await read(origin.featSha, "a.png", { range: "bytes=1-2" });
-    expect([part.status, part.headers.get("content-range")]).toEqual([206, "bytes 1-2/5"]);
-    expect(new Uint8Array(await part.arrayBuffer())).toEqual(AFTER.slice(1, 3));
-    expect((await read(origin.featSha, "a.png", { range: "bytes=5-" })).status).toBe(416);
-    const etag = part.headers.get("etag") ?? "";
-    expect((await read(origin.featSha, "a.png", { "if-none-match": etag })).status).toBe(304);
   });
 });
 

@@ -15,7 +15,7 @@ Paths to stages, modules and included workflows start from the repository root. 
 | [`inputs`](#inputs) | what `yok run` must or may be given |
 | `doctor` | extra checks before a run starts |
 | `trigger` | a [schedule](./schedules.md) |
-| `tiers`, `policies`, `env`, `envFile`, `systemPrompt`, `mcpServers`, `subscribers`, `notifier`, `samskara` | as in the [config file](./config-file.md), for this workflow only |
+| `tiers`, `policies`, `env`, `envFile`, `systemPrompt`, `mcpServers`, `subscribers`, `notifier` | as in the [config file](./config-file.md), for this workflow only |
 
 A `doctor` check looks for a `binary`, `env`, `package` or `file`:
 

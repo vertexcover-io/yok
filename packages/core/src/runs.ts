@@ -73,7 +73,6 @@ import * as z from "zod";
 import { unwrap } from "./agents/common.ts";
 import { buildNotifierSubscribers, pickNotifier } from "./notifier-subscriber.ts";
 import { PLAN_PAGE_PATH, writePlanPage } from "./plan-page.ts";
-import { buildSamskaraSubscribers, pickSamskara } from "./samskara.ts";
 import { type AgentMode, extensionPath, own } from "./stage.ts";
 import {
   buildWaitingId,
@@ -246,8 +245,8 @@ const mergeSubscribers = (
   };
 };
 
-// The workflow's notifier and samskara blocks replace the config's whole. Relative paths resolve
-// against the file that declares them.
+// The workflow's notifier block replaces the config's whole. Relative paths resolve against the
+// file that declares them.
 export const freezeSubscribers = async (
   run: WorkflowRun,
   config: Config,
@@ -259,12 +258,9 @@ export const freezeSubscribers = async (
     resolveSubscribers(workflow.subscribers, dirname(run.workflowPath)),
   );
   if (!project.ok) return project;
-  // Built-in names are reserved from project subscribers, so these never clash.
-  const builtIns = concatSubscribers(
-    buildNotifierSubscribers(pickNotifier(workflow.notifier, config.notifier)),
-    buildSamskaraSubscribers(pickSamskara(workflow.samskara, config.samskara)),
-  );
-  return { ok: true, value: concatSubscribers(project.value, builtIns) };
+  // The notifier's name is reserved from project subscribers, so it never clashes.
+  const notifier = buildNotifierSubscribers(pickNotifier(workflow.notifier, config.notifier));
+  return { ok: true, value: concatSubscribers(project.value, notifier) };
 };
 
 const frozenHandlers = (config: Config, root: string): EventHandlerRefs =>

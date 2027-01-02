@@ -23,6 +23,7 @@ import {
 } from "./fake-host.ts";
 import type { Caller } from "./identity.ts";
 import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.ts";
+import { repoCodeRoutes } from "./repo-code.ts";
 import { openPullRequestHost } from "./server.ts";
 import {
   becomes,
@@ -110,7 +111,6 @@ describe("PR tab in a browser", () => {
   let origin = "";
   let goneClone = "";
   let stop: () => Promise<void> = async () => {};
-  const requests: string[] = [];
   let prs: PullRequest[] = [];
   let threadsOrigin: ReturnType<typeof alphaOrigin> | null = null;
   let discussion: PRDiscussion = { threads: [], comments: [], reviews: [] };
@@ -308,13 +308,10 @@ describe("PR tab in a browser", () => {
       gated: false,
     };
     const app = new Hono()
-      .use("*", async (c, next) => {
-        requests.push(c.req.path);
-        await next();
-      })
       .route("/", viewerRoutes(deps))
       .route("/", pullRequestRoutes(deps))
-      .route("/", changesRoutes(deps));
+      .route("/", changesRoutes(deps))
+      .route("/", repoCodeRoutes(deps));
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -550,13 +547,9 @@ describe("PR tab in a browser", () => {
     await files.click();
     await expectPage(page.locator(".pr-files")).toBeVisible();
 
-    requests.length = 0;
     await expectPage(aTs.locator('[data-line="16"]')).toHaveCount(0);
-    await aTs.getByRole("button", { name: /^@@ / }).first().click();
+    await aTs.getByRole("button", { name: "Show more lines above" }).click();
     await aTs.locator('[data-line="16"]').waitFor();
-    expect(requests.some((path) => path.startsWith("/runs/two/pull-requests/alpha/file"))).toBe(
-      true,
-    );
 
     await evaluate("import('/assets/pr-page.js').then((m) => m.refreshPullRequestTab())");
     await aTs.locator("[data-line]").first().waitFor();
@@ -1504,11 +1497,12 @@ describe("PR tab in a browser", () => {
     await page.route("**/runs/two/pull-requests/alpha/merge", (route) =>
       route.fulfill({ status: 200, json: {} }),
     );
-    // alpha is redrawn with its checkout gone: a late threads read for drawn diffs throws once
-    // beta's pick cleans them up, and that throw would end the merge before its last check
+    // the words that tell alpha's redraw from its first drawing
+    const again = "Drawn again";
     await page.route("**/runs/two/pull-requests/alpha", async (route) => {
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), checkout: false } });
+      const json = { ...(await response.json()), descriptionHtml: `<p>${again}</p>` };
+      await route.fulfill({ response, json });
     });
     // the redraw draws alpha's card, then waits on its threads
     const threadsHeld = Promise.withResolvers<void>();
@@ -1524,7 +1518,7 @@ describe("PR tab in a browser", () => {
       await merge.click();
       await page.locator(".pr-confirm .primary").click();
       await threadsSent.promise;
-      await page.locator(".pr-diffs .empty", { hasText: "checkout of alpha is gone" }).waitFor();
+      await page.locator(".pr-desc-body", { hasText: again }).waitFor({ state: "attached" });
       await cardFor("beta").click();
       await diffBox("web/page.css").waitFor();
 
@@ -1833,7 +1827,8 @@ describe("posting on the PR tab in a browser", () => {
       })
       .route("/", viewerRoutes(deps))
       .route("/", pullRequestRoutes(deps))
-      .route("/", changesRoutes(deps));
+      .route("/", changesRoutes(deps))
+      .route("/", repoCodeRoutes(deps));
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,

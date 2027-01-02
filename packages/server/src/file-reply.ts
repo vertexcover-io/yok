@@ -7,9 +7,6 @@ import { GIT_ENV, plainGit } from "./pull-request-rows.ts";
 export type FoundFile = Readonly<{ etag: string; size: number }> &
   (Readonly<{ abs: string }> | Readonly<{ folder: string; blob: string }>);
 
-// A document shows pictures its change may not have touched.
-export const isPicture = (path: string): boolean => Bun.file(path).type.startsWith("image/");
-
 // PATH at COMMIT, or null when it holds no such file. A link is found as git holds it, as the text
 // of its target.
 export const findCommittedFile = async (

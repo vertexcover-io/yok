@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import {
@@ -38,6 +38,7 @@ import type {
   State,
   WorkflowRun,
 } from "@yok/sdk";
+import * as sdk from "@yok/sdk";
 import {
   createGit,
   type Event,
@@ -484,7 +485,7 @@ describe("POST /runs", () => {
     expect(((await res.json()) as { warnings: unknown }).warnings).toEqual([warning]);
   });
 
-  test("SC302: a checkout config broken after the project was added refuses the run with the doctor's report, not a config error", async () => {
+  test("SC302 (SC308): a checkout config broken after the project was added refuses the run with the doctor's report, not a config error", async () => {
     const deps = {
       ...(await buildDeps(launchesOk)),
       checkCheckout: (() =>
@@ -512,6 +513,11 @@ describe("POST /runs", () => {
     ],
     ["a workflow that is not valid YAML", { workflow: "bad.yaml" }, () => "yaml:"],
     [
+      "SC13: a workflow that names dependsOn",
+      { workflow: "stale.yaml" },
+      () => "schema: nodes.1.dependsOn: dependsOn is gone",
+    ],
+    [
       "a missing config file",
       { config: "missing.yaml" },
       (cwd: string) => join(cwd, "missing.yaml"),
@@ -529,12 +535,36 @@ describe("POST /runs", () => {
     });
     const { cwd } = await tempWorkspace(deps.storage);
     writeFileSync(join(cwd, "bad.yaml"), "name: [unclosed\n");
+    writeFileSync(
+      join(cwd, "stale.yaml"),
+      okWorkflow({ nodes: [...OK_NODES, { ...OK_NODES[0], id: "b", dependsOn: ["a"] }] }),
+    );
     writeFileSync(join(cwd, "envfile.yaml"), okWorkflow({ envFile: "missing.env" }));
 
     const res = await postRun(createApi(deps), extra);
 
     expect(res.status).toBe(400);
     expect((await errorOf(res)).message).toContain(holds(cwd));
+    expect(launched).toBe(false);
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
+  });
+
+  test("a workflow whose required topic input is not given is 400 naming inputs.topic, launches nothing and saves no run", async () => {
+    let launched = false;
+    const deps = await buildDeps(() => {
+      launched = true;
+      return launchesOk();
+    });
+    const inputs = { prompt: { type: "string" }, topic: { type: "string", required: true } };
+    await tempWorkspace(deps.storage, okWorkflow({ inputs }));
+
+    const res = await postRun(createApi(deps), { inputs: { prompt: "hi" } });
+
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toMatchObject({
+      code: "bad-request",
+      message: expect.stringContaining("inputs.topic"),
+    });
     expect(launched).toBe(false);
     expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
@@ -711,6 +741,26 @@ describe("POST /runs", () => {
     expect(without.config).toBeNull();
   });
 
+  test("with the real doctor, a checkout with no config of its own is refused, and starts once the body names a config file", async () => {
+    const deps = {
+      ...(await buildDeps(launchesOk)),
+      checkCheckout: ((input) => checkCheckoutWith([], input)) satisfies CheckCheckout,
+    };
+    const { cwd } = await tempWorkspace(deps.storage);
+    writeFileSync(join(cwd, ".gitignore"), ".yok/\n");
+    mkdirSync(join(cwd, "configs"));
+    writeFileSync(join(cwd, "configs", "custom.json"), '{ "version": 2 }\n');
+    const app = createApi(deps);
+
+    const bare = await postRun(app);
+    const named = await postRun(app, { config: "configs/custom.json" });
+
+    expect(bare.status).toBe(400);
+    const { error }: { error: { details: DoctorReport } } = await bare.json();
+    expect(error.details.failed).toEqual(["orchestrate-config"]);
+    expect(named.status).toBe(201);
+  });
+
   // Starts a run of a workflow whose agent is AGENT and whose tiers are TIERS, with the config
   // file CONFIG holds; gives back the reply and the launch options the provider saw.
   const startTiered = async (agent: string, config: string, tiers?: object) => {
@@ -753,7 +803,7 @@ describe("POST /runs", () => {
     expect(launched).toEqual([model]);
   });
 
-  test("SC305: the run saved at start holds the built-in, config and workflow tiers merged, and launches on its default fast tier's haiku-x", async () => {
+  test("SC305 (SC24): the run saved at start holds the built-in, config and workflow tiers merged, and launches on its default fast tier's haiku-x", async () => {
     const config =
       "version: 2\nagents:\n  claude:\n    tiers:\n      default: fast\n      models:\n        fast: { model: haiku-x }\n";
     const { res, launched, deps } = await startTiered("claude", config, {
@@ -776,7 +826,7 @@ describe("POST /runs", () => {
     [false, true, undefined, true, "workflow"],
     [true, true, false, false, "cli"],
   ] as const)(
-    "SC601: interaction set to %p in the config, %p in the workflow and %p in the request is saved as %p from %p",
+    "SC601 (SC510): interaction set to %p in the config, %p in the workflow and %p in the request is saved as %p from %p",
     async (config, workflow, request, value, source) => {
       const deps = await buildDeps(launchesOk);
       const layer = (interaction: boolean | undefined) =>
@@ -1050,6 +1100,26 @@ describe("checkCheckoutWith", () => {
     expect(failedOn(handed.report)).toEqual([]);
     expect(handed.env).toBe(env);
     expect(failedOn(own.report)).not.toEqual([]);
+  });
+
+  test("a workflow notifier without the Slack keys fails the notifier check, and the same keys in the workflow's env pass it", async () => {
+    const { SLACK_BOT_TOKEN: _token, SLACK_CHANNEL_ID: _channel, ...withoutKeys } = process.env;
+    const env = spyOn(sdk, "processEnv").mockReturnValue(withoutKeys);
+    const cwd = gitRepo("yok-check-");
+    const keys = { SLACK_BOT_TOKEN: "xoxb-test", SLACK_CHANNEL_ID: "C1" };
+    writeFileSync(join(cwd, "bare.yaml"), okWorkflow({ notifier: {} }));
+    writeFileSync(join(cwd, "keyed.yaml"), okWorkflow({ notifier: {}, env: keys }));
+    const failedChecks = async (file: string) => {
+      const plan = unwrap(await compilePlan(join(cwd, file), cwd, null));
+      return (await checkCheckoutWith([], { cwd, plan }, addedChecksOnly)).report.failed;
+    };
+
+    const bare = await failedChecks("bare.yaml");
+    const keyed = await failedChecks("keyed.yaml");
+    env.mockRestore();
+
+    expect(bare).toContain("notifier");
+    expect(keyed).not.toContain("notifier");
   });
 
   test("the doctor checkCheckoutWith is given runs the runtime checks, then the workflow's own, then yok's built-in ones", async () => {

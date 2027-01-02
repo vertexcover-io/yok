@@ -1,5 +1,5 @@
 import type { Locator } from "playwright";
-import { page, selectText, until, wordsPlus } from "./test-browser.ts";
+import { bringIntoView, page, selectText, until, wordsPlus } from "./test-browser.ts";
 
 // The web pages as a person sees them: how to find what is on each, and what a person does there.
 // An action that leads to another page waits until that page is open.
@@ -426,6 +426,11 @@ export const agentPanel = {
   // the question, which the header of an open one shows once it has scrolled away
   askedInHeader: (words: string) => agentPanel.card(words).locator(".card-asked"),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
+  // a closed part of the list, such as Outdated; a press opens it
+  fold: (name: "Outdated" | "Resolved") =>
+    page.locator(`#threadsPanel details[data-fold=${name}] summary`),
+  // the code a card shows, for a comment whose line is not in the code
+  snippet: (words: string) => agentPanel.card(words).locator(".snippet"),
   // how long a question has waited, on its card
   waited: (words: string) => agentPanel.card(words).getByRole("timer"),
   // Waits until a message stands inside the list as it is scrolled.
@@ -574,6 +579,11 @@ export const filePage = {
   commentOnFile: () => page.locator("#globalBtn"),
   approve: () => page.locator("#approveBtn"),
   composer: () => page.locator("#composer"),
+  // the choice between the agent and the team, absent where only the agent can be asked
+  audiences: () => page.locator("#composerAudience").getByRole("radio"),
+  // why the agent takes no comment, and the button that sends one
+  agentOff: () => page.locator("#composerAgentOff"),
+  sendComment: () => page.locator("#sendNowBtn"),
   quote: () => page.locator("#composerQuote"),
   composerTitle: () => page.locator("#composerTitle").textContent(),
   words: () => page.locator("#composerText"),
@@ -664,7 +674,8 @@ export const codeTab = {
   },
   refresh: () => page.locator(".pr-tools").getByRole("button", { name: "Refresh" }).click(),
   foldFiles: () => page.locator("#prPane .fold-all").click(),
-  pressFile: (path: string) => page.locator(`.pr-files .file-btn[title="${path}"]`).click(),
+  fileInList: (path: string) => page.locator(`.file-tree .file-btn[title="${path}"]`),
+  pressFile: (path: string) => codeTab.fileInList(path).click(),
   // Waits until the code has come to rest: the page puts a file under the top again for half a second.
   rests: async (): Promise<void> => {
     const place = () =>
@@ -710,6 +721,133 @@ export const codeTab = {
       .evaluateAll((found) =>
         found.map((image) => (image instanceof HTMLImageElement ? image.naturalWidth : -1)),
       ),
+  // the file with no changes that stands in place of the changes, and its header
+  opened: () => page.locator(".pr-file .diffbox"),
+  openedHeader: () => page.locator(".pr-file .file-about"),
+  // a line of a file by its number in the code as it is now, and its number there with the one it had
+  // before the run as data-old. FILE is codeTab.code(PATH) or codeTab.opened().
+  row: (file: Locator, line: number) =>
+    file.locator(`[data-content] [data-line="${line}"]:not([data-line-type="change-deletion"])`),
+  number: (file: Locator, line: number) =>
+    file.locator(`[data-column-number="${line}"]:not([data-line-type="change-deletion"])`),
+  rowBelowTop: (file: Locator, line: number) =>
+    codeTab.row(file, line).evaluate((row) => {
+      const pane = document.querySelector(".pr-body")?.getBoundingClientRect().top ?? 0;
+      return row.getBoundingClientRect().top - pane;
+    }),
+  // the arrows of a changed file that open more lines above or below what shows
+  arrow: (path: string, way: "above" | "below") =>
+    codeTab.code(path).getByRole("button", { name: `Show more lines ${way}` }),
+  // what the bars between a file's changes say, from the top down
+  bars: (path: string) =>
+    codeTab.code(path).locator("[data-gutter] [data-unmodified-lines]:visible").allTextContents(),
+  // where the arrows of a bar stand in it; AT counts the bars from the top down
+  arrowBoxes: (path: string, at: number) =>
+    codeTab
+      .code(path)
+      .locator("[data-gutter] [data-separator]")
+      .nth(at)
+      .evaluate((bar) => {
+        const { top, height } = bar.getBoundingClientRect();
+        return [...bar.querySelectorAll<HTMLElement>("[data-expand-button]")]
+          .map((arrow) => arrow.getBoundingClientRect())
+          .filter((arrow) => arrow.width > 0)
+          .map((arrow) => ({
+            left: arrow.left,
+            right: arrow.right,
+            top: arrow.top - top,
+            isFull: arrow.height === height,
+          }));
+      }),
+  // Changes and Whole file, on a changed file
+  tabs: (file: Locator) => file.getByRole("tab"),
+  fileTab: (path: string, name: "Changes" | "Whole file" | "Reading…") =>
+    codeTab.code(path).getByRole("tab", { name }),
+  // the room on each side of the + beside a line, to the line's number and to its code
+  roomAroundPlus: async (file: Locator, line: number) => {
+    await codeTab.row(file, line).hover();
+    const [plus, number, code] = await Promise.all([
+      file.locator("[data-utility-button]").boundingBox(),
+      codeTab.number(file, line).locator("[data-line-number-content]").boundingBox(),
+      codeTab.row(file, line).evaluate((row) => {
+        const words = new Range();
+        words.selectNodeContents(row);
+        return words.getBoundingClientRect().left;
+      }),
+    ]);
+    if (plus === null || number === null) throw new Error("no + beside the line");
+    return { number: plus.x - number.x - number.width, code: code - plus.x - plus.width };
+  },
+  // Presses the + beside a line, which shows while the mouse is over it.
+  pressPlus: async (file: Locator, line: number): Promise<void> => {
+    await codeTab.rests();
+    await bringIntoView(codeTab.row(file, line));
+    await codeTab.row(file, line).hover();
+    await file.locator("[data-utility-button]").click();
+    await filePage.composer().waitFor();
+  },
+  // Asks the agent about a line.
+  askAbout: async (file: Locator, line: number, words: string): Promise<void> => {
+    await codeTab.pressPlus(file, line);
+    await filePage.words().fill(words);
+    await filePage.sendComment().click();
+    await agentPanel.card(words).waitFor();
+  },
+  // the marks of the comments on a line of a changed file
+  marksAt: (path: string, line: number) =>
+    codeTab.code(path).locator(`[slot="annotation-additions-${line}"] .code-mark`),
+  // the list of files: its two filters, a folder, and the dot of a file that is not pushed
+  filter: (name: "Changed" | "All files") =>
+    page.locator(".file-filter").getByRole("tab", { name }),
+  folder: (path: string) => page.locator(`.pr-files .folder[data-key="${path}"]`),
+  listed: () =>
+    page
+      .locator(".file-tree .file-btn")
+      .evaluateAll((files) => files.map((file) => file.getAttribute("title"))),
+  pushDot: (path: string) => page.locator(`.pr-files .file-btn[title="${path}"] .push-dot`),
+  // every mark of a file that is not pushed, in the list and on the files' headers
+  pushMarks: () => page.locator(".push-dot, .push-tag"),
+  // the line over the code on how it differs from the pull request
+  pushLine: () => page.locator(".push-line"),
+  searchBox: () => page.getByRole("searchbox", { name: "Search files and code" }),
+  clearSearch: () => page.locator(".find-box").getByRole("button", { name: "Clear" }),
+  searchSwitch: (name: "Match case" | "Regular expression") =>
+    page.locator(".find-box").getByRole("button", { name }),
+  // what the search found: names of files, the button for the rest of them, and lines of code
+  foundNames: () => page.locator(".found-name"),
+  moreNames: () => page.locator(".found-more"),
+  // how far from the left edge of the list's paths the first letter in view of each one stands
+  nameStarts: () =>
+    page.locator(".found-path").evaluateAll((paths) =>
+      paths.map((path) => {
+        const edge = path.getBoundingClientRect().left;
+        const texts = document.createTreeWalker(path, NodeFilter.SHOW_TEXT);
+        const starts: number[] = [];
+        while (texts.nextNode() !== null) {
+          const { currentNode: text } = texts;
+          for (let at = 0; at < (text.textContent ?? "").length; at++) {
+            const letter = new Range();
+            letter.setStart(text, at);
+            letter.setEnd(text, at + 1);
+            starts.push(letter.getBoundingClientRect().left - edge);
+          }
+        }
+        return Math.round(Math.min(...starts.filter((start) => start > -1)));
+      }),
+    ),
+  foundLines: () => page.locator(".found-line"),
+  // the found lines whose place starts with PLACE, as in "src/a.ts:12"
+  foundLine: (place: string) => page.locator(`.found-line[title^="${place}"]`),
+  // the searched words that are marked in the code itself
+  markedWords: () => page.evaluate(() => [...(CSS.highlights.get("found-code") ?? [])].map(String)),
+  // the colours a line's words are written in
+  inks: (file: Locator, line: number) =>
+    codeTab
+      .row(file, line)
+      .locator("span")
+      .evaluateAll((words) => [...new Set(words.map((word) => getComputedStyle(word).color))]),
+  // what stands in place of files or lines while there are none
+  nothingFound: () => page.locator(".file-tree .empty"),
   scrollTo: (top: number) =>
     page.locator(".pr-body").evaluate((code, y) => code.scrollTo(0, y), top),
   scrollTop: () => page.locator(".pr-body").evaluate((code) => code.scrollTop),
@@ -717,8 +855,8 @@ export const codeTab = {
     await page.locator(".pr-body").hover();
     await page.mouse.wheel(0, by);
   },
-  // everything a person can do to a pull request, none of which stands over a worktree's changes
-  reviewControls: () => page.locator("#prCommentBtn, .pr-merge-main, .pr-checks, .file-comment"),
+  // everything a person can do to a pull request alone, none of which stands over a worktree's changes
+  reviewControls: () => page.locator("#prCommentBtn, .pr-merge-main, .pr-checks"),
   // the mark of a comment under its line
   mark: (author: string) => page.locator(".diffbox .code-mark", { hasText: author }),
   mergeButton: () => page.locator(".pr-merge-main"),

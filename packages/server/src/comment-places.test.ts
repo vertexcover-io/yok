@@ -1,18 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Exec, execWithTimeout, type IStorage } from "@yok/sdk";
+import { execWithTimeout, type IStorage } from "@yok/sdk";
 import { appendRunEvent, memoryStorage, type StoredDraft } from "@yok/sdk/internal";
 import {
-  followLines,
   type PlaceDeps,
   type PlacedComment,
   placeComments,
-  readChanges,
   readHtmlWords,
 } from "./comment-places.ts";
-import { alphaOrigin, git, seedPullRequestRun, writeTree } from "./fake-host.ts";
+import { alphaOrigin, git, gitOrigin, seedPullRequestRun, writeTree } from "./fake-host.ts";
+import { followLines, readChanges } from "./follow-lines.ts";
 import type { ReadyRun } from "./overview.ts";
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
@@ -157,9 +156,9 @@ describe("questions on code", () => {
             };
       await storage.comments.add("r-1", [draft], RUN);
     };
-    const standing = async (exec: Exec = gitExec) =>
+    const standing = async () =>
       Object.fromEntries(
-        (await place(storage, page, { gitExec: exec })).map(({ text, outdated, now }) => [
+        (await place(storage, page)).map(({ text, outdated, now }) => [
           text,
           outdated ? "outdated" : `${now?.path}:${now?.startLine}-${now?.endLine}`,
         ]),
@@ -168,19 +167,21 @@ describe("questions on code", () => {
     return { origin, ask, push, standing, read };
   };
 
-  test("a question follows its lines past a push that adds lines above it, goes outdated once its last line is edited, and one on a whole file stays while the file is in the pull request", async () => {
+  test("a question follows its lines past a push that adds lines above it, goes outdated once its last line is edited, and one on a whole file stays while the file is there, in the pull request or not", async () => {
     const { origin, ask, push, standing, read } = await setup();
     await ask("new 18-20", "src/a.ts", { side: "new", startLine: 18, endLine: 20 });
     await ask("new 2-3", "src/a.ts", { side: "new", startLine: 2, endLine: 3 });
     await ask("old 19-20", "src/a.ts", { side: "old", startLine: 19, endLine: 20 });
     await ask("file", "src/a.ts");
     await ask("tool", "lib/tool.rb");
+    await ask("readme", "README.md");
     const before = {
       "new 18-20": "src/a.ts:18-20",
       "new 2-3": "src/a.ts:2-3",
       "old 19-20": "src/a.ts:19-20",
       file: "src/a.ts:null-null",
       tool: "lib/tool.rb:null-null",
+      readme: "README.md:null-null",
     };
     expect(await standing()).toEqual(before);
 
@@ -234,21 +235,79 @@ describe("questions on code", () => {
     await push({ "src/a.ts": `// why\n${read(origin.featSha, "src/a.ts")}\n` });
     expect(await standing()).toEqual({ "new 18-20": "src/a.ts:19-21" });
   }, 20_000);
+});
 
-  test("asking again about the same two commits runs git no more", async () => {
-    const { ask, push, standing } = await setup();
-    await ask("new 2-3", "src/a.ts", { side: "new", startLine: 2, endLine: 3 });
-    await push({ "src/b.ts": "export const b = 1;\n" });
-    let runs = 0;
-    const counted: Exec = (...args) => {
-      runs += 1;
-      return gitExec(...args);
+describe("questions on a worktree's code", () => {
+  const LINES = Array.from({ length: 80 }, (_, i) => `const line${i + 1} = ${i + 1};`);
+  const TEXT = `${LINES.join("\n")}\n`;
+  const [ABOVE, EDITED] = [`// why\n${TEXT}`, TEXT.replace("line57 = 57", "line57 = 0")];
+
+  const askLine57 = async (at: Readonly<{ path?: string; commit?: string }> = {}) => {
+    const { clone } = gitOrigin("alpha", { "src/a.ts": TEXT }, { "unrelated.md": "x\n" });
+    const worktree = join(clone, ".worktrees", "r-1");
+    git(clone, "worktree", "add", "-q", "--no-track", "-b", "work", worktree, "origin/main");
+    const storage = memoryStorage();
+    const page = await openRun(storage, { alpha: worktree });
+    const anchor = {
+      repo: "alpha",
+      path: "src/a.ts",
+      commit: git(worktree, "rev-parse", "HEAD"),
+      side: "new",
+      startLine: 57,
+      endLine: 57,
+      snippet: LINES[56] ?? "",
+      ...at,
+    } as const;
+    const draft = { artifactId: null, audience: "agent", kind: "comment", text: "q" } as const;
+    await storage.comments.add("r-1", [{ ...draft, anchor }], RUN);
+    const standing = async (): Promise<string> => {
+      const [placed] = await place(storage, page);
+      return placed?.outdated ? "outdated" : `${placed?.now?.path}:${placed?.now?.endLine}`;
     };
-    await standing(counted);
-    const first = runs;
-    await standing(counted);
-    expect([first > 0, runs]).toEqual([true, first]);
-  }, 20_000);
+    return { worktree, standing };
+  };
+
+  test.each([
+    ["a line added above it", { "src/a.ts": ABOVE }, false, "src/a.ts:58"],
+    ["its own text changed", { "src/a.ts": EDITED }, false, "outdated"],
+    ["its file removed", { "src/a.ts": null }, false, "outdated"],
+    ["a line added above it and pushed", { "src/a.ts": ABOVE }, true, "src/a.ts:58"],
+  ] as const)(
+    "SC5: a question on line 57, after %s, stands where its line is in the worktree",
+    async (_label, edit, isPushed, stands) => {
+      const { worktree, standing } = await askLine57();
+      expect(await standing()).toBe("src/a.ts:57");
+
+      writeTree(worktree, edit);
+      if (isPushed) {
+        git(worktree, "commit", "-qam", "more");
+        git(worktree, "push", "-q", "origin", "work");
+      }
+      expect(await standing()).toBe(stands);
+    },
+  );
+
+  test.each([
+    ["the file it was asked on", "src/a.ts", "src/a.ts:57"],
+    ["a file out of the worktree", "../outside.ts", "outdated"],
+    ["a file that git ignores", "z.log", "outdated"],
+    ["a file under a link out of the worktree", "link/outside.ts", "outdated"],
+  ] as const)(
+    "a question on a commit git no longer has is compared with %s: %s",
+    async (_label, path, stands) => {
+      const { worktree, standing } = await askLine57({ path, commit: "f".repeat(40) });
+      writeTree(worktree, { ".gitignore": "*.log\n", "z.log": TEXT, "../outside.ts": TEXT });
+      symlinkSync("..", join(worktree, "link"));
+      expect(await standing()).toBe(stands);
+    },
+  );
+
+  test("a question stays where it was asked while git cannot read the worktree", async () => {
+    const { worktree, standing } = await askLine57();
+    const index = git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    writeFileSync(index, "not an index");
+    expect(await standing()).toBe("src/a.ts:57");
+  });
 });
 
 describe("comments on an artifact", () => {

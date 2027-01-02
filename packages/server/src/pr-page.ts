@@ -1,19 +1,37 @@
 /// <reference lib="dom" />
 import {
-  type FileDiff,
+  DEFAULT_VIRTUAL_FILE_METRICS,
+  type FileContents,
   type FileDiffLoadedFiles,
   type FileDiffMetadata,
   type FileDiffOptions,
   getFiletypeFromFileName,
+  i18n,
+  parseDiffFromFile,
   parsePatchFiles,
   registerCustomTheme,
   type SelectedLineRange,
   setLanguageOverride,
+  VirtualizedFile,
   VirtualizedFileDiff,
   Virtualizer,
 } from "@pierre/diffs";
 import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/diffs/worker";
 import type { MergeMethod, PRCheck, PRStatus } from "@yok/sdk";
+import {
+  bytesUrl,
+  createPanel,
+  drawPanel,
+  type FilePanel,
+  type ListedFile,
+  loadFiles,
+  markFile,
+  nameCode,
+  pushMark,
+  readCode,
+  redrawButtons,
+  searchCode,
+} from "./code-files.ts";
 import {
   drawMarkdown,
   el,
@@ -40,21 +58,26 @@ import {
   answerMerge,
   buildFileTree,
   type CodePart,
+  type CodeQuery,
   createCopyButton,
   createPager,
   cutPage,
   describeChecks,
   describeConflict,
   describeMessageUse,
-  type FileTree,
   fetchSignedIn,
   formatAgo,
   formatDuration,
   formatFullMoment,
   isLinkFor,
+  isOnGitHub,
   lineIcon,
+  listPushed,
   listTreeFiles,
+  markWords,
+  notify,
   type RunState,
+  readPicked,
   readRefusal,
   readSaved,
   replaceIfChanged,
@@ -69,6 +92,7 @@ import {
   type CodeLine,
   type CodePlace,
   createThreadsView,
+  drawThreads,
   findThreadId,
   goToMark,
   joinThreads,
@@ -85,6 +109,7 @@ import {
 } from "./pr-threads.ts";
 import type { PullRequestView } from "./pull-request-routes.ts";
 import type { Commit, PullRequestEntry, PullRequestFile } from "./pull-request-rows.ts";
+import type { CommentAnchor } from "./repo-code.ts";
 import type { RepoChanges } from "./worktree-changes.ts";
 
 // viewer.html hands the tab the run's comments, why its agent takes none, and the agent panel.
@@ -98,23 +123,46 @@ export {
 // The bundle carries these two themes only; scripts/build-bundles.ts leaves the catalog out.
 registerCustomTheme("github-light", () => import("@shikijs/themes/github-light"));
 registerCustomTheme("github-dark", () => import("@shikijs/themes/github-dark"));
+i18n.set({
+  messages: {
+    unmodifiedLines: "{count, plural, one {# unchanged line} other {# unchanged lines}}",
+    // after a file's last change, until the file is read
+    unknownUnmodifiedLines: "More unchanged lines",
+  },
+});
 
 type DiffStyle = "split" | "unified";
-// One file's part of a patch. kind: how the file looks, null when its lines are all there is to see
+// One file's part of a patch. kind: how the file looks, null when its lines are all there is to see.
+// hunks are those of the patch, where GitHub takes comments; fileDiff has more once more is read.
 type FilePatch = Readonly<{
   text: string;
   isBinary: boolean;
   kind: PreviewKind | null;
   fileDiff: FileDiffMetadata;
+  hunks: FileDiffMetadata["hunks"];
 }>;
 type CodeInstance = VirtualizedFileDiff<ThreadAnnotation["metadata"]>;
 // preview: where the file shows as it looks, under its header
 type DrawnFile = FilePatch &
   Readonly<{ instance: CodeInstance; box: HTMLElement; preview: HTMLElement }>;
 
+// A file with no changes, open on its own. before: where the reader was in the changes.
+type OpenedFile = Readonly<{
+  file: FileContents;
+  // the one the reader came for
+  line: number | null;
+  instance: VirtualizedFile<ThreadAnnotation["metadata"]>;
+  virtualizer: Virtualizer;
+  before: CodeScroll | null;
+}>;
+
 // The code on screen, a pull request's or a worktree's: its FileDiff per path, and what the person
 // folded and opened.
 type CodeView = {
+  readonly runId: string;
+  readonly repo: string;
+  // the reading of the code on screen, its worktree's or its last pushed commits'; null for none
+  code: RepoChanges | null;
   readonly root: HTMLElement;
   readonly files: Map<string, DrawnFile>;
   // draws only the lines near the window: a big pull request has hundreds of thousands of nodes
@@ -124,20 +172,21 @@ type CodeView = {
   readonly previewed: Set<string>;
   // the files whose Preview or Raw the person pressed
   readonly chosen: Set<string>;
-  readonly foldedFolders: Set<string>;
-  readonly annotate: (path: string) => ThreadAnnotation[];
   readonly urlAt: PreviewedFile["urlAt"];
-  openPath: string | null;
+  // the changed files that show every line
+  readonly whole: Set<string>;
+  readonly threads: ThreadsView;
+  readonly panel: FilePanel;
+  // the unchanged file open in place of the changes
+  opened: OpenedFile | null;
   diffStyle: DiffStyle;
 };
 
-// The picked pull request as drawn, with its threads.
+// The picked pull request as drawn.
 type Tab = CodeView &
   Readonly<{
-    runId: string;
     entry: PullRequestEntry;
     shown: PullRequestView;
-    threads: ThreadsView;
     // why the last merge or start of a run was refused
     error: HTMLElement;
   }> & {
@@ -146,6 +195,8 @@ type Tab = CodeView &
     queued: boolean;
     // it had conflicts when last read, so its head may have moved once it has none
     hadConflicts: boolean;
+    // the pushed commit GitHub was last asked about; null once it has to be asked again
+    askedFor: string | null;
   };
 
 // A refusal on screen that a later state of the pull request may change. start: a run that was to
@@ -249,7 +300,7 @@ const iconButton = (icon: keyof typeof ICONS, tip: string): HTMLButtonElement =>
 // Beside the panel the code scrolls in its own pane; in a narrow window the whole page scrolls.
 const STACKED = matchMedia("(max-width: 860px)");
 
-const followScroll = ({ virtualizer }: CodeView, diffs: HTMLElement): void => {
+const followScroll = ({ virtualizer }: Pick<CodeView, "virtualizer">, diffs: HTMLElement): void => {
   const pane = diffs.closest<HTMLElement>(".pr-body");
   virtualizer.setup(STACKED.matches || pane === null ? document : pane, diffs);
 };
@@ -257,6 +308,8 @@ const followScroll = ({ virtualizer }: CodeView, diffs: HTMLElement): void => {
 STACKED.addEventListener("change", () => {
   const diffs = code?.root.querySelector<HTMLElement>(".pr-diffs");
   if (code === null || diffs == null) return;
+  // the open file's lines are drawn anew for the pane they now scroll in
+  if (code.opened !== null) drawOpened(code, code.opened.file, code.opened);
   code.virtualizer.cleanUp();
   followScroll(code, diffs);
   for (const { instance, box } of code.files.values()) {
@@ -266,7 +319,9 @@ STACKED.addEventListener("change", () => {
 });
 
 const cleanUp = (): void => {
+  if (code !== null) keepReader(code);
   for (const { instance } of code?.files.values() ?? []) instance.cleanUp();
+  if (code !== null) dropOpened(code);
   code?.virtualizer.cleanUp();
   code = null;
   current = null;
@@ -285,53 +340,6 @@ const showNote = ({ detail, tools }: Mounted, note: string | HTMLElement): void 
   tools.replaceChildren(refreshButton());
 };
 
-// Cards and the file tree are drawn again while a person may be on one of their buttons, each named
-// by data-key; the focus stays where it was.
-const redrawButtons = (host: HTMLElement, children: readonly Node[]): void => {
-  const focused = document.activeElement;
-  const isInside = focused instanceof HTMLElement && host.contains(focused);
-  const key = isInside ? focused.dataset.key : undefined;
-  replaceIfChanged(host, children);
-  if (key === undefined) return;
-  host
-    .querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
-    ?.focus({ preventScroll: true });
-};
-
-// A folder's own line, then what is in it, one step further right. A closed folder stays closed when
-// the list is drawn again.
-const folderItem = (
-  view: CodeView,
-  tree: FileTree<PullRequestFile>,
-  depth: number,
-): HTMLLIElement => {
-  const inside = el("ul", "file-list", ...treeItems(view, tree, depth + 1));
-  const button = el("button", "folder", lineIcon("folder"), tree.name);
-  button.type = "button";
-  button.dataset.key = tree.path;
-  button.style.setProperty("--depth", String(depth));
-  const draw = (): void => {
-    const closed = view.foldedFolders.has(tree.path);
-    inside.hidden = closed;
-    button.setAttribute("aria-expanded", String(!closed));
-  };
-  button.addEventListener("click", () => {
-    if (!view.foldedFolders.delete(tree.path)) view.foldedFolders.add(tree.path);
-    draw();
-  });
-  draw();
-  return el("li", "", button, inside);
-};
-
-const treeItems = (
-  view: CodeView,
-  { folders, files }: FileTree<PullRequestFile>,
-  depth: number,
-): readonly HTMLLIElement[] => [
-  ...folders.map((folder) => folderItem(view, folder, depth)),
-  ...files.map((file) => fileItem(view, file, depth)),
-];
-
 // Scrolls the code by BY: in its own pane, or with the window where the pane is as tall as its code.
 const scrollCode = (box: HTMLElement, by: number): void => {
   const body = box.closest<HTMLElement>(".pr-body");
@@ -342,56 +350,118 @@ const scrollCode = (box: HTMLElement, by: number): void => {
 
 // Brings a file's box to the top of the code, or PAST pixels beyond it. A box is drawn, at its real
 // height, only once it is near the window. The boxes passed on the way move the place, so the scroll
-// is made again for half a second of frames, or until the person acts. shown: called once the box has
-// settled, and never when the person moved away first.
-const bringToTop = (box: HTMLElement, past = 0, shown?: () => void): void => {
+// is made again for FRAMES, or until the person acts. shown: called once the box has settled, and
+// never when the person moved away first.
+const bringToTop = (
+  box: HTMLElement,
+  {
+    past = 0,
+    frames = 30,
+    shown,
+  }: Readonly<{ past?: number; frames?: number; shown?: () => void }> = {},
+): void => {
   const acted = new AbortController();
   const { signal } = acted;
   for (const act of ["wheel", "touchstart", "pointerdown", "keydown"]) {
     window.addEventListener(act, () => acted.abort(), { signal, capture: true, passive: true });
   }
-  const scroll = (frames: number): void => {
+  const scroll = (left: number): void => {
     if (signal.aborted) return;
     box.scrollIntoView();
-    scrollCode(box, past);
-    if (frames > 0) {
-      requestAnimationFrame(() => scroll(frames - 1));
+    // never into the next file, while this one is still short of its height
+    scrollCode(box, Math.min(past, box.offsetHeight));
+    if (left > 0) {
+      requestAnimationFrame(() => scroll(left - 1));
       return;
     }
     acted.abort();
     shown?.();
   };
-  scroll(30);
+  scroll(frames);
 };
 
-const markTreeFile = (view: CodeView, path: string | null): void => {
-  view.openPath = path;
-  for (const button of view.root.querySelectorAll<HTMLElement>(".pr-files .file-btn")) {
-    button.setAttribute("aria-current", String(button.dataset.key === path));
-  }
-};
-
-const openTreeFile = (view: CodeView, path: string): void => {
-  markTreeFile(view, path);
+const showChange = (view: CodeView, path: string): void => {
+  closeOpened(view, true);
+  markPlace(view, path);
   setOpen(view, path, true);
   const box = view.files.get(path)?.box;
   if (box !== undefined) bringToTop(box);
 };
 
+// Opens a file by one rule: one that changed among the changes, any other as it is.
+const openPath = (view: CodeView, path: string, line: number | null): unknown => {
+  if (!view.files.has(path)) return openFile(view, path, { line });
+  return line === null ? showChange(view, path) : showFound(view, path, line);
+};
+
+// Brings a found line of a changed file on screen and marks it.
+const showFound = async (view: CodeView, path: string, line: number): Promise<void> => {
+  const ask = asks + 1;
+  await showLine(view, path, { side: "additions", lineNumber: line }, () => undefined);
+  if (ask !== asks) return;
+  markPlace(view, path, line);
+};
+
+// Whether the changes show a line of a file: in a hunk, or opened around one. Until the whole file is
+// read, only its hunks show.
+const isOnScreen = ({ fileDiff, instance }: DrawnFile, { side, lineNumber }: CodeLine): boolean => {
+  const isInHunk = fileDiff.hunks.some((hunk) => {
+    const [start, count] =
+      side === "deletions"
+        ? [hunk.deletionStart, hunk.deletionCount]
+        : [hunk.additionStart, hunk.additionCount];
+    return lineNumber >= start && lineNumber < start + count;
+  });
+  if (isInHunk) return true;
+  return !fileDiff.isPartial && !instance.isLineInCollapsedContext(lineNumber, side);
+};
+
+// The library lays a whole file out only once it has coloured it, and scrolls to no line before that.
+// A line the file does not have never comes, so the wait ends after some 5 seconds of frames.
+const waitForLine = async (
+  { instance }: DrawnFile,
+  { lineNumber, side }: CodeLine,
+  isWanted: () => boolean,
+): Promise<void> => {
+  for (let frames = 300; frames > 0 && isWanted(); frames--) {
+    if (instance.getLinePosition(lineNumber, side) !== undefined) return;
+    await new Promise(requestAnimationFrame);
+  }
+};
+
 // Brings a line, or with none its file, on screen. The library counts where a line it has not drawn
-// stands, and follows it while the lines around it take their real heights.
-const showLine = (view: CodeView, path: string, at: CodeLine | null, shown: () => void): void => {
-  if (at !== null) view.previewed.delete(path);
-  setOpen(view, path, true);
+// stands, and follows it while the lines around it take their real heights. A line the changes do not
+// show brings up every line of its file.
+const showLine = async (
+  view: CodeView,
+  path: string,
+  at: CodeLine | null,
+  shown: () => void,
+): Promise<void> => {
   const file = view.files.get(path);
   if (file === undefined) {
-    requestAnimationFrame(shown);
+    await openFile(view, path, { line: at?.lineNumber ?? null });
+    shown();
     return;
   }
+  closeOpened(view, true);
+  // a press while the whole file is read leads elsewhere
+  const ask = asks;
+  const isWanted = (): boolean => code === view && ask === asks;
+  if (at !== null && !isOnScreen(file, at)) {
+    const { fileDiff } = file;
+    const whole = fileDiff.isPartial ? await loadWholeFiles(view, fileDiff).catch(() => null) : {};
+    if (!isWanted()) return;
+    if (whole !== null) view.whole.add(path);
+  }
+  if (at !== null) view.previewed.delete(path);
+  setOpen(view, path, true);
   if (at === null) {
-    bringToTop(file.box, 0, shown);
+    bringToTop(file.box, { shown });
     return;
   }
+  await waitForLine(file, at, isWanted);
+  if (!isWanted()) return;
   const { instance } = file;
   view.virtualizer.scrollSpanIntoView({
     align: "center",
@@ -404,42 +474,11 @@ const showLine = (view: CodeView, path: string, at: CodeLine | null, shown: () =
   });
 };
 
-const fileItem = (view: CodeView, file: PullRequestFile, depth: number): HTMLLIElement => {
-  const name = el("span", "name", file.path.split("/").at(-1) ?? file.path);
-  const button = el(
-    "button",
-    "file-btn",
-    name,
-    el("span", "add", `+${file.additions}`),
-    el("span", "rem", `−${file.deletions}`),
-  );
-  button.type = "button";
-  button.title = file.path;
-  button.style.setProperty("--depth", String(depth));
-  button.dataset.key = file.path;
-  button.setAttribute("aria-current", String(view.openPath === file.path));
-  button.addEventListener("click", () => takeStep(() => openTreeFile(view, file.path)));
-  return el("li", "", button);
-};
+const isNotPushed = ({ code }: CodeView, path: string): boolean =>
+  code?.pull?.notPushed.includes(path) ?? false;
 
 const sumLines = (files: readonly PullRequestFile[], side: "additions" | "deletions"): number =>
   files.reduce((sum, file) => sum + file[side], 0);
-
-const drawFiles = (view: CodeView, files: readonly PullRequestFile[]): readonly HTMLElement[] => [
-  el(
-    "div",
-    "side-label",
-    "Files changed",
-    el(
-      "span",
-      "pr-counts",
-      el("span", "add", `+${sumLines(files, "additions")}`),
-      " ",
-      el("span", "rem", `−${sumLines(files, "deletions")}`),
-    ),
-  ),
-  el("ul", "file-list", ...treeItems(view, buildFileTree(files), 0)),
-];
 
 // ---- the diff
 
@@ -461,9 +500,10 @@ const splitPatch = (patch: string): readonly FilePatch[] =>
   patch.split(/(?<=\n)(?=diff --git )/).flatMap((text) =>
     parsePatchFiles(text).flatMap(({ files }) =>
       files.map((fileDiff) => {
-        const isBinary = /^Binary files .* differ$/m.test(text) && fileDiff.hunks.length === 0;
-        const kind = LINK.test(text) ? null : findPreview(fileDiff.name, isBinary);
-        return { text, isBinary, kind, fileDiff: withKnownLanguage(fileDiff) };
+        const { name, hunks } = fileDiff;
+        const isBinary = /^Binary files .* differ$/m.test(text) && hunks.length === 0;
+        const kind = LINK.test(text) ? null : findPreview(name, isBinary);
+        return { text, isBinary, kind, fileDiff: withKnownLanguage(fileDiff), hunks };
       }),
     ),
   );
@@ -485,11 +525,15 @@ const updatePreview = (view: CodeView, path: string): void => {
 const redraw = (view: CodeView, path: string): void => {
   const drawn = view.files.get(path);
   if (drawn === undefined) return;
-  const lineAnnotations = view.annotate(path);
-  const hasComments = lineAnnotations.length > 0 && drawn.fileDiff.hunks.length > 0;
+  const lineAnnotations = annotateLines(view.threads, path);
+  const hasComments = lineAnnotations.length > 0 && drawn.hunks.length > 0;
   if (hasComments && !view.chosen.has(path)) view.previewed.delete(path);
-  const collapsed = view.closed.has(path) || view.previewed.has(path);
-  drawn.instance.setOptions({ ...drawn.instance.options, diffStyle: view.diffStyle, collapsed });
+  drawn.instance.setOptions({
+    ...drawn.instance.options,
+    diffStyle: view.diffStyle,
+    collapsed: view.closed.has(path) || view.previewed.has(path),
+    expandUnchanged: view.whole.has(path),
+  });
   drawn.instance.render({
     fileDiff: drawn.fileDiff,
     containerWrapper: drawn.box,
@@ -522,12 +566,11 @@ const countLines = ({ hunks }: FileDiffMetadata, side: "additionLines" | "deleti
   hunks.reduce((sum, hunk) => sum + hunk[side], 0);
 
 // Nothing to pick for a file with no preview, or with no lines.
-const viewButtons = (view: CodeView, diff: FileDiffMetadata): readonly HTMLElement[] => {
-  const { name, hunks } = diff;
+const viewButtons = (view: CodeView, { name, hunks }: FileDiffMetadata): readonly HTMLElement[] => {
   if (view.files.get(name)?.kind === null || hunks.length === 0) return [];
   const isPreviewed = view.previewed.has(name);
   const buttons = (["Preview", "Raw"] as const).map((label) => {
-    const button = el("button", "button btn file-view", label);
+    const button = el("button", "button btn file-action", label);
     button.type = "button";
     button.dataset.key = label;
     button.setAttribute("aria-pressed", String(isPreviewed === (label === "Preview")));
@@ -556,7 +599,7 @@ const viewButtons = (view: CodeView, diff: FileDiffMetadata): readonly HTMLEleme
 const fileHeader = (
   view: CodeView,
   diff: FileDiffMetadata,
-  beside: HTMLElement | null,
+  beside: readonly HTMLElement[],
 ): HTMLElement => {
   const open = !view.closed.has(diff.name);
   const fold = el(
@@ -583,8 +626,10 @@ const fileHeader = (
   const about = el("span", "file-about", fold, counts);
   if (change !== "") about.append(el("span", "hint", change));
   if (view.files.get(diff.name)?.isBinary) about.append(el("span", "hint", "Binary file"));
-  const tools = [...viewButtons(view, diff), ...(beside === null ? [] : [beside])];
-  const header = el("div", "file-header", about, el("div", "file-tools", ...tools));
+  if (isNotPushed(view, diff.name)) about.append(pushMark("push-tag", "not pushed"));
+  const actions = [...viewButtons(view, diff), ...beside];
+  const header = el("div", "file-header", about);
+  if (actions.length > 0) header.append(el("div", "file-actions", ...actions));
   // the library puts this header in the place of the last one, and the focus would go with that
   const last = view.files.get(diff.name)?.box.querySelector(".file-header");
   const key = last?.querySelector<HTMLElement>(":focus")?.dataset.key;
@@ -595,33 +640,67 @@ const fileHeader = (
   return header;
 };
 
-type PullRequestPlace = Readonly<{ runId: string; entry: PullRequestEntry }>;
-
-const committedFileUrl = (
-  { runId, entry }: PullRequestPlace,
-  commit: string,
-  path: string,
-): string => `${pullRequestPath(runId, entry.repo)}/file?${new URLSearchParams({ commit, path })}`;
-
-const readFileAt = async (tab: Tab, commit: string, path: string): Promise<string> => {
-  const res = await fetchSignedIn(committedFileUrl(tab, commit, path));
-  if (!res.ok) throw new Error(`${path} at ${commit.slice(0, 7)}: ${await res.text()}`);
-  return res.text();
+// The tabs of a changed file: its changes, and every line of it with the changes still marked. A new, a
+// removed or a binary file has no other lines, and so no tabs, and a preview shows none.
+const fileTabs = (
+  view: CodeView,
+  { name, type, isPartial }: FileDiffMetadata,
+): readonly HTMLElement[] => {
+  const hasMore = type === "change" || type === "rename-changed";
+  if (!hasMore || view.files.get(name)?.isBinary || view.previewed.has(name)) return [];
+  const isWhole = view.whole.has(name);
+  const tab = (label: string, showsWhole: boolean): HTMLButtonElement => {
+    const button = el("button", "button btn file-action", label);
+    button.type = "button";
+    button.dataset.key = label;
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", String(isWhole === showsWhole));
+    button.onclick = () => {
+      if (showsWhole) view.whole.add(name);
+      else view.whole.delete(name);
+      setOpen(view, name, true);
+      const box = view.files.get(name)?.box;
+      if (box !== undefined) bringToTop(box);
+    };
+    return button;
+  };
+  const whole = tab("Whole file", true);
+  if (isWhole && isPartial) markBusy(whole, "Reading…");
+  const tabs = el("div", "segmented", tab("Changes", false), whole);
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", `What to show of ${name}`);
+  return [tabs];
 };
 
-// A patch holds only the changed lines; the library asks for both whole files to open more.
+// A patch holds only the changed lines; the library asks for both whole files to open more. The agent
+// may have written the file since its patch was read, so its diff is made anew from the two. A file
+// that cannot be read goes back to its changes alone and says why.
 const loadWholeFiles = async (
-  tab: Tab,
-  mergeBase: string,
+  view: CodeView,
   diff: FileDiffMetadata,
 ): Promise<FileDiffLoadedFiles> => {
-  const newFile = { name: diff.name, contents: await readFileAt(tab, tab.shown.head, diff.name) };
-  if (diff.type === "rename-pure") return { oldFile: null, newFile };
-  const oldPath = diff.prevName ?? diff.name;
-  return {
-    oldFile: { name: oldPath, contents: await readFileAt(tab, mergeBase, oldPath) },
-    newFile,
-  };
+  const { name, prevName = name } = diff;
+  try {
+    const { runId, repo } = view;
+    const [oldText, newText] = await Promise.all([
+      readCode(runId, repo, { side: "old", path: prevName }),
+      readCode(runId, repo, { side: "new", path: name }),
+    ]);
+    const oldFile = { name: prevName, contents: oldText };
+    const newFile = { name, contents: newText };
+    const drawn = view.files.get(name);
+    if (drawn?.fileDiff === diff) {
+      const fileDiff = withKnownLanguage(parseDiffFromFile(oldFile, newFile, { context: 3 }));
+      view.files.set(name, { ...drawn, fileDiff });
+      redraw(view, name);
+    }
+    return { oldFile, newFile };
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    notify({ key: "whole-file", title: `No more of ${name} to show`, body: why });
+    if (view.whole.delete(name)) redraw(view, name);
+    throw error;
+  }
 };
 
 // The library throws for a language its table lacks, so any other file is drawn as plain text.
@@ -629,6 +708,12 @@ const withKnownLanguage = (fileDiff: FileDiffMetadata): FileDiffMetadata =>
   Object.hasOwn(bundledLanguages, getFiletypeFromFileName(fileDiff.name))
     ? fileDiff
     : setLanguageOverride(fileDiff, "text");
+
+// An arrow as a shape for CSS to fill with the text's colour.
+const drawArrow = (path: string): string =>
+  `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.6"><path d="${path}"/></svg>`,
+  )}")`;
 
 // The library draws in a shadow root on the theme's own colours; the code stands on the page's. In
 // one column a row has the old number, which dressCode puts on its cell, then the new one. Git's @@
@@ -642,35 +727,52 @@ const CODE_CSS = `:host { --diffs-bg: var(--bg); --diffs-gap-style: none; }
   & [data-column-number]::before { content: attr(data-old); grid-area: 1 / 1; padding-right: 8px; }
   & [data-line-number-content] { grid-area: 1 / 2; min-width: 0; padding-right: 8px; }
   & [data-line-type=change-deletion] [data-line-number-content] { grid-column: 1; }
+}
+/* room for the + between the number and the code */
+:is([data-file], [data-diff-type=single]) {
   & [data-line] { padding-inline: 18px 0; }
+  & [data-utility-button] { margin-right: calc(6px - 1lh); }
 }
 [data-diffs-header][data-sticky] { top: var(--code-top, 0px); }
-[data-separator=metadata] { height: auto; background: none; }
-[data-gutter] [data-separator-wrapper], [data-additions] [data-separator-wrapper] { display: none; }
-:is([data-unified], [data-deletions]) [data-content] [data-separator-wrapper] {
-  display: block; position: static; height: auto; padding: 2px 14px 6px 18px; overflow: visible;
-  background: none; color: var(--faint); white-space: pre-wrap; overflow-wrap: anywhere;
+/* on this ground the code's own colours, a comment's above all, are hard to read */
+[data-found] { background-color: var(--accent-soft); & span { color: var(--fg); } }
+::highlight(found-code) { background-color: color-mix(in srgb, var(--accent-fill) 38%, transparent); }
+[data-separator] { --diffs-bg-separator: var(--panel); color: var(--muted); }
+/* an arrow for each way more lines open, side by side in the column of the numbers */
+[data-expand-index] [data-separator-wrapper] {
+  &, &[data-separator-multi-button] { grid-template: 100% / max(50%, 34px) max(50%, 34px) auto; }
+  &:not([data-separator-multi-button]) { grid-template-columns: max(100%, 34px) auto; }
+  & :is([data-expand-button], [data-separator-content]) { grid-area: auto; }
 }
-[data-separator-wrapper][role=button] { cursor: pointer; }
-[data-separator-wrapper][role=button]:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }`;
+[data-expand-button] {
+  --arrow: ${drawArrow("M8 7V1.5M5 4l3-3 3 3M8 9v5.5M5 12l3 3 3-3")};
+  min-width: 0;
+  border: 0;
+  & [data-icon] { display: none; }
+  &::before { content: ""; width: 14px; height: 14px; background: currentColor; mask: var(--arrow) center / contain no-repeat; }
+  & + & { border-left: 1px solid var(--line); }
+  &:is(:hover, :focus-visible) { background: var(--panel-2); color: var(--fg); }
+}
+/* the library's "up" goes on from the change above it */
+[data-expand-up]:not([data-opens-all]) { --arrow: ${drawArrow("M8 3v9M4 8l4 4 4-4M3 14.5h10")}; }
+[data-expand-down]:not([data-opens-all]) { --arrow: ${drawArrow("M8 13V4M4 8l4-4 4 4M3 1.5h10")}; }`;
 
-// Opens the lines over a hunk and, at the last one, those after it: nothing else stands there to press.
-const openAround = (
-  instance: FileDiff<ThreadAnnotation["metadata"]>,
-  index: number,
-  count: number,
-): void => {
-  instance.expandHunk(index, "down");
-  if (index === count - 1) instance.expandHunk(count, "up");
+// how many more lines one press of an arrow shows
+const LINES_AT_ONCE = 20;
+
+// How many lines stand after a file's last change, while its patch alone is read; the library counts
+// them once it has the whole file.
+const countAfterLast = ({ code, files }: CodeView, name: string): number | null => {
+  const diff = files.get(name)?.fileDiff;
+  const last = diff?.hunks.at(-1);
+  const count = code?.lineCounts[name];
+  if (diff?.isPartial !== true || last === undefined || count === undefined) return null;
+  return Math.max(0, count - last.additionStart - Math.max(0, last.additionCount - 1));
 };
 
-// What the library leaves out of the rows it has drawn: the old number beside the new one, and a
-// way to open more code from a hunk's @@ line, where the whole files can be read.
-const dressCode = (
-  host: HTMLElement,
-  instance: FileDiff<ThreadAnnotation["metadata"]>,
-  { hunks }: FileDiffMetadata,
-): void => {
+// What the library leaves out of the rows it has drawn: the old number beside the new one, how many
+// lines a bar at the end stands for, and the name and the keyboard of the arrows that open more lines.
+const dressCode = (view: CodeView, name: string, host: HTMLElement): void => {
   const drawn = [...(host.shadowRoot?.querySelectorAll<HTMLElement>("[data-content] > *") ?? [])];
   const oldNumbers = new Map(drawn.map(({ dataset }) => [dataset.lineIndex, dataset.altLine]));
   for (const cell of host.shadowRoot?.querySelectorAll<HTMLElement>("[data-column-number]") ?? []) {
@@ -679,24 +781,82 @@ const dressCode = (
         ? (oldNumbers.get(cell.dataset.lineIndex) ?? "")
         : "";
   }
-  if (instance.options.loadDiffFiles === undefined) return;
-  for (const separator of drawn) {
-    const line = separator.querySelector<HTMLElement>("[data-separator-wrapper]");
-    const index = hunks.findIndex(
-      ({ hunkSpecs }) => hunkSpecs?.trim() === line?.textContent?.trim(),
-    );
-    if (line === null || index === -1) continue;
-    const open = (): void => openAround(instance, index, hunks.length);
-    line.setAttribute("role", "button");
-    Object.assign(line, {
-      tabIndex: 0,
-      title: "Show more lines around",
-      onclick: open,
-    });
-    line.onkeydown = ({ key }) => {
-      if (key === "Enter") open();
+  const after = countAfterLast(view, name);
+  for (const bar of host.shadowRoot?.querySelectorAll<HTMLElement>("[data-separator-last]") ?? []) {
+    const words = bar.querySelector("[data-unmodified-lines]");
+    if (after === null || words === null) continue;
+    bar.hidden = after === 0;
+    words.textContent = i18n.t("unmodifiedLines", { count: after });
+  }
+  for (const arrow of host.shadowRoot?.querySelectorAll<HTMLElement>("[data-expand-button]") ??
+    []) {
+    const isLast = arrow.closest("[data-separator-last]") !== null;
+    const opensAll =
+      isLast && after !== null
+        ? after <= LINES_AT_ONCE
+        : arrow.parentElement?.querySelector("[data-expand-all-button]") === null;
+    arrow.toggleAttribute("data-opens-all", opensAll);
+    if (arrow.dataset.expandUp !== undefined) arrow.title = "Show more lines below";
+    else if (arrow.dataset.expandDown !== undefined) arrow.title = "Show more lines above";
+    else arrow.title = "Show the lines between";
+    arrow.setAttribute("aria-label", arrow.title);
+    arrow.tabIndex = 0;
+    arrow.onkeydown = ({ key }) => {
+      if (key === "Enter") arrow.click();
     };
   }
+};
+
+// Where the words looked for stand in a line of code, whose colours cut it into many texts.
+const rangeWords = (line: Element, query: CodeQuery): readonly Range[] => {
+  const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  let before = 0;
+  const findPlace = (at: number): readonly [Node, number] => {
+    while (at > before + (texts.currentNode.nodeValue?.length ?? 0)) {
+      before += texts.currentNode.nodeValue?.length ?? 0;
+      texts.nextNode();
+    }
+    return [texts.currentNode, at - before];
+  };
+  let at = 0;
+  return markWords(line.textContent, query).flatMap(({ text, isFound }) => {
+    const start = at;
+    at += text.length;
+    if (!isFound) return [];
+    const range = new Range();
+    range.setStart(...findPlace(start));
+    range.setEnd(...findPlace(at));
+    return [range];
+  });
+};
+
+// Marks the line the reader was brought to, where its file is drawn. The library's own mark, for picked
+// lines, would keep the + on that line.
+const markLine = ({ panel }: CodeView, name: string, host: Element): void => {
+  const code = host.shadowRoot;
+  for (const row of code?.querySelectorAll("[data-found]") ?? []) row.removeAttribute("data-found");
+  if (panel.current?.path !== name || panel.current.line === null) return;
+  const { line, query } = panel.current;
+  const numbered = `:is([data-line="${line}"], [data-column-number="${line}"])`;
+  const isOld = "[data-line-type=change-deletion], [data-deletions] *";
+  for (const row of code?.querySelectorAll(`${numbered}:not(${isOld})`) ?? []) {
+    row.setAttribute("data-found", "");
+  }
+  const words = code?.querySelector("[data-line][data-found]") ?? null;
+  const ranges = words === null ? [] : rangeWords(words, query);
+  CSS.highlights.set("found-code", new Highlight(...ranges));
+};
+
+// Marks the file the reader is in, and the line of it they were brought to, in the list and the code.
+const markPlace = (view: CodeView, path: string | null, line: number | null = null): void => {
+  markFile(view.panel, path, line);
+  CSS.highlights.delete("found-code");
+  const { files, opened, root } = view;
+  const drawn: readonly (readonly [string, Element | null])[] = [
+    ...[...files].map(([name, { box }]) => [name, box.querySelector("diffs-container")] as const),
+    [opened?.file.name ?? "", root.querySelector(".pr-file diffs-container")],
+  ];
+  for (const [name, host] of drawn) if (host !== null) markLine(view, name, host);
 };
 
 const THEME = { light: "github-light", dark: "github-dark" } as const;
@@ -725,7 +885,9 @@ const drawFile = (
   const { name } = file.fileDiff;
   const box = el("section", "diffbox");
   const preview = el("div", "file-preview");
-  if (opensOnPreview(file.kind, file.fileDiff.hunks.length > 0)) view.previewed.add(name);
+  const hasLines = file.hunks.length > 0;
+  const isPicked = hasLines && view.chosen.has(name);
+  if (!isPicked && opensOnPreview(file.kind, hasLines)) view.previewed.add(name);
   const options: FileDiffOptions<ThreadAnnotation["metadata"], undefined> = {
     theme: THEME,
     themeType: "system",
@@ -735,12 +897,17 @@ const drawFile = (
     overflow: "wrap",
     diffIndicators: "classic",
     lineDiffType: "none",
-    hunkSeparators: "metadata",
-    onPostRender: (host, drawn, phase) => {
-      if (phase !== "unmount") dressCode(host, drawn, file.fileDiff);
+    hunkSeparators: "line-info-basic",
+    expansionLineCount: LINES_AT_ONCE,
+    expandUnchanged: view.whole.has(name),
+    loadDiffFiles: (diff) => loadWholeFiles(view, diff),
+    onPostRender: (host, _drawn, phase) => {
+      if (phase === "unmount") return;
+      dressCode(view, name, host);
+      markLine(view, name, host);
     },
     unsafeCSS: CODE_CSS,
-    renderCustomHeader: (diff) => fileHeader(view, diff, null),
+    renderCustomHeader: (diff) => fileHeader(view, diff, fileTabs(view, diff)),
     ...extra,
   };
   const instance = new VirtualizedFileDiff(
@@ -753,39 +920,224 @@ const drawFile = (
   instance.render({
     fileDiff: file.fileDiff,
     containerWrapper: box,
-    lineAnnotations: view.annotate(name),
+    lineAnnotations: annotateLines(view.threads, name),
   });
   box.append(preview);
   updatePreview(view, name);
   return box;
 };
 
-const drawPullRequestFile = (
-  tab: Tab,
-  mergeBase: string,
-  file: FilePatch,
-  diffs: HTMLElement,
-): void => {
+// Lets a person pick lines of a file and comment on them, and shows the marks of the comments there.
+const commentOptions = (view: CodeView, path: string) => ({
+  enableLineSelection: true,
+  enableGutterUtility: true,
+  onLineSelectionEnd: (range: SelectedLineRange | null) => {
+    markPicked(view, { path, range });
+    // no hover shows a finger the +
+    if (pointer.isTouch) commentOnLines(view, path, range);
+  },
+  onGutterUtilityClick: (range: SelectedLineRange) => commentOnLines(view, path, range),
+  renderAnnotation: ({ metadata }: Pick<ThreadAnnotation, "metadata">) => metadata.node,
+});
+
+// Draws a changed file with what a person can say about it.
+const drawCommentedFile = (view: CodeView, file: FilePatch): HTMLElement => {
   const { name } = file.fileDiff;
   const fileSlot = el("div", "file-threads");
-  tab.threads.fileSlots.set(name, fileSlot);
-  const box = drawFile(tab, file, {
-    expansionLineCount: 20,
-    enableLineSelection: true,
-    enableGutterUtility: true,
-    onLineSelectionEnd: (range) => {
-      markPicked(tab, { path: name, range });
-      // no hover shows a finger the +
-      if (pointer.isTouch) commentOnLines(tab, name, range);
-    },
-    onGutterUtilityClick: (range) => commentOnLines(tab, name, range),
-    loadDiffFiles: (diff) => loadWholeFiles(tab, mergeBase, diff),
-    renderCustomHeader: (diff) => fileHeader(tab, diff, commentOnFileButton(tab, name)),
-    renderAnnotation: (annotation) => annotation.metadata.node,
+  view.threads.fileSlots.set(name, fileSlot);
+  const box = drawFile(view, file, {
+    ...commentOptions(view, name),
+    renderCustomHeader: (diff) =>
+      fileHeader(view, diff, [...fileTabs(view, diff), commentOnFileButton(view, name)]),
   });
-  followSelectedText(tab, name, box);
-  diffs.append(fileSlot, box);
-  tab.threads.redrawFile.set(name, () => redraw(tab, name));
+  followSelectedText(view, name, box);
+  view.threads.redrawFile.set(name, () => redraw(view, name));
+  return el("div", "file-place", fileSlot, box);
+};
+
+// ---- a file with no changes
+
+// counts the files asked for, so one that a newer press overtook is not drawn
+let asks = 0;
+
+const dropOpened = (view: CodeView): void => {
+  const name = view.opened?.file.name;
+  // once it has changes, its marks are drawn in those
+  if (name !== undefined && !view.files.has(name)) view.threads.redrawFile.delete(name);
+  view.opened?.instance.cleanUp();
+  view.opened?.virtualizer.cleanUp();
+  view.opened = null;
+  view.root.removeAttribute("data-file");
+};
+
+// Goes back to the changes, where the reader left them unless they are on their way to another place.
+// A file still being read is no longer wanted.
+const closeOpened = (view: CodeView, isOnTheWay = false): void => {
+  asks += 1;
+  wanted = null;
+  if (view.opened === null) return;
+  const { before } = view.opened;
+  dropOpened(view);
+  view.root.querySelector(".pr-file")?.replaceChildren();
+  markPlace(view, null);
+  if (before !== null && !isOnTheWay) showCodeScroll(before);
+};
+
+const openedHeader = (view: CodeView, { name, contents }: FileContents): HTMLElement => {
+  const last = contents.endsWith("\n") || contents === "" ? 1 : 0;
+  const count = plural(contents.split("\n").length - last, "line");
+  const about = el("span", "file-about", el("code", "", name), el("span", "hint", count));
+  if (isNotPushed(view, name)) about.append(pushMark("push-tag", "not pushed"));
+  return el("div", "file-header", about);
+};
+
+const asFile = (path: string, contents: string): FileContents => {
+  const isKnown = Object.hasOwn(bundledLanguages, getFiletypeFromFileName(path));
+  return { name: path, contents, ...(isKnown ? {} : { lang: "text" }) };
+};
+
+// What the reader had in the list, open and shown whole, for the view that takes this one's place. line: the one a
+// file still being read was asked for.
+type KeptFile = Readonly<{
+  path: string;
+  before: CodeScroll | null;
+  top: number;
+  line: number | null;
+}>;
+type Kept = Readonly<{ panel: FilePanel; file: KeptFile | null }> &
+  Readonly<Record<"whole" | "previewed" | "chosen", ReadonlySet<string>>>;
+const kept = new Map<string, Kept>();
+// the file being read, which a view drawn anew meanwhile still opens
+let wanted: Readonly<{ path: string; line: number | null }> | null = null;
+// how the reader comes to a file: to a line of it, or back to where they were
+type Arrival = Readonly<{ line?: number | null; was?: KeptFile | null }>;
+
+// The marks on a file with no changes: all are on the code as it is now.
+const markOpened = (view: CodeView, path: string) =>
+  annotateLines(view.threads, path)
+    .filter(({ side }) => side === "additions")
+    .map(({ lineNumber, metadata }) => ({ lineNumber, metadata }));
+
+const redrawOpened = (view: CodeView): void => {
+  if (view.opened === null) return;
+  const { file, instance } = view.opened;
+  const lineAnnotations = markOpened(view, file.name);
+  instance.render({ file, forceRender: true, lineAnnotations });
+};
+
+const drawOpened = (
+  view: CodeView,
+  file: FileContents,
+  { line = null, was = null }: Arrival = {},
+): void => {
+  const host = view.root.querySelector<HTMLElement>(".pr-file");
+  if (host === null) return;
+  const before = was?.before ?? (view.opened === null ? readCodeScroll() : view.opened.before);
+  dropOpened(view);
+  view.root.setAttribute("data-file", "");
+  const box = el("section", "diffbox");
+  host.replaceChildren(box);
+  const virtualizer = new Virtualizer();
+  followScroll({ virtualizer }, host);
+  const { name } = file;
+  const instance = new VirtualizedFile<ThreadAnnotation["metadata"]>(
+    {
+      ...commentOptions(view, name),
+      theme: THEME,
+      themeType: "system",
+      stickyHeader: true,
+      overflow: "wrap",
+      unsafeCSS: CODE_CSS,
+      onPostRender: (host, _drawn, phase) => {
+        if (phase !== "unmount") markLine(view, name, host);
+      },
+      renderCustomHeader: (shown) => openedHeader(view, shown),
+    },
+    virtualizer,
+    { ...DEFAULT_VIRTUAL_FILE_METRICS, ...CODE_METRICS },
+    colourWorkers(),
+  );
+  view.opened = { file, line, instance, virtualizer, before };
+  instance.render({ file, containerWrapper: box, lineAnnotations: markOpened(view, name) });
+  followSelectedText(view, name, box);
+  view.threads.redrawFile.set(name, () => redrawOpened(view));
+  if (was !== null && line === null) {
+    findBody(view.root)?.scrollTo(0, was.top);
+    return;
+  }
+  if (line === null) {
+    bringToTop(box);
+    return;
+  }
+  virtualizer.scrollSpanIntoView({
+    align: "center",
+    onDone: () => undefined,
+    resolveSpan: () => {
+      const position = instance.getLinePosition(line);
+      instance.syncVirtualizedTop();
+      return position && { ...position, top: (instance.top ?? 0) + position.top };
+    },
+  });
+};
+
+const readNow = ({ runId, repo }: CodeView, path: string): Promise<string | Error> =>
+  readCode(runId, repo, { side: "new", path }).catch((error: Error) => error);
+
+const tellUnread = (view: CodeView, path: string, { message }: Error): void => {
+  const still = isNotPushed(view, path) ? " The pull request still has it." : "";
+  notify({ key: "open-file", title: `${path} cannot be shown`, body: message + still });
+};
+
+const openFile = async (view: CodeView, path: string, arrival: Arrival = {}): Promise<void> => {
+  const ask = ++asks;
+  wanted = { path, line: arrival.line ?? null };
+  const read = await readNow(view, path);
+  if (ask !== asks || code !== view) return;
+  wanted = null;
+  if (read instanceof Error) return tellUnread(view, path, read);
+  drawOpened(view, asFile(path, read), arrival);
+  markPlace(view, path, arrival.line);
+};
+
+// The agent may have written the open file since, or deleted it: it then has changes to show. One that
+// cannot be read just now stays as it is.
+const followOpened = async (view: CodeView): Promise<void> => {
+  const { opened } = view;
+  if (opened === null) return;
+  const { name, contents } = opened.file;
+  if (view.files.has(name)) return showChange(view, name);
+  const read = await readNow(view, name);
+  if (view.opened !== opened || read === contents) return;
+  if (read instanceof Error) {
+    if (read.cause !== 404) {
+      const title = `${name} could not be read again`;
+      return notify({ key: "open-file", title, body: read.message });
+    }
+    closeOpened(view);
+    return tellUnread(view, name, read);
+  }
+  const file = asFile(name, read);
+  view.opened = { ...opened, file };
+  redrawOpened(view);
+};
+
+const keepReader = (view: CodeView): void => {
+  const { opened, panel, repo, root, whole, chosen } = view;
+  const top = findBody(root)?.scrollTop ?? 0;
+  const before = opened === null ? readCodeScroll() : opened.before;
+  const path = wanted?.path ?? opened?.file.name;
+  const at = { top: wanted === null ? top : 0, line: wanted?.line ?? null };
+  const file = path === undefined ? null : { path, before, ...at };
+  // the rest show as a file first does
+  const previewed = view.previewed.intersection(chosen);
+  kept.set(repo, { panel, file, whole, previewed, chosen });
+  wanted = null;
+};
+
+const reopenKept = async (view: CodeView): Promise<void> => {
+  const file = kept.get(view.repo)?.file ?? null;
+  if (file === null || view.files.has(file.path)) return;
+  await openFile(view, file.path, { line: file.line, was: file });
 };
 
 // ---- commenting, to the run's agent or to the team on GitHub, as the person
@@ -802,52 +1154,66 @@ const describePlace = (place: CodePlace): string => {
   return `${place.path}, ${lines}${place.side === "old" ? " (before the change)" : ""}`;
 };
 
-// A renamed file's old side is read under its old name: the new one is not at the merge base.
-const findOldPath = ({ files }: PullRequestView, path: string): string =>
-  files.find((file) => file.path === path)?.oldPath ?? path;
-
-// The picked lines as they read on their side of the diff, kept in the post's event.
-const readSnippet = async (tab: Tab, place: CodePlace): Promise<string> => {
-  const commit = place.side === "new" ? tab.shown.head : tab.shown.mergeBase;
-  if (place.line === null || commit === null) return "";
-  const path = place.side === "old" ? findOldPath(tab.shown, place.path) : place.path;
-  const text = await readFileAt(tab, commit, path).catch(() => "");
-  return text
-    .split("\n")
-    .slice((place.startLine ?? place.line) - 1, place.line)
-    .join("\n");
+// Names the code a comment is on, with the lines it is on.
+const nameLines = (
+  view: CodeView,
+  place: CodePlace,
+  isForTeam: boolean,
+): Promise<CommentAnchor> => {
+  const { side, path, startLine, line } = place;
+  const oldPath = view.files.get(path)?.fileDiff.prevName;
+  const shown = view.opened?.file.name === path ? view.opened.file.contents : null;
+  const text = readPicked(place, shown ?? view.files.get(path)?.fileDiff);
+  const lines = line === null ? null : { first: startLine ?? line, text };
+  return nameCode(view.runId, view.repo, { side, path, oldPath, lines, isForTeam });
 };
 
-// The post goes against the head the diff was drawn from, even after someone pushes.
-const startThread = async (tab: Tab, place: CodePlace, body: string): Promise<Posted> =>
-  postHostComment(`${pullRequestPath(tab.runId, tab.entry.repo)}/threads`, {
-    ...place,
-    commit: tab.shown.head,
-    body,
-    snippet: await readSnippet(tab, place),
-  });
+const whyNot = (error: unknown): Posted => ({
+  ok: false,
+  error: error instanceof Error ? error.message : String(error),
+});
 
-// The question keeps the head it was asked on and the code as it read then, so a later commit that
-// changes those lines makes it outdated.
-const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<Posted> => {
-  const at = { repo: tab.entry.repo, path: place.path, commit: tab.shown.head };
-  const anchor =
-    place.line === null
-      ? at
-      : {
-          ...at,
-          side: place.side,
-          startLine: place.startLine ?? place.line,
-          endLine: place.line,
-          snippet: await readSnippet(tab, place),
-        };
-  return postYokComment(tab.runId, {
-    place: { repo: tab.entry.repo },
-    audience: "agent",
-    kind: place.line === null ? "global" : "comment",
-    text: body,
-    anchor,
-  });
+// The post goes against the pull request's own commit, which holds the file as it is here.
+const startThread = async (view: CodeView, place: CodePlace, body: string): Promise<Posted> => {
+  try {
+    const { commit, snippet } = await nameLines(view, place, true);
+    return await postHostComment(`${pullRequestPath(view.runId, view.repo)}/threads`, {
+      ...place,
+      commit,
+      body,
+      snippet,
+    });
+  } catch (error) {
+    return whyNot(error);
+  }
+};
+
+// The question keeps the code it was asked on, so a later change of those lines makes it outdated.
+const askAgent = async (view: CodeView, place: CodePlace, body: string): Promise<Posted> => {
+  const { repo } = view;
+  try {
+    const { commit, snippet } = await nameLines(view, place, false);
+    const at = { repo, path: place.path, commit };
+    const anchor =
+      place.line === null
+        ? at
+        : {
+            ...at,
+            side: place.side,
+            startLine: place.startLine ?? place.line,
+            endLine: place.line,
+            snippet,
+          };
+    return await postYokComment(view.runId, {
+      place: { repo },
+      audience: "agent",
+      kind: place.line === null ? "global" : "comment",
+      text: body,
+      anchor,
+    });
+  } catch (error) {
+    return whyNot(error);
+  }
 };
 
 const TEAM_ON_GITHUB = {
@@ -855,19 +1221,27 @@ const TEAM_ON_GITHUB = {
   send: "Post on GitHub ⌘↵",
 };
 
-const commentOnCode = (tab: Tab, place: CodePlace): void =>
+const isForTeammates = (view: CodeView, place: CodePlace): boolean =>
+  !isNotPushed(view, place.path) &&
+  isOnGitHub(place, {
+    // the patch's own, and not those opened around them
+    hunks: view.files.get(place.path)?.hunks ?? null,
+    moves: view.code?.pull?.moves ?? null,
+  });
+
+const commentOnCode = (view: CodeView, place: CodePlace): void =>
   openComposer({
     title: place.line === null ? `Comment on ${place.path.split("/").at(-1)}` : "Comment",
     quote: describePlace(place),
     at: { left: pointer.x, top: pointer.y },
     refusal: readAgentRefusal(),
     use: run === null ? null : describeMessageUse(run),
-    team: TEAM_ON_GITHUB,
-    post: (audience, text) => (audience === "agent" ? askAgent : startThread)(tab, place, text),
+    team: isForTeammates(view, place) ? TEAM_ON_GITHUB : null,
+    post: (audience, text) => (audience === "agent" ? askAgent : startThread)(view, place, text),
     sent: async (audience, id) => {
       if (audience === "agent") return showSentInPanel(audience, id);
-      await loadThreads(tab.runId, tab.entry.repo);
-      return showSentInPanel(audience, findThreadId(tab.entry.repo, id));
+      await loadThreads(view.runId, view.repo);
+      return showSentInPanel(audience, findThreadId(view.repo, id));
     },
     closed: clearPicked,
   });
@@ -919,6 +1293,9 @@ const markPicked = (view: CodeView, picked: PickedLines | null): void => {
     const range = name === picked?.path ? picked.range : null;
     instance.setSelectedLines(range, { notify: false });
   }
+  const { opened } = view;
+  const range = opened !== null && opened.file.name === picked?.path ? picked.range : null;
+  opened?.instance.setSelectedLines(range, { notify: false });
 };
 
 // The code on screen may have been drawn anew since a comment box opened over it.
@@ -926,11 +1303,11 @@ export const clearPicked = (): void => {
   if (code !== null) markPicked(code, null);
 };
 
-const commentOnLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
+const commentOnLines = (view: CodeView, path: string, range: SelectedLineRange | null): void => {
   if (range === null) return;
-  commentOnCode(tab, readRange(path, range));
+  commentOnCode(view, readRange(path, range));
   // a box that was open took the mark with it as it closed
-  markPicked(tab, { path, range });
+  markPicked(view, { path, range });
 };
 
 type LineEnd = Readonly<{ line: number; side: "additions" | "deletions" }>;
@@ -952,7 +1329,7 @@ const PRESS_SLIP = 3;
 
 // @pierre/diffs picks lines only from their numbers. Selecting the code's own text picks the lines
 // it passes too, and leaves the text selected; a press with no drag picks none.
-const followSelectedText = (tab: Tab, path: string, box: HTMLElement): void => {
+const followSelectedText = (view: CodeView, path: string, box: HTMLElement): void => {
   let from: (LineEnd & Readonly<{ x: number; y: number }>) | null = null;
   box.addEventListener("pointerdown", (event) => {
     const under = event.button === 0 ? lineUnder(event, "data-line") : null;
@@ -967,15 +1344,15 @@ const followSelectedText = (tab: Tab, path: string, box: HTMLElement): void => {
     const isDrag = Math.hypot(event.clientX - start.x, event.clientY - start.y) > PRESS_SLIP;
     const hasWords = isDrag && String(getSelection()).trim() !== "";
     const range = { start: start.line, side: start.side, end: end.line, endSide: end.side };
-    markPicked(tab, hasWords ? { path, range } : null);
+    markPicked(view, hasWords ? { path, range } : null);
   });
 };
 
-const commentOnFileButton = (tab: Tab, path: string): HTMLButtonElement => {
-  const button = el("button", "button btn file-comment", "Comment on file");
+const commentOnFileButton = (view: CodeView, path: string): HTMLButtonElement => {
+  const button = el("button", "button btn file-action file-comment", "Comment on file");
   button.type = "button";
   button.dataset.key = "comment";
-  button.onclick = () => commentOnCode(tab, { path, side: "new", startLine: null, line: null });
+  button.onclick = () => commentOnCode(view, { path, side: "new", startLine: null, line: null });
   return button;
 };
 
@@ -1144,8 +1521,18 @@ const markChecks = (reading: Reading): HTMLElement => {
   return statusMark(state, text);
 };
 
+// The reading of a repository's code, or null when there is none to show. One that failed keeps the
+// code read before it.
+const findCode = (repo: string): RepoChanges | null =>
+  changes.repos.find((item) => item.repo === repo && item.mergeBase !== null) ?? null;
+
 // The lines of a card under its name.
-const pullRequestLines = ({ url, branch, base }: PullRequestEntry): readonly HTMLElement[] => {
+const pullRequestLines = ({
+  repo,
+  url,
+  branch,
+  base,
+}: PullRequestEntry): readonly HTMLElement[] => {
   const { view, checks } = readFacts(url);
   if (view === null) {
     return [el("span", "", "Reading the pull request…"), describeCode(branch, base, null)];
@@ -1156,15 +1543,20 @@ const pullRequestLines = ({ url, branch, base }: PullRequestEntry): readonly HTM
       describeCode(branch, base, null),
     ];
   }
-  const { checkout } = view;
   const pr = withLatestState(view.pr, url);
   // Checks of a merged or closed pull request are never shown, so they are not read.
   const running = pr.state === "open" ? [markChecks(checks)] : [];
   for (const mark of running) mark.classList.add("pr-checks-sum");
+  const held = findCode(repo);
+  const stale =
+    held === null || held.error === null
+      ? []
+      : [el("span", "pr-card-error", `Its code could not be read again: ${held.error}`)];
   return [
     el("span", "", pr.title),
-    describeCode(pr.branch, pr.base, checkout ? view : null),
+    describeCode(pr.branch, pr.base, held),
     el("span", "pr-facts", ...running, markMerge(pr)),
+    ...stale,
   ];
 };
 
@@ -1207,7 +1599,7 @@ const pullRequestCard = (card: RepoCard): HTMLButtonElement => {
 
 const describeStrip = (): readonly HTMLElement[] => {
   const pulls = cards.flatMap((card) => (card.kind === "pull-request" ? [card.entry] : []));
-  const isStale = changesError !== null && cards.some((card) => card.kind === "changes");
+  const isStale = changesError !== null && cards.some((card) => card.kind !== "link");
   const stale = isStale
     ? [el("span", "pr-card-error", `The code could not be read again: ${changesError}`)]
     : [];
@@ -1446,6 +1838,16 @@ const ASK_FOR_MS = 20_000;
 // The box that confirms a merge, while it is open: it hears each state of its pull request.
 let openMerge: Readonly<{ url: string; show: (status: PRStatus) => void }> | null = null;
 
+// What a merge would leave out, or empty when it holds everything.
+const warnOfUnpushed = (changes: RepoChanges | null): string => {
+  if (changes?.pullUnread) {
+    return "yok could not tell whether every change here is pushed. A change that is not pushed will not be merged.";
+  }
+  const left = changes?.pull?.notPushed.length ?? 0;
+  if (left === 0) return "";
+  return `${plural(left, "file")} ${left === 1 ? "has" : "have"} changes that are not pushed. Those changes will not be merged.`;
+};
+
 // Asks GitHub whether the merge can go out, until it knows, the time is up or the box is closed.
 const drawMergeConfirm = (tab: Tab, wrap: HTMLElement): HTMLElement => {
   const { entry, shown } = tab;
@@ -1455,9 +1857,11 @@ const drawMergeConfirm = (tab: Tab, wrap: HTMLElement): HTMLElement => {
   go.onclick = () => void sendMerge(tab, wrap, go);
   const hint = el("p", "hint");
   hint.setAttribute("role", "status");
+  const warning = warnOfUnpushed(tab.code);
   const box = drawConfirm(
     { label: "Confirm merge", title: `Merge #${number} into ${base}?`, go },
     hint,
+    ...(warning === "" ? [] : [el("p", "push-warning", warning)]),
   );
   let status: PRStatus | null = null;
   let isLate = false;
@@ -1756,16 +2160,18 @@ const drawTabs = (root: HTMLElement, label: string, parts: readonly PartTab[]): 
   return list;
 };
 
+const drawPullTabs = ({ root, entry, code: held }: Tab): HTMLElement =>
+  drawTabs(root, `${entry.repo} #${entry.number}`, [
+    { part: "description" },
+    { part: "code", ...(held === null ? {} : { count: plural(listChanged(held).size, "file") }) },
+    { part: "commits", ...(held === null ? {} : { count: String(held.commits.length) }) },
+  ]);
+
 // The picked pull request's tabs, with what a person does to the whole of it on the right.
 const drawBar = (tab: Tab): readonly HTMLElement[] => {
   const merge = popWrap();
   merge.classList.add("pr-merge");
-  const { root, entry, shown } = tab;
-  const tabs = drawTabs(root, `${entry.repo} #${entry.number}`, [
-    { part: "description" },
-    { part: "code", count: plural(shown.files.length, "file") },
-    { part: "commits", ...(shown.checkout ? { count: String(shown.commits.length) } : {}) },
-  ]);
+  const tabs = drawPullTabs(tab);
   return [el("div", "pr-bar", tabs, el("div", "pr-actions", merge)), tab.error];
 };
 
@@ -1777,6 +2183,8 @@ type CommitList = Readonly<{
   commits: readonly Commit[];
   uncommitted: number;
   pr: string | null;
+  // the newest commit GitHub has; those over it have no page there
+  pushed: string | null;
 }>;
 
 // A repository's newest commits, the page of them the reader is on and which ones they opened, by
@@ -1851,7 +2259,8 @@ const commitRow = (
 };
 
 const drawCommits = (pane: HTMLElement, list: CommitList): void => {
-  const { commits, uncommitted, pr } = list;
+  const { commits, uncommitted, pr, pushed } = list;
+  const onGitHub = listPushed(commits, pushed);
   const place = keepCommits(list);
   const shown = cutPage(commits.length, place.page);
   place.page = shown.page;
@@ -1870,7 +2279,9 @@ const drawCommits = (pane: HTMLElement, list: CommitList): void => {
   head.setAttribute("aria-hidden", "true");
   const rows = commits
     .slice(shown.start, shown.end)
-    .map((commit) => commitRow(commit, place, { pr, toggle: again }));
+    .map((commit) =>
+      commitRow(commit, place, { pr: onGitHub.has(commit.sha) ? pr : null, toggle: again }),
+    );
   redrawButtons(pane, [
     ...(uncommitted === 0 ? [] : [el("p", "uncommitted", loose)]),
     commits.length === 0
@@ -1922,59 +2333,73 @@ const drawBody = ({ descriptionHtml, pr }: PullRequestView): readonly HTMLElemen
   return [about, body];
 };
 
-const newCodeView = (
-  root: HTMLElement,
-  { annotate, urlAt }: Pick<CodeView, "annotate" | "urlAt">,
-): CodeView => ({
-  root,
-  files: new Map(),
-  virtualizer: new Virtualizer(),
-  closed: new Set(),
-  previewed: new Set(),
-  chosen: new Set(),
-  foldedFolders: new Set(),
-  annotate,
-  urlAt,
-  openPath: null,
-  diffStyle: readDiffStyle(),
-});
-
-const drawPullRequest = (
-  { root, runId, detail }: Mounted,
-  entry: PullRequestEntry,
-  shown: PullRequestView,
-  queued: boolean,
-): Tab => {
-  cleanUp();
-  const hasDiff = shown.checkout && shown.mergeBase !== null;
+const newCodeView = (page: Mounted, repo: string, held: RepoChanges | null): CodeView => {
+  const { root, runId } = page;
   const threads = createThreadsView({
     runId,
-    repo: entry.repo,
-    head: shown.head,
-    hasDiff,
-    showLine: (path, at, shown) => showLine(tab, path, at, shown),
+    repo,
+    moves: new Map(held?.pull?.moves),
+    hasDiff: held !== null,
+    showLine: (path, at, shown) => showLine(view, path, at, shown),
     ask: async (place, text) => {
-      const posted = await askAgent(tab, place, text);
+      const posted = await askAgent(view, place, text);
       if (!posted.ok) return posted.error;
       showSentInPanel("agent", posted.id);
       return null;
     },
     showCode: () => showTab(root, "code"),
   });
-  const view = newCodeView(root, {
-    annotate: (path) => annotateLines(threads, path),
-    urlAt: (path, side) =>
-      side === "new"
-        ? committedFileUrl({ runId, entry }, shown.head, path)
-        : committedFileUrl({ runId, entry }, shown.mergeBase ?? "", findOldPath(shown, path)),
-  });
-  const tab: Tab = Object.assign(view, {
+  const view: CodeView = {
     runId,
+    repo,
+    root,
+    code: held,
+    threads,
+    files: new Map(),
+    virtualizer: new Virtualizer(),
+    closed: new Set(),
+    previewed: new Set(kept.get(repo)?.previewed),
+    chosen: new Set(kept.get(repo)?.chosen),
+    urlAt: (path, side) => {
+      const { text = "", fileDiff } = view.files.get(path) ?? {};
+      // the browser keeps a picture by its address, so an edited file needs another one: git's
+      // "index OLD..NEW" line names what the file holds
+      const version = /^index (\S+)/m.exec(text)?.[1] ?? "";
+      const name = side === "old" ? (fileDiff?.prevName ?? path) : path;
+      return bytesUrl(runId, repo, { side, path: name, v: version });
+    },
+    whole: new Set(kept.get(repo)?.whole),
+    panel: createPanel(kept.get(repo)?.panel ?? null, {
+      runId,
+      repo,
+      openFile: (path, line) => openPath(view, path, line),
+      showChanges: () => {
+        closeOpened(view);
+        drawPanel(view.panel);
+      },
+    }),
+    opened: null,
+    diffStyle: readDiffStyle(),
+  };
+  return view;
+};
+
+const drawPullRequest = (
+  page: Mounted,
+  entry: PullRequestEntry,
+  shown: PullRequestView,
+  queued: boolean,
+): Tab => {
+  const { root, detail } = page;
+  cleanUp();
+  const held = findCode(entry.repo);
+  const view = newCodeView(page, entry.repo, held);
+  const tab: Tab = Object.assign(view, {
     entry,
     shown,
-    threads,
     queued,
     hadConflicts: pulls.find(entry.url)?.merge === "conflicts",
+    askedFor: held?.pull?.pushed ?? null,
     error: errorLine(),
     refusal: null,
   });
@@ -1982,31 +2407,26 @@ const drawPullRequest = (
   code = tab;
   const diffs = el("div", "pr-diffs");
   const description = el("div", "pr-desc-pane", ...drawBody(shown), commentButton(tab));
-  const files = el("nav", "pr-files", ...drawFiles(tab, shown.files));
-  files.setAttribute("aria-label", "Files changed");
   const commits = el("section", "pr-commits");
-  const layout = drawLayout(files, el("div", "pr-body", description, diffs, commits));
+  const layout = drawLayout(
+    tab.panel.host,
+    el("div", "pr-body", description, diffs, el("div", "pr-file"), commits),
+  );
   const checks = shown.pr.state === "open" ? [el("section", "pr-checks")] : [];
-  detail.replaceChildren(...drawBar(tab), ...checks, layout);
+  detail.replaceChildren(el("p", "push-line"), ...drawBar(tab), ...checks, layout);
   drawPicked(tab);
   drawTools(tab, layout);
   showTab(root, savedTab());
-  if (!hasDiff || shown.mergeBase === null) {
-    const gone = `The checkout of ${entry.repo} is gone, so its`;
+  if (held === null) {
+    const error = changes.repos.find(({ repo }) => repo === entry.repo)?.error ?? changesError;
+    const why = error === null ? "is gone" : `could not be read (${error})`;
+    const gone = `The checkout of ${entry.repo} ${why}, so its`;
     diffs.append(el("p", "empty", `${gone} changes cannot be shown.`));
     commits.append(el("p", "empty", `${gone} commits cannot be shown.`));
     return tab;
   }
-  drawCommits(commits, {
-    repo: entry.repo,
-    commits: shown.commits,
-    uncommitted: 0,
-    pr: entry.url,
-  });
   followScroll(tab, diffs);
-  for (const file of inListOrder(splitPatch(shown.patch), shown.files)) {
-    drawPullRequestFile(tab, shown.mergeBase, file, diffs);
-  }
+  fillCode(tab, held, entry);
   return tab;
 };
 
@@ -2062,7 +2482,11 @@ const showPullRequest = async (
   if (load !== loads) return;
   noteFacts(entry.url, { view });
   if ("error" in view) return showNote(page, view.error);
+  // reading the pull request fetched the commits that the code is compared with
+  await tryReadChanges(page.runId, true);
+  if (load !== loads) return;
   showView(page, entry, view, queued);
+  if (code !== null) await reopenKept(code);
 };
 
 const showView = (
@@ -2083,20 +2507,39 @@ const showView = (
 };
 
 // A push is what resolves most conflicts, and a merge goes out only at the head on screen: it would
-// be refused until the person pressed Refresh. A failed read is made again with the next state.
-const followHead = async (tab: Tab): Promise<void> => {
+// be refused until the person pressed Refresh. Answers whether GitHub could be read.
+const followHead = async (tab: Tab): Promise<boolean> => {
   const { entry, runId, root } = tab;
   const load = loads;
   const view = await readView(runId, entry.repo);
   await refreshQuestions();
-  if (mounted === null || load !== loads || current !== tab || "error" in view) return;
+  if (mounted === null || load !== loads || current !== tab || "error" in view) return false;
   tab.hadConflicts = false;
-  if (view.head === tab.shown.head) return;
+  if (view.head === tab.shown.head) return true;
   noteFacts(entry.url, { view });
   const place = readCodeScroll();
   save(SAVED.prTab, readTab(root));
   showView(mounted, entry, view, tab.queued);
-  if (place !== null) showCodeScroll(place);
+  if (code !== null) await reopenKept(code);
+  // a file the reader asked for has a place of its own
+  if (place !== null && code?.panel.current === null) showCodeScroll(place);
+  return true;
+};
+
+const PUSH_READS = 5;
+
+// Follows the agent's push of the commit PUSHED. GitHub may name the new head some seconds late, so it
+// is asked a few times. It may also never name PUSHED, with a teammate's commits on top, so only a
+// failed read is made again with the next state of the code.
+const followPush = async (tab: Tab, pushed: string): Promise<void> => {
+  tab.askedFor = pushed;
+  let isRead = false;
+  for (let reads = 0; reads < PUSH_READS; reads += 1) {
+    if (reads > 0) await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS));
+    if (current !== tab || tab.askedFor !== pushed) return;
+    isRead = await followHead(tab);
+  }
+  if (!isRead) tab.askedFor = null;
 };
 
 // A pull request that is not on screen is read once, for its card alone.
@@ -2111,27 +2554,26 @@ const readCard = async (runId: string, entry: PullRequestEntry): Promise<void> =
 
 // ---- a worktree's changes, until its pull request exists
 
-// Draws only the files whose part of the patch changed, so the open file, the folded files and the
-// scroll place stay.
-const updateFiles = (
-  view: CodeView,
-  { patch, files: listed }: Pick<RepoChanges, "patch" | "files">,
-  diffs: HTMLElement,
-): void => {
-  const files = inListOrder(splitPatch(patch), listed);
+// Draws only the files whose part of the patch changed, or whether it is pushed, so the open file, the
+// folded files and the scroll place stay.
+const updateFiles = (view: CodeView, next: RepoChanges, diffs: HTMLElement): void => {
+  const files = inListOrder(splitPatch(next.patch), next.files);
   const kept = new Set(files.map(({ fileDiff }) => fileDiff.name));
+  const wasNotPushed = new Set(view.code?.pull?.notPushed);
   const pictures = (): string => {
     const shown = [...view.files.values()].filter(({ kind }) => kind === "image");
     return shown.map(({ text }) => text).join("");
   };
   const before = pictures();
+  view.code = next;
   for (const [path, { instance, box }] of view.files) {
     if (kept.has(path)) continue;
     instance.cleanUp();
-    box.remove();
+    (box.closest(".file-place") ?? box).remove();
     view.files.delete(path);
     view.closed.delete(path);
     view.previewed.delete(path);
+    view.whole.delete(path);
   }
   for (const [at, file] of files.entries()) {
     const path = file.fileDiff.name;
@@ -2139,11 +2581,12 @@ const updateFiles = (
     if (drawn !== undefined && drawn.text !== file.text) {
       view.files.set(path, { ...drawn, ...file });
       if (file.kind === null) view.previewed.delete(path);
-      else if (file.fileDiff.hunks.length === 0) view.previewed.add(path);
-      redraw(view, path);
+      else if (file.hunks.length === 0) view.previewed.add(path);
     }
-    const box = drawn?.box ?? drawFile(view, file);
-    if (diffs.children[at] !== box) diffs.insertBefore(box, diffs.children[at] ?? null);
+    const isMoved = wasNotPushed.has(path) !== isNotPushed(view, path);
+    if (drawn !== undefined && (drawn.text !== file.text || isMoved)) redraw(view, path);
+    const place = drawn?.box.closest<HTMLElement>(".file-place") ?? drawCommentedFile(view, file);
+    if (diffs.children[at] !== place) diffs.insertBefore(place, diffs.children[at] ?? null);
   }
   if (pictures() === before) return;
   // a document may show one of them
@@ -2154,6 +2597,57 @@ const updateFiles = (
   }
 };
 
+// Says over the code how it differs from the pull request; nothing when it does not.
+const describePush = (
+  { pull, pullUnread }: RepoChanges,
+  { number, url }: PullRequestEntry,
+): readonly HTMLElement[] => {
+  const say = (words: string): HTMLElement => el("span", "", words);
+  if (pullUnread) return [say(`yok could not compare the code here with pull request #${number}.`)];
+  if (pull === null) return [];
+  const { behind, notPushed } = pull;
+  const files = notPushed.length;
+  const own = `${plural(files, "file")} here ${files === 1 ? "is" : "are"} not pushed to pull request #${number}. `;
+  const theirs = `Pull request #${number} has ${plural(behind, "commit")} that ${behind === 1 ? "is" : "are"} not here. `;
+  const link = Object.assign(el("a", "link", "See its commits on GitHub"), {
+    href: `${url}/commits`,
+    target: "_blank",
+    rel: "noreferrer",
+  });
+  return [...(files === 0 ? [] : [say(own)]), ...(behind === 0 ? [] : [say(theirs), link])];
+};
+
+// The changed files, and those put back as they were before the run while the pull request still
+// changes them.
+const listChanged = ({ files, pull }: RepoChanges): ReadonlyMap<string, ListedFile> => {
+  const notPushed = new Set(pull?.notPushed);
+  const paths = new Set(files.map(({ path }) => path));
+  const undone = [...notPushed].filter((path) => !paths.has(path));
+  return new Map<string, ListedFile>([
+    ...files.map((file) => {
+      const isNotPushed = notPushed.has(file.path);
+      return [file.path, { path: file.path, counts: file, isNotPushed }] as const;
+    }),
+    ...undone.map((path) => [path, { path, counts: null, isNotPushed: true }] as const),
+  ]);
+};
+
+// Fills the view with a reading of its code, the first one or a newer one. entry: its pull request.
+const fillCode = (view: CodeView, next: RepoChanges, entry: PullRequestEntry | null): void => {
+  const part = (name: string) => view.root.querySelector<HTMLElement>(name);
+  const [diffs, commits, line] = [".pr-diffs", ".pr-commits", ".push-line"].map(part);
+  if (diffs) updateFiles(view, next, diffs);
+  view.panel.changed = listChanged(next);
+  drawPanel(view.panel);
+  void loadFiles(view.panel);
+  void searchCode(view.panel);
+  void followOpened(view);
+  const { repo, uncommitted, pull } = next;
+  const list = { repo, uncommitted, commits: next.commits, pr: entry?.url ?? null };
+  if (commits) updateCommits(commits, { ...list, pushed: pull?.pushed ?? null });
+  if (line && entry !== null) replaceIfChanged(line, describePush(next, entry));
+};
+
 const drawChangesTabs = (root: HTMLElement, { repo, files, commits }: RepoChanges): HTMLElement =>
   drawTabs(root, repo, [
     { part: "code", count: plural(files.length, "file") },
@@ -2162,7 +2656,7 @@ const drawChangesTabs = (root: HTMLElement, { repo, files, commits }: RepoChange
 
 const showChanges = (page: Mounted, shown: RepoChanges): void => {
   const { root, detail } = page;
-  const { repo, gone, error, files, patch, commits } = shown;
+  const { repo, gone, error, files, commits } = shown;
   const layout = detail.querySelector<HTMLElement>(`[data-changes="${CSS.escape(repo)}"]`);
   // a live update leaves the open tab alone, whatever another window saved meanwhile
   if (layout === null) root.dataset.tab = savedTab() === "commits" ? "commits" : "code";
@@ -2180,40 +2674,28 @@ const showChanges = (page: Mounted, shown: RepoChanges): void => {
     return;
   }
   const bar = detail.querySelector<HTMLElement>(".pr-bar");
-  const [tree, diffs, list] = [".pr-files", ".pr-diffs", ".pr-commits"].map((part) =>
-    layout.querySelector<HTMLElement>(part),
-  );
   if (bar) redrawButtons(bar, [drawChangesTabs(root, shown)]);
-  if (tree) redrawButtons(tree, drawFiles(code, files));
-  if (diffs) updateFiles(code, { patch, files }, diffs);
-  if (list) updateCommits(list, { ...shown, pr: null });
+  fillCode(code, shown, null);
+  drawThreads();
 };
 
-const drawChanges = ({ root, detail, runId }: Mounted, shown: RepoChanges): void => {
-  const { repo, files, patch } = shown;
+const drawChanges = (page: Mounted, shown: RepoChanges): void => {
+  const { root, detail } = page;
   cleanUp();
-  const view: CodeView = newCodeView(root, {
-    annotate: () => [],
-    urlAt: (path, side) => {
-      // the browser keeps a picture by its address, so an edited file needs another one: git's
-      // "index OLD..NEW" line names what the file holds
-      const version = /^index (\S+)/m.exec(view.files.get(path)?.text ?? "")?.[1] ?? "";
-      const query = new URLSearchParams({ path, side, v: version });
-      return `/runs/${encodeURIComponent(runId)}/changes/${encodeURIComponent(repo)}/file?${query}`;
-    },
-  });
+  const view = newCodeView(page, shown.repo, shown);
   code = view;
-  const tree = el("nav", "pr-files", ...drawFiles(view, files));
-  tree.setAttribute("aria-label", "Files changed");
   const diffs = el("div", "pr-diffs");
-  const commits = el("section", "pr-commits");
-  drawCommits(commits, { ...shown, pr: null });
-  const layout = drawLayout(tree, el("div", "pr-body", diffs, commits));
-  layout.dataset.changes = repo;
+  const layout = drawLayout(
+    view.panel.host,
+    el("div", "pr-body", diffs, el("div", "pr-file"), el("section", "pr-commits")),
+  );
+  layout.dataset.changes = shown.repo;
   detail.replaceChildren(el("div", "pr-bar", drawChangesTabs(root, shown)), layout);
   drawTools(view, layout);
   followScroll(view, diffs);
-  updateFiles(view, { patch, files }, diffs);
+  fillCode(view, shown, null);
+  drawThreads();
+  void reopenKept(view);
 };
 
 // ---- which repository shows
@@ -2404,7 +2886,7 @@ let isReadingChanges = false;
 export const followChanges = async (etag = newestEtag): Promise<void> => {
   newestEtag = etag;
   if (mounted === null || mounted.root.hidden || document.visibilityState !== "visible") return;
-  if (isReadingChanges || hasEveryPullRequest()) return;
+  if (isReadingChanges) return;
   if (etag === changes.etag && changesError === null) return;
   isReadingChanges = true;
   const before = changes;
@@ -2422,7 +2904,25 @@ export const followChanges = async (etag = newestEtag): Promise<void> => {
   const shown = cards.find((card) => card.repo === picked);
   if (shown === undefined) return refreshPullRequestTab();
   drawStrip();
-  if (shown.kind === "changes") showChanges(mounted, shown.changes);
+  if (shown.kind === "changes") return showChanges(mounted, shown.changes);
+  if (shown.kind === "pull-request") await followPullRequest(shown.entry);
+};
+
+// The code of the pull request on screen was read again. A push brings a new head, whose state,
+// checks and comments GitHub is asked for.
+const followPullRequest = async ({ repo }: PullRequestEntry): Promise<void> => {
+  const tab = current;
+  const next = findCode(repo);
+  if (tab === null || tab.entry.repo !== repo || next === null) return;
+  if (tab.code === null) return showRepo(repo);
+  tab.threads.moves = new Map(next.pull?.moves);
+  fillCode(tab, next, tab.entry);
+  const tabs = tab.root.querySelector<HTMLElement>(".pr-tabs");
+  if (tabs !== null) replaceIfChanged(tabs, [...drawPullTabs(tab).childNodes]);
+  drawThreads();
+  const pushed = next.pull?.pushed;
+  if (pushed === undefined || pushed === tab.shown.head || pushed === tab.askedFor) return;
+  await followPush(tab, pushed);
 };
 
 document.addEventListener("visibilitychange", () => void followChanges());
@@ -2455,7 +2955,7 @@ const findBody = (root: HTMLElement): HTMLElement | null => root.querySelector("
 
 export const readCodePlace = (): ReaderPlace | null => {
   if (mounted === null || picked === null) return null;
-  return { repo: picked, tab: readTab(mounted.root), path: code?.openPath ?? null };
+  return { repo: picked, tab: readTab(mounted.root), path: code?.panel.current?.path ?? null };
 };
 
 // Shows REPO and answers whether the reader is still there: IS_CURRENT says no once they pressed
@@ -2482,9 +2982,11 @@ export const showCodePlace = async (
   // kept while there is nothing to draw yet, so what comes later opens on the part that was asked for
   showTab(mounted.root, isChanges && place.tab === "description" ? "code" : place.tab);
   if (code === null) return;
-  const path = place.path !== null && code.files.has(place.path) ? place.path : null;
-  if (path !== null && toFile) return openTreeFile(code, path);
-  markTreeFile(code, path);
+  const { path } = place;
+  if (path !== null && !code.files.has(path)) return openFile(code, path);
+  closeOpened(code, true);
+  if (path !== null && toFile) return showChange(code, path);
+  markFile(code.panel, path);
 };
 
 // The file at the top of the code and how far the reader has scrolled past its start. A file off
@@ -2503,7 +3005,9 @@ export const readCodeScroll = (): CodeScroll | null => {
 
 export const showCodeScroll = ({ path, past }: CodeScroll): void => {
   const box = code?.files.get(path)?.box;
-  if (box !== undefined) bringToTop(box, past);
+  // a whole file has to be read before it is as tall as it was
+  const frames = code?.whole.has(path) ? 120 : 30;
+  if (box !== undefined) bringToTop(box, { past, frames });
 };
 
 // The repository on screen, with its branch and its pull request's address; null while none is
@@ -2530,5 +3034,5 @@ export const showThread = async (
 ): Promise<void> => {
   if (!(await openRepo(repo, isCurrent))) return;
   await threadsRead;
-  if (isCurrent() && current !== null) goToMark(current.threads, id);
+  if (isCurrent() && code !== null) await goToMark(code.threads, id);
 };

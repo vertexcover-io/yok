@@ -1,11 +1,11 @@
 /// <reference lib="dom" />
 import type { FileDiffMetadata } from "@pierre/diffs";
+import type { Side } from "./code-files.ts";
 import { drawMarkdown, el } from "./comment-card.ts";
 import { fetchSignedIn } from "./page-shared.ts";
 
 // How a file looks, on the Code tab, beside its changed lines.
 export type PreviewKind = "image" | "video" | "audio" | "pdf" | "markdown" | "json" | "download";
-export type Side = "old" | "new";
 
 export type PreviewedFile = Readonly<{
   path: string;
@@ -56,6 +56,8 @@ const findReason = async (url: string): Promise<string | null> => {
   const length = LFS_POINTER.length - 1;
   const res = await fetchSignedIn(url, { headers: { range: `bytes=0-${length}` } });
   if (res.status === 404) return GONE;
+  // it may hold secrets
+  if (res.status === 403) return res.text();
   return (await res.text()) === LFS_POINTER
     ? "it is kept in Git LFS, which yok does not open."
     : null;
@@ -86,10 +88,11 @@ const drawSides = (place: HTMLElement, file: PreviewedFile): readonly HTMLElemen
   return sides.map((side) => {
     const url = urlAt(path, side);
     const media = drawMedia(kind, path, url);
+    // neither a frame nor a link tells that its file did not come
+    const isSilent = kind === "pdf" || kind === "download";
     const explain = async (): Promise<void> => {
       const reason = await findReason(url).catch(describeError);
-      // a frame does not tell whether its PDF came
-      if (kind === "pdf" && reason === null) return;
+      if (isSilent && reason === null) return;
       if (latest.get(place) === file) place.dataset.failed = "";
       const shown =
         reason === null
@@ -97,7 +100,7 @@ const drawSides = (place: HTMLElement, file: PreviewedFile): readonly HTMLElemen
           : [cannotRead(reason)];
       media.replaceWith(...shown);
     };
-    if (kind === "pdf") void explain();
+    if (isSilent) void explain();
     media.addEventListener("error", explain);
     if (sides.length === 1) return el("figure", "", media);
     return el("figure", "", el("figcaption", "hint", side === "old" ? "Before" : "After"), media);

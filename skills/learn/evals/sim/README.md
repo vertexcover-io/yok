@@ -1,8 +1,8 @@
 # learn: simulated sessions
 
 Real multi-turn sessions against a dummy repo, to test the learn skill end to end: whether a
-correction gets noticed, what the user is offered and what gets written, whether the evidence ids
-point at the real messages, and whether the event reaches Samskara.
+correction gets noticed, what the user is offered and what gets written, and whether the evidence
+ids point at the real messages.
 
 Each run:
 
@@ -16,15 +16,12 @@ Each run:
    and what the skill produced: the learning file and index line, the event fields, the evidence ids
    against the transcript, the trigger and its timing. A model grades only whether the learning says
    the intended lesson.
-4. `samskara-check.mjs` (optional) enables the run's repo in a local Samskara with its own config,
-   lets the real watcher upload, and checks the stored row and the evidence through the API.
 
 ## Running
 
 ```bash
 node run.mjs <scenario> <outDir>              # one session
 printf "auto-shared-list 1\nlint-path 1\n" | ./batch.sh   # several, 6 at a time, into $SIM_OUT
-SAMSKARA_DIR=~/src/samskara.<worktree> node samskara-check.mjs <outDir>
 RECHECK=1 node run.mjs <scenario> <outDir>    # re-run only the checks on a finished session
 ```
 

@@ -323,6 +323,12 @@ export const QuestionSubmittedEvent = z.object({
   }),
 });
 
+// The waiting hook is handing the submitted answers to the agent. Without it, a hook that is gone
+// died with them.
+export const QuestionDeliveredEvent = z.object({
+  payload: z.strictObject({ toolUseId: NonEmptyStringSchema }),
+});
+
 // The agent has the answers, from its own menu or from yok.
 export const QuestionAnsweredEvent = z.object({
   payload: z.strictObject({
@@ -893,6 +899,7 @@ export const EVENT_SCHEMAS = {
   "agent.question.asked": QuestionAskedEvent,
   "agent.question.waiting": QuestionWaitingEvent,
   "agent.question.submitted": QuestionSubmittedEvent,
+  "agent.question.delivered": QuestionDeliveredEvent,
   "agent.question.answered": QuestionAnsweredEvent,
   "agent.menu.cancelled": MenuCancelledEvent,
   "agent.stopped": AgentStoppedEvent,
@@ -1481,7 +1488,7 @@ export const findQuestion = (state: State, toolUseId: string): QuestionBlocker |
 const updateQuestion = (
   state: State,
   toolUseId: string,
-  fields: Pick<QuestionBlocker["details"], "waiting" | "submitted">,
+  fields: Pick<QuestionBlocker["details"], "waiting" | "submitted" | "delivered">,
 ): State => ({
   ...state,
   blockers: state.blockers.map((b) =>
@@ -1503,6 +1510,12 @@ const onQuestionSubmitted: EventHandler = (state, event) => {
   if (!parsed.success) return state;
   const { toolUseId, ...sent } = parsed.data.payload;
   return updateQuestion(state, toolUseId, { submitted: { ...sent, at: event.ts } });
+};
+
+const onQuestionDelivered: EventHandler = (state, event) => {
+  const parsed = QuestionDeliveredEvent.safeParse(event);
+  if (!parsed.success) return state;
+  return updateQuestion(state, parsed.data.payload.toolUseId, { delivered: { at: event.ts } });
 };
 
 // An answer to one call leaves another call's question open.
@@ -1611,6 +1624,7 @@ export const builtInHandlers: EventHandlers = {
   "agent.question.asked": onQuestionAsked,
   "agent.question.waiting": onQuestionWaiting,
   "agent.question.submitted": onQuestionSubmitted,
+  "agent.question.delivered": onQuestionDelivered,
   "agent.question.answered": onQuestionAnswered,
   // whichever menu it was, no question is open behind it any more
   "agent.menu.cancelled": (state) => unblock(state, "question"),

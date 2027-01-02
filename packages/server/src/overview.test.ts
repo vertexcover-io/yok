@@ -368,23 +368,24 @@ describe("readAnswering", () => {
     since: ago(60_000),
     details: { questions: [{ question: "Ship it?", options: ["Yes"] }], ...details },
   });
-  const sent = (at: string) => ({ answers: [{ question: "Ship it?", answer: "Yes" }], at });
+  const submitted = { answers: [{ question: "Ship it?", answer: "Yes" }], at: ago(60_000) };
+  const delivered = { at: ago(59_000) };
 
-  test("SC6: a question takes an answer while its hook lives, and an answer the hook died with is lost after 15 seconds", async () => {
-    const alive = { pid: process.pid, since: ago(30_000) };
-    const dead = { pid: await readEndedPid(), since: ago(30_000) };
+  test("SC6: a question takes an answer while its hook lives, and an answer is sent once delivered or while the hook lives, and lost when the hook died with it", async () => {
+    const alive = { pid: process.pid, since: ago(90_000) };
+    const dead = { pid: await readEndedPid(), since: ago(90_000) };
     const stuck: Blocker = { reason: "stuck", since: ago(0), details: { message: null } };
 
     expect({
       "no hook ever waited": readAnswering(question({ toolUseId: "tu1" })),
       "hook alive": readAnswering(question({ waiting: alive })),
       "hook dead": readAnswering(question({ waiting: dead })),
-      "sent, hook alive": readAnswering(question({ waiting: alive, submitted: sent(ago(20_000)) })),
-      "sent 10 s ago, hook dead": readAnswering(
-        question({ waiting: dead, submitted: sent(ago(10_000)) }),
+      "submitted, hook alive": readAnswering(question({ waiting: alive, submitted })),
+      "submitted and delivered, hook dead": readAnswering(
+        question({ waiting: dead, submitted, delivered }),
       ),
-      "sent 20 s ago, hook dead": readAnswering(
-        question({ waiting: dead, submitted: sent(ago(20_000)) }),
+      "submitted a moment ago, hook dead": readAnswering(
+        question({ waiting: dead, submitted: { ...submitted, at: ago(0) } }),
       ),
       "a stuck blocker": readAnswering(stuck),
       "no blocker": readAnswering(null),
@@ -392,9 +393,9 @@ describe("readAnswering", () => {
       "no hook ever waited": null,
       "hook alive": "open",
       "hook dead": null,
-      "sent, hook alive": "sent",
-      "sent 10 s ago, hook dead": "sent",
-      "sent 20 s ago, hook dead": "lost",
+      "submitted, hook alive": "sent",
+      "submitted and delivered, hook dead": "sent",
+      "submitted a moment ago, hook dead": "lost",
       "a stuck blocker": null,
       "no blocker": null,
     });
@@ -418,7 +419,7 @@ describe("readAnswering", () => {
     ["a hook waits, 30 minutes after 23:50", 30, alive, "2026-10-03T00:20:00.000Z"],
     ["the timeout is 0", 0, alive, null],
     ["no hook waits, so nobody would reply", 30, {}, null],
-    ["an answer was sent", 30, { ...alive, submitted: sent(ago(0)) }, null],
+    ["an answer was sent", 30, { ...alive, submitted }, null],
   ])("the summary says when yok will reply: %s", (_label, minutes, details, autoReplyAt) => {
     const blockers = [{ ...question(details), since }];
     const state = stateOf({ status: "blocked", blockers, policies: waitingUpTo(minutes) });

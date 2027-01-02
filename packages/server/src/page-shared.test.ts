@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { parsePatchFiles } from "@pierre/diffs";
 import type { Blocker, PRCheck, PRStatus } from "@yok/sdk";
 import { resolvePolicies } from "@yok/sdk/internal";
 import type { RunStatus, RunSummary, StartedBy, Step } from "./overview.ts";
 import {
   answerMerge,
   buildFileTree,
+  type CodeQuery,
   classifyRun,
   countDone,
   cutPage,
@@ -21,6 +23,7 @@ import {
   type FileTree,
   filterRuns,
   findLastFinished,
+  findPaths,
   findRunningSteps,
   formatAge,
   formatAgo,
@@ -34,12 +37,15 @@ import {
   humanizeStep,
   isLinkFor,
   isMine,
+  isOnGitHub,
   isUndecided,
   labelRun,
   listNextSteps,
   listPeople,
+  listPushed,
   listStepEnds,
   listTreeFiles,
+  markWords,
   nameInRound,
   nameStarter,
   nameStep,
@@ -54,11 +60,13 @@ import {
   type RunSort,
   type RunState,
   readBlockerError,
+  readPicked,
   readSaved,
   relaunchCommand,
   SAVED,
   save,
   sortRuns,
+  splitFound,
   stepCells,
   sumCosts,
 } from "./page-shared.ts";
@@ -1094,5 +1102,138 @@ describe("what a browser remembers", () => {
       JSON.stringify({ ...start, interaction: "no" }),
     ];
     expect(others.map(parseStart)).toEqual(others.map(() => null));
+  });
+});
+
+describe("the search of a run's code", () => {
+  const PATHS = ["README.md", "src/total/index.ts", "src/cart/total.ts", "test/cart/total.test.ts"];
+  test.each<readonly [string, string, readonly string[]]>([
+    [
+      "total finds the changed file, then the one whose own name holds it, then the one whose folder does",
+      "total",
+      ["test/cart/total.test.ts", "src/cart/total.ts", "src/total/index.ts"],
+    ],
+    [
+      "CART/tot finds the two under cart/, whatever the capitals",
+      "CART/tot",
+      ["test/cart/total.test.ts", "src/cart/total.ts"],
+    ],
+    ["zzz finds none", "zzz", []],
+  ])("SC20: %s", (_label, text, found) => {
+    expect(findPaths(PATHS, text, new Set(["test/cart/total.test.ts"]))).toEqual(found);
+  });
+
+  const bracketFound = (pieces: ReturnType<typeof markWords>): string =>
+    pieces.map(({ text, isFound }) => (isFound ? `[${text}]` : text)).join("");
+  const plain = (text: string): CodeQuery => ({ text, isExact: false, isRegex: false });
+  test.each<readonly [string, string, CodeQuery, string]>([
+    ["both matches are marked", "a total, a TOTAL", plain("total"), "a [total], a [TOTAL]"],
+    [
+      "a match 80 characters along shows after … and the 12 characters before it",
+      `${"x".repeat(68)}const sums, total = 1;`,
+      plain("total"),
+      "…const sums, [total] = 1;",
+    ],
+    ["the indent is dropped", "\t  return total;", plain("total"), "return [total];"],
+    [
+      "a pattern JavaScript does not know leaves the line whole and unmarked",
+      "const x = X;",
+      { text: "(?i)x", isExact: false, isRegex: true },
+      "const x = X;",
+    ],
+  ])("SC21: %s", (_label, line, query, shown) => {
+    const pieces = splitFound(line, query);
+    expect(bracketFound(pieces)).toBe(shown);
+  });
+
+  test.each<readonly [string, string, CodeQuery, string]>([
+    [
+      "a path keeps its start, and words over a folder's end are marked",
+      "packages/server/src/test/cart/total.ts",
+      plain("cart/tot"),
+      "packages/server/src/test/[cart/tot]al.ts",
+    ],
+    ["a line of code keeps its indent", "    return total;", plain("total"), "    return [total];"],
+  ])("SC21: whole, %s", (_label, words, query, shown) => {
+    expect(bracketFound(markWords(words, query))).toBe(shown);
+  });
+});
+
+test.each<readonly [string, string | null, readonly string[]]>([
+  ["the second newest commit, it and the older ones", "c3", ["c3", "c2", "c1"]],
+  ["the newest commit, every one", "c4", ["c4", "c3", "c2", "c1"]],
+  ["a commit from before the branch, none of its commits", "c0", []],
+  ["nothing, none of its commits", null, []],
+])("pushed up to %s get a link to GitHub", (_label, pushed, shas) => {
+  const commits = ["c4", "c3", "c2", "c1"].map((sha) => ({ sha }));
+  expect([...listPushed(commits, pushed)]).toEqual([...shas]);
+});
+
+describe("picked lines of code", () => {
+  // two blocks: line 11 changed with a line added under it, and one removed between lines 41 and 42
+  const PATCH = `diff --git a/a.ts b/a.ts
+--- a/a.ts
++++ b/a.ts
+@@ -10,2 +10,3 @@
+ ten
+-eleven
++ELEVEN
++more
+@@ -40,3 +41,2 @@
+ forty
+-gone\r
+ last
+`;
+  const [diff] = parsePatchFiles(PATCH).flatMap(({ files }) => files);
+  if (diff === undefined) throw new Error("the patch was not read");
+  type Picked = readonly [side: "old" | "new", startLine: number | null, line: number | null];
+  const placeAt = ([side, startLine, line]: Picked) => ({ path: "a.ts", side, startLine, line });
+
+  test.each<readonly [string, Picked, readonly (string | null)[]]>([
+    ["one new line", ["new", null, 11], ["ELEVEN"]],
+    ["the line it replaced", ["old", null, 11], ["eleven"]],
+    ["lines of the second block on the new side", ["new", 41, 42], ["forty", "last"]],
+    ["the same block's lines on the old side", ["old", 40, 42], ["forty", "gone", "last"]],
+    ["lines that run past the end of a block", ["new", 12, 14], ["more", null, null]],
+    ["a whole file", ["new", null, null], []],
+  ])("a comment on %s of a change quotes them, and none that is folded", (_label, at, lines) => {
+    expect(readPicked(placeAt(at), diff)).toEqual(lines);
+  });
+
+  test("a comment on a file that shows every line quotes any of them, without its line end", () => {
+    const at = placeAt(["new", 2, 3]);
+    expect(readPicked(at, "one\r\ntwo\r\nthree\r\n")).toEqual(["two", "three"]);
+    const additionLines = ["one\n", "two\n", "three\n"];
+    expect(readPicked(at, { ...diff, isPartial: false, additionLines })).toEqual(["two", "three"]);
+  });
+
+  type Pull = Parameters<typeof isOnGitHub>[1];
+  const same: Pull = { hunks: diff.hunks, moves: [["b.ts", { path: "b.ts", hunks: [] }]] };
+  test.each<readonly [string, Picked, Pull, boolean]>([
+    ["a changed line", ["new", null, 11], same, true],
+    ["the last line of a block", ["new", null, 12], same, true],
+    ["the line after a block", ["new", null, 13], same, false],
+    ["a range inside a block", ["new", 10, 12], same, true],
+    ["a range that runs past the end of a block", ["new", 11, 13], same, false],
+    ["a range from one block into the next", ["new", 12, 41], same, false],
+    ["an old line that only the old side's block holds", ["old", null, 40], same, true],
+    ["that line's number on the new side", ["new", null, 40], same, false],
+    ["the whole of a changed file", ["new", null, null], same, true],
+    ["a file with no changes", ["new", null, null], { ...same, hunks: null }, false],
+    ["code not compared with GitHub", ["new", null, 11], { ...same, moves: null }, false],
+    [
+      "a file edited since the push",
+      ["new", null, 11],
+      { ...same, moves: [["a.ts", { path: "a.ts", hunks: [] }]] },
+      false,
+    ],
+    [
+      "a file renamed since the push",
+      ["new", null, 11],
+      { ...same, moves: [["old.ts", { path: "a.ts", hunks: [] }]] },
+      false,
+    ],
+  ])("whether GitHub takes a comment on %s", (_label, at, pull, isTaken) => {
+    expect(isOnGitHub(placeAt(at), pull)).toBe(isTaken);
   });
 });

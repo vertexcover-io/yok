@@ -6,6 +6,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { agentProvider, type WorkflowAgent } from "@yok/core";
 import type {
   AgentResult,
+  ArtifactRow,
   Blocker,
   Event,
   IAgentProvider,
@@ -25,6 +26,7 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
+import { appendRunEvent, type PullRequestCommits } from "@yok/sdk/internal";
 import type { Hono } from "hono";
 import { websocket } from "hono/bun";
 
@@ -305,9 +307,9 @@ export const git = (cwd: string, ...args: string[]): string =>
     encoding: "utf8",
   }).trim();
 
-// Writes each file under root; a null text deletes the file.
-type TreeFile = string | Uint8Array;
+export type TreeFile = string | Uint8Array;
 
+// Writes each file under root; a null deletes it.
 export const writeTree = (root: string, files: Readonly<Record<string, TreeFile | null>>): void => {
   for (const [rel, content] of Object.entries(files)) {
     if (content === null) {
@@ -344,6 +346,59 @@ export const gitOrigin = (
   const clone = join(temp("clone"), name);
   execFileSync("git", ["clone", "-q", bare, clone]);
   return { source, bare, clone, mainSha, featSha };
+};
+
+export const commitAll = (folder: string, message: string): string => {
+  git(folder, "add", "-A");
+  git(folder, "commit", "-qm", message);
+  return git(folder, "rev-parse", "HEAD");
+};
+
+// NAME's checkout with a linked worktree on branch feat, whose one commit makes CHANGE to MAIN and is
+// pushed as a pull request. PUSH: more flags of that push.
+export const pushedWorktree = (
+  name: string,
+  main: Readonly<Record<string, TreeFile>>,
+  change: Readonly<Record<string, TreeFile | null>>,
+  push: readonly string[] = [],
+) => {
+  const { source, bare, clone, mainSha } = gitOrigin(name, main, { "unrelated.md": "x\n" });
+  git(clone, "push", "-q", "origin", "--delete", "feat");
+  const worktree = join(clone, ".worktrees", "r-1");
+  git(clone, "worktree", "add", "-q", "--no-track", "-b", "feat", worktree, "origin/main");
+  writeTree(worktree, change);
+  const head = commitAll(worktree, "the pull request");
+  git(worktree, "push", "-q", ...push, "origin", "feat");
+  return { source, bare, clone, worktree, pull: { mergeBase: mainSha, head } };
+};
+
+export const pullRequestRow = async (
+  storage: IStorage,
+  runId: string,
+  repo: string,
+): Promise<ArtifactRow> => {
+  const row = (await storage.artifacts.list(runId)).findLast(
+    (r) => r.type === "pull-request" && r.name === repo,
+  );
+  if (row === undefined) throw new Error(`no pull-request row for ${repo}`);
+  return row;
+};
+
+// Stores COMMITS on REPO's newest pull-request row, as the PR tab's first show does.
+export const pinCommits = async (
+  storage: IStorage,
+  run: Readonly<{ id: string; cwd: string; name: string }>,
+  repo: string,
+  commits: PullRequestCommits,
+): Promise<void> => {
+  const { id } = await pullRequestRow(storage, run.id, repo);
+  const event = {
+    type: "artifact.updated",
+    source: "viewer",
+    payload: { artifactId: id, metadata: { ...commits } },
+  };
+  const pinned = await appendRunEvent(storage, run, event);
+  if (!pinned.ok) throw new Error(pinned.error);
 };
 
 // Stores named run RUN over REPOSITORIES (key → folder, in workspace order) and one pull-request
