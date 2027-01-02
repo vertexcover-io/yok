@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { Side } from "./code-files.ts";
+import { readText, type Side } from "./code-files.ts";
 import { drawMarkdown, el } from "./comment-card.ts";
 import { fetchSignedIn } from "./page-shared.ts";
 
@@ -157,11 +157,11 @@ const drawJson = (key: string | null, value: unknown, depth = 0): HTMLElement =>
 
 // ---- the files read as text
 
-const readText = async (url: string): Promise<string> => {
+const askFile = async (url: string): Promise<Response> => {
   const res = await fetchSignedIn(url);
   if (res.status === 404) throw new Error(GONE);
   if (!res.ok) throw new Error(await res.text());
-  return res.text();
+  return res;
 };
 
 // SRC as the Markdown file at PATH writes it, as a path in the repository; null for an address
@@ -180,17 +180,20 @@ const drawDocument = async ({ path, kind, sides, urlAt }: PreviewedFile): Promis
   const [side = "new"] = sides;
   const url = urlAt(path, side);
   if (kind === "json") {
-    const text = await readText(url);
+    const text = await (await askFile(url)).text();
     try {
       return el("div", "json-tree", drawJson(null, JSON.parse(text, keepNumber)));
     } catch (error) {
       return el("p", "hint", `This file is not valid JSON: ${String(error)}`);
     }
   }
-  const html = await readText(`${url}&as=html`);
+  const [{ renderRepoMarkdown }, text] = await Promise.all([
+    import("@yok/core/host-markdown"),
+    askFile(url).then(readText),
+  ]);
   const shown = el("div", "doc");
   shown.append(
-    drawMarkdown(html, (src) => {
+    drawMarkdown(renderRepoMarkdown(text), (src) => {
       const at = resolveFrom(path, src);
       return at === null ? null : urlAt(at, side);
     }),

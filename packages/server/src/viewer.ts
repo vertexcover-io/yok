@@ -80,6 +80,8 @@ import DIAGRAMS_JS from "./generated/diagrams.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import HIGHLIGHT_WORKER_JS from "./generated/highlight-worker.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import HOST_MARKDOWN_JS from "./generated/host-markdown.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import LIVE_JS from "./generated/live.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
@@ -946,6 +948,11 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     )
     .get("/assets/diagrams.js", (c) =>
       c.body(DIAGRAMS_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
+    )
+    .get("/assets/host-markdown.js", (c) =>
+      c.body(HOST_MARKDOWN_JS as string, 200, {
+        "content-type": "text/javascript; charset=utf-8",
+      }),
     )
     .get("/assets/question-form.js", (c) =>
       c.body(QUESTION_FORM_JS as string, 200, {

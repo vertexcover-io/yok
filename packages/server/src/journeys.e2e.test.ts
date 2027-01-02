@@ -4123,7 +4123,7 @@ describe("a run's page", () => {
       await codeTab.openFile("docs/notes.md");
       await codeTab.line("docs/notes.md", "# Gift cards").waitFor();
       const notes = codeTab.preview("docs/notes.md");
-      await page.route(/notes\.md.*as=html/, (route) => route.abort(), { times: 1 });
+      await page.route(/file\?.*notes\.md/, (route) => route.abort(), { times: 1 });
       await codeTab.view("docs/notes.md", "Preview").press("Enter");
       await expectPage(notes).toContainText("could not be read");
       await page.route(/old\.png/, (route) => route.abort(), { times: 1 });
@@ -4329,7 +4329,7 @@ describe("a run's page", () => {
 
       const last = codeTab.preview("last.md");
       await codeTab.openFile("last.md");
-      await page.route(/bytes.*last\.md/, (route) => route.fulfill({ status: 404 }), { times: 1 });
+      await page.route(/file\?.*last\.md/, (route) => route.fulfill({ status: 404 }), { times: 1 });
       await codeTab.view("last.md", "Preview").click();
       await expectPage(last).toContainText("press Refresh");
 

@@ -1,5 +1,6 @@
 import { basename } from "node:path";
-import { renderHostMarkdown, unwrap } from "@yok/core";
+import { unwrap } from "@yok/core";
+import { renderHostMarkdown } from "@yok/core/host-markdown";
 import type {
   EmitInput,
   Event,

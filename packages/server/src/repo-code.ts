@@ -1,11 +1,11 @@
 import type { Stats } from "node:fs";
-import { lstat, readFile, readlink } from "node:fs/promises";
+import { lstat, readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isSecretFile, resolveRepoPath, WITHOUT_SECRET_FILES } from "@yok/core";
 import { spawn } from "@yok/sdk";
 import { type Context, Hono } from "hono";
 import * as z from "zod";
-import { type FoundFile, findCommittedFile, replyWithFile } from "./file-reply.ts";
+import { type DiskFile, type FoundFile, findCommittedFile, replyWithFile } from "./file-reply.ts";
 import { requireReadyRun } from "./overview.ts";
 import { GIT_ENV, plainGit, runGit } from "./pull-request-rows.ts";
 import type { ViewerDeps } from "./viewer.ts";
@@ -37,9 +37,8 @@ const AnchorSchema = z.strictObject({
 });
 
 // Why a file is not shown, in words the page says.
-type Refusal = Readonly<{ status: 403 | 404 | 413 | 415; reason: string }>;
+type Refusal = Readonly<{ status: 403 | 404; reason: string }>;
 
-const MAX_BYTES = 2_000_000;
 const MAX_MATCHES = 1000;
 const MAX_IN_FILE = 50;
 const MAX_TEXT = 300;
@@ -51,8 +50,6 @@ const SECRET: Refusal = {
   status: 403,
   reason: "yok does not open a file that may hold secrets.",
 };
-const TOO_BIG: Refusal = { status: 413, reason: "This file is over 2 MB, too big to show." };
-const BINARY: Refusal = { status: 415, reason: "This is a binary file." };
 
 const findCode = async (c: Context, deps: CodeDeps): Promise<CodeHere | Response> => {
   const page = await requireReadyRun(c, deps);
@@ -151,19 +148,6 @@ const listFiles = async ({ folder, commit }: CodeHere): Promise<readonly string[
   return [...new Set([...readEntries(tracked), ...added])].filter((path) => !gone.has(path));
 };
 
-const readCommitted = async (
-  folder: string,
-  commit: string,
-  path: string,
-): Promise<string | Refusal> => {
-  const name = `${commit}:${path}`;
-  const size = await plainGit("git", ["cat-file", "-s", name], folder);
-  const kind = await plainGit("git", ["cat-file", "-t", name], folder);
-  if (size.code !== 0 || kind.stdout.trim() !== "blob") return NOT_THERE;
-  if (Number(size.stdout) > MAX_BYTES) return TOO_BIG;
-  return runGit(plainGit, folder, ["cat-file", "blob", name]);
-};
-
 // git's index still lists what was in a folder that has become a link to another one.
 const isUnderLink = async (folder: string, path: string): Promise<boolean> => {
   const names = dirname(path).split("/");
@@ -182,20 +166,13 @@ const inspectListedFile = async (folder: string, path: string): Promise<Stats | 
   return lstat(join(folder, path)).catch(() => null);
 };
 
-// A link reads as the path it points to, as in a commit.
-export const readListedFile = async (folder: string, path: string): Promise<string | Refusal> => {
-  const file = join(folder, path);
+// A link is found as the path it points to, as in a commit.
+export const findListedFile = async (folder: string, path: string): Promise<DiskFile | null> => {
+  const abs = join(folder, path);
   const info = await inspectListedFile(folder, path);
-  if (info?.isSymbolicLink()) return readlink(file);
-  if (!info?.isFile()) return NOT_THERE;
-  return info.size > MAX_BYTES ? TOO_BIG : readFile(file, "utf8");
-};
-
-const findListedFile = async (folder: string, path: string): Promise<FoundFile | null> => {
-  const info = await inspectListedFile(folder, path);
-  if (!info?.isFile()) return null;
-  const { size, mtimeMs } = info;
-  return { abs: join(folder, path), size, etag: `"${size}-${mtimeMs}"` };
+  if (!info?.isFile() && !info?.isSymbolicLink()) return null;
+  const file = info.isFile() ? Bun.file(abs) : new Blob([await readlink(abs)]);
+  return { file, size: file.size, etag: `"${file.size}-${info.mtimeMs}"` };
 };
 
 const SearchSchema = z.object({
@@ -286,34 +263,34 @@ const searchCode = (code: CodeHere, search: Search, signal: AbortSignal) =>
     ? withIndexCopy(code.folder, (_git, env) => runSearch(code, search, { env, signal }))
     : runSearch(code, search, { env: GIT_ENV, signal });
 
-// A file of the code as it is now, or as it was before the run.
-const readText = async (
-  { folder, commit: now, mergeBase }: CodeHere,
-  side: string | undefined,
-  path: string,
-): Promise<string | Refusal> => {
-  if (path === "") return NOT_THERE;
-  if (isSecretFile(path)) return SECRET;
-  const commit = side === "old" ? mergeBase : now;
-  const text = await (commit === null
-    ? readListedFile(folder, path)
-    : readCommitted(folder, commit, path));
-  return typeof text === "string" && text.includes("\0") ? BINARY : text;
+// Asks for the files on disk, where another request names a commit.
+const ON_DISK = "worktree";
+const COMMIT_ID = /^[0-9a-f]{40}$/;
+
+// Whether AT is a commit of the run's own: in the history of its branch, of its pull request or of the
+// place its changes start from. With the worktree gone, folder is the project's checkout, whose HEAD is
+// a person's own.
+const isOwnCommit = async (
+  { folder, commit, mergeBase, pull }: CodeHere,
+  at: string,
+): Promise<boolean> => {
+  if (!COMMIT_ID.test(at)) return false;
+  const ends = [commit ?? "HEAD", mergeBase, ...(pull === null ? [] : [pull.head])];
+  const asked = await Promise.all(
+    ends.map((end) => plainGit("git", ["merge-base", "--is-ancestor", at, end], folder)),
+  );
+  return asked.some(({ code }) => code === 0);
 };
 
-// The same file, of any size and kind, not read yet.
-const findBytes = async (
-  { folder, commit: now, mergeBase }: CodeHere,
-  side: string | undefined,
-  path: string,
-): Promise<FoundFile | Refusal> => {
+const findFile = async (code: CodeHere, at: string, path: string): Promise<FoundFile | Refusal> => {
+  const { folder, commit } = code;
   if (path === "") return NOT_THERE;
   if (isSecretFile(path)) return SECRET;
-  const commit = side === "old" ? mergeBase : now;
-  const found = await (commit === null
-    ? findListedFile(folder, path)
-    : findCommittedFile(folder, commit, path));
-  return found ?? NOT_THERE;
+  if (at === ON_DISK) {
+    return (commit === null ? await findListedFile(folder, path) : null) ?? NOT_THERE;
+  }
+  if (!(await isOwnCommit(code, at))) return NOT_THERE;
+  return (await findCommittedFile(folder, at, path)) ?? NOT_THERE;
 };
 
 // createRoot (server.ts) puts hostGuard and requireCaller in front of these routes.
@@ -330,14 +307,8 @@ export const repoCodeRoutes = (deps: CodeDeps) =>
     .get("/runs/:id/code/:repo/file", async (c) => {
       const code = await findCode(c, deps);
       if (code instanceof Response) return code;
-      const text = await readText(code, c.req.query("side"), c.req.query("path") ?? "");
-      return typeof text === "string" ? c.text(text) : c.text(text.reason, text.status);
-    })
-    .get("/runs/:id/code/:repo/bytes", async (c) => {
-      const code = await findCode(c, deps);
-      if (code instanceof Response) return code;
-      const path = c.req.query("path") ?? "";
-      const found = await findBytes(code, c.req.query("side"), path);
+      const { at = "", path = "" } = c.req.query();
+      const found = await findFile(code, at, path);
       return "reason" in found ? c.text(found.reason, found.status) : replyWithFile(c, path, found);
     })
     .get("/runs/:id/code/:repo/search", async (c) => {

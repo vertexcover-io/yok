@@ -1,3 +1,4 @@
+import { MAX_SOURCE_BYTES } from "@yok/core";
 import type { Exec, IStorage } from "@yok/sdk";
 import type { Comment } from "@yok/sdk/internal";
 import { decodeHTML } from "entities";
@@ -5,7 +6,7 @@ import { findQuote, type QuoteAnchor } from "./anchor.ts";
 import { type Changes, followLines, type Lines, readChanges } from "./follow-lines.ts";
 import type { ReadyRun } from "./overview.ts";
 import { type PullRequestFile, parseNumstat, runGit } from "./pull-request-rows.ts";
-import { readListedFile } from "./repo-code.ts";
+import { findListedFile } from "./repo-code.ts";
 import {
   type CodeHere,
   DIFF,
@@ -73,8 +74,8 @@ const readAt = async (
   path: string,
 ): Promise<string | null> => {
   if (commit === null) {
-    const text = await readListedFile(folder, path);
-    return typeof text === "string" ? text : null;
+    const found = await findListedFile(folder, path);
+    return found === null || found.size > MAX_SOURCE_BYTES ? null : found.file.text();
   }
   const shown = await git("git", ["show", `${commit}:${path}`], folder);
   return shown.code === 0 ? shown.stdout : null;

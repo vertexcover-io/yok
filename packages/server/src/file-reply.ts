@@ -1,11 +1,12 @@
-import { MAX_SOURCE_BYTES, renderRepoMarkdown } from "@yok/core";
 import { processEnv } from "@yok/sdk";
 import type { Context } from "hono";
 import { GIT_ENV, plainGit } from "./pull-request-rows.ts";
 
-// A file found but not read yet: on disk at abs, or held by the git of folder as blob.
-export type FoundFile = Readonly<{ etag: string; size: number }> &
-  (Readonly<{ abs: string }> | Readonly<{ folder: string; blob: string }>);
+// A file found but not read yet: on disk, or held by the git of folder as the object id.
+export type DiskFile = Readonly<{ etag: string; size: number; file: Blob }>;
+export type FoundFile =
+  | DiskFile
+  | Readonly<{ etag: string; size: number; folder: string; id: string }>;
 
 // PATH at COMMIT, or null when it holds no such file. A link is found as git holds it, as the text
 // of its target.
@@ -17,18 +18,18 @@ export const findCommittedFile = async (
   const asked = ["ls-tree", "-z", "-l", "--full-tree", commit, "--", path];
   const { stdout } = await plainGit("git", ["--literal-pathspecs", ...asked], folder);
   // MODE blob ID SIZE, a tab, then the path
-  const [, blob, size, name] = /^\d+ blob (\S+) +(\d+)\t([^\0]*)\0$/.exec(stdout) ?? [];
-  if (blob === undefined || name !== path) return null;
-  return { folder, blob, size: Number(size), etag: `"${blob}"` };
+  const [, id, size, name] = /^\d+ blob (\S+) +(\d+)\t([^\0]*)\0$/.exec(stdout) ?? [];
+  if (id === undefined || name !== path) return null;
+  return { folder, id, size: Number(size), etag: `"${id}"` };
 };
 
 // Git starts with the first byte asked for and ends with the last one sent, or with the reader: a
 // player holds its request open for as long as the person watches.
 async function* readBlob(
-  { folder, blob }: Readonly<{ folder: string; blob: string }>,
+  { folder, id }: Readonly<{ folder: string; id: string }>,
   { start, end }: Readonly<{ start: number; end: number }>,
 ): AsyncGenerator<Uint8Array> {
-  const ran = Bun.spawn(["git", "cat-file", "blob", blob], {
+  const ran = Bun.spawn(["git", "cat-file", "blob", id], {
     cwd: folder,
     env: { ...processEnv(), ...GIT_ENV },
     stderr: "ignore",
@@ -48,7 +49,7 @@ async function* readBlob(
 
 // A video can be larger than the memory there is, so nothing here holds a file whole.
 const readPart = (file: FoundFile, part: Readonly<{ start: number; end: number }>) => {
-  if ("abs" in file) return Bun.file(file.abs).slice(part.start, part.end);
+  if ("file" in file) return file.file.slice(part.start, part.end);
   const chunks = readBlob(file, part);
   return new ReadableStream<Uint8Array>(
     {
@@ -82,33 +83,29 @@ const readRange = (
 // otherwise open as one of yok's own.
 const SHOWN_TYPE = /^(image|video|audio)\/|^application\/pdf$/;
 
-// A file as the Code tab shows it: its bytes, or with ?as=html its Markdown drawn. A player needs
-// parts of a video to move through it. The code is not yok's own, so an SVG opened at this address
-// runs no script; a browser shows no PDF under that rule, and a PDF cannot use it.
-export const replyWithFile = async (
-  c: Context,
-  path: string,
-  file: FoundFile,
-): Promise<Response> => {
+// A file at a commit never changes. private: no proxy may keep what one person is allowed to see.
+const KEPT = { "cache-control": "private, max-age=31536000, immutable" };
+
+// A file's bytes, as they are. A player needs parts of a video to move through it. The code is not yok's
+// own, so an SVG opened at this address runs no script; a browser shows no PDF under that rule, and a PDF
+// cannot use it.
+export const replyWithFile = (c: Context, path: string, file: FoundFile): Response => {
   const { etag, size } = file;
-  const whole = { start: 0, end: size };
-  if (c.req.query("as") === "html") {
-    if (size > MAX_SOURCE_BYTES) return c.text("it is too long to draw", 413);
-    return c.text(renderRepoMarkdown(await new Response(readPart(file, whole)).text()));
-  }
+  const kept = "id" in file ? KEPT : {};
   // compressing an answer marks its tag as weak
   if (c.req.header("if-none-match")?.replace(/^W\//, "") === etag)
-    return c.body(null, 304, { etag });
+    return c.body(null, 304, { etag, ...kept });
   const { type } = Bun.file(path);
   const headers = {
     etag,
+    ...kept,
     "content-type": SHOWN_TYPE.test(type) ? type : "text/plain; charset=utf-8",
     "accept-ranges": "bytes",
     "x-content-type-options": "nosniff",
     ...(type === "application/pdf" ? {} : { "content-security-policy": "sandbox" }),
   };
   const range = readRange(c.req.header("range"), size);
-  if (range === null) return new Response(readPart(file, whole), { headers });
+  if (range === null) return new Response(readPart(file, { start: 0, end: size }), { headers });
   const { start, end } = range;
   if (start >= end) {
     const nothing = { ...headers, "content-range": `bytes */${size}` };

@@ -19,17 +19,19 @@ import {
 import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/diffs/worker";
 import type { MergeMethod, PRCheck, PRStatus } from "@yok/sdk";
 import {
-  bytesUrl,
   createPanel,
   drawPanel,
   type FilePanel,
+  fileUrl,
   type ListedFile,
   loadFiles,
   markFile,
   nameCode,
+  ON_DISK,
   pushMark,
   readCode,
   redrawButtons,
+  type Side,
   searchCode,
 } from "./code-files.ts";
 import {
@@ -672,6 +674,10 @@ const fileTabs = (
   return [tabs];
 };
 
+// Where the code on a side of the changes is: at a commit, or on disk.
+const findAt = ({ code }: CodeView, side: Side): string =>
+  (side === "old" ? code?.mergeBase : code?.head) ?? ON_DISK;
+
 // A patch holds only the changed lines; the library asks for both whole files to open more. The agent
 // may have written the file since its patch was read, so its diff is made anew from the two. A file
 // that cannot be read goes back to its changes alone and says why.
@@ -683,8 +689,8 @@ const loadWholeFiles = async (
   try {
     const { runId, repo } = view;
     const [oldText, newText] = await Promise.all([
-      readCode(runId, repo, { side: "old", path: prevName }),
-      readCode(runId, repo, { side: "new", path: name }),
+      readCode(runId, repo, { at: findAt(view, "old"), path: prevName }),
+      readCode(runId, repo, { at: findAt(view, "new"), path: name }),
     ]);
     const oldFile = { name: prevName, contents: oldText };
     const newFile = { name, contents: newText };
@@ -1080,8 +1086,8 @@ const drawOpened = (
   });
 };
 
-const readNow = ({ runId, repo }: CodeView, path: string): Promise<string | Error> =>
-  readCode(runId, repo, { side: "new", path }).catch((error: Error) => error);
+const readNow = (view: CodeView, path: string): Promise<string | Error> =>
+  readCode(view.runId, view.repo, { at: findAt(view, "new"), path }).catch((error: Error) => error);
 
 const tellUnread = (view: CodeView, path: string, { message }: Error): void => {
   const still = isNotPushed(view, path) ? " The pull request still has it." : "";
@@ -2362,11 +2368,13 @@ const newCodeView = (page: Mounted, repo: string, held: RepoChanges | null): Cod
     chosen: new Set(kept.get(repo)?.chosen),
     urlAt: (path, side) => {
       const { text = "", fileDiff } = view.files.get(path) ?? {};
+      const at = findAt(view, side);
+      const name = side === "old" ? (fileDiff?.prevName ?? path) : path;
+      if (at !== ON_DISK) return fileUrl(runId, repo, { at, path: name });
       // the browser keeps a picture by its address, so an edited file needs another one: git's
       // "index OLD..NEW" line names what the file holds
       const version = /^index (\S+)/m.exec(text)?.[1] ?? "";
-      const name = side === "old" ? (fileDiff?.prevName ?? path) : path;
-      return bytesUrl(runId, repo, { side, path: name, v: version });
+      return fileUrl(runId, repo, { at, path: name, v: version });
     },
     whole: new Set(kept.get(repo)?.whole),
     panel: createPanel(kept.get(repo)?.panel ?? null, {
